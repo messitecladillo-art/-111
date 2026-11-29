@@ -23,6 +23,23 @@ DEFAULT_SILICON_ANTI_COLLAPSE_PROMPT: str = (
 
 EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     {
+        "presetId": "evix-core-14b-flagship",
+        "displayName": "EVI-X-Core-14B (统一五能力旗舰模型 · SFT+DPO+GRPO)",
+        "roleBinding": "all_roles",
+        "baseModel": "Qwen/Qwen2.5-14B-Instruct",
+        "vllmServedModelName": "evix-core-14b",
+        "trainingStage": "5-Task Unified SFT(r=64) + Multi-Task DPO + Online GRPO(pre_submission + jury_rubric)",
+        "recommendedTemperature": 0.20,
+        "recommendedMaxOutputTokens": 4096,
+        "capabilities": [
+            "research_blueprint_architect",
+            "questionnaire_engineer",
+            "semantic_redteam",
+            "academic_prose_rewrite",
+            "silicon_pretest_respondent",
+        ],
+    },
+    {
         "presetId": "evix-critic-14b-grpo",
         "displayName": "EVI-X-Critic-14B (RLVR 语义红队与评委审稿)",
         "roleBinding": "reviewer_agent",
