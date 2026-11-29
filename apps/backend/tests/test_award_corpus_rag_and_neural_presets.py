@@ -112,9 +112,15 @@ def test_method_cooccurrence_ledger(tmp_path: Path):
 
 def test_neural_presets_and_silicon_calibration_loader(tmp_path: Path):
     all_presets = list_neural_model_presets()
-    assert len(all_presets) == len(EVIX_NEURAL_MODEL_PRESETS) >= 5
+    assert len(all_presets) == len(EVIX_NEURAL_MODEL_PRESETS) >= 10
+    preset_ids = {p["presetId"] for p in all_presets}
+    assert {"evix-humanizer-14b-grpo", "evix-judge-32b", "evix-reranker-v2-m3", "evix-aigc-detector"} <= preset_ids
     reviewer_presets = list_neural_model_presets("reviewer_agent")
     assert all(p["roleBinding"] == "reviewer_agent" for p in reviewer_presets)
+
+    hum_cfg = build_compatible_service_config("evix-humanizer-14b-grpo", "https://vllm.example.com/v1")
+    assert hum_cfg["model"] == "evix-humanizer-14b"
+    assert hum_cfg["roleBinding"] == "writing_agent"
 
     cfg = build_compatible_service_config("evix-critic-14b-grpo", "https://vllm.example.com/v1/")
     assert cfg["provider"] == "compatible"
