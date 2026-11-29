@@ -5522,6 +5522,8 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
   const [{ pack }] = await loadBenchmarkPacks();
   let workingContent = structuredClone(pack.report);
   const appliedBatches = [];
+  const firstApply = Promise.withResolvers();
+  const repeatApply = Promise.withResolvers();
 
   const harness = createWave39EvidenceAppendicesHarness({
     content: workingContent,
@@ -5532,6 +5534,7 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
       assert.equal(base, JSON.stringify(workingContent));
       appliedBatches.push(sections);
       workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
+      firstApply.resolve();
       return true;
     },
   });
@@ -5547,7 +5550,7 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
     findVNodes(panel0, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新三角互证附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    await firstApply.promise;
 
     assert.equal(appliedBatches.length, 1);
     assert.match(appliedBatches[0][0].id, /^appendix-claims-[a-f0-9]{64}$/u);
@@ -5561,6 +5564,7 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
       disabled: false,
       onApply(sections) {
         workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
+        repeatApply.resolve(sections);
         return true;
       },
     });
@@ -5577,7 +5581,8 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
     findVNodes(panel1, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新三角互证附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    const repeatedSections = await repeatApply.promise;
+    assert.equal(repeatedSections[0].id, appliedBatches[0][0].id);
     assert.equal(workingContent.report.length, pack.report.report.length + 1);
   } finally {
     harness.unmount();
