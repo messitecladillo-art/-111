@@ -5992,8 +5992,8 @@ def test_http_sandbox_plot_renders_wave40_oster_and_multiverse_charts(
                     {"name": "construct:region_tier", "raw_pct": 41.0, "raked_pct": 52.0, "target_pct": 52.0},
                 ],
             },
-            ("Cramér's V", "Student's t", "p < 0.0001", "居住方式", "县域区位层级"),
-            ("cramers v", "students t", "p=0.0", "construct:"),
+            ("Cramér's V", "Student's t", "p 值按原精度显示为 0.0", "居住方式", "县域区位层级"),
+            ("cramers v", "students t", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "rk_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
@@ -6863,8 +6863,8 @@ def test_http_sandbox_plot_renders_wave41_raking_and_aipw_charts(
                     {"name": "construct:price_fairness", "p_value": 0.5200, "effect": 0.05},
                 ],
             },
-            ("Student's t", "Welch's t", "Cohen's d", "p < 0.0001", "界面流畅度"),
-            ("students t", "welchs t", "p=0.0", "construct:"),
+            ("Student's t", "Welch's t", "Cohen's d", "p 值按原精度显示为 0.0", "界面流畅度"),
+            ("students t", "welchs t", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "fdr_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
@@ -8093,8 +8093,8 @@ def test_plot_sharp_rdd_raw_vectors_recover_true_jump_direction() -> None:
                     {"name": "construct:subsidy_support", "smd_raw": 0.34, "smd_ebal": 0.0004},
                 ],
             },
-            ("Cramér's V", "Cohen's d", "p < 0.0001", "适老易用度", "补贴覆盖感"),
-            ("cramers v", "p=0.0", "construct:"),
+            ("Cramér's V", "Cohen's d", "p 值按原精度显示为 0.0", "适老易用度", "补贴覆盖感"),
+            ("cramers v", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "eb_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
