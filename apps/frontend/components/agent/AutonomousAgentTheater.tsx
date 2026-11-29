@@ -5,6 +5,8 @@ import type { DatasetValue } from '@/lib/canvas/execute';
 import type { Questionnaire } from '@/lib/questionnaire';
 import {
   fetchAutonomousRuns,
+  hasReviewedAutonomousCandidate,
+  autonomousReviewLabel,
   prepareSandboxSvgForArtifact,
   resumeAutonomousResearch,
   runProjectPlotSandbox,
@@ -34,6 +36,7 @@ export type AutonomousAgentTheaterProps = {
 };
 
 const RUN_STATUS_ZH: Record<AutonomousRunView['status'], string> = {
+  running: '进行中',
   awaiting_milestone: '待确认',
   completed: '已完成',
   cancelled: '已停止',
@@ -116,7 +119,7 @@ function friendlyProgressMessage(ev: AutonomousStreamEvent): { label: string; to
     return { label: '结论复核', tone: 'neutral', detail: '正在交叉核验各项结论的一致性与适用边界…' };
   }
   if (t === 'completed') {
-    return { label: '已完成', tone: 'done', detail: '分析全部完成，已生成核心结论与统计结果。' };
+    return { label: '已完成', tone: 'done', detail: '本轮运行已结束，可查看统计结果和复核状态。' };
   }
   if (t === 'cancelled') {
     return { label: '已停止', tone: 'warn', detail: '已按要求停止本次分析。' };
@@ -194,7 +197,7 @@ export default function AutonomousAgentTheater({
   const [run, setRun] = useState<AutonomousRunView | null>(null);
   const [liveEvents, setLiveEvents] = useState<AutonomousStreamEvent[]>([]);
   const [steeringNote, setSteeringNote] = useState('');
-  const [committedRunId, setCommittedRunId] = useState<string | null>(null);
+  const [committedRun, setCommittedRun] = useState<AutonomousRunView | null>(null);
   const [activeTab, setActiveTab] = useState<'summary' | 'results' | 'plots'>('summary');
   const [historyState, setHistoryState] = useState<{
     projectId: string;
@@ -331,7 +334,7 @@ export default function AutonomousAgentTheater({
         },
       );
       setRun(result);
-      setCommittedRunId(null);
+      setCommittedRun(null);
       setPlotResult(null);
       setPlotSavedId(null);
       setPlotError('');
@@ -383,7 +386,7 @@ export default function AutonomousAgentTheater({
         onEvent: appendStreamEvent,
       });
       setRun(updated);
-      setCommittedRunId(null);
+      setCommittedRun(null);
       setPlotResult(null);
       setPlotSavedId(null);
       setPlotError('');
@@ -411,7 +414,7 @@ export default function AutonomousAgentTheater({
     if (busy) return;
     plotRequestSeqRef.current += 1;
     setRun(item);
-    setCommittedRunId(null);
+    setCommittedRun(null);
     setPlotBusy(false);
     setPlotResult(null);
     setPlotSavedId(null);
@@ -505,13 +508,13 @@ export default function AutonomousAgentTheater({
   }
 
   async function handleCommit() {
-    if (!run || committing || run.status !== 'completed') return;
+    if (!run || committing || run.status === 'running') return;
     setCommitting(true);
     setError('');
     try {
       const ok = await onCommitRun(run);
       if (ok) {
-        setCommittedRunId(run.runId);
+        setCommittedRun(run);
       } else {
         setError('当前报告正在写入中，请稍候片刻重试同步。');
       }
@@ -548,6 +551,15 @@ export default function AutonomousAgentTheater({
     }
   }
 
+  const [reviewedRun, setReviewedRun] = useState<AutonomousRunView | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (run) void hasReviewedAutonomousCandidate(run).then(passed => {
+      if (active) setReviewedRun(passed ? run : null);
+    });
+    return () => { active = false; };
+  }, [run]);
+  const reviewed = Boolean(run && run === reviewedRun);
   const verdictDisplay = !run
     ? ''
     : run.status === 'awaiting_milestone'
@@ -556,9 +568,7 @@ export default function AutonomousAgentTheater({
         ? '已停止'
         : run.status === 'failed'
           ? '未完成'
-          : run.falsificationReport.decision.toLowerCase() === 'approve'
-            ? '已通过'
-            : '建议复核';
+          : autonomousReviewLabel(run, reviewed);
 
   const calmProgressItems = liveEvents.reduce<Array<{ key: string; label: string; tone: 'neutral' | 'pivot' | 'warn' | 'done'; detail: string }>>(
     (acc, ev) => {
@@ -577,7 +587,7 @@ export default function AutonomousAgentTheater({
         <div>
           <h3 className={styles.title}>深度数据分析与发现</h3>
           <p className={styles.sub}>
-            自动核查样本质量、规避常见统计误区，并生成可直接用于报告与答辩的核心发现与配图。
+            查看样本质量、统计结果与候选发现，复核依据后可将发现同步至报告。
           </p>
         </div>
         <span className={styles.leaseBadge}>
@@ -832,12 +842,13 @@ export default function AutonomousAgentTheater({
 
           {activeTab === 'summary' && (
             <div className={styles.insightBox} aria-label="核心发现与风险提醒">
-              <h4>{cleanUiText(run.motherInsight.headline) || '核心研究发现已就绪'}</h4>
-              {run.motherInsight.paradoxDetail && (
-                <p><strong>关键差异与机制</strong> · {cleanUiText(run.motherInsight.paradoxDetail)}</p>
+              <h4>{reviewed ? run.motherInsight.headline : '待复核的候选草稿'}</h4>
+              {!reviewed && run.motherInsight.headline && <p>{run.motherInsight.headline}</p>}
+              {reviewed && run.motherInsight.paradoxDetail && (
+                <p><strong>关键差异与机制</strong> · {run.motherInsight.paradoxDetail}</p>
               )}
               {run.motherInsight.scopeBoundary && (
-                <p><strong>结论适用边界</strong> · {cleanUiText(run.motherInsight.scopeBoundary)}</p>
+                <p><strong>结论适用边界</strong> · {run.motherInsight.scopeBoundary}</p>
               )}
 
               {pivots.length > 0 && (
@@ -855,7 +866,8 @@ export default function AutonomousAgentTheater({
 
               <div className={styles.advisorBlock}>
                 <h5>结论复核与答辩提醒</h5>
-                <p>{cleanUiText(run.falsificationReport.summary)}</p>
+                <p>{reviewed ? cleanUiText(run.falsificationReport.summary) : verdictDisplay}</p>
+                {run.falsificationReport.evidenceGaps?.map((gap, index) => <p key={index}>{cleanUiText(gap)}</p>)}
                 {run.falsificationReport.consistencyChecks.length > 0 && (
                   <ul className={styles.advisorList}>
                     {run.falsificationReport.consistencyChecks.map((chk, ci) => (
@@ -1045,25 +1057,21 @@ export default function AutonomousAgentTheater({
             <button
               type="button"
               className={styles.commitBtn}
-              disabled={committing || committedRunId === run.runId || run.status !== 'completed'}
+              disabled={committing || committedRun === run || run.status === 'running'}
               onClick={() => { void handleCommit(); }}
             >
-              {committedRunId === run.runId
+              {committedRun === run
                 ? '已同步到报告'
                 : committing
                   ? '正在写入报告…'
-                  : run.status === 'awaiting_milestone'
-                    ? '请先确认上方分析方向'
-                    : run.status === 'cancelled'
-                      ? '本次分析已停止'
-                      : run.status === 'failed'
-                        ? '分析未完成，请重新尝试'
-                        : '将结论与结果同步到报告'}
+                  : run.status === 'running'
+                    ? '正在分析'
+                    : '同步统计结果与复核状态'}
             </button>
-            {committedRunId === run.runId && (
+            {committedRun === run && (
               <>
                 <span className={styles.committedNote}>
-                  已将 {run.registeredResults.length} 项分析结果与核心结论写入报告。
+                  已将 {run.registeredResults.length} 项统计结果同步到报告。{verdictDisplay}。
                 </span>
                 {onJumpReview && (
                   <button type="button" className={styles.secondaryBtn} onClick={onJumpReview}>

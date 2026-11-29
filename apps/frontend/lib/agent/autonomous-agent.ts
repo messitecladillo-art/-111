@@ -1,5 +1,6 @@
 /** Client bridge & ResearchQuality hydrator for the Backend ReAct Autonomous Research Engine. */
 
+import { hashValue } from '../canonical-json.ts';
 import type { DatasetValue } from '../canvas/execute.ts';
 import { sectionProseText, type EditorContent } from '../editor-model.ts';
 import type { Questionnaire } from '../questionnaire.ts';
@@ -9,7 +10,8 @@ import { reportFormatNotices, reportPart } from '../report-format.ts';
 import { danglingReferences } from '../report-numbering.ts';
 import { METHOD_LABELS } from '../report-placement.ts';
 import {
-  confirmFinding,
+  findingNeedsReview,
+  QUALITY_LIMITS,
   digestText,
   parseResearchQuality,
   parseResultSnapshot,
@@ -143,7 +145,7 @@ export type AutonomousRunView = {
   schemaVersion: 1;
   runId: string;
   projectId: string;
-  status: 'completed' | 'awaiting_milestone' | 'failed' | 'cancelled';
+  status: 'running' | 'completed' | 'awaiting_milestone' | 'failed' | 'cancelled';
   createdAt: string;
   revision?: number;
   eventCount?: number;
@@ -205,6 +207,10 @@ export type AutonomousRunView = {
   };
   falsificationReport: {
     decision: string;
+    evidenceStatus?: string;
+    candidateHash?: string;
+    verifiedSnapshots?: string[];
+    evidenceGaps?: string[];
     summary: string;
     findings: { severity: string; location: string; issue: string; evidence_ref: string; required_change: string }[];
     consistencyChecks: { check: string; result: string; details: string }[];
@@ -763,6 +769,35 @@ export async function cancelAutonomousResearch(params: {
   return data as AutonomousRunView;
 }
 
+/** Verify the exact candidate and its ordered result hashes before exposing it for team review. */
+export async function hasReviewedAutonomousCandidate(run: AutonomousRunView): Promise<boolean> {
+  const report = run.falsificationReport;
+  const candidate = run.motherInsight;
+  if (run.status !== 'completed' || report?.decision !== 'approve' || report.evidenceStatus !== 'verified'
+    || !/^[a-f0-9]{64}$/u.test(report.candidateHash ?? '') || !candidate?.headline?.trim()
+    || !Array.isArray(report.verifiedSnapshots) || !Array.isArray(candidate.supportingSnapshots)
+    || !candidate.supportingSnapshots.length || new Set(candidate.supportingSnapshots).size !== candidate.supportingSnapshots.length) return false;
+  const evidence: string[] = [];
+  for (const id of candidate.supportingSnapshots) {
+    const matches = run.registeredResults.filter(r => r.id === id);
+    const snap = matches[0];
+    if (!snap || matches.length !== 1 || !report.verifiedSnapshots.includes(id) || snap.sourceHash !== run.datasetSummary.sha256
+      || !/^[a-f0-9]{64}$/u.test(snap.resultHash) || !Number.isInteger(snap.n) || snap.n <= 0) return false;
+    evidence.push(snap.resultHash);
+  }
+  return await hashValue({ candidate, evidence }) === report.candidateHash;
+}
+
+function simulatedAutonomousRun(run: AutonomousRunView): boolean {
+  return run.datasetSummary.datasetMode === 'planted_trap_benchmark' || run.datasetSummary.classification === 'simulated'
+    || run.registeredResults?.some(r => r.classification === 'simulated') === true;
+}
+
+export function autonomousReviewLabel(run: AutonomousRunView, reviewed: boolean): string {
+  const simulated = simulatedAutonomousRun(run) ? '模拟演示 · ' : '';
+  return simulated + (reviewed ? '证据已复核，发现措辞待团队确认' : '候选草稿，证据待复核');
+}
+
 /**
  * Hydrate backend SHA-256 receipts into browser-verifiable ResultSnapshot & ResearchFinding records
  * matching `verifyResearchQuality()` and `parseResearchQuality()`.
@@ -776,8 +811,10 @@ export async function hydrateAutonomousRunToQuality(
     resultsMap.set(r.id, r);
   }
 
-  const addedIds: string[] = [];
+  const currentIds = new Set<string>();
+  const simulatedSource = simulatedAutonomousRun(run);
   for (const raw of run.registeredResults) {
+    if (raw.sourceHash && raw.sourceHash !== run.datasetSummary.sha256) continue;
     const safeTotal = Math.max(0, Math.min(5000, Math.round(raw.total || 0)));
     const safeN = Math.max(0, Math.min(safeTotal, Math.round(raw.n || 0)));
     const headers = raw.headers.slice(0, 30).map((h, i) => (String(h || '').trim() || `指标${i + 1}`).slice(0, 150));
@@ -803,7 +840,7 @@ export async function hydrateAutonomousRunToQuality(
       sourceUrl: '',
       sourceHash: run.datasetSummary.sha256,
       resultHash: '0'.repeat(64),
-      classification: run.datasetSummary.classification === 'user_provided' ? 'user_provided' : 'simulated',
+      classification: simulatedSource ? 'simulated' : 'user_provided',
       method: raw.method.slice(0, 80),
       n: safeN,
       total: safeTotal,
@@ -817,87 +854,53 @@ export async function hydrateAutonomousRunToQuality(
       ...draft,
       resultHash: await digestText(JSON.stringify(resultPayload(draft))),
     };
-    resultsMap.set(signed.id, signed);
-    addedIds.push(signed.id);
-  }
-
-  const allResults = [...resultsMap.values()].slice(-120);
-  const tempQuality: ResearchQuality = { version: 1, results: allResults, findings: [] };
-
-  const findingsMap = new Map<string, ResearchFinding>();
-  for (const f of existingQuality?.findings ?? []) {
-    if (f.evidenceIds.every(id => allResults.some(r => r.id === id))) {
-      findingsMap.set(f.id, f);
+    if (resultsMap.size < QUALITY_LIMITS.results || resultsMap.has(signed.id)) {
+      resultsMap.set(signed.id, signed);
+      currentIds.add(signed.id);
     }
   }
 
-  const primaryEvidence = (run.motherInsight.supportingSnapshots.length
-    ? run.motherInsight.supportingSnapshots
-    : addedIds
-  ).filter(id => allResults.some(r => r.id === id)).slice(0, 8);
-
-  const headline = (run.motherInsight?.headline ?? '').trim();
-  const cleanHeadline = sanitizeAdvisorDisplayText(headline).slice(0, 120) || (headline ? '核心结构分化发现' : '');
-  if (primaryEvidence.length && cleanHeadline) {
-    const rawMech = (run.motherInsight?.mechanism ?? '').trim()
-      || (run.motherInsight?.paradoxDetail ?? '').trim()
-      || (run.pendingMilestone?.reason ?? '').trim()
-      || headline;
-    const mechanism = sanitizeAdvisorDisplayText(rawMech).slice(0, 2800) || cleanHeadline;
-    const paradoxAlt = sanitizeAdvisorDisplayText((run.motherInsight?.paradoxDetail ?? '').trim()).slice(0, 1400);
-    const rawScope = (run.motherInsight?.scopeBoundary ?? '').trim();
-    const scopeBoundary = (rawScope ? sanitizeAdvisorDisplayText(rawScope) : '')
-      || `基于已清洗样本（n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）实证检验结果。`;
-    const motherFinding = confirmFinding(
-      {
-        id: `auto-mother-${run.runId.slice(0, 8)}`,
-        title: cleanHeadline,
-        question: '总体均值主效应背后是否存在掩盖方向反转的关键调节子群与结构断裂？',
-        evidenceIds: primaryEvidence,
-        interpretation: mechanism,
-        alternatives: paradoxAlt,
-        scope: scopeBoundary.slice(0, 1400),
-        action: '围绕异质子群实施差异化准入与对照试点，以 30 天可证伪阈值监控风险。',
-        status: 'draft',
-        confirmedHashes: {},
-      },
-      tempQuality,
-    );
-    findingsMap.set(motherFinding.id, motherFinding);
+  const results = [...resultsMap.values()];
+  const findings = new Map((existingQuality?.findings ?? []).map(f => [f.id, f]));
+  const prefix = `auto-mother-${run.runId}~`;
+  const reviewed = await hasReviewedAutonomousCandidate(run)
+    && run.motherInsight.supportingSnapshots.every(id => currentIds.has(id));
+  const id = reviewed ? prefix + run.falsificationReport.candidateHash!.slice(0, 24) : '';
+  const legacyMother = `auto-mother-${run.runId.slice(0, 8)}`;
+  const legacyPivot = `auto-pivot-${run.runId.slice(0, 6)}-`;
+  const legacyReviewStillValid = run.status === 'completed' && !simulatedSource
+    && (run.falsificationReport?.evidenceStatus === undefined ? run.falsificationReport?.decision !== 'revise' : reviewed);
+  for (const [key, finding] of findings) {
+    const legacy = key === legacyMother || key.startsWith(legacyPivot);
+    if (legacy && legacyReviewStillValid && finding.teamConfirmationVersion === 1
+      && finding.evidenceIds.length && finding.evidenceIds.every(ref => currentIds.has(ref))
+      && !findingNeedsReview(finding, { version: 1, results, findings: [] })) continue;
+    if (key !== id && (key.startsWith(prefix) || legacy)) {
+      // Keep the ID and wording for historical chapters, but revoke its obsolete evidence and approval.
+      findings.set(key, { ...finding, status: 'draft', evidenceIds: [], confirmedHashes: {} });
+    }
   }
-
-  const pivotSteps = run.reasoningTrace.filter(
-    step => step.pivotTaken && step.snapshotId && allResults.some(r => r.id === step.snapshotId),
-  );
-  for (let i = 0; i < Math.min(pivotSteps.length, 6); i++) {
-    const step = pivotSteps[i];
-    const cleanPivotTitle = sanitizeAdvisorDisplayText(step.pivotTaken).slice(0, 140) || '模型稳健性修正发现';
-    const cleanQuestion = sanitizeAdvisorDisplayText(step.thought).slice(0, 900) || '模型诊断告警后的稳健性复核验证';
-    const cleanInterp = sanitizeAdvisorDisplayText(step.observationSummary).slice(0, 2800) || cleanPivotTitle;
-    const cleanAlt = step.diagnostics.map(d => sanitizeAdvisorDisplayText(d)).filter(Boolean).join('；') || '基准未修正模型存在估计偏误。';
-    const f = confirmFinding(
-      {
-        id: `auto-pivot-${run.runId.slice(0, 6)}-${i + 1}`,
-        title: cleanPivotTitle,
-        question: cleanQuestion,
-        evidenceIds: [step.snapshotId],
-        interpretation: cleanInterp,
-        alternatives: cleanAlt.slice(0, 1400),
-        scope: `基于已清洗样本（n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）实证检验结果。`,
-        action: '在实证与稳健性检验章节同步汇报修正前后对比及诊断依据。',
-        status: 'draft',
-        confirmedHashes: {},
-      },
-      tempQuality,
-    );
-    findingsMap.set(f.id, f);
+  if (reviewed) {
+    const previous = findings.get(id);
+    const evidenceIds = run.motherInsight.supportingSnapshots;
+    const simulated = evidenceIds.some(ref => resultsMap.get(ref)?.classification === 'simulated');
+    if (previous) {
+      // A repeat import preserves local edits and a team's still-current wording confirmation.
+      const sameRefs = previous.evidenceIds.length === evidenceIds.length && evidenceIds.every((ref, i) => previous.evidenceIds[i] === ref);
+      if (!sameRefs || simulated || findingNeedsReview(previous, { version: 1, results, findings: [] })) {
+        findings.set(id, { ...previous, evidenceIds, status: 'draft', confirmedHashes: {} });
+      }
+    } else if (findings.size < QUALITY_LIMITS.findings) {
+      const candidate = run.motherInsight;
+      findings.set(id, {
+        id, title: candidate.headline.slice(0, 150), question: run.datasetSummary.title.slice(0, 1000),
+        evidenceIds, interpretation: candidate.mechanism.slice(0, 3000), alternatives: candidate.paradoxDetail.slice(0, 1500),
+        scope: `${simulated ? '模拟演示。' : ''}${candidate.scopeBoundary}`.slice(0, 1500),
+        action: '', status: 'draft', confirmedHashes: {},
+      });
+    }
   }
-
-  return parseResearchQuality({
-    version: 1,
-    results: allResults,
-    findings: [...findingsMap.values()].slice(-40),
-  });
+  return parseResearchQuality({ version: 1, results, findings: [...findings.values()] });
 }
 
 /**
@@ -906,7 +909,8 @@ export async function hydrateAutonomousRunToQuality(
 export function buildAlignedDatasetValue(
   run: AutonomousRunView,
   existing: DatasetValue | null,
-): DatasetValue {
+): DatasetValue | null {
+  if (!run.registeredResults.length) return existing;
   if (existing && existing.sourceHash === run.datasetSummary.sha256) {
     return existing;
   }
@@ -916,23 +920,22 @@ export function buildAlignedDatasetValue(
     r.method,
     String(r.n),
     (r.summary ?? r.title).slice(0, 120),
-    r.warnings.join('; ') || 'PASS',
+    r.warnings.join('; '),
   ]);
-  const fallbackSummary = (run.motherInsight?.headline || run.datasetSummary.title || '里程碑待审阅').slice(0, 120);
   return {
     name: run.datasetSummary.title,
     sourceHash: run.datasetSummary.sha256,
-    kind: run.datasetSummary.classification === 'user_provided' ? 'user_provided' : 'simulated',
+    kind: simulatedAutonomousRun(run) ? 'simulated' : 'user_provided',
     table: {
       headers,
-      rows: rows.length ? rows : [['bench', 'isa', String(run.datasetSummary.cleanedRowCount), fallbackSummary, 'PASS']],
+      rows,
       skippedBlankLines: 0,
       delimiter: ',',
     },
     missingCodes: [],
     lineage: [
       `样本质量筛查自原始回收 ${run.datasetSummary.rawRowCount} 份记录中保留有效样本 ${run.datasetSummary.cleanedRowCount} 份`,
-      `多步实证探索共完成 ${run.reasoningTrace.length} 步统计模型检验与独立复核`,
+      `本次运行登记了 ${run.registeredResults.length} 项计算结果`,
     ],
   };
 }
@@ -2028,10 +2031,6 @@ export function sanitizeAdvisorDisplayText(text: string): string {
       /\bopen_feedback\b/gu,
       '开放意见反馈',
     ],
-    [
-      /\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu,
-      'p < 0.0001',
-    ],
   ];
   for (const [pattern, replacement] of exactRules) {
     out = out.replace(pattern, replacement);
@@ -2178,7 +2177,7 @@ const STAT_PRESET_QUESTION: Readonly<Record<StatSandboxPresetId, string>> = {
 
 /**
  * Builds a structured `ResearchFinding` bound to a registered stat `ResultSnapshot`,
- * enforcing scientific honesty by keeping `simulated` evidence in `'draft'` status.
+ * retaining the draft until a team member confirms the wording.
  */
 export function buildStatPresetFinding(
   presetId: StatSandboxPresetId,
@@ -2197,9 +2196,9 @@ export function buildStatPresetFinding(
     interpretation: cleanSummary,
     alternatives: '截面观测检验仅反映统计关联或分布差异，需结合混杂变量与多期追踪排除替代解释。',
     scope: `基于有效样本 n=${snapshot.n} 的${isSimulated ? '教学模拟演练数据（仅作方法演示，不可替代实测结论）' : '调查样本数据'}。`.slice(0, 1400),
-    action: '依据检验结果定位高敏感维度与差异群体，制定可量化验证的分层优化试点方案。',
-    status: isSimulated ? 'draft' : 'confirmed',
-    confirmedHashes: isSimulated ? {} : { [snapshot.id]: snapshot.resultHash },
+    action: '',
+    status: 'draft',
+    confirmedHashes: {},
   };
 }
 
@@ -2261,13 +2260,14 @@ export function buildGroundedAbstractDraft(params: {
   };
 
   const results = params.report?.quality?.results ?? [];
-  const findings = params.report?.quality?.findings ?? [];
+  const quality = params.report?.quality;
+  const findings = quality?.findings.filter(f => !findingNeedsReview(f, quality)) ?? [];
   const references = params.report?.references ?? [];
   const sections = params.report?.report ?? [];
   const topic = pickTopic(params.report?.title, params.design?.title, params.projectTitle);
 
   const isSimulated =
-    params.latestRun?.datasetSummary.classification === 'simulated'
+    (params.latestRun ? simulatedAutonomousRun(params.latestRun) : false)
     || params.dataset?.kind === 'simulated'
     || results.some(r => r.classification === 'simulated');
 
@@ -2300,10 +2300,6 @@ export function buildGroundedAbstractDraft(params: {
   ].slice(0, 2);
 
   const insightCandidates: string[] = [];
-  if (params.latestRun?.motherInsight?.headline) {
-    const h = sanitizeAdvisorDisplayText(params.latestRun.motherInsight.headline).replace(/[。；\s]+$/u, '');
-    if (h) insightCandidates.push(h);
-  }
   for (const f of findings) {
     const text = sanitizeAdvisorDisplayText(f.interpretation || f.title);
     if (text && !insightCandidates.some(existing => existing.includes(text.slice(0, 12)))) {
@@ -2349,10 +2345,10 @@ export function buildGroundedAbstractDraft(params: {
   }
 
   const p3 = insightCandidates.length > 0
-    ? `主要实证结果表明，${insightCandidates.slice(0, 2).join('；')}。分析过程中同步核验了显著性水平、效应量与适用边界，避免将截面统计关联直接外推为单一因果结论。`
-    : '目前尚未登记正式定量统计检验结果，待数据导入并生成分析快照后，将依据实证效应量与稳健性边界补充核心发现。';
+    ? `${findings.length ? '团队已确认的发现' : '已登记的统计结果'}为：${insightCandidates.slice(0, 2).join('；')}。`
+    : '目前尚缺少已登记的结果，请先补充分析材料并复核主要发现。';
 
-  const p4 = '针对上述发现与边界条件，本研究进一步从精准人群识别、重点服务痛点响应及试点效果追踪三方面提出可量化评估的改进建议，为后续方案优化与决策评估提供实证参考。';
+  const p4 = findings.map(f => f.action.trim()).filter(Boolean).slice(0, 2).join('；');
 
   const topicKeyword = topic === '本专题社会调查研究'
     ? '社会调查'
@@ -2378,7 +2374,7 @@ export function buildGroundedAbstractDraft(params: {
   ].filter(Boolean);
 
   return {
-    paragraphs: [p1, p2, p3, p4, p5],
+    paragraphs: [p1, p2, p3, p4, p5].filter(Boolean),
     keywords,
     evidenceSummary: evidenceParts.length ? evidenceParts.join(' · ') : '当前研究设计与课题元信息',
     isSimulated,

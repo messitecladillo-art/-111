@@ -14,7 +14,7 @@ export type ResultSnapshot = {
 export type ResearchFinding = {
   id: string; title: string; question: string; evidenceIds: string[]; interpretation: string;
   alternatives: string; scope: string; action: string; status: 'draft' | 'confirmed';
-  confirmedHashes: Record<string, string>;
+  confirmedHashes: Record<string, string>; teamConfirmationVersion?: 1;
 };
 export type ResearchQuality = { version: 1; results: ResultSnapshot[]; findings: ResearchFinding[] };
 export type ReportBlock = {
@@ -78,7 +78,8 @@ export function parseResearchQuality(value: unknown): ResearchQuality {
   const x=qualityRecord(value,['version','results','findings']); if(x.version!==1)return fail();
   const results=unique(list(x.results,MAX_RESULTS,parseResultSnapshot));
   const findings=unique(list(x.findings,MAX_FINDINGS,v=>{
-    const f=qualityRecord(v,['id','title','question','evidenceIds','interpretation','alternatives','scope','action','status','confirmedHashes']);
+    const f=qualityRecord(v,['id','title','question','evidenceIds','interpretation','alternatives','scope','action','status','confirmedHashes','teamConfirmationVersion']);
+    if (f.teamConfirmationVersion !== undefined && f.teamConfirmationVersion !== 1) return fail();
     const evidenceIds=list(f.evidenceIds,MAX_RESULTS,e=>qualityText(e,80,true));
     if(new Set(evidenceIds).size!==evidenceIds.length||evidenceIds.some(e=>!results.some(r=>r.id===e))||!['draft','confirmed'].includes(f.status as string))return fail();
     const h=qualityRecord(f.confirmedHashes,evidenceIds), confirmedHashes:Record<string,string>={};
@@ -86,7 +87,7 @@ export function parseResearchQuality(value: unknown): ResearchQuality {
     if(f.status==='confirmed'&&(!evidenceIds.length||evidenceIds.some(e=>!confirmedHashes[e])))return fail();
     return {id:qualityText(f.id,80,true),title:qualityText(f.title,150),question:qualityText(f.question,1000),evidenceIds,
       interpretation:qualityText(f.interpretation,3000),alternatives:qualityText(f.alternatives,1500),scope:qualityText(f.scope,1500),action:qualityText(f.action,1500),
-      status:f.status as ResearchFinding['status'],confirmedHashes};
+      status:f.status as ResearchFinding['status'],confirmedHashes,...(f.teamConfirmationVersion === 1 ? {teamConfirmationVersion: 1 as const} : {})};
   }));
   return {version:1,results,findings};
 }
@@ -129,6 +130,8 @@ export async function verifyResearchQuality(quality:ResearchQuality):Promise<voi
   for(const r of parsed.results)if(await digestText(JSON.stringify(resultPayload(r)))!==r.resultHash)throw Error('分析结果指纹不一致，请重新登记计算结果。');
 }
 export function findingNeedsReview(finding:ResearchFinding,quality:ResearchQuality):boolean {
+  // Historical autonomous imports were auto-confirmed, without a receipt for the reviewed wording.
+  if (!finding.teamConfirmationVersion && /^auto-(?:mother-[a-f\d]{8}|pivot-[a-f\d]{6}-\d+)$/iu.test(finding.id)) return true;
   return finding.status!=='confirmed'||finding.evidenceIds.some(id=>finding.confirmedHashes[id]!==quality.results.find(r=>r.id===id)?.resultHash);
 }
 /** Exact wording snapshot; data fingerprints remain in confirmedHashes. */
@@ -138,10 +141,10 @@ export function findingSignature(finding:ResearchFinding):string {
 export function findingReportBody(finding:ResearchFinding):string {
   return [finding.question,finding.interpretation,finding.alternatives,finding.scope,finding.action].filter(Boolean).join('\n\n');
 }
-export function confirmFinding(finding:ResearchFinding,quality:ResearchQuality):ResearchFinding {
+export function confirmFinding(finding:ResearchFinding,quality:ResearchQuality,reviewedByTeam=false):ResearchFinding {
   if(!finding.title.trim()||!finding.question.trim()||!finding.interpretation.trim()||!finding.scope.trim()||!finding.evidenceIds.length)throw Error('请填写发现标题、研究问题、解释、适用范围并关联结果。');
   const confirmedHashes:Record<string,string>={};for(const id of finding.evidenceIds){const result=quality.results.find(r=>r.id===id);if(!result)throw Error('关联结果不存在。');confirmedHashes[id]=result.resultHash;}
-  return {...finding,status:'confirmed',confirmedHashes};
+  return {...finding,status:'confirmed',confirmedHashes,...(reviewedByTeam ? {teamConfirmationVersion: 1 as const} : {})};
 }
 export function chartData(result:ResultSnapshot,valueColumn=1):{labels:string[];values:number[]} {
   // A correlation result's rows (r, n, interval, p) are different quantities, never one series of bars or slices.

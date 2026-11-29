@@ -134,7 +134,7 @@ def test_autonomous_end_to_end_4_traps_with_authored_provider(tmp_path, monkeypa
     assert "scan_subgroup_heterogeneity" in ops
     assert any("自主量表净化" in step["pivotTaken"] for step in run["reasoningTrace"])
     assert any("Ridge" in step["pivotTaken"] for step in run["reasoningTrace"])
-    assert any("辛普森悖论" in step["pivotTaken"] for step in run["reasoningTrace"])
+    assert any("两组斜率方向相反" in step["pivotTaken"] for step in run["reasoningTrace"])
     assert run["epistemicGraph"]["completeness"]["passed"] is True
     assert run["falsificationReport"]["decision"] == "approve"
     assert len(run["registeredResults"]) >= 7
@@ -659,7 +659,8 @@ def test_fmt_p_and_autonomous_prose_never_emit_zero_p_or_corner_brackets(tmp_pat
     joined = "\n".join(texts)
     assert not re.search(r"[【】「」『』]", joined), f"Unexpected bracket in autonomous run text: {joined}"
     assert not re.search(r"\bp\s*=\s*0(?:\.0+)?(?![0-9.])", joined), f"Unexpected p=0.0 artifact in: {joined}"
-    assert "辛普森悖论" in insight["headline"]
+    assert "两组斜率方向相反" in insight["headline"]
+    assert "辛普森悖论" not in joined and "行为机制" not in insight["paradoxDetail"]
     assert "p < 0.0001" in joined
 
 

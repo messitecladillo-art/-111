@@ -143,7 +143,8 @@ export async function commitAutonomousRunDeferred(params: {
   const {
     buildAlignedDatasetValue,
     hydrateAutonomousRunToQuality,
-    sanitizeAdvisorDisplayText,
+    hasReviewedAutonomousCandidate,
+    autonomousReviewLabel,
   } = await loadAutonomousAgentModule();
   const mergedQuality = await hydrateAutonomousRunToQuality(run, expected.report?.quality);
   const alignedDataset = buildAlignedDatasetValue(run, expected.dataset ?? null);
@@ -171,7 +172,9 @@ export async function commitAutonomousRunDeferred(params: {
     expected,
   );
   if (outcome !== 'applied') return { applied: false };
-  const notice = `已同步 ${run.registeredResults.length} 项统计结果与核心结论（有效样本 ${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`;
+  const reviewed = await hasReviewedAutonomousCandidate(run);
+  const label = autonomousReviewLabel(run, reviewed);
+  const notice = `已同步 ${run.registeredResults.length} 项统计结果。${label}（有效样本 ${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`;
   const agentTurn: AgentTurn = {
     lines: [
       [
@@ -180,7 +183,8 @@ export async function commitAutonomousRunDeferred(params: {
           'gold',
         ),
       ],
-      [span(sanitizeAdvisorDisplayText(run.motherInsight.headline))],
+      [span(label)],
+      ...(reviewed ? [[span(run.motherInsight.headline)]] : []),
     ],
     chips: [
       {

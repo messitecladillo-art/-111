@@ -196,11 +196,11 @@ def isa_tool_specs() -> tuple[ToolSpec, ...]:
         ),
         ToolSpec(
             name="scan_subgroup_heterogeneity",
-            zh_label="子群异质性与辛普森悖论扫描",
+            zh_label="样本内分层斜率扫描",
             group="isa",
             mutates=False,
             risk_tier="readonly",
-            description="按调节维度分层估计斜率与显著性，扫描总体均值掩盖下的子群符号反转（辛普森悖论）。",
+            description="按调节维度分层估计斜率与显著性，报告样本内方向相反且各自显著的分组斜率。",
             parameters=_obj_schema(
                 {
                     "outcome": {"type": "string", "description": "因变量名。"},
@@ -487,7 +487,7 @@ def reviewer_tool_specs() -> tuple[ToolSpec, ...]:
             group="reviewer",
             mutates=False,
             risk_tier="readonly",
-            description="对核心自变量与因变量按调节变量执行只读子群斜率复核，检验是否存在辛普森悖论反转边界。",
+            description="对核心自变量与因变量按调节变量执行只读子群斜率复核，比较各组样本内关联的方向与不确定性。",
             parameters=_obj_schema(
                 {
                     "outcome": {"type": "string", "description": "因变量名。"},

@@ -221,6 +221,40 @@ def test_fmt_p_enforces_strict_academic_p_value_floor_and_nan_safety(
     assert not _ZERO_P_LEAK_RE.search(formatted)
 
 
+def test_hc1_confidence_interval_matches_two_sided_small_sample_t_test() -> None:
+    sb = build_inline_sandbox(
+        title="synthetic small-sample regression",
+        questions=[{"id": v, "variable": v, "type": "number"} for v in ("x", "y")],
+        rows=[{"answers": {"x": i, "y": y}} for i, y in enumerate([-2, 1, 3, 0, 2, 0, 2, 4])],
+        classification="simulated",
+    )
+    result = sb.fit_linear_regression("y", ["x"], cov_type="hc1").data
+    slope = result["table"]["rows"][1]
+    assert slope[5] == pytest.approx(0.0916)
+    # HC1 slope = 10/21, with t_(0.975, 6) = 2.44691185.
+    assert slope[6] == "[-0.104, 1.057]"
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e-8])
+def test_anova_preserves_sums_of_squares_across_measurement_units(scale: float) -> None:
+    questions = [{"id": "g", "variable": "g", "type": "single"}, {"id": "y", "variable": "y", "type": "number"}]
+    rows = [
+        {"answers": {"g": group, "y": (3 * group + offset) * scale}}
+        for group in range(3) for offset in [-2, -1, 0, 1, 2]
+    ]
+    sb = build_inline_sandbox(title="synthetic ANOVA", questions=questions, rows=rows, classification="simulated")
+    result = sb.test_group_difference("y", "g", method="anova").data
+    # In the original units, SS_between=90 and SS_within=30, with df=(2, 12).
+    assert [m["value"] for m in result["metrics"]] == pytest.approx([18.0, 0.0002, 0.75])
+    assert result["n_effective"] == 15
+
+    for row in rows:
+        row["answers"]["y"] = row["answers"]["g"]
+    constant = build_inline_sandbox(title="constant groups", questions=questions, rows=rows, classification="simulated")
+    with pytest.raises(ValueError, match="anova_requires_positive_within_group_variance"):
+        constant.test_group_difference("y", "g", method="anova")
+
+
 def test_assumption_healing_breusch_pagan_heteroscedasticity_auto_switches_to_hc3() -> None:
     questions = [
         {"id": "q_y", "variable": "Y", "type": "number", "text": "因变量"},
@@ -1066,7 +1100,8 @@ def test_wave33_autonomous_action_synthesis_4_element_closure_and_p_ge_005_isola
         assert rec["snapshot_id"].startswith("snap_")
         assert rec["snapshot_id"] in rec["empirical_anchor"]
         assert any(unit in rec["target_entity"] for unit in ("科", "中心", "专班", "组"))
-        assert "%" in rec["kpi_target"]
+        assert "基线" in rec["kpi_target"] and "%" not in rec["kpi_target"]
+        assert rec["status"] == "proposed"
         assert "ROI" in rec["roi_constraint"]
         assert "止损熔断阈值" in rec["stoploss_threshold"]
         for cliche in banned_cliches:
@@ -1102,7 +1137,7 @@ def test_wave33_autonomous_action_synthesis_4_element_closure_and_p_ge_005_isola
     )
     assert run_view["epistemicGraph"]["completeness"]["passed"] is True
     assert any(
-        n["id"] == "policy-lever-pack" and n["kind"] == "policy_lever" and n["status"] == "verified"
+        n["id"] == "policy-lever-pack" and n["kind"] == "policy_lever" and n["status"] == "proposed"
         for n in run_view["epistemicGraph"]["nodes"]
     )
     e2e_recs = run_view["deliverable"]["actionable_recommendations"]

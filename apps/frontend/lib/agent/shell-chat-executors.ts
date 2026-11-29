@@ -853,7 +853,7 @@ export async function executeChatStatPreset(params: {
         };
       })()
     : null;
-  const findingBtnLabel = statSnapshot?.classification === 'simulated' ? '登记为待核发现' : '一键采纳为已确认发现';
+  const findingBtnLabel = '登记为待确认发现';
 
   const lines: Line[] = [
     [span('核心结论 ', 'teal'), span(cleanSummary, 'strong')],
@@ -907,6 +907,8 @@ export async function executeChatAutonomousAudit(params: {
   forceFresh: boolean;
 }): Promise<ChatToolExecOutcome> {
   const {
+    autonomousReviewLabel,
+    hasReviewedAutonomousCandidate,
     fetchAutonomousRuns,
     runAutonomousResearch,
     sanitizeAdvisorDisplayText,
@@ -916,7 +918,7 @@ export async function executeChatAutonomousAudit(params: {
   let reusedLatest = false;
   if (!params.forceFresh) {
     const history = await fetchAutonomousRuns(params.projectId, { signal: params.signal }).catch(() => []);
-    const reusable = history.find(item => item.status !== 'failed' && item.status !== 'cancelled' && item.registeredResults.length > 0);
+    const reusable = history.find(item => item.projectId === params.projectId && item.status === 'completed' && item.registeredResults.length > 0);
     if (reusable) {
       run = reusable;
       reusedLatest = true;
@@ -944,21 +946,16 @@ export async function executeChatAutonomousAudit(params: {
       params.signal,
     );
   }
-  const cleanHeadline = sanitizeAdvisorDisplayText(run.motherInsight?.headline ?? '') || '已完成核心分组对比与数据质量复核';
-  const cleanMechanism = sanitizeAdvisorDisplayText(run.motherInsight?.paradoxDetail || run.motherInsight?.mechanism || '');
+  const reviewed = await hasReviewedAutonomousCandidate(run);
+  const reviewLabel = autonomousReviewLabel(run, reviewed);
+  const cleanHeadline = reviewed ? run.motherInsight.headline : reviewLabel;
+  const cleanMechanism = reviewed ? run.motherInsight.mechanism : '';
   const cleanPivots = (run.epistemicGraph?.pivot_log ?? [])
     .map(p => sanitizeAdvisorDisplayText(p.reason))
     .filter(Boolean);
   const pivotCount = run.epistemicGraph?.completeness?.pivotCount ?? cleanPivots.length;
-  const reviewLabel = run.falsificationReport?.decision === 'approve' ? '复核通过（可直接采纳实证依据）' : '已标记待复核风险点';
-  const conclusionPara = `本次实证核查在 ${run.datasetSummary.rawRowCount} 份回收样本中剔除异常记录后保留有效样本 n=${run.datasetSummary.cleanedRowCount}，结果表明${cleanHeadline.replace(/[。；\s]+$/u, '')}${cleanMechanism ? `，进一步分析显示${cleanMechanism.replace(/[。；\s]+$/u, '')}` : ''}${cleanPivots.length ? `；核查过程同步完成了${cleanPivots.slice(0, 2).join('与')}等统计修正` : ''}。`;
-  const writeConclusionAction: AgentAction = {
-    type: 'insertStudioBlock',
-    node: 'conclusion.findings',
-    title: '数据核查与核心研究结论',
-    paragraphs: [conclusionPara],
-  };
   const topSnapTitles = run.registeredResults
+    .filter(r => reviewed && run.motherInsight.supportingSnapshots.includes(r.id))
     .slice(0, 2)
     .map(r => sanitizeAdvisorDisplayText(r.title))
     .filter(Boolean)
@@ -967,7 +964,7 @@ export async function executeChatAutonomousAudit(params: {
   return {
     cards: [{
       kind: 'tool',
-      title: reusedLatest ? '深度数据分析与风险核查结论（已复用最新核验结果）' : '深度数据分析与风险核查结论',
+      title: reusedLatest ? '深度数据分析与风险核查结论（最近一次分析）' : '深度数据分析与风险核查结论',
       lines: [
         [
           span('有效样本 ', 'teal'),
@@ -977,32 +974,30 @@ export async function executeChatAutonomousAudit(params: {
           span(' · 登记结果 ', 'dim'),
           span(`${run.registeredResults.length} 项`, 'gold'),
         ],
-        [span('核心结论 ', 'teal'), span(cleanHeadline, 'strong')],
-        ...(cleanMechanism ? [[span('分化机理 ', 'teal'), span(cleanMechanism.slice(0, 140))]] : []),
+        [span('候选发现 ', 'teal'), span(cleanHeadline, 'strong')],
+        ...(cleanMechanism ? [[span('解释 ', 'teal'), span(cleanMechanism.slice(0, 140))]] : []),
         ...(topSnapTitles ? [[span('主要证据 ', 'teal'), span(topSnapTitles, 'dim')]] : []),
         [span('质量门禁 ', 'teal'), span(reviewLabel, 'dim')],
       ],
       links: [
-        { label: '一键写入核心结论', action: writeConclusionAction, primary: true },
         { label: '一键生成效应对比图', action: { type: 'say', text: '生成效应对比图' } },
         { label: '进入深度数据分析工作台', action: { type: 'href', href: '#research/analysis' } },
       ],
     }],
     chips: [
-      { label: '一键写入核心结论', action: writeConclusionAction, primary: true },
       { label: '一键生成效应对比图', action: { type: 'say', text: '生成效应对比图' } },
       { label: '进入深度数据分析工作台', action: { type: 'href', href: '#research/analysis' } },
     ],
     replyLinesList: [[span(
       reusedLatest
-        ? `已调取本项目最新一次完整数据质量核查与机制分析结果（有效样本 n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`
-        : `已完成新一轮全流程数据质量核查与机制复核（有效样本 n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`,
+        ? `已调取本项目最近一次分析结果（有效样本 n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`
+        : `已读取本轮分析回执（有效样本 n=${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}）。`,
     )]],
     execStatus: 'done',
     execAction: { type: 'href', href: '#research/analysis' },
     resultSummary: `样本 ${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount} · ${run.registeredResults.length} 项结果`,
     toolOutputText: [
-      `已完成深度数据核查与机制分析（有效样本 ${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}，统计纠偏 ${pivotCount} 处）。`,
+      `已读取深度分析回执（有效样本 ${run.datasetSummary.cleanedRowCount}/${run.datasetSummary.rawRowCount}，统计纠偏 ${pivotCount} 处）。`,
       cleanHeadline,
       ...(cleanMechanism ? [cleanMechanism] : []),
       `复核状态为${reviewLabel}。`,
@@ -1020,7 +1015,7 @@ export async function executeChatGroundedAbstract(params: {
 }): Promise<ChatToolExecOutcome> {
   const { buildGroundedAbstractDraft, fetchAutonomousRuns } = await loadAutonomousAgent();
   const history = await fetchAutonomousRuns(params.projectId, { signal: params.signal }).catch(() => []);
-  const latestRun = history.find(item => item.status !== 'failed' && item.status !== 'cancelled' && item.registeredResults.length > 0) ?? null;
+  const latestRun = history.find(item => item.projectId === params.projectId && item.status === 'completed' && item.registeredResults.length > 0) ?? null;
   const draft = buildGroundedAbstractDraft({
     projectTitle: params.projectTitle,
     report: params.report,
@@ -1038,7 +1033,7 @@ export async function executeChatGroundedAbstract(params: {
   return {
     cards: [{
       kind: 'tool',
-      title: '基于已核验结果整理的执行摘要草稿',
+      title: '基于项目材料的执行摘要草稿',
       lines: [
         [span('事实依据 ', 'teal'), span(draft.evidenceSummary, 'gold')],
         [span('核心预览 ', 'teal'), span(previewSnippet.slice(0, 130) + (previewSnippet.length > 130 ? '…' : ''))],
@@ -1602,7 +1597,8 @@ export async function executeBrainConversationTurn(params: {
               || rawText.slice(0, 120);
             const {
               runAutonomousResearch,
-              sanitizeAdvisorDisplayText,
+              hasReviewedAutonomousCandidate,
+              autonomousReviewLabel,
               serializeDatasetForAutonomousSandbox,
             } = await loadAutonomousAgent();
             const canUseInline = Boolean(sourceDataset && sourceDataset.table.rows.length >= 10);
@@ -1627,6 +1623,9 @@ export async function executeBrainConversationTurn(params: {
               controller.signal,
             );
             if (!stillCurrent()) return;
+            const reviewed = await hasReviewedAutonomousCandidate(run);
+            if (!stillCurrent()) return;
+            const reviewLabel = autonomousReviewLabel(run, reviewed);
             const committed = await params.commitAutonomousRun(run);
             if (!stillCurrent()) return;
             const pivotCount = run.epistemicGraph.completeness.pivotCount;
@@ -1647,8 +1646,8 @@ export async function executeBrainConversationTurn(params: {
                   span(`${run.registeredResults.length}`, 'gold'),
                   span(' 项', 'dim'),
                 ],
-                [span('核心结论 ', 'teal'), span(sanitizeAdvisorDisplayText(run.motherInsight.headline), 'strong')],
-                [span('复核状态 ', 'teal'), span(`${run.falsificationReport.decision === 'approve' ? '已通过' : '建议复核'}${committed ? ' · 已同步到项目报告' : ''}`, 'dim')],
+                ...(reviewed ? [[span('候选发现 ', 'teal'), span(run.motherInsight.headline, 'strong')]] : []),
+                [span('复核状态 ', 'teal'), span(`${reviewLabel}${committed ? ' · 已同步到项目报告' : ''}`, 'dim')],
               ],
               links: [{ label: '查看完整分析与风险提醒', action: { type: 'href', href: '#research/analysis' }, primary: true }],
             });
@@ -1662,9 +1661,8 @@ export async function executeBrainConversationTurn(params: {
             toolOutputText = [
               `样本规模 cleaned=${run.datasetSummary.cleanedRowCount}，raw=${run.datasetSummary.rawRowCount}，variables=${run.datasetSummary.variables}`,
               `方法调整共 ${pivotCount} 次（${pivotReasons}）`,
-              `主要发现为${run.motherInsight.headline}`,
-              `分化机理表现为${run.motherInsight.paradoxDetail}`,
-              `复核决定为 ${run.falsificationReport.decision}`,
+              ...(reviewed ? [`候选发现：${run.motherInsight.headline}`] : []),
+              reviewLabel,
               `已登记结果共 ${run.registeredResults.length} 项（${snapshotTitles || '无'}）`,
             ].join('\n');
           } catch (autoErr) {

@@ -207,7 +207,7 @@ def build_inline_sandbox(*, title: str, questions: list[dict], rows: list[dict],
     """Build a fenced StatisticalSandbox from anonymized coded inline questionnaire rows."""
     clean_questions = [q for q in questions if isinstance(q, dict) and q.get('id') and q.get('variable')]
     clean_rows = []
-    text_ids = {q['id'] for q in clean_questions if q.get('type') == 'text'}
+    text_ids = {key for q in clean_questions if q.get('type') == 'text' for key in (q['id'], q['variable'])}
     for idx, row in enumerate(rows[:2000]):
         raw_ans = row.get('answers') if isinstance(row, dict) else {}
         raw_vis = row.get('visibility') if isinstance(row, dict) else {}
@@ -218,9 +218,10 @@ def build_inline_sandbox(*, title: str, questions: list[dict], rows: list[dict],
         sanitized_ans = {k: v for k, v in raw_ans.items() if k not in text_ids}
         clean_rows.append(SimpleNamespace(id=f'row-{idx}', answers=sanitized_ans, visibility=dict(raw_vis)))
     digest = fingerprint({
+        'version': 2,
         'title': title,
         'classification': classification,
-        'questions': [q.get('variable') for q in clean_questions],
+        'questions': clean_questions,
         'rows': [[r.answers, r.visibility] for r in clean_rows],
     })
     return StatisticalSandbox(
@@ -232,17 +233,29 @@ def build_inline_sandbox(*, title: str, questions: list[dict], rows: list[dict],
     )
 
 
+def inline_dataset_legacy_digest(sandbox: StatisticalSandbox, title: str) -> str:
+    """Recognize a pre-v2 checkpoint for replay from its own stored anonymous inputs."""
+    return fingerprint({
+        'title': title,
+        'classification': sandbox.classification,
+        'questions': [q.get('variable') for q in sandbox.questions],
+        'rows': [[r.answers, r.visibility] for r in sandbox.raw_responses],
+    })
+
+
 def build_falsification_reviewer_tools(*, sandbox: StatisticalSandbox | None, claimed_snapshot_ids: list[str] | None = None):
     """Provide read-only provenance & subgroup falsification tools to ReviewerAgent."""
     known_receipts = {r['snapshot_id']: r for r in (sandbox.receipts if sandbox else [])}
 
     def verify_evidence_hashes(snapshot_ids: list[str] | None = None):
-        targets = list(snapshot_ids or claimed_snapshot_ids or known_receipts.keys())
+        targets = snapshot_ids if snapshot_ids is not None else claimed_snapshot_ids
+        if targets is None:
+            targets = [sid for sid, rec in known_receipts.items() if sandbox is not None and sandbox.is_current_receipt(rec)]
         verified = []
         missing = []
         for sid in targets:
             rec = known_receipts.get(sid)
-            if rec is None:
+            if sandbox is None or rec is None or not sandbox.is_current_receipt(rec):
                 missing.append(sid)
                 continue
             expected_body = {
@@ -256,7 +269,8 @@ def build_falsification_reviewer_tools(*, sandbox: StatisticalSandbox | None, cl
                 'headers': rec['table']['headers'],
                 'rows': rec['table']['rows'],
             }
-            if fingerprint(expected_body) != rec['result_hash']:
+            digest = fingerprint(expected_body)
+            if digest != rec['result_hash'] or sid != f'snap_{digest[:12]}':
                 missing.append(sid)
             else:
                 verified.append(sid)

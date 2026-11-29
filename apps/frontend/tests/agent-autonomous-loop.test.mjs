@@ -4,6 +4,7 @@ import {
   buildAlignedDatasetValue,
   fetchAutonomousRuns,
   fetchProjectEpistemicMemory,
+  hasReviewedAutonomousCandidate,
   hydrateAutonomousRunToQuality,
   prepareSandboxSvgForArtifact,
   queryProjectCountyGazetteer,
@@ -26,7 +27,8 @@ import {
   generateFullReportWithAgent,
 } from '../lib/agent/full-report-pipeline.ts';
 import { newQuestion, newQuestionnaire } from '../lib/questionnaire.ts';
-import { digestText, snapshotRecipe, verifyResearchQuality } from '../lib/research-quality.ts';
+import { hashValue } from '../lib/canonical-json.ts';
+import { confirmFinding, findingNeedsReview, parseResearchQuality, digestText, snapshotRecipe, verifyResearchQuality } from '../lib/research-quality.ts';
 import { buildDeterministicStorylineBrief, formatStorylineForSection } from '../lib/agent/storyline-brief.ts';
 import { decomposeTopic } from '../lib/agent/demo-study.ts';
 import { route } from '../lib/agent/router.ts';
@@ -200,8 +202,7 @@ test('hydrateAutonomousRunToQuality produces SHA-256 valid snapshots & storyline
   const quality = await hydrateAutonomousRunToQuality(run);
   await verifyResearchQuality(quality);
   assert.equal(quality.results.length, 2);
-  assert.equal(quality.findings.length, 3);
-  assert.ok(quality.findings.every(f => f.status === 'confirmed'));
+  assert.equal(quality.findings.length, 0, 'legacy run has no review receipt');
 
   const aligned = buildAlignedDatasetValue(run, null);
   assert.equal(aligned.sourceHash, sha);
@@ -551,8 +552,7 @@ test('hydrateAutonomousRunToQuality handles awaiting_milestone and reworkRounds 
   const pausedQuality = await hydrateAutonomousRunToQuality(pausedRun);
   await verifyResearchQuality(pausedQuality);
   assert.equal(pausedQuality.results.length, 1);
-  assert.equal(pausedQuality.findings.length, 1);
-  assert.equal(pausedQuality.findings[0].status, 'confirmed');
+  assert.equal(pausedQuality.findings.length, 0);
 
   const reworkedRun = makeSampleRun({
     status: 'completed',
@@ -578,8 +578,82 @@ test('hydrateAutonomousRunToQuality handles awaiting_milestone and reworkRounds 
   const reworkedQuality = await hydrateAutonomousRunToQuality(reworkedRun);
   await verifyResearchQuality(reworkedQuality);
   assert.equal(reworkedQuality.results.length, 1);
-  assert.equal(reworkedQuality.findings.length, 3);
-  assert.ok(reworkedQuality.findings.every(f => f.status === 'confirmed'));
+  assert.equal(reworkedQuality.findings.length, 0, 'completion and rework count alone cannot promote a claim');
+});
+
+test('rehydrating a reviewed candidate, then withdrawing its evidence preserves manual findings and historical chapter IDs', async () => {
+  const run = makeSampleRun();
+  run.datasetSummary.classification = 'user_provided';
+  run.datasetSummary.datasetMode = 'inline_dataset';
+  run.registeredResults[0].classification = 'user_provided';
+  run.registeredResults[0].resultHash = 'a'.repeat(64);
+  run.falsificationReport.evidenceStatus = 'verified';
+  run.falsificationReport.verifiedSnapshots = [...run.motherInsight.supportingSnapshots];
+  run.falsificationReport.candidateHash = await hashValue({ candidate: run.motherInsight, evidence: ['a'.repeat(64)] });
+  assert.equal(await hasReviewedAutonomousCandidate(run), true);
+  const quality = await hydrateAutonomousRunToQuality(run);
+  assert.equal(quality.findings.length, 1);
+  const generated = quality.findings[0];
+  assert.deepEqual(generated.evidenceIds, run.motherInsight.supportingSnapshots);
+  assert.equal(generated.status, 'draft');
+  assert.equal(generated.action, '');
+  const legacy = confirmFinding({ ...generated, id: `auto-mother-${run.runId.slice(0, 8)}` }, quality);
+  assert.equal(findingNeedsReview(legacy, quality), true);
+  const manuallyReviewed = confirmFinding(legacy, quality, true);
+  const savedLegacy = parseResearchQuality({ ...quality, findings: [manuallyReviewed] }).findings[0];
+  assert.equal(savedLegacy.id, legacy.id);
+  assert.equal(findingNeedsReview(savedLegacy, quality), false);
+  assert.throws(() => confirmFinding({ ...legacy, evidenceIds: [] }, quality, true));
+  const savedPivot = confirmFinding({ ...generated, id: `auto-pivot-${run.runId.slice(0, 6)}-1` }, quality, true);
+  const legacyRecords = [savedLegacy, savedPivot];
+  const oldFormat = { ...run, falsificationReport: { decision: 'approve' } };
+  for (const unchanged of [oldFormat, run]) {
+    const once = await hydrateAutonomousRunToQuality(unchanged, { ...quality, findings: legacyRecords });
+    const twice = await hydrateAutonomousRunToQuality(unchanged, once);
+    assert.deepEqual(twice, once);
+    for (const record of legacyRecords) assert.deepEqual(twice.findings.find(f => f.id === record.id), record);
+  }
+  for (const changed of [
+    { ...oldFormat, registeredResults: [] },
+    { ...oldFormat, registeredResults: [{ ...run.registeredResults[0], n: run.registeredResults[0].n - 1 }] },
+    { ...run, falsificationReport: { ...run.falsificationReport, decision: 'revise', evidenceStatus: 'pending' } },
+  ]) {
+    const revoked = await hydrateAutonomousRunToQuality(changed, { ...quality, findings: legacyRecords });
+    const restored = await hydrateAutonomousRunToQuality(run, revoked);
+    for (const record of legacyRecords) {
+      const draft = revoked.findings.find(f => f.id === record.id);
+      assert.equal(draft.title, record.title);
+      assert.equal(draft.status, 'draft');
+      assert.deepEqual(draft.evidenceIds, []);
+      assert.deepEqual(draft.confirmedHashes, {});
+      assert.equal(restored.findings.find(f => f.id === record.id).status, 'draft');
+    }
+  }
+  const human = confirmFinding({ ...generated, id: 'my-independent-finding', title: '团队独立记录' }, quality);
+  const approved = confirmFinding(generated, quality);
+  const prior = { ...quality, findings: [human, approved] };
+  assert.deepEqual((await hydrateAutonomousRunToQuality(run, prior)).findings, prior.findings);
+  for (const change of [
+    { status: 'cancelled' },
+    { falsificationReport: { ...run.falsificationReport, decision: 'revise' } },
+    { motherInsight: { ...run.motherInsight, headline: '未经审阅的新措辞' } },
+    { registeredResults: [] },
+    { registeredResults: [{ ...run.registeredResults[0], resultHash: 'e'.repeat(64) }] },
+    { registeredResults: [{ ...run.registeredResults[0], sourceHash: 'b'.repeat(64) }] },
+    { motherInsight: { ...run.motherInsight, supportingSnapshots: [] } },
+  ]) {
+    const changed = { ...run, ...change };
+    assert.equal(await hasReviewedAutonomousCandidate(changed), false);
+    const withdrawn = await hydrateAutonomousRunToQuality(changed, prior);
+    const preserved = withdrawn.findings.find(f => f.id === generated.id);
+    assert.equal(preserved.status, 'draft');
+    assert.deepEqual(preserved.evidenceIds, []);
+    assert.deepEqual(preserved.confirmedHashes, {});
+    assert.deepEqual(withdrawn.findings.find(f => f.id === human.id), human);
+  }
+  const simulated = await hydrateAutonomousRunToQuality({ ...run, datasetSummary: { ...run.datasetSummary, classification: 'simulated' } }, prior);
+  assert.equal(simulated.findings.find(f => f.id === approved.id).status, 'draft');
+  assert.equal(simulated.results[0].classification, 'simulated');
 });
 
 function buildGapTestDesign() {
@@ -1398,7 +1472,7 @@ test('sanitizeAdvisorDisplayText strips internal graph/hash/tool leaks while pre
 
   const messyStat = '（B=0.561, p=0.0）。；按「当前居住模式」对比【Spearman 秩相关稳健矩阵】相关系数 ρ=0.52（对比 p=0.05，模型参数 $\\alpha_{i} = 0.05$）';
   const cleanStat = sanitizeAdvisorDisplayText(messyStat);
-  assert.ok(cleanStat.includes('p < 0.0001'));
+  assert.ok(cleanStat.includes('p 值按原精度显示为 0.0'));
   assert.ok(cleanStat.includes('p=0.05'));
   assert.ok(cleanStat.includes('$\\alpha_{i} = 0.05$'));
   assert.ok(cleanStat.includes('；按“当前居住模式”'));
