@@ -230,7 +230,7 @@ test('full LaTeX .tex export maintains 100% \\begin/\\end stack balance, escapes
   assert.match(fullTex, /Cramér's V/u);
   assert.match(fullTex, /“当前居住模式”/u);
   assert.match(fullTex, /Spearman 矩阵/u);
-  assert.match(fullTex, /p < 0\.0001/u);
+  assert.match(fullTex, /p 值按原精度显示为 0\.000/u);
   assert.match(fullTex, /\\textsuperscript\{\[1\]\}/u);
   assert.match(fullTex, /人口与统计研究/u);
   assert.doesNotMatch(fullTex, /C:\\Users\\|\/Users\/|\/home\/|AppData\\Local/iu);

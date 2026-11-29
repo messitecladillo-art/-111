@@ -12,7 +12,7 @@ Verifies:
    - Stripping of `<metadata>` software watermarks (`Matplotlib v...`, `https://matplotlib.org/`).
 2. Outbound SVG & label sanitization (`_humanize_plot_text` & `sanitize_outbound_plot_svg`):
    - Zero forbidden brackets (`\\u3010\\u3011\\u300c\\u300d\\u300e\\u300f`).
-   - `p = 0.000` / `P=0.0000` / `p=0.0` normalized to `p < 0.0001` without corrupting `p = 0.0005` or `step=0`.
+   - Textual zero p-values retain the precision shown by their source.
    - Statistical test symbol spacing (`Mann-Whitney U`, `Kruskal-Wallis H`, `Cramér's V`, `Cliff's δ`,
      `Cronbach's α`, `Cohen's κ`, `Welch's t`).
    - Whole-SVG collision-free humanization of raw 0-based/1-based clusters (`Cluster_0`..`Cluster_3`,
@@ -514,25 +514,25 @@ def test_custom_non_black_text_colors_preserved_while_pure_black_normalizes_to_c
         (
             "p_equals_three_zeros",
             "组间差异显著 (p=0.000)",
-            ["p < 0.0001"],
+            ["p 值按原精度显示为 0.000"],
             ["p=0.000", "p = 0.000"],
         ),
         (
             "p_upper_four_zeros",
             "似然比检验 P = 0.0000",
-            ["p < 0.0001"],
-            ["0.0000"],
+            ["p 值按原精度显示为 0.0000"],
+            ["P = 0.0000", "p < 0.0001"],
         ),
         (
             "p_equals_single_zero_decimal",
             "卡方检验 (p = 0.0)",
-            ["p < 0.0001"],
+            ["p 值按原精度显示为 0.0"],
             ["p = 0.0)"],
         ),
         (
             "p_zero_adjacent_to_cjk",
             "路径系数显著性p=0.000",
-            ["路径系数显著性p < 0.0001"],
+            ["路径系数显著性p 值按原精度显示为 0.000"],
             ["p=0.000"],
         ),
         (
@@ -675,7 +675,7 @@ def test_e2e_matplotlib_zero_based_clusters_across_separate_tick_nodes_have_zero
     for expected_group in ("样本群组一", "样本群组二", "样本群组三", "样本群组四"):
         assert expected_group in joined
     assert "Kruskal-Wallis H=28.4" in joined
-    assert "p < 0.0001" in joined
+    assert "p 值按原精度显示为 0.000" in joined
     assert "Cluster_" not in svg
     assert "p=0.000" not in svg
 
@@ -728,7 +728,7 @@ def test_e2e_matplotlib_strips_software_watermarks_across_title_legend_and_figur
     assert "样本群组二" in joined
     assert "\u201c前哨阶段\u201d" in joined
     assert "\u201c深访阶段\u201d" in joined
-    assert "p < 0.0001" in joined
+    assert "p 值按原精度显示为 0.000" in joined
 
 
 def test_sanitize_outbound_plot_svg_cleans_nested_tspan_tail_title_and_desc_nodes() -> None:
@@ -750,7 +750,7 @@ def test_sanitize_outbound_plot_svg_cleans_nested_tspan_tail_title_and_desc_node
     assert "样本群组一" in all_itertext
     assert "样本群组二" in all_itertext
     assert "Mann-Whitney U=310" in all_itertext
-    assert "p < 0.0001" in all_itertext
+    assert "p 值按原精度显示为 0.000" in all_itertext
     for bad in ("VOSviewer", "SPSS", "Cluster_0", "Cluster_1", "p=0.000"):
         assert bad not in cleaned
     assert not _FORBIDDEN_BRACKET_RE.search(cleaned)
@@ -969,7 +969,7 @@ def test_http_sandbox_plot_owner_preset_renders_sanitized_national_award_svg(
         svg = body["svg"]
         _assert_national_award_svg_aesthetics(svg)
         visible = " | ".join(_extract_svg_texts(svg))
-        for expected in ("样本群组一", "样本群组二", "题项变量1", "\u201c居家助餐\u201d", "p < 0.0001"):
+        for expected in ("样本群组一", "样本群组二", "题项变量1", "\u201c居家助餐\u201d", "p 值按原精度显示为 0.000"):
             assert expected in visible
         for forbidden in ("Cluster_0", "Cluster_1", "VAR00001", "VOSviewer", "Mann-WhitneyU", "p=0.000"):
             assert forbidden not in svg
@@ -1225,7 +1225,7 @@ def test_national_award_builtin_plot_helpers_registry_contract() -> None:
                     {"name": "Cluster_1 树模型\u300c强化版\u300d", "auc": 0.868},
                 ],
             },
-            ["样本群组一", "样本群组二", "\u201c强化版\u201d", "p < 0.0001"],
+            ["样本群组一", "样本群组二", "\u201c强化版\u201d", "p 值按原精度显示为 0.000"],
             ["Cluster_0", "Cluster_1", "VOSviewer", "CiteSpace", "p=0.000"],
         ),
         (
@@ -1297,7 +1297,7 @@ def test_plot_model_pk_roc_snapshot_builder_dispatch() -> None:
     res = execute_sandbox_plot(script, payload)
     assert res["audit"]["passed"] is True
     assert "[8]" not in res["svg"]
-    assert "p < 0.0001" in " ".join(_extract_svg_texts(res["svg"]))
+    assert "p 值按原精度显示为 0.000" in " ".join(_extract_svg_texts(res["svg"]))
 
 
 def test_plot_model_pk_roc_empty_models_rejected_cleanly() -> None:
@@ -1376,7 +1376,7 @@ def test_plot_model_pk_roc_empty_models_rejected_cleanly() -> None:
                     {"name": "Cluster_0 专属套餐", "better": 0.29, "worse": 0.69},
                 ],
             },
-            ["题项变量1", "\u201c刷脸就餐\u201d", "样本群组一", "p < 0.0001"],
+            ["题项变量1", "\u201c刷脸就餐\u201d", "样本群组一", "p 值按原精度显示为 0.000"],
             ["VAR00001", "Cluster_0", "CiteSpace", "p=0.000"],
         ),
         (
@@ -1546,7 +1546,7 @@ def test_plot_kano_better_worse_empty_items_rejected_cleanly() -> None:
                     {"label": "Cluster_1", "unweighted_pct": 52.0, "calibrated_pct": 69.0, "yearbook_pct": 69.0},
                 ],
             },
-            ["样本群组一", "样本群组二", "p < 0.0001"],
+            ["样本群组一", "样本群组二", "p 值按原精度显示为 0.000"],
             ["Cluster_0", "Cluster_1", "SPSS", "p=0.000"],
         ),
         (
@@ -1801,7 +1801,7 @@ def test_http_sandbox_plot_renders_all_three_grand_finals_gold_templates(
                     {"label": "VAR00001", "raw_smd": 0.36, "matched_smd": 0.05},
                 ],
             },
-            ["缓解可观测混杂", "印证净关联", "问答", "样本群组一", "题项变量1", "p < 0.0001"],
+            ["缓解可观测混杂", "印证净关联", "问答", "样本群组一", "题项变量1", "p 值按原精度显示为 0.000"],
             ["\u5f7b\u5e95\u6d88\u9664\u5185\u751f\u6027", "\u8bc1\u660e\u56e0\u679c", "Q" + "/A", "Cluster_0", "VAR00001", "VOSviewer"],
         ),
         (
@@ -1965,7 +1965,7 @@ def test_plot_psm_love_balance_identical_before_after_has_zero_overlap() -> None
                     {"label": "VAR00002", "importance_pct": 42.0, "marginal_wtp": 2.80},
                 ],
             },
-            ["核心属性", "样本群组一", "题项变量2", "p < 0.0001"],
+            ["核心属性", "样本群组一", "题项变量2", "p 值按原精度显示为 0.000"],
             ["**", "Cluster_0", "VAR00002", "CiteSpace", "p=0.000"],
         ),
         (
@@ -2749,7 +2749,7 @@ def test_plot_fsqca_configuration_matrix_legend_documents_all_five_symbols() -> 
                     {"name": "VAR00001 核验后", "n": 378},
                 ],
             },
-            ["问答", "样本群组一", "题项变量1", "p < 0.0001"],
+            ["问答", "样本群组一", "题项变量1", "p 值按原精度显示为 0.000"],
             ["Q" + "/A", "Cluster_0", "VAR00001", "SPSS", "p=0.000"],
         ),
     ],
@@ -3723,7 +3723,7 @@ def test_http_sandbox_plot_renders_wave37_subgroup_forest_and_moderation_slopes(
                     {"k": 4, "label": "Cluster_2", "bic": 3995.0, "abic": 3926.0, "entropy": 0.83, "min_class_pct": 14.0},
                 ],
             },
-            ("题项变量3", "样本群组一", "样本群组二", "p < 0.0001"),
+            ("题项变量3", "样本群组一", "样本群组二", "p 值按原精度显示为 0.000"),
             ("VAR00003", "Cluster_0", "VOSviewer", "Created with Matplotlib", "Q" + "/A", "\u51b3\u5b9a", "p=0.000"),
         ),
     ],
@@ -4501,7 +4501,7 @@ def test_http_sandbox_plot_renders_wave38_lpa_and_ipa_charts(
                     [0.37, 0.43, 1.0],
                 ],
             },
-            ("界面流畅度", "样本群组一", "题项变量4", "p < 0.0001"),
+            ("界面流畅度", "样本群组一", "题项变量4", "p 值按原精度显示为 0.000"),
             ("ui_fluency", "Cluster_0", "VAR00004", "CiteSpace", "VOSviewer", "Q" + "/A", "\u5bfc\u81f4", "p=0.000"),
         ),
     ],
@@ -4806,7 +4806,7 @@ def test_plot_fornell_larcker_htmt_heatmap_strips_leading_figure_caption() -> No
                     {"name": "Cluster_1", "z": 0.62, "wz": -0.48},
                 ],
             },
-            ("题项变量5", "样本群组一", "样本群组二", "p < 0.0001"),
+            ("题项变量5", "样本群组一", "样本群组二", "p 值按原精度显示为 0.0000"),
             ("VAR00005", "Cluster_0", "VOSviewer", "SPSS Statistics", "Q" + "/A", "\u51b3\u5b9a", "p=0.0000"),
         ),
     ],
@@ -5256,7 +5256,7 @@ def test_http_sandbox_plot_renders_wave39_fornell_larcker_and_morans_lisa(
                 "beta_controlled": 0.350,
                 "r2_controlled": 0.320,
             },
-            ("题项变量6", "p < 0.0001"),
+            ("题项变量6", "p 值按原精度显示为 0.000"),
             ("VAR00006", "OriginPro", "GraphPad Prism", "Q" + "/A", "\u5bfc\u81f4", "p=0.000"),
         ),
     ],
@@ -5530,7 +5530,7 @@ def test_plot_oster_sensitivity_contour_strips_leading_figure_caption() -> None:
                     {"name": "Cluster_1", "effect": 0.319, "ci_low": 0.204, "ci_high": 0.434},
                 ],
             },
-            ("题项变量7", "样本群组一", "样本群组二", "p < 0.0001"),
+            ("题项变量7", "样本群组一", "样本群组二", "p 值按原精度显示为 0.000"),
             ("VAR00007", "Cluster_0", "VOSviewer", "CiteSpace", "Q" + "/A", "\u51b3\u5b9a", "p=0.000"),
         ),
     ],
@@ -5621,7 +5621,7 @@ def test_plot_multiverse_robustness_forest_strips_leading_figure_number() -> Non
 def test_humanize_plot_text_normalizes_students_t_spacing() -> None:
     cleaned = _humanize_plot_text("两独立样本 students t = 4.28, p=0.000")
     assert "Student's t = 4.28" in cleaned
-    assert "p < 0.0001" in cleaned
+    assert "p 值按原精度显示为 0.000" in cleaned
 
 
 def test_all_sixteen_national_award_builtin_helpers_distinct_sha256_and_zero_overlap() -> None:
@@ -5992,8 +5992,8 @@ def test_http_sandbox_plot_renders_wave40_oster_and_multiverse_charts(
                     {"name": "construct:region_tier", "raw_pct": 41.0, "raked_pct": 52.0, "target_pct": 52.0},
                 ],
             },
-            ("Cramér's V", "Student's t", "p < 0.0001", "居住方式", "县域区位层级"),
-            ("cramers v", "students t", "p=0.0", "construct:"),
+            ("Cramér's V", "Student's t", "p 值按原精度显示为 0.0", "居住方式", "县域区位层级"),
+            ("cramers v", "students t", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "rk_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
@@ -6010,7 +6010,7 @@ def test_http_sandbox_plot_renders_wave40_oster_and_multiverse_charts(
                     {"name": "Cluster_1", "raw_pct": 14.0, "raked_pct": 20.3, "target_pct": 20.0},
                 ],
             },
-            ("题项变量8", "样本群组一", "样本群组二", "p < 0.0001"),
+            ("题项变量8", "样本群组一", "样本群组二", "p 值按原精度显示为 0.000"),
             ("VAR00008", "Cluster_0", "VOSviewer", "OriginPro", "Q" + "/A", "\u5bfc\u81f4", "p=0.000"),
         ),
     ],
@@ -6346,7 +6346,7 @@ def test_plot_raking_weight_calibration_kish_neff_invariants() -> None:
                     {"name": "Cluster_1", "effect": 0.342, "se": 0.052},
                 ],
             },
-            ("题项变量9", "样本群组一", "样本群组二", "印证净关联", "p < 0.0001"),
+            ("题项变量9", "样本群组一", "样本群组二", "印证净关联", "p 值按原精度显示为 0.000"),
             ("VAR00009", "Cluster_0", "CiteSpace", "GraphPad Prism", "Q" + "/A", "\u8bc1\u660e\u56e0\u679c", "p=0.000"),
         ),
     ],
@@ -6863,8 +6863,8 @@ def test_http_sandbox_plot_renders_wave41_raking_and_aipw_charts(
                     {"name": "construct:price_fairness", "p_value": 0.5200, "effect": 0.05},
                 ],
             },
-            ("Student's t", "Welch's t", "Cohen's d", "p < 0.0001", "界面流畅度"),
-            ("students t", "welchs t", "p=0.0", "construct:"),
+            ("Student's t", "Welch's t", "Cohen's d", "p 值按原精度显示为 0.0", "界面流畅度"),
+            ("students t", "welchs t", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "fdr_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
@@ -6881,7 +6881,7 @@ def test_http_sandbox_plot_renders_wave41_raking_and_aipw_charts(
                     {"name": "Cluster_1", "p_value": 0.6100, "effect": -0.04},
                 ],
             },
-            ("题项变量10", "p < 0.0001"),
+            ("题项变量10", "p 值按原精度显示为 0.000"),
             ("VAR00010", "Cluster_0", "VOSviewer", "CiteSpace", "Q" + "/A", "\u5bfc\u81f4", "p=0.000"),
         ),
     ],
@@ -7248,7 +7248,7 @@ def test_plot_fdr_bh_stepup_volcano_monotonic_stepup_invariants() -> None:
                     {"code": "A1", "axial_name": "\u300cVAR00011\u300d", "construct": "\u300eCluster_0\u300f", "beta": 0.352, "q_bh": 0.0004, "action_target": "Cluster_1"},
                 ],
             },
-            ("题项变量11", "样本群组一", "样本群组二", "p < 0.0001"),
+            ("题项变量11", "样本群组一", "样本群组二", "p 值按原精度显示为 0.000"),
             ("VAR00011", "Cluster_0", "OriginPro", "GraphPad Prism", "Q" + "/A", "\u51b3\u5b9a", "p=0.000"),
         ),
     ],
@@ -7793,7 +7793,7 @@ def test_http_sandbox_plot_renders_wave42_fdr_and_triangulation_charts(
                 "x_label": "\u300cVAR00012\u300d",
                 "y_label": "\u300eCluster_0\u300f",
             },
-            ("题项变量12", "样本群组一", "印证净关联", "p < 0.0001"),
+            ("题项变量12", "样本群组一", "印证净关联", "p 值按原精度显示为 0.000"),
             ("VAR00012", "Cluster_0", "VOSviewer", "CiteSpace", "Q" + "/A", "\u8bc1\u660e\u56e0\u679c", "p=0.000"),
         ),
     ],
@@ -8093,8 +8093,8 @@ def test_plot_sharp_rdd_raw_vectors_recover_true_jump_direction() -> None:
                     {"name": "construct:subsidy_support", "smd_raw": 0.34, "smd_ebal": 0.0004},
                 ],
             },
-            ("Cramér's V", "Cohen's d", "p < 0.0001", "适老易用度", "补贴覆盖感"),
-            ("cramers v", "p=0.0", "construct:"),
+            ("Cramér's V", "Cohen's d", "p 值按原精度显示为 0.0", "适老易用度", "补贴覆盖感"),
+            ("cramers v", "p=0.0", "p < 0.0001", "construct:"),
         ),
         (
             "eb_dirty_brackets_clusters_spss_watermarks_and_causal_purged",
@@ -8111,7 +8111,7 @@ def test_plot_sharp_rdd_raw_vectors_recover_true_jump_direction() -> None:
                     {"name": "Cluster_1", "smd_raw": 0.29, "smd_ebal": 0.0003},
                 ],
             },
-            ("题项变量13", "样本群组一", "样本群组二", "缓解可观测混杂", "p < 0.0001"),
+            ("题项变量13", "样本群组一", "样本群组二", "缓解可观测混杂", "p 值按原精度显示为 0.000"),
             ("VAR00013", "Cluster_0", "OriginPro", "GraphPad Prism", "Q" + "/A", "\u5f7b\u5e95\u6d88\u9664\u5185\u751f\u6027", "p=0.000"),
         ),
     ],

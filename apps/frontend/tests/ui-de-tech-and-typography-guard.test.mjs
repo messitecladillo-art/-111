@@ -280,7 +280,7 @@ test('typography & provenance guard: sanitizes brackets, non-math braces, p=0.0,
   assert.match(cleanedPlain, /“智能健康手环”/u);
   assert.match(cleanedPlain, /“远程守护”/u);
   assert.match(cleanedPlain, /ρ=\s*0\.418/u);
-  assert.match(cleanedPlain, /p < 0\.0001/u);
+  assert.match(cleanedPlain, /p 值按原精度显示为 0\.000/u);
   assert.match(cleanedPlain, /Cliff's δ = 0\.34/u);
   assert.ok(cleanedPlain.includes('$H(2) = 75.56, \\mathrm{KMO} = 0.825$'));
   assert.ok(cleanedPlain.includes('$$\\hat{\\beta}_{1} = \\frac{\\sum_{i=1}^{n} x_i y_i}{\\sum_{i=1}^{n} x_i^2}$$'));

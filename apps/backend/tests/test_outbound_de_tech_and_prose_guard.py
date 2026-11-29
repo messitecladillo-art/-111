@@ -143,7 +143,7 @@ async def test_autonomous_research_outbound_events_and_dynamic_p_value_hygiene(t
     assert cleaned_payload["diagnostics"] == ["HIGH_VIF_COLLINEARITY:x1"]
 
 
-def test_full_report_section_preserves_anchors_sentinel_math_and_merges_zero_p():
+def test_full_report_section_preserves_anchors_sentinel_math_and_p_precision():
     raw_paragraph = (
         "【教学模拟数据：本轮仅作课堂演练，不代表真实调查结论】"
         "在「银发智守」【核心样本】中，回归显著（t = 6.42, p = 0.000；稳健复核 P=0.0000，对照组 p = 0.032），"
@@ -163,15 +163,15 @@ def test_full_report_section_preserves_anchors_sentinel_math_and_merges_zero_p()
     assert "$\\hat{\\beta}_{1} = \\frac{1}{n}\\sum_{i=1}^{n} x_{i}$" in result_text
     assert "$p_{0} = 0.05$" in result_text
 
-    # Purged forbidden brackets/braces outside protected spans and merged dynamic zero p-values
+    # Purged forbidden brackets/braces outside protected spans while preserving reported p-values
     without_sentinel = result_text.replace("【教学模拟数据：本轮仅作课堂演练，不代表真实调查结论】", "")
     assert not _FORBIDDEN_BRACKETS_RE.search(without_sentinel)
     assert "“银发智守”" in without_sentinel
     assert "冗余花括号" in without_sentinel and "{冗余花括号}" not in without_sentinel
     assert "（受访者补充说明）" in without_sentinel
-    assert "p < 0.0001" in without_sentinel and "P < 0.0001" in without_sentinel
+    assert "p = 0.000" in without_sentinel and "P=0.0000" in without_sentinel
     assert "p = 0.032" in without_sentinel
-    assert not _ZERO_P_RE.search(without_sentinel)
+    assert _ZERO_P_RE.findall(without_sentinel) == _ZERO_P_RE.findall(raw_paragraph)
 
     # Prompt anchor contract: negative rules after "【规则三" must NOT pollute exhibit hints,
     # whereas registered tables after "【本节完整登记证据三线表" MUST trigger exhibit method hints.
@@ -401,7 +401,7 @@ def test_plot_sandbox_humanize_and_title_formatter_strip_jargon_brackets_zero_p_
     assert "适老易用度" in humanized
     assert "brand_trust综合分" in humanized
     assert "多步实证" in humanized and "统计分析" in humanized and "证据链" in humanized
-    assert "p < 0.0001" in humanized and "ρ= 0.68" in humanized
+    assert "p 值按原精度显示为 0.000" in humanized and "ρ= 0.68" in humanized
     assert plot_sandbox._humanize_plot_text("rho=0.68") == "ρ=0.68"
     assert not _FORBIDDEN_BRACKETS_RE.search(humanized)
     assert not _FORBIDDEN_CATALOG_JARGON_RE.search(humanized)

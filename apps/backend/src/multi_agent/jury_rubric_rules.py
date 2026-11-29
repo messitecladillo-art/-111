@@ -259,7 +259,7 @@ _APPENDIX_ID_RE = re.compile(r"^(?:appendix|app[_.\-]|s-app\b)", re.IGNORECASE)
 _REF_TITLE_RE = re.compile(r"^(?:参\s*考\s*文\s*献|References?)$", re.IGNORECASE)
 _INLINE_RAW_Q_RE = re.compile(r"(?:^|\n)\s*(?:Q\s*\d{1,2}|第\s*\d{1,2}\s*题)[\s.、：:]")
 _FORBIDDEN_BRACKETS_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])[pP]\s*=\s*0\.0+(?![0-9])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _RAW_CLUSTER_RE = re.compile(r"(?:聚类类别_\d+|\bCluster_\d+\b|\bVAR\d{4,6}\b|\bVOSviewer\b|\bSPSSAU\b)", re.IGNORECASE)
 _RAW_CLUSTER_NEG_RE = re.compile(r"(?:严禁|禁止|杜绝|避免|剔除|清除|不保留)[^。；\n]{0,24}(?:聚类类别_\d+|\bCluster_\d+\b|\bVAR\d{4,6}\b|\bVOSviewer\b|\bSPSSAU\b)", re.IGNORECASE)
 _ROBOTIC_BRIDGE_RE = re.compile(r"(?:本章|本节|上文)(?:主要|重点)?(?:分析|探讨|介绍|阐述)了[^。\n]{2,40}(?:下一章|下节|下文)将(?:进一步|继续)?(?:分析|探讨|介绍|阐述)")
@@ -700,7 +700,7 @@ def score_national_jury_rubric(
             "earned": restraint_pts,
             "max": 5,
             "targetSectionHint": "实证分析全章",
-            "prescription": "将 p = 0.000 统一规范为 p < 0.0001，并将横截面观测中的“直接导致/彻底消除内生性”改写为审慎条件统计关联表述。",
+            "prescription": "保留原表中 p 值的显示精度，需给出显著性界限时核对未舍入结果，并将横截面观测中的“直接导致/彻底消除内生性”改写为审慎条件统计关联表述。",
         }
     )
 

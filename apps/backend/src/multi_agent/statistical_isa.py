@@ -48,6 +48,8 @@ def _fmt_p(value: float | int | None, digits: int = 4) -> str:
         return "p=NA"
     if rounded == 0.0:
         return "p < 0.0001"
+    if rounded == 0.05 and f != rounded:
+        return "p < 0.05" if f < rounded else "p > 0.05"
     return f"p={rounded}"
 
 
@@ -934,6 +936,7 @@ def _compute_predictor_vifs(pred_cols: list[list[float]]) -> list[float]:
 class _WorkingRow:
     answers: dict[str, Any]
     visibility: dict[str, bool]
+    source_index: int = -1
 
 
 @dataclass
@@ -950,27 +953,46 @@ class StatisticalSandbox:
     cleaning_log: list[dict[str, Any]] = field(default_factory=list, init=False)
     receipts: list[dict[str, Any]] = field(default_factory=list, init=False)
     _question_map: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
+    _sample_sha256: str = field(init=False)
+    _derived_sha256: dict[str, str] = field(default_factory=dict, init=False)
 
     def __post_init__(self):
         cleaned_rows: list[_WorkingRow] = []
-        for item in self.raw_responses:
+        for index, item in enumerate(self.raw_responses):
             ans = deepcopy(item.answers if hasattr(item, "answers") else item.get("answers", {}))
             vis = deepcopy(item.visibility if hasattr(item, "visibility") else item.get("visibility", {}))
-            cleaned_rows.append(_WorkingRow(answers=ans, visibility={str(k): bool(v) for k, v in vis.items()}))
+            cleaned_rows.append(_WorkingRow(
+                answers=ans, visibility={str(k): bool(v) for k, v in vis.items()}, source_index=index,
+            ))
         self.active_rows = cleaned_rows
+        self._refresh_sample_hash()
         for q in self.questions:
             self._question_map[q["id"]] = q
             self._question_map[q["variable"]] = q
 
+    def _refresh_sample_hash(self) -> None:
+        self._sample_sha256 = fingerprint({
+            "dataset": self.dataset_sha256, "rows": [r.source_index for r in self.active_rows],
+        })
+
+    def _view_hash(self, columns: list[str]) -> str:
+        return fingerprint({
+            "sample": self._sample_sha256,
+            "columns": {key: self._derived_sha256[key] for key in columns},
+        })
+
     @property
     def working_sha256(self) -> str:
-        payload = {
-            "base": self.dataset_sha256,
-            "n": len(self.active_rows),
-            "derived": sorted(self.derived_variables.keys()),
-            "cleaningSteps": len(self.cleaning_log),
-        }
-        return fingerprint(payload)
+        return self._view_hash(list(self._derived_sha256))
+
+    def is_current_receipt(self, receipt: dict[str, Any]) -> bool:
+        columns = receipt.get("working_view_columns")
+        return (
+            receipt.get("dataset_sha256") == self.dataset_sha256
+            and isinstance(columns, list)
+            and all(isinstance(key, str) and key in self._derived_sha256 for key in columns)
+            and receipt.get("working_view_sha256") == self._view_hash(columns)
+        )
 
     def _resolve_var(self, name: str) -> tuple[str, dict[str, Any] | None]:
         if name in self.derived_variables:
@@ -1033,11 +1055,28 @@ class StatisticalSandbox:
         chart: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
     ) -> ToolResult:
+        # Hash a materialized column just when its producing operation writes it.
+        # A new column does not change the sample or the columns used by an earlier result.
+        produced = None
+        for field_name in ("construct_variable", "derived_cluster_variable", "derived_weight_variable"):
+            produced = (extra or {}).get(field_name)
+            if produced:
+                self._derived_sha256[produced] = fingerprint({
+                    "definition": self.derived_variables[produced],
+                    "values": [[r.visibility.get(produced, True), r.answers.get(produced)] for r in self.active_rows],
+                })
+                break
+        param_json = canonical(params)
+        columns = sorted(
+            key for key in self._derived_sha256
+            if key == produced or operator == "run_custom_stat_script" or canonical(key) in param_json
+        )
+        view_hash = self._view_hash(columns)
         snap_body = {
             "operator": operator,
             "params": params,
             "dataset_sha256": self.dataset_sha256,
-            "working_view_sha256": self.working_sha256,
+            "working_view_sha256": view_hash,
             "n_effective": n_effective,
             "metrics": metrics,
             "diagnostics": diagnostics,
@@ -1052,7 +1091,8 @@ class StatisticalSandbox:
             "params": params,
             "dataset_ref": self.dataset_ref,
             "dataset_sha256": self.dataset_sha256,
-            "working_view_sha256": self.working_sha256,
+            "working_view_sha256": view_hash,
+            "working_view_columns": columns,
             "classification": self.classification,
             "n_effective": n_effective,
             "n_total": len(self.raw_responses),
@@ -1324,6 +1364,8 @@ class StatisticalSandbox:
             kept.append(row)
         self.active_rows = kept
         after_n = len(kept)
+        if after_n != before_n:
+            self._refresh_sample_hash()
         if dropped_incomplete:
             self.cleaning_log.append({
                 "rule": "low_valid_response_ratio",
@@ -1760,13 +1802,15 @@ class StatisticalSandbox:
                 )
 
             table_rows: list[list[Any]] = []
+            group_means: dict[str, float] = {}
             for gk in g_keys:
                 vals = [float(x) for x in valid_groups[gk]]
-                table_rows.append([gk, len(vals), _r(mean(vals)), _r(stdev(vals) if len(vals) > 1 else 0.0), _r(median(vals))])
+                group_means[gk] = mean(vals)
+                table_rows.append([gk, len(vals), _r(group_means[gk]), _r(stdev(vals) if len(vals) > 1 else 0.0), _r(median(vals))])
             if len(g_keys) == 2:
                 a = [float(x) for x in valid_groups[g_keys[0]]]
                 b = [float(x) for x in valid_groups[g_keys[1]]]
-                ma, mb = mean(a), mean(b)
+                ma, mb = group_means[g_keys[0]], group_means[g_keys[1]]
                 va = stdev(a) ** 2 if len(a) > 1 else 0.0
                 vb = stdev(b) ** 2 if len(b) > 1 else 0.0
                 se = math.sqrt(va / len(a) + vb / len(b)) if (va > 0 or vb > 0) else 0.0
@@ -1798,20 +1842,22 @@ class StatisticalSandbox:
                         "kind": "bar",
                         "title": f"{outcome} × {group_var} 分组均数比较",
                         "categories": g_keys,
-                        "values": [_r(mean([float(x) for x in valid_groups[gk]])) for gk in g_keys],
+                        "values": [_r(group_means[gk]) for gk in g_keys],
                     },
                 )
             # One-way ANOVA for >= 3 groups
             grand_mean = mean(all_vals)
-            ss_between = sum(len(valid_groups[gk]) * (mean([float(x) for x in valid_groups[gk]]) - grand_mean) ** 2 for gk in g_keys)
-            ss_within = sum(sum((float(x) - mean([float(y) for y in valid_groups[gk]])) ** 2 for x in valid_groups[gk]) for gk in g_keys)
+            ss_between = sum(len(vals) * (group_means[gk] - grand_mean) ** 2 for gk, vals in valid_groups.items())
+            ss_within = sum(sum((x - group_means[gk]) ** 2 for x in vals) for gk, vals in valid_groups.items())
+            if ss_within == 0.0:
+                raise ValueError("anova_requires_positive_within_group_variance")
             df1 = len(g_keys) - 1
             df2 = len(all_vals) - len(g_keys)
-            ms_between = ss_between / max(1, df1)
-            ms_within = ss_within / max(1, df2)
-            f_val = ms_between / ms_within if ms_within > 1e-12 else 0.0
+            ms_between = ss_between / df1
+            ms_within = ss_within / df2
+            f_val = ms_between / ms_within
             p_val = _f_p_value(f_val, float(df1), float(df2))
-            eta2 = ss_between / (ss_between + ss_within) if (ss_between + ss_within) > 1e-12 else 0.0
+            eta2 = ss_between / (ss_between + ss_within)
             return self._record_receipt(
                 operator="test_group_difference",
                 params={"outcome": outcome, "group_var": group_var, "method": "anova"},
@@ -2012,14 +2058,16 @@ class StatisticalSandbox:
         cov = [[sum(mid[a][m] * inv[m][b] for m in range(k)) for b in range(k)] for a in range(k)]
 
         sd_y = stdev(y) if n > 1 else 1.0
+        residual_df = n - k
+        critical_t = _t_critical_two_tailed(0.05, residual_df)
         rows_tbl: list[list[Any]] = []
         coef_map: dict[str, dict[str, Any]] = {}
         for j, name in enumerate(["截距 (Intercept)", *labels[1:]]):
             se = math.sqrt(max(1e-12, cov[j][j]))
             t_val = beta[j] / se
-            p_val = _t_p_two_tailed(t_val, float(max(1, n - k)))
-            ci_lo = beta[j] - 1.96 * se
-            ci_hi = beta[j] + 1.96 * se
+            p_val = _t_p_two_tailed(t_val, residual_df)
+            ci_lo = beta[j] - critical_t * se
+            ci_hi = beta[j] + critical_t * se
             std_beta: float | None = None
             vif_val: float | None = None
             if j > 0:
@@ -2318,7 +2366,7 @@ class StatisticalSandbox:
             },
         )
 
-    # ---- Operator 9: Subgroup Heterogeneity & Simpson's Paradox Scanner ----
+    # ---- Operator 9: Subgroup Slope Heterogeneity ----
     def scan_subgroup_heterogeneity(
         self,
         outcome: str,
@@ -2353,7 +2401,7 @@ class StatisticalSandbox:
         overall_slope, overall_slope_p = _slope(full_pairs)
         diagnostics: list[str] = []
         rows_tbl: list[list[Any]] = [
-            ["全样本基准 (Overall)", "全部", len(full_pairs), _r(overall_r, 3), _r(overall_slope, 3), _r(overall_slope_p), "基准主效应"],
+            ["全样本基准 (Overall)", "全部", len(full_pairs), _r(overall_r, 3), _r(overall_slope, 3), _r(overall_slope_p), "全样本关联"],
         ]
         reversals: list[dict[str, Any]] = []
         for mod in moderators:
@@ -2395,7 +2443,7 @@ class StatisticalSandbox:
                 r_sub, _ = _pearson([p[0] for p in pairs], [p[1] for p in pairs])
                 b_sub, p_sub = _slope(pairs)
                 stratum_stats.append((grp, b_sub, p_sub, len(pairs)))
-                note = "正向驱动" if (b_sub > 0 and p_sub < 0.05) else ("负向抑制" if (b_sub < 0 and p_sub < 0.05) else "不显著")
+                note = "正向关联" if (b_sub > 0 and p_sub < 0.05) else ("负向关联" if (b_sub < 0 and p_sub < 0.05) else "组内斜率未达显著")
                 rows_tbl.append([mod, grp, len(pairs), _r(r_sub, 3), _r(b_sub, 3), _r(p_sub), note])
 
             sig_pos = [s for s in stratum_stats if s[1] > 0.05 and s[2] < 0.05]
@@ -2404,22 +2452,23 @@ class StatisticalSandbox:
                 diagnostics.append(f"SUBGROUP_SIGN_REVERSAL:{mod}")
                 reversals.append({
                     "moderator": mod,
-                    "positive_stratum": {"group": sig_pos[0][0], "slope": _r(sig_pos[0][1], 3), "p": _r(sig_pos[0][2]), "n": sig_pos[0][3]},
-                    "negative_stratum": {"group": sig_neg[0][0], "slope": _r(sig_neg[0][1], 3), "p": _r(sig_neg[0][2]), "n": sig_neg[0][3]},
+                    "positive_stratum": {"group": sig_pos[0][0], "slope": _r(sig_pos[0][1], 3), "p": sig_pos[0][2], "n": sig_pos[0][3]},
+                    "negative_stratum": {"group": sig_neg[0][0], "slope": _r(sig_neg[0][1], 3), "p": sig_neg[0][2], "n": sig_neg[0][3]},
                     "overall_slope": _r(overall_slope, 3),
-                    "overall_p": _r(overall_slope_p),
+                    "overall_p": overall_slope_p,
                 })
 
-        summary = (
-            f"子群异质性扫描（{predictor} → {outcome}）：全样本斜率 B={_r(overall_slope, 3)}（{_fmt_p(overall_slope_p)}）。"
-            + (
-                f" 在调节变量 {reversals[0]['moderator']} 上出现辛普森悖论式方向反转，"
-                f"“{reversals[0]['positive_stratum']['group']}”斜率={reversals[0]['positive_stratum']['slope']}（{_fmt_p(reversals[0]['positive_stratum']['p'])}），"
-                f"而“{reversals[0]['negative_stratum']['group']}”斜率={reversals[0]['negative_stratum']['slope']}（{_fmt_p(reversals[0]['negative_stratum']['p'])}）！"
-                if reversals
-                else " 各主要分层斜率方向基本一致。"
+        summary = f"样本内“{predictor}”与“{outcome}”的全样本斜率 B={_r(overall_slope, 3)}（n={len(full_pairs)}，{_fmt_p(overall_slope_p)}）。"
+        if reversals:
+            rev = reversals[0]
+            pos, neg = rev["positive_stratum"], rev["negative_stratum"]
+            summary += (
+                f"按“{rev['moderator']}”分层，两组斜率方向相反。"
+                f"“{pos['group']}”组呈正向关联（n={pos['n']}，B={pos['slope']}，{_fmt_p(pos['p'])}），"
+                f"“{neg['group']}”组呈负向关联（n={neg['n']}，B={neg['slope']}，{_fmt_p(neg['p'])}）。"
             )
-        )
+        else:
+            summary += "可报告分组中未检出斜率方向相反且均满足 |B|>0.05、组内 p<0.05 的一对分组。"
         return self._record_receipt(
             operator="scan_subgroup_heterogeneity",
             params={"outcome": outcome, "predictor": predictor, "moderators": moderators},
@@ -12925,6 +12974,13 @@ class StatisticalSandbox:
 
         # Persist calibrated weight variable inside sandbox working view (zero raw row exfiltration in receipt)
         weight_var = "weight:ebal_calibrated"
+        self.derived_variables[weight_var] = {
+            "id": weight_var, "variable": weight_var, "label": "熵平衡校准权数", "type": "number",
+        }
+        # A later calibration can exclude rows which had a weight in an earlier fit.
+        for row in self.active_rows:
+            row.answers[weight_var] = None
+            row.visibility[weight_var] = False
         ctrl_pos_map = {idx_c: pos for pos, idx_c in enumerate(ctrl_idx)}
         for i_r, r_obj in enumerate(complete_row_refs):
             r_obj.answers[weight_var] = 1.0 if t_vec[i_r] == 1.0 else round(float(w_ctrl[ctrl_pos_map[i_r]]), 8)
@@ -17538,11 +17594,15 @@ def _w45_sample_var(xs: list[float], mu: float | None = None) -> float:
 
 def _w45_invert_symmetric_matrix(mat: list[list[float]]) -> list[list[float]]:
     p = len(mat)
+    # Normalize the Gram matrix so rank detection is independent of price units.
+    scales = [math.sqrt(mat[i][i]) for i in range(p)]
+    if any(scale == 0.0 for scale in scales):
+        raise ValueError("strict_multicollinearity_in_conjoint_design_matrix")
     aug: list[list[float]] = []
     for r in range(p):
         row = [0.0] * (2 * p)
         for c in range(p):
-            row[c] = float(mat[r][c]) + (1e-12 if r == c else 0.0)
+            row[c] = mat[r][c] / scales[r] / scales[c]
         row[p + r] = 1.0
         aug.append(row)
 
@@ -17554,7 +17614,7 @@ def _w45_invert_symmetric_matrix(mat: list[list[float]]) -> list[list[float]]:
             if cand > max_abs:
                 max_abs = cand
                 pivot_row = r
-        if max_abs < 1e-13:
+        if max_abs < 1e-12:
             raise ValueError("strict_multicollinearity_in_conjoint_design_matrix")
         if pivot_row != col:
             aug[col], aug[pivot_row] = aug[pivot_row], aug[col]
@@ -17570,7 +17630,7 @@ def _w45_invert_symmetric_matrix(mat: list[list[float]]) -> list[list[float]]:
             for c in range(2 * p):
                 aug[r][c] -= factor * aug[col][c]
 
-    return [aug[r][p : 2 * p] for r in range(p)]
+    return [[aug[r][p + c] / scales[r] / scales[c] for c in range(p)] for r in range(p)]
 
 
 def _w45_fit_linear_ols(

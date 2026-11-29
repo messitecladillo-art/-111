@@ -22,7 +22,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { normalUpper } from './inference.ts';
+import { formatReportedPValues, normalUpper } from './inference.ts';
 
 export const PSYCHOMETRIC_CR_THRESHOLD = 0.70;
 export const PSYCHOMETRIC_AVE_THRESHOLD = 0.50;
@@ -43,11 +43,10 @@ export const SPATIAL_SIGNIFICANT_DISPERSION = 'SPATIAL_NEGATIVE_DISPERSION_DETEC
 export const SPATIAL_NO_AUTOCORRELATION = 'SPATIAL_RANDOMNESS_NOT_REJECTED' as const;
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

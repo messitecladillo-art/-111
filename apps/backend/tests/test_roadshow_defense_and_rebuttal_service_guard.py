@@ -380,7 +380,7 @@ SANITIZE_CASES: tuple[tuple[str, str, bool, tuple[str, ...], tuple[str, ...]], .
         "hex_color_and_zero_p",
         "主色调 #1E88E5 与 #abc 下回归显著（p=0.000，且 P = 0.0）。",
         False,
-        ("p < 0.0001",),
+        ("p 值按原精度显示为 0.000", "p 值按原精度显示为 0.0",),
         ("#1E88E5", "#abc", "p=0.000", "P = 0.0"),
     ),
     (

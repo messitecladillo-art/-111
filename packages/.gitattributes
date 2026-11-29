@@ -1,0 +1,4 @@
+# The shared package's source, tests and fixtures are hashed at checkout.
+evi-x-shared/**/*.ts text eol=lf
+evi-x-shared/**/*.mjs text eol=lf
+evi-x-shared/**/*.json text eol=lf

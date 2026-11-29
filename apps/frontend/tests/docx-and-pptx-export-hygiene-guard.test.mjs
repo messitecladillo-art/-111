@@ -178,7 +178,7 @@ test('DOCX export heals legacy brackets, glued statistical symbols, and p=0.000 
   assert.equal(fullText.includes(glue("Cliff's", 'δ')), false, "Cliff's δ must not remain glued");
   assert.equal(fullText.includes(glue('Kruskal-Wallis', 'H')), false, 'Kruskal-Wallis H must not remain glued');
   assert.equal(fullText.includes(glue("Cronbach's", 'α')), false, "Cronbach's α must not remain glued");
-  assert.doesNotMatch(fullText, /\bp\s*=\s*0\.000\b/iu, 'p=0.000 must heal to p < 0.0001');
+  assert.doesNotMatch(fullText, /p < 0\.0001/u, 'a rounded zero cannot establish this threshold');
 
   assert.match(fullText, /Mann-Whitney U/u);
   assert.match(fullText, /Cliff's δ/u);
@@ -186,7 +186,7 @@ test('DOCX export heals legacy brackets, glued statistical symbols, and p=0.000 
   assert.match(fullText, /Cronbach's α/u);
   assert.match(fullText, /“当前居住模式”/u);
   assert.match(fullText, /采用 Spearman 秩相关稳健矩阵 检验/u);
-  assert.match(fullText, /p < 0\.0001/u);
+  assert.match(fullText, /p 值按原精度显示为 0\.000/u);
   assert.match(fullText, /ρ=0\.618/u);
 
   // (2) Native Word OMML structure for both inline $x_i + y_i = z_i$ and display formula block
@@ -230,7 +230,7 @@ test('PPTX export heals legacy brackets, glued statistical symbols, and p=0.000 
   assert.match(combinedSlides, /Cliff's δ/u);
   assert.match(combinedSlides, /Kruskal-Wallis H/u);
   assert.match(combinedSlides, /“当前居住模式”/u);
-  assert.match(combinedSlides, /p < 0\.0001/u);
+  assert.match(combinedSlides, /p 值按原精度显示为 0\.000/u);
 
   const noteNames = Object.keys(zip.files).filter(name => /^ppt\/notesSlides\/notesSlide\d+\.xml$/u.test(name));
   assert.ok(noteNames.length >= 1);

@@ -23,7 +23,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { chiSquareUpper, fUpper, tCritical, tTwoSided } from './inference.ts';
+import { formatReportedPValues, chiSquareUpper, fUpper, tCritical, tTwoSided } from './inference.ts';
 
 export const MODERATION_HIGH_VIF_THRESHOLD = 10.0;
 export const MODERATION_POST_CENTERING_VIF_WARNING = 'MODERATION_POST_CENTERING_HIGH_VIF' as const;
@@ -41,11 +41,10 @@ export const DID_SINGLE_PRE_PERIOD_WARNING = 'DID_SINGLE_PRE_PERIOD_LIMITATION' 
 export type StandardErrorMode = 'hc1' | 'ols';
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

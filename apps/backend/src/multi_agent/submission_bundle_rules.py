@@ -199,7 +199,7 @@ BUNDLE_AUDIT_RULE_CATALOG: dict[str, dict[str, str]] = {
 _SHA256_HEX_RE = re.compile(r"^[a-f0-9]{64}$")
 _CORNER_LENTICULAR_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])[pP]\s*=\s*0(?:\.0+)?(?![0-9.])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 
 _SCHOOL_STOP_PREFIX_RE = re.compile(
     r"^(?:在|对|于|向|到|从|由|把|将|给|和|与|及|等|各|多所|许多|不少|很多|部分|各类|各级|"
@@ -312,7 +312,7 @@ def sanitize_blind_and_academic_text(raw: str, *, blind_review_safe: bool = True
         return "", False
     out = _replace_forbidden_brackets(raw)
     out = _HEX_COLOR_RE.sub("", out)
-    out = _ZERO_P_RE.sub("p < 0.0001", out)
+    out = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", out)
     for pattern, replacement in _INTERNAL_JARGON_REPLACEMENTS:
         out = pattern.sub(replacement, out)
 

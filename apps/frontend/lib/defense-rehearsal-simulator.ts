@@ -184,7 +184,6 @@ function cleanRehearsalText(raw: string): string {
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f\u3014\u3015{}]/gu, '')
     .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '')
     .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001')
     .replace(/\u5927\u6a21\u578b/gu, '生成式人工智能辅助工具')
     .replace(/\u63d0\u793a\u8bcd/gu, '研究指令')
     .replace(/\bP[r]ompts?\b/giu, '研究指令')

@@ -6,6 +6,7 @@
  * 4. Image Workshop procedural SVG generator & SaaS metering specs (`ImageWorkshopStudio`)
  * 5. IP Strategy & 6-member Team Liaison roster constants (`TeamLiaisonStudio`)
  */
+import { formatReportedPValues } from '../inference.ts';
 import MiniSearch from 'minisearch';
 import { parseEditorContent, sectionProseText, type EditorContent, type ReportSection, type Slide } from '../editor-model.ts';
 import { stripInlineBold } from '../inline-emphasis.ts';
@@ -398,8 +399,7 @@ export function buildRoadshowDefenseOutlineMarkdown(
       }
       lines.push('');
     }
-    const notesText = stripForbiddenBrackets(slide.notes)
-      .replace(/p\s*=\s*0?\.000\b/giu, 'p < 0.0001')
+    const notesText = formatReportedPValues(stripForbiddenBrackets(slide.notes))
       .trim();
     if (notesText) {
       lines.push('### 四段式评委追问防守备注');

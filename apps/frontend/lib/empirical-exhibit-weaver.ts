@@ -16,7 +16,7 @@
  *    输出 Bootstrap SE、95% 置信区间及“完全中介效应 / 部分中介效应 / 遮掩效应 / 中介效应不成立”精准判定。
  */
 
-import { chiSquareUpper, tTwoSided, Z975 } from './inference.ts';
+import { formatReportedPValues, chiSquareUpper, tTwoSided, Z975 } from './inference.ts';
 import {
   kish,
   postStratify,
@@ -61,12 +61,11 @@ export interface EmpiricalBooktabsExhibit {
 }
 
 function sanitizeCleanProse(raw: string): string {
-  return raw
+  return formatReportedPValues(raw)
     .replace(/[\u3010\u3011]/gu, '（')
     .replace(/（([^（）]*?)（/gu, '（$1）')
     .replace(/[\u300c\u300d]/gu, '“')
     .replace(/[\u300e\u300f]/gu, '‘')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
 }
@@ -81,7 +80,7 @@ function cleanLabel(raw: string, fallback: string): string {
 }
 
 /**
- * 严格遵循国奖统计显著性下限规范：极小概率值统一格式化为 p < 0.0001（表内无前缀为 <0.0001），绝不输出零值截断。
+ * 将低于 0.0001 的计算结果格式化为 p < 0.0001（表内无前缀为 <0.0001），绝不输出零值截断。
  */
 export function formatEmpiricalP(p: number | null, withPrefix = true): string {
   if (p === null || !Number.isFinite(p)) {

@@ -197,6 +197,11 @@ def _resolve_mpl_cache_dir(fallback_dir: str) -> str:
         return fallback_dir
 
 
+_DISPLAYED_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
+_DISPLAYED_ZERO_P_PREFIX = "p 值按原精度显示为 "
+_DISPLAYED_ZERO_P_TEXT = _DISPLAYED_ZERO_P_PREFIX + r"\1"
+
+
 _CHILD_HARNESS = r"""
 import copy
 import hashlib
@@ -222,6 +227,8 @@ payload = _PAYLOAD
 del _PAYLOAD
 mode = payload["mode"]
 code = payload["code"]
+zero_p_pattern, zero_p_text = payload["displayed_zero_p"]
+zero_p_re = re.compile(zero_p_pattern)
 
 import numpy as np
 
@@ -422,7 +429,7 @@ if mode == "plot":
             t,
             flags=re.I,
         )
-        t = re.sub(r"(?<![A-Za-z])p\s*=\s*0(?:\.0+)?(?![0-9.])", "p < 0.0001", t, flags=re.I)
+        t = zero_p_re.sub(zero_p_text, t)
         t = re.sub(r"([\uff08(])\s*[,，;；]\s*", r"\1", t)
         t = re.sub(r"\s*[,，;；]\s*([\uff09)])", r"\1", t)
         t = re.sub(r"[\uff08(]\s*[\uff09)]", "", t)
@@ -7458,7 +7465,7 @@ if mode == "plot":
             return f"\u6837\u672c\u7fa4\u7ec4{_ord}"
         _s = _cl_re.sub(_cl_sub, _s)
         _s = re.sub("(?<![A-Za-z0-9])[Vv][Aa][Rr]0*([1-9]\\d*|0)(?![A-Za-z0-9])", "\u9898\u9879\u53d8\u91cf\\1", _s)
-        _s = re.sub("(?<![A-Za-z])p\\s*=\\s*0(?:\\.0+)?(?![0-9.])", "p < 0.0001", _s, flags=re.I)
+        _s = zero_p_re.sub(zero_p_text, _s)
         _s = _s.translate({0x300C: "\u201c", 0x300E: "\u201c", 0x300D: "\u201d", 0x300F: "\u201d", 0x3010: None, 0x3011: None})
         return _s
 
@@ -7553,7 +7560,10 @@ def _run_child(
     timeout_s: float,
 ) -> dict[str, Any]:
     stdin_payload = json.dumps(
-        {"h": _CHILD_HARNESS, "mode": mode, "code": code, "data": data},
+        {
+            "h": _CHILD_HARNESS, "mode": mode, "code": code, "data": data,
+            "displayed_zero_p": [_DISPLAYED_ZERO_P_RE.pattern, _DISPLAYED_ZERO_P_TEXT],
+        },
         ensure_ascii=True,
         allow_nan=False,
     )
@@ -8052,7 +8062,7 @@ _SOFTWARE_WATERMARK_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _STAT_NOTATION_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?<![A-Za-z])p\s*=\s*0(?:\.0+)?(?![0-9.])", re.I), "p < 0.0001"),
+    (_DISPLAYED_ZERO_P_RE, _DISPLAYED_ZERO_P_TEXT),
     (re.compile(r"(?<![A-Za-z])p\s*<\s*(0\.\d+)"), r"p < \1"),
     (re.compile(r"(?<![A-Za-z])P\s*<\s*(0\.\d+)"), r"p < \1"),
     (re.compile(r"(?<![A-Za-z])Mann[\s\-\u2013\u2014]+Whitney\s*U(?![A-Za-z])", re.I), "Mann-Whitney U"),
@@ -8250,14 +8260,17 @@ def _format_plot_title(raw_title: Any, *, cluster_zero_based: bool | None = None
     clean = re.sub(r"\s{2,}", " ", clean).strip(" ，,;；:：—-")
     if not clean:
         return "统计分析结果可视化"
-    if len(clean) > 60:
+    # The explanatory label is display text. Budget the original p token so
+    # adding the label cannot cause a previously visible result to be dropped.
+    title_limit = 60 + clean.count(_DISPLAYED_ZERO_P_PREFIX) * (len(_DISPLAYED_ZERO_P_PREFIX) - len("p="))
+    if len(clean) > title_limit:
         for paren in ("（", "("):
             p_idx = clean.find(paren)
-            if p_idx >= 12 and p_idx <= 60:
+            if p_idx >= 12 and p_idx <= title_limit:
                 clean = clean[:p_idx].strip()
                 break
-    if len(clean) > 60:
-        cut = clean[:60]
+    if len(clean) > title_limit:
+        cut = clean[:title_limit]
         best = max((cut.rfind(sep) for sep in (" ", "。", "；", ";", "，", ",", "：", ":")), default=-1)
         if best >= 20:
             cut = cut[:best]

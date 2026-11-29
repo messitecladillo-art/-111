@@ -315,8 +315,8 @@ test('structured finding registration enforces scientific honesty on simulated v
   const actualSnap = await buildStatPresetResultSnapshot('mann_whitney_cliff', "Mann-Whitney U 与 Cliff's Delta", actualRes);
   assert.ok(actualSnap);
   const actualFinding = buildStatPresetFinding('mann_whitney_cliff', "Mann-Whitney U 与 Cliff's Delta", actualRes, actualSnap);
-  assert.equal(actualFinding.status, 'confirmed');
-  assert.equal(actualFinding.confirmedHashes[actualSnap.id], actualSnap.resultHash);
+  assert.equal(actualFinding.status, 'draft');
+  assert.deepEqual(actualFinding.confirmedHashes, {});
 
   const base = report();
   const inserted = applyReportInsert(base, {
@@ -331,7 +331,7 @@ test('structured finding registration enforces scientific honesty on simulated v
   await assert.doesNotReject(verifyResearchQuality(inserted.content.quality));
   assert.equal(inserted.findingsAdded, 1);
   assert.equal(inserted.content.quality.findings.length, 1);
-  assert.equal(inserted.content.quality.findings[0].status, 'confirmed');
+  assert.equal(inserted.content.quality.findings[0].status, 'draft');
   assert.equal(insertSummary(inserted.blocks, { findings: inserted.findingsAdded }), '段落 1 段、研究发现 1 条');
 
   const dup = applyReportInsert(inserted.content, {
@@ -491,7 +491,7 @@ test('normalizeAcademicPunctuation strips brackets and stray braces while preser
   assert.equal(cleaned.includes('Spearman 秩相关稳健矩阵：'), false);
   assert.equal(cleaned.includes('$\\frac{\\rho_{1}}{2}$'), true);
   assert.equal(cleaned.includes('“当前居住模式”与“信任度”'), true);
-  assert.equal(cleaned.includes('p < 0.0001'), true);
+  assert.equal(cleaned.includes('p 值按原精度显示为 0.0'), true);
   assert.equal(cleaned.includes('p=0.05'), true);
   assert.equal(cleaned.includes('raw_tag'), true);
   assert.equal(cleaned.includes('摘要写作提示收尾'), true);
@@ -510,7 +510,7 @@ test('normalizePaperProse seamlessly weaves legacy dictionary-style method heade
   const spRaw = '如表 5-1 所示，Spearman 秩相关稳健矩阵：基于 5 个数值变量成对完整样本 (n=240) 计算 Spearman 秩相关：最强关联为 智慧终端界面清晰度与呼救反馈 × 繁琐绑定流程令我感到抗拒 (rho=-0.919, p=0.0)。核心统计指标：变量数 5 · 最强相关 ρ -0.9192 · 显著性 p < 0.0001。';
   const spClean = normalizePaperProse(spRaw);
   assert.ok(spClean.startsWith('如表 5-1 所示，基于 5 个数值变量成对完整样本 (n=240) 计算 Spearman 秩相关，其中最强关联为'));
-  assert.ok(spClean.includes('(ρ=-0.919, p < 0.0001)。'));
+  assert.ok(spClean.includes('(ρ=-0.919, p 值按原精度显示为 0.0)。'));
   assert.equal(/Spearman 秩相关稳健矩阵[：:]|核心统计指标[：:]|\brho=|p=0\.0(?![0-9])|[【】「」『』]/u.test(spClean), false);
 });
 
@@ -579,7 +579,7 @@ test('buildGroundedAbstractDraft avoids double punctuation and buildPreSubmissio
   });
   const joinedAbstract = abstractDraft.paragraphs.join('\n');
   assert.equal(/。；|p=0\.0(?![0-9])|[「」『』]/u.test(joinedAbstract), false);
-  assert.ok(joinedAbstract.includes('p < 0.0001'));
+  assert.ok(!joinedAbstract.includes('B=0.561'), 'unreviewed wording cannot enter the abstract');
 
   const auditMissingData = buildPreSubmissionAuditSummary(baseWithResult);
   assert.equal(auditMissingData.needsDataAppendix, true);
@@ -632,7 +632,7 @@ test('buildDocx sanitizes legacy corner brackets, dictionary labels, and p=0.0 w
   assert.equal(/Mann-Whitney U 与 Cliff's Delta[：:]|Spearman 秩相关稳健矩阵[：:]|核心统计指标[：:]|\brho=|p=0\.0(?![0-9])/u.test(plainRunsText), false);
   assert.ok(plainRunsText.includes("采用 Mann-Whitney U 与 Cliff's δ 检验，按“当前居住模式”"));
   assert.ok(plainRunsText.includes('计算 Spearman 秩相关，其中最强关联为'));
-  assert.ok(plainRunsText.includes('p < 0.0001'));
+  assert.ok(plainRunsText.includes('p 值按原精度显示为 0.0'));
   assert.ok(xml.includes('<m:oMath>'), 'inline TeX formula should still convert cleanly to OMML');
 });
 
@@ -675,7 +675,7 @@ test('generateLatexBody and buildPptx sanitize legacy brackets, dictionary label
   assert.equal(/Mann-Whitney U 与 Cliff's Delta[：:]|核心统计指标[：:]|\brho=|p=0\.0(?![0-9])/u.test(texBody), false);
   assert.ok(texBody.includes("采用 Mann-Whitney U 与 Cliff's δ 检验，按“当前居住模式”"));
   assert.ok(texBody.includes('计算 Spearman 秩相关，其中最强关联为'));
-  assert.ok(texBody.includes('p < 0.0001'));
+  assert.ok(texBody.includes('p 值按原精度显示为 0.0'));
   assert.ok(texBody.includes('\\(\\alpha = 0.86\\)'), 'inline TeX formula should be preserved in LaTeX output');
 
   const pptxZip = await JSZip.loadAsync(await (await buildPptx(content, renderSvg)).arrayBuffer());
@@ -687,7 +687,7 @@ test('generateLatexBody and buildPptx sanitize legacy brackets, dictionary label
   assert.equal(/核心统计指标[：:]|\brho=|p=0\.0(?![0-9])/u.test(pptText + notesText), false);
   assert.ok(pptText.includes("采用 Mann-Whitney U 与 Cliff's δ 检验，按“当前居住模式”"));
   assert.ok(pptText.includes('ρ=-0.919'));
-  assert.ok(pptText.includes('p < 0.0001'));
+  assert.ok(pptText.includes('p 值按原精度显示为 0.0'));
   assert.ok(notesText.includes('“调研汇总”'));
-  assert.ok(notesText.includes('p < 0.0001'));
+  assert.ok(notesText.includes('p 值按原精度显示为 0.0'));
 });

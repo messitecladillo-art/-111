@@ -3259,6 +3259,27 @@ async function withMockedOfficeApi(extraHandlers, fn) {
   }
 }
 
+// Register before clicking: the component waits for WebCrypto before it calls onApply.
+function observeAppendixWrites(apply) {
+  let nextWrite;
+  return {
+    waitForNextWrite() {
+      nextWrite = Promise.withResolvers();
+      return nextWrite.promise;
+    },
+    onApply(sections, base) {
+      try {
+        const accepted = apply(sections, base);
+        nextWrite.resolve(sections);
+        return accepted;
+      } catch (error) {
+        nextWrite.reject(error);
+        return false;
+      }
+    },
+  };
+}
+
 async function flushAsyncTasks(ticks = 6) {
   for (let i = 0; i < ticks; i += 1) {
     await new Promise((resolve) => setImmediate(resolve));
@@ -3478,18 +3499,19 @@ test('CI-FE-24 [61/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
   let workingContent = structuredClone(pack.report);
   const appliedBatches = [];
 
+  const writes = observeAppendixWrites((sections, base) => {
+    assert.equal(base, JSON.stringify(workingContent), 'onApply 接收的 base 快照必须与当前内容精确匹配');
+    appliedBatches.push(sections);
+    // 真实调用 EditingStudio 底层的 appendEvidenceAppendixSections 严格校验（ID 正则 + 长度 <= 11900）
+    workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
+    return true;
+  });
   const harness = createWave39EvidenceAppendicesHarness({
     content: workingContent,
     questionnaire: pack.questionnaire ?? null,
     projectId: 'proj-wave39',
     disabled: false,
-    onApply(sections, base) {
-      assert.equal(base, JSON.stringify(workingContent), 'onApply 接收的 base 快照必须与当前内容精确匹配');
-      appliedBatches.push(sections);
-      // 真实调用 EditingStudio 底层的 appendEvidenceAppendixSections 严格校验（ID 正则 + 长度 <= 11900）
-      workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-      return true;
-    },
+    onApply: writes.onApply,
   });
 
   try {
@@ -3502,8 +3524,9 @@ test('CI-FE-24 [61/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       (b) => collectVNodeText(b).trim() === '一键写入独立附录章节',
     );
     assert.ok(writeBtn, '必须存在“一键写入独立附录章节”按钮');
+    const firstWrite = writes.waitForNextWrite();
     writeBtn.props.onClick();
-    await flushAsyncTasks();
+    await firstWrite;
 
     assert.equal(appliedBatches.length, 1, '点击写入按钮必须触发 onApply');
     assert.equal(appliedBatches[0].length, 1);
@@ -3520,10 +3543,7 @@ test('CI-FE-24 [61/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       questionnaire: pack.questionnaire ?? null,
       projectId: 'proj-wave39',
       disabled: false,
-      onApply(sections) {
-        workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-        return true;
-      },
+      onApply: writes.onApply,
     });
     assert.match(collectVNodeText(tree1), /已将“附录 致决策部门一页纸实证政策内参专报”写入独立附录章节/u);
 
@@ -3532,10 +3552,12 @@ test('CI-FE-24 [61/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       tree1,
       (n) => n.tag === 'details' && n.props && n.props['aria-label'] === '致决策部门一页纸实证政策内参专报',
     )[0];
+    const repeatWrite = writes.waitForNextWrite();
     findVNodes(briefDetails1, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键写入独立附录章节')
       .props.onClick();
-    await flushAsyncTasks();
+    const repeatedSections = await repeatWrite;
+    assert.equal(repeatedSections[0].id, appliedBatches[0][0].id);
     assert.equal(workingContent.report.length, pack.report.report.length + 1, '相同内容二次点击写入应保持幂等不重复追加');
   } finally {
     harness.unmount();
@@ -4788,17 +4810,18 @@ test('CI-FE-24 [93/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
   let workingContent = structuredClone(pack.report);
   const appliedBatches = [];
 
+  const writes = observeAppendixWrites((sections, base) => {
+    assert.equal(base, JSON.stringify(workingContent));
+    appliedBatches.push(sections);
+    workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
+    return true;
+  });
   const harness = createWave39EvidenceAppendicesHarness({
     content: workingContent,
     questionnaire: pack.questionnaire ?? null,
     projectId: 'proj-wave41',
     disabled: false,
-    onApply(sections, base) {
-      assert.equal(base, JSON.stringify(workingContent));
-      appliedBatches.push(sections);
-      workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-      return true;
-    },
+    onApply: writes.onApply,
   });
 
   try {
@@ -4807,10 +4830,11 @@ test('CI-FE-24 [93/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       tree0,
       (n) => n.tag === 'details' && n.props && n.props['aria-label'] === '双盲匿名核验与智能辅助工具规范使用说明',
     )[0];
+    const firstWrite = writes.waitForNextWrite();
     findVNodes(panel0, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键写入独立附录卷')
       .props.onClick();
-    await flushAsyncTasks();
+    await firstWrite;
 
     assert.equal(appliedBatches.length, 1);
     assert.match(
@@ -4826,10 +4850,7 @@ test('CI-FE-24 [93/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       questionnaire: pack.questionnaire ?? null,
       projectId: 'proj-wave41',
       disabled: false,
-      onApply(sections) {
-        workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-        return true;
-      },
+      onApply: writes.onApply,
     });
     assert.match(collectVNodeText(tree1), /已将“附录 双盲匿名核验与智能辅助工具规范使用说明”标准三线表写入独立附录章节/u);
 
@@ -4838,10 +4859,12 @@ test('CI-FE-24 [93/188] EvidenceAppendicesPanel.tsx 点击“一键写入独立�
       tree1,
       (n) => n.tag === 'details' && n.props && n.props['aria-label'] === '双盲匿名核验与智能辅助工具规范使用说明',
     )[0];
+    const repeatWrite = writes.waitForNextWrite();
     findVNodes(panel1, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键写入独立附录卷')
       .props.onClick();
-    await flushAsyncTasks();
+    const repeatedSections = await repeatWrite;
+    assert.equal(repeatedSections[0].id, appliedBatches[0][0].id);
     assert.equal(workingContent.report.length, pack.report.report.length + 1, '二次写入相同合规附录必须幂等去重');
   } finally {
     harness.unmount();
@@ -5523,17 +5546,18 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
   let workingContent = structuredClone(pack.report);
   const appliedBatches = [];
 
+  const writes = observeAppendixWrites((sections, base) => {
+    assert.equal(base, JSON.stringify(workingContent));
+    appliedBatches.push(sections);
+    workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
+    return true;
+  });
   const harness = createWave39EvidenceAppendicesHarness({
     content: workingContent,
     questionnaire: pack.questionnaire ?? null,
     projectId: 'proj-wave42',
     disabled: false,
-    onApply(sections, base) {
-      assert.equal(base, JSON.stringify(workingContent));
-      appliedBatches.push(sections);
-      workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-      return true;
-    },
+    onApply: writes.onApply,
   });
 
   try {
@@ -5544,10 +5568,11 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
         n.props &&
         n.props['aria-label'] === '附录 质性深访三级编码与定量实证路径三角互证对照表',
     )[0];
+    const firstWrite = writes.waitForNextWrite();
     findVNodes(panel0, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新三角互证附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    await firstWrite;
 
     assert.equal(appliedBatches.length, 1);
     assert.match(appliedBatches[0][0].id, /^appendix-claims-[a-f0-9]{64}$/u);
@@ -5559,10 +5584,7 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
       questionnaire: pack.questionnaire ?? null,
       projectId: 'proj-wave42',
       disabled: false,
-      onApply(sections) {
-        workingContent = evidenceAppendicesMod.appendEvidenceAppendixSections(workingContent, sections);
-        return true;
-      },
+      onApply: writes.onApply,
     });
     assert.match(collectVNodeText(tree1), /已将“附录 质性深访三级编码与定量实证路径三角互证对照表”标准三线表与方法学说明写入独立附录章节/u);
 
@@ -5574,10 +5596,12 @@ test('CI-FE-24 [113/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
         n.props &&
         n.props['aria-label'] === '附录 质性深访三级编码与定量实证路径三角互证对照表',
     )[0];
+    const repeatWrite = writes.waitForNextWrite();
     findVNodes(panel1, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新三角互证附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    const repeatedSections = await repeatWrite;
+    assert.equal(repeatedSections[0].id, appliedBatches[0][0].id);
     assert.equal(workingContent.report.length, pack.report.report.length + 1);
   } finally {
     harness.unmount();
@@ -8108,13 +8132,14 @@ test('CI-FE-24 [174/188] EvidenceAppendicesPanel.tsx 交互实测：点击生成
 test('CI-FE-24 [175/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更新引文溯源附录节”端到端实测：100% 通过 appendEvidenceAppendixSections 严格校验与幂等去重', async () => {
   const [{ pack }] = await loadBenchmarkPacks();
   let latestContent = structuredClone(pack.report);
+  const writes = observeAppendixWrites((sections, base) => {
+    latestContent = evidenceAppendicesMod.appendEvidenceAppendixSections(latestContent, sections, base);
+    return true;
+  });
   const harness = createWave39EvidenceAppendicesHarness({
     content: latestContent,
     questionnaire: pack.questionnaire ?? null,
-    onApply: (sections, base) => {
-      latestContent = evidenceAppendicesMod.appendEvidenceAppendixSections(latestContent, sections, base);
-      return true;
-    },
+    onApply: writes.onApply,
   });
   try {
     const countBefore = latestContent.report.length;
@@ -8122,10 +8147,11 @@ test('CI-FE-24 [175/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
       harness.render(),
       (n) => n.tag === 'details' && n.props && n.props['data-testid'] === 'evidence-citation-provenance-panel',
     )[0];
+    const firstWrite = writes.waitForNextWrite();
     findVNodes(panel, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新引文溯源附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    const firstSections = await firstWrite;
 
     assert.equal(latestContent.report.length, countBefore + 1);
     assert.match(latestContent.report.at(-1).id, /^appendix-claims-[0-9a-f]{64}$/u);
@@ -8136,17 +8162,16 @@ test('CI-FE-24 [175/188] EvidenceAppendicesPanel.tsx 点击“一键生成/更�
       harness.render({
         content: latestContent,
         questionnaire: pack.questionnaire ?? null,
-        onApply: (sections, base) => {
-          latestContent = evidenceAppendicesMod.appendEvidenceAppendixSections(latestContent, sections, base);
-          return true;
-        },
+        onApply: writes.onApply,
       }),
       (n) => n.tag === 'details' && n.props && n.props['data-testid'] === 'evidence-citation-provenance-panel',
     )[0];
+    const repeatWrite = writes.waitForNextWrite();
     findVNodes(panel2, (n) => n.tag === 'button')
       .find((b) => collectVNodeText(b).trim() === '一键生成/更新引文溯源附录节')
       .props.onClick();
-    await flushAsyncTasks();
+    const repeatedSections = await repeatWrite;
+    assert.equal(repeatedSections[0].id, firstSections[0].id);
     assert.equal(latestContent.report.length, countBefore + 1, '重复写入相同引文溯源台账必须严格幂等');
   } finally {
     harness.unmount();

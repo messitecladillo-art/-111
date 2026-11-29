@@ -40,20 +40,18 @@ _SPECIAL_BOUNDARY_SET = frozenset(_SPECIAL_BOUNDARY_WARNINGS)
 _AUX_P_LABEL_MARKERS = ("bp", "异方差", "srm", "egger", "hausman", "内生性", "游程")
 
 
-def _is_sig_p(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    num = float(value)
-    return math.isfinite(num) and 0.0 <= num < 0.05
-
-
 def summarize_receipts_honesty(receipts: list[dict[str, Any]], cleaned_n: int) -> dict[str, Any]:
     """Summarize verified statistical corrections, boundary warnings, and significance honestly."""
     has_ridge = False
     has_pen_logit = False
     has_scale_purified = False
     has_nonparam_fallback = False
+    effect_p_values: list[float] = []
     has_significant_effect = False
+
+    def record_p(value: Any) -> None:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
+            effect_p_values.append(float(value))
     special_warnings: list[str] = []
     seen_warnings: set[str] = set()
 
@@ -79,14 +77,13 @@ def summarize_receipts_honesty(receipts: list[dict[str, Any]], cleaned_n: int) -
             continue
 
         for p_key in ("p", "p_value", "overall_p", "logrank_p", "indirect_p", "p_iv", "p_re"):
-            if _is_sig_p(rec.get(p_key)):
-                has_significant_effect = True
+            record_p(rec.get(p_key))
 
         coefs = rec.get("coefficients")
         if isinstance(coefs, dict):
             for coef_info in coefs.values():
-                if isinstance(coef_info, dict) and _is_sig_p(coef_info.get("p")):
-                    has_significant_effect = True
+                if isinstance(coef_info, dict):
+                    record_p(coef_info.get("p"))
 
         for metric in rec.get("metrics") or ():
             if not isinstance(metric, dict):
@@ -100,8 +97,7 @@ def summarize_receipts_honesty(receipts: list[dict[str, Any]], cleaned_n: int) -
                 or raw_lbl.endswith("p值")
                 or raw_lbl.endswith(" p")
             ):
-                if _is_sig_p(metric.get("value")):
-                    has_significant_effect = True
+                record_p(metric.get("value"))
 
         if op_name in ("fit_linear_regression", "fit_logistic_regression"):
             tbl = rec.get("table")
@@ -118,15 +114,15 @@ def summarize_receipts_honesty(receipts: list[dict[str, Any]], cleaned_n: int) -
                         first_cell = str(row[0] or "").strip().lower()
                         if first_cell.startswith("截距") or first_cell.startswith("intercept"):
                             continue
-                        if _is_sig_p(row[p_col_idx]):
-                            has_significant_effect = True
+                        record_p(row[p_col_idx])
 
         if op_name == "test_mediation_effect":
             if any(d.startswith("MEDIATION_TYPE:") and d != "MEDIATION_TYPE:NONE" for d in diags):
                 has_significant_effect = True
 
     n_clean = int(cleaned_n) if isinstance(cleaned_n, int) and not isinstance(cleaned_n, bool) else 0
-    is_small_sample_null = n_clean < 30 and not has_significant_effect and not special_warnings
+    has_significant_effect = has_significant_effect or any(p < 0.05 for p in effect_p_values)
+    is_small_sample_null = 0 < n_clean < 30 and bool(effect_p_values) and not has_significant_effect and not special_warnings
     return {
         "cleaned_n": n_clean,
         "has_ridge": has_ridge,
@@ -724,7 +720,7 @@ class AuthoredProvider(LiveProvider):
     @staticmethod
     def _pick_major_pivot(observations):
         diag_map = [
-            ("SUBGROUP_SIGN_REVERSAL:", "hyp-h1", True, "claim-simpson-reversal", "辛普森悖论子群方向反转修正"),
+            ("SUBGROUP_SIGN_REVERSAL:", "hyp-h1", True, "claim-simpson-reversal", "样本内分组斜率方向相反"),
             ("TWFE_NEGATIVE_WEIGHT_DISTORTION", "hyp-h1", False, "claim-staggered-did", "交错 DID 替代静态 TWFE 负权重偏误"),
             ("RDD_DENSITY_MANIPULATION_WARNING", "hyp-h1", False, "claim-rdd-density", "断点密度操纵稳健边界标注"),
             ("KANO_HIGH_REVERSE_OR_QUESTIONABLE", "construct-scale", False, "claim-kano-rq", "Kano 高反向/可疑作答比例预警"),
@@ -781,7 +777,12 @@ class AuthoredProvider(LiveProvider):
         all_diags = [d for obs in observations for d in (obs.get("diagnostics") or [])]
 
         def _finish(thought_text, extra_notes=()):
-            snap_ids = [obs["snapshot_id"] for obs in observations if obs.get("snapshot_id")]
+            current = self._extract_tag_json(messages, "current-statistics")
+            allowed = set(current[-1]["ids"]) if current else None
+            cited = [obs for obs in observations if obs.get("snapshot_id") and (allowed is None or obs["snapshot_id"] in allowed)]
+            snap_ids = list(dict.fromkeys(obs["snapshot_id"] for obs in cited))
+            if any(obs.get("snapshot_id") and obs["snapshot_id"] not in snap_ids for obs in observations):
+                extra_notes = [str(obs["summary"]) for obs in cited if obs.get("summary")]
             clean_obs = next((obs for obs in observations if obs.get("operator") == "apply_cleaning_pipeline"), None)
             n_candidates = [obs["n_effective"] for obs in observations if isinstance(obs.get("n_effective"), int)]
             clean_n = clean_obs["n_effective"] if clean_obs else (n_candidates[-1] if n_candidates else 0)
@@ -1016,7 +1017,7 @@ class AuthoredProvider(LiveProvider):
                 deep_calls.append({"name": "compute_conformal_prediction_band", "args": {"outcome": outcome, "predictors": predictors[:4], "alpha": 0.1, "calibration_ratio": 0.35}})
             if deep_calls:
                 return {
-                    "thought": "主模型已稳健收敛，进一步执行 Bootstrap 中介路径检验与全调节维度子群异质性扫描，排查总体均数背后是否潜藏辛普森悖论分化。",
+                    "thought": "主模型已稳健收敛，进一步执行 Bootstrap 中介路径检验与全调节维度子群异质性扫描，分别估计各组与全样本斜率。",
                     "tool_calls": deep_calls,
                 }
 
@@ -1044,17 +1045,13 @@ class AuthoredProvider(LiveProvider):
         if has_pen_logit:
             extra_notes.append("针对准完全分离启用 L2 惩罚 Logistic 稳定比值比；")
         if rev_obs:
-            rev = rev_obs["reversals"][0]
-            extra_notes.append(
-                f"按“{rev['moderator']}”分层后检出方向反转，“{rev['positive_stratum']['group']}”斜率 B={rev['positive_stratum']['slope']}（{_fmt_p(rev['positive_stratum']['p'])}），"
-                f"而“{rev['negative_stratum']['group']}”斜率 B={rev['negative_stratum']['slope']}（{_fmt_p(rev['negative_stratum']['p'])}）。"
-            )
+            extra_notes.append(str(rev_obs.get("summary") or "样本内两组斜率方向相反。"))
         else:
             clean_obs = next((obs for obs in observations if obs.get("operator") == "apply_cleaning_pipeline"), None)
             n_candidates = [obs["n_effective"] for obs in observations if isinstance(obs.get("n_effective"), int)]
             clean_n = clean_obs["n_effective"] if clean_obs else (n_candidates[-1] if n_candidates else 0)
             honesty = summarize_receipts_honesty(observations, clean_n)
-            if 0 < clean_n < 30 and not honesty["has_significant_effect"] and not honesty["special_warnings"]:
+            if honesty["is_small_sample_null"]:
                 extra_notes.append("小样本统计功效不足，核心检验均未达到 p<0.05 显著水平，未检出稳健主效应，不作外推断言。")
         return _finish("已完成样本质量核查、稳健模型修正与人群差异检验，所有核心结论均有实证数据支撑。", extra_notes)
 
@@ -1089,9 +1086,9 @@ class AuthoredProvider(LiveProvider):
             findings.append({
                 "severity": "minor",
                 "location": "结论与主效应解释",
-                "issue": f"全样本均值模型掩盖了调节维度“{rev['moderator']}”的方向分化，必须按子群限定结论适用边界。",
+                "issue": f"全样本斜率无法分别描述分层维度“{rev['moderator']}”的方向分化，必须按子群限定结论适用边界。",
                 "evidence_ref": str(observations[-1].get("snapshot_id") or ""),
-                "required_change": f"将结论拆分为“{rev['positive_stratum']['group']}”（正向）与“{rev['negative_stratum']['group']}”（负向）两类差异化机制。",
+                "required_change": f"将结论拆分为“{rev['positive_stratum']['group']}”（正向）与“{rev['negative_stratum']['group']}”（负向）两组的样本内关联。",
             })
         checks = [
             {"check": "统计结果一致性核验", "result": "pass" if hash_ok else "fail", "details": "全部报告数字与统计结果表一一对应，无未经核验的推算数据。"},

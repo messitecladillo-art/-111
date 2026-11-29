@@ -144,7 +144,9 @@ def quality_content(value):
     result_ids = {r["id"] for r in results}
     findings = quality_list(x["findings"], 40)
     for finding in findings:
-        f = object_fields(finding, ("id", "title", "question", "evidenceIds", "interpretation", "alternatives", "scope", "action", "status", "confirmedHashes"))
+        f = object_fields(finding, ("id", "title", "question", "evidenceIds", "interpretation", "alternatives", "scope", "action", "status", "confirmedHashes"), ("teamConfirmationVersion",))
+        if "teamConfirmationVersion" in f and (type(f["teamConfirmationVersion"]) is not int or f["teamConfirmationVersion"] != 1):
+            raise ApiError()
         quality_text(f["id"], 80, True)
         for key, maximum in (("title", 150), ("question", 1000), ("interpretation", 3000), ("alternatives", 1500), ("scope", 1500), ("action", 1500)):
             quality_text(f[key], maximum)

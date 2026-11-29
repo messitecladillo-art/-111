@@ -35,6 +35,7 @@ def bad_cases():
     add('unknown root',lambda v:v.update(svg='<svg/>'))
     add('v1 quality',lambda v:v.update(version=1))
     add('unknown result',lambda v:v['quality']['results'][0].update(rawData=[]))
+    add('invalid team confirmation',lambda v:v['quality']['findings'][0].update(teamConfirmationVersion=True))
     add('ragged rows',lambda v:v['quality']['results'][0].update(rows=[['A']]))
     add('boolean cell',lambda v:v['quality']['results'][0].update(rows=[['A',True]]))
     add('nonfinite',lambda v:v['quality']['results'][0].update(rows=[['A',float('inf')]]))
@@ -89,6 +90,9 @@ def ts_parse(fixtures):
 
 def test_quality_fixture_positive_ts_python_preserves_old_versions_and_objects():
     fixtures=[content(),v2()]
+    reviewed = v2()
+    reviewed['quality']['findings'][0].update(id='auto-mother-1234abcd', teamConfirmationVersion=1)
+    fixtures.append(reviewed)
     for layout in ('cover','problem','chart','comparison','segments','insight','action','closing'):
         v=v2();v['slides'][0]['layout']=layout;fixtures.append(v)
     for asset in ('mosaic-edge','focus-loop','path-ribbon'):

@@ -383,10 +383,15 @@ function sampleVarOf(xs: readonly number[], mu?: number): number {
 
 function invertSymmetricMatrix(mat: readonly (readonly number[])[]): number[][] {
   const p = mat.length;
+  // Normalize the Gram matrix so rank detection is independent of price units.
+  const scales = mat.map((row, i) => Math.sqrt(row[i]));
+  if (scales.some(scale => scale === 0)) {
+    throw new Error('联合分析设计矩阵存在严格多重共线性，请检查属性水平组合是否正交或样本是否充足。');
+  }
   const aug: number[][] = Array.from({ length: p }, (_, r) => {
     const row = new Array<number>(2 * p).fill(0);
     for (let c = 0; c < p; c += 1) {
-      row[c] = mat[r][c];
+      row[c] = mat[r][c] / scales[r] / scales[c];
     }
     row[p + r] = 1;
     return row;
@@ -402,7 +407,7 @@ function invertSymmetricMatrix(mat: readonly (readonly number[])[]): number[][] 
         pivotRow = r;
       }
     }
-    if (maxAbs < 1e-10) {
+    if (maxAbs < 1e-12) {
       throw new Error('联合分析设计矩阵存在严格多重共线性，请检查属性水平组合是否正交或样本是否充足。');
     }
     if (pivotRow !== col) {
@@ -422,7 +427,9 @@ function invertSymmetricMatrix(mat: readonly (readonly number[])[]): number[][] 
     }
   }
 
-  return Array.from({ length: p }, (_, r) => aug[r].slice(p, 2 * p));
+  return Array.from({ length: p }, (_, r) =>
+    aug[r].slice(p).map((value, c) => value / scales[r] / scales[c]),
+  );
 }
 
 interface OlsFitResult {

@@ -632,7 +632,7 @@ def test_http_plot_and_stat_sandbox_allow_legitimate_deterministic_svg_and_stati
         svg_visible_text = "".join(root.itertext())
         assert "construct:" not in b1["svg"]
         assert "p = 0.000" not in svg_visible_text
-        assert "p < 0.0001" in svg_visible_text
+        assert "p 值按原精度显示为 0.000" in svg_visible_text
         assert "服务感知综合分" in svg_visible_text
         assert not _FORBIDDEN_BRACKET_RE.search(preset_r1.text)
 

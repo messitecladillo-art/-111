@@ -28,6 +28,15 @@ creates tables. Use a migration-owner role for Alembic and a distinct unprivileg
 application role. In production the application checks the migration revision
 and refuses a table-owner, superuser or BYPASSRLS role.
 
+On Ubuntu or Debian, install Noto CJK on the API host or in its container image
+when provisioning the service. Cover titles use the font outlines and word clouds
+use the glyphs for PNG rendering. Both work offline after installation.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+```
+
 From this directory:
 
 ```powershell

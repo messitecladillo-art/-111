@@ -312,7 +312,7 @@ def test_strip_duplicate_question_prefix_variants(
         (
             "zero_p_variants_normalized",
             "主效应 p = 0.000，稳健复核 P = .000，精确边界 p = 0.0000。",
-            ("p < 0.0001", "P < 0.0001"),
+            ("p 值按原精度显示为 0.000", "p 值按原精度显示为 .000", "p 值按原精度显示为 0.0000"),
             ("p = 0.000", "P = .000"),
         ),
         (

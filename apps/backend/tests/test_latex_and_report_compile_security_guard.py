@@ -16,7 +16,7 @@ Verifies:
 3. Full report section coordinator security & prose hygiene (`full_report_section.py`):
    - Blocks unauthorized runs (`409`), missing consent (`422`), plain & `\\uXXXX`-escaped API secret leaks
      in inputs/outputs (`422` / `invalid_response`), context/service revision drift (`409`), out-of-order
-     `attempt: 2` (`409`), and purifies `[【】「」『』]` / `p = 0.000` while preserving `$...$` and `{G1}`.
+     `attempt: 2` (`409`), and normalizes `[【】「」『』]` while preserving the reported precision of `p = 0.000`, `$...$` and `{G1}`.
 """
 from __future__ import annotations
 
@@ -900,8 +900,8 @@ def test_full_report_section_authorization_concurrency_secret_redaction_and_pros
         parsed_content = json.loads(sec_data["content"])
         cleaned_para = parsed_content["paragraphs"][0]["text"]
         assert not _FORBIDDEN_BRACKET_RE.search(cleaned_para)
-        assert "p = 0.000" not in cleaned_para
-        assert "p < 0.0001" in cleaned_para
+        assert "p = 0.000" in cleaned_para
+        assert "p < 0.0001" not in cleaned_para
         assert "$R^2 = 0.72$" in cleaned_para
         assert "{G1}" in cleaned_para
         assert CANARY_API_SECRET not in sec_ok.text

@@ -203,8 +203,7 @@ function sanitizeRoadshowText(raw: string, allowBoldAnchors: boolean): string {
     : stripInlineBold(normalizePaperProse(mathPlain));
 
   let out = normalized
-    .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001');
+    .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '');
 
   for (const [pattern, replacement] of INTERNAL_JARGON_REPLACEMENTS) {
     out = out.replace(pattern, replacement);

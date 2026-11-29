@@ -16,7 +16,7 @@ and 7-skill + 15-model national-award corpus guidance (`skill_guidance.py`):
 2. `skill_guidance.py` canonical `M01`–`M15` model contract registry & 5-role mounting.
 3. Outbound `_sanitize_section_paragraph_text` & `safe_content` preservation of paired
    `**...**` bold scan anchors and `*` / `**` / `***` statistical significance stars
-   alongside bracket purification, `p = 0.000 -> p < 0.0001` normalization, spaced
+   alongside bracket purification, preservation of reported p-value precision, spaced
    statistical test symbols, and end-to-end `/api/agent/report-sections` HTTP safety.
 """
 from __future__ import annotations
@@ -317,16 +317,16 @@ def test_all_5_specialist_roles_mount_national_award_addendum_without_jargon_or_
             (),
         ),
         (
-            "starred_zero_p_rewritten_without_dropping_stars",
+            "rounded_p_values_keep_original_precision_and_stars",
             "主效应显著（*p = 0.000，稳健标准误复核 **p = 0.0000，工具变量检验 ***P = 0.000）。",
-            ("*p < 0.0001", "**p < 0.0001", "***P < 0.0001"),
-            ("p = 0.000", "P = 0.000"),
+            ("*p = 0.000", "**p = 0.0000", "***P = 0.000"),
+            ("p < 0.0001", "P < 0.0001"),
         ),
         (
-            "spss_dot_zero_p_rewritten_cleanly",
+            "spss_dot_zero_p_preserved",
             "列联检验 χ² = 42.18（df = 4, p = .000；配对复核 P=.0000，非显著对照 p = 0.142）。",
-            ("p < 0.0001", "P < 0.0001", "p = 0.142"),
-            ("p = .000", "P=.0000"),
+            ("p = .000", "P=.0000", "p = 0.142"),
+            ("p < 0.0001", "P < 0.0001"),
         ),
         (
             "lenticular_brackets_inside_and_around_bold_anchors_purged",
@@ -369,9 +369,9 @@ def test_all_5_specialist_roles_mount_national_award_addendum_without_jargon_or_
                 "\u3010教学模拟数据：本轮仅作课堂方法演练，不代表真实田野结论\u3011",
                 "正文冗余方头括号",
                 "**关键模型锚点**",
-                "p < 0.0001",
+                "p = 0.000",
             ),
-            ("\u3010冗余方头括号\u3011", "p = 0.000"),
+            ("\u3010冗余方头括号\u3011", "p < 0.0001"),
         ),
         (
             "glued_statistical_symbols_spaced_cleanly",
@@ -397,7 +397,7 @@ def test_sanitize_section_paragraph_text_bold_star_bracket_and_p_fidelity(
     without_sentinel = re.sub(r"\u3010教学模拟数据[^\u3011]*\u3011", "", cleaned)
     without_math = re.sub(r"\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]", "", without_sentinel)
     assert not FORBIDDEN_LITERAL_BRACKETS_RE.search(without_math)
-    assert not RAW_ZERO_P_RE.search(without_math)
+    assert RAW_ZERO_P_RE.findall(cleaned) == RAW_ZERO_P_RE.findall(raw_text)
 
 
 def test_exhibit_method_hints_positive_detection_and_negative_rule_isolation() -> None:
@@ -430,7 +430,8 @@ def test_exhibit_method_hints_positive_detection_and_negative_rule_isolation() -
         assert cue in abs_hints
 
     drv_guidance = report._section_skill_guidance("plan.feasibility", positive_json_prompt)
-    assert "对照组基线与试点止损触发阈值" in drv_guidance
+    assert "说明如何记录对照组基线" in drv_guidance
+    assert "阈值以团队确认的试点方案为准" in drv_guidance
 
 
 def test_prompt_byte_budget_headroom_and_oversized_input_chinese_error() -> None:
@@ -634,10 +635,10 @@ def test_http_report_section_endpoint_preserves_bold_anchors_and_stars_end_to_en
         parsed = json.loads(fenced_content.strip().removeprefix("```json").removesuffix("```").strip())
         joined = "\n".join(p["text"] for p in parsed["paragraphs"])
 
-        # Bold anchors & significance stars preserved; forbidden brackets & zero p-values sanitized
+        # Typography changes preserve the reported precision and significance markers.
         assert "**社区智慧助餐**" in joined
         assert "\u3010" not in joined and "\u3011" not in joined
-        assert "2.380***" in joined and "***p < 0.0001" in joined
+        assert "2.380***" in joined and "***p = 0.000" in joined
         assert "**p < 0.01" in joined and "*p < 0.05" in joined
         assert "Mann-Whitney U" in joined and "Mann-WhitneyU" not in joined
         assert "95% CI [1.620, 3.496]" in joined
@@ -809,28 +810,28 @@ def test_specialty_model_exhibit_hints_positive_triggers_and_negative_rule_isola
     "case_id,raw_text,must_contain,must_not_contain",
     [
         (
-            "psm_endogeneity_overclaim_softened",
-            "通过倾向得分匹配彻底消除了内生性偏误（匹配后 |SMD| = 0.042，***p = 0.000）。",
-            ("有效控制了可观测协变量混杂", "|SMD| = 0.042", "***p < 0.0001"),
-            ("彻底消除了内生性偏误", "p = 0.000"),
+            "rounded_p_with_known_unrounded_value",
+            "结果为 p = 0.004，显示为 p = 0.00。",
+            ("p = 0.004", "p = 0.00。"),
+            ("p < 0.0001",),
         ),
         (
-            "complete_endogeneity_elimination_softened",
-            "引入卡尺近邻匹配后完全消除内生性问题，**匹配平均净差异 ATT** 稳健。",
-            ("有效控制了可观测协变量混杂", "**匹配平均净差异 ATT**"),
-            ("完全消除内生性",),
+            "draft_hypothesis_keeps_its_uncertainty",
+            "假设：等候时间直接驱动了意愿变化，尚待检验。",
+            ("直接驱动了", "尚待检验"),
+            ("显著", "正向关联"),
         ),
         (
-            "prove_causal_effect_softened",
-            "组态与回归结果严格证明了二者之间的因果效应，且证实了因果关系。",
-            ("印证了稳健的条件统计关联",),
-            ("严格证明了二者之间的因果效应", "证实了因果关系"),
+            "methodological_claim_preserved_for_review",
+            "待复核的原话为“倾向得分匹配彻底消除了内生性偏误”（|SMD| = 0.042）。",
+            ("彻底消除了内生性偏误", "|SMD| = 0.042"),
+            ("有效控制了可观测协变量混杂",),
         ),
         (
-            "direct_drive_causal_verb_softened",
-            "适老化语音提示功能直接驱动了高龄长者的日均复购意愿（OR = 2.150**）。",
-            ("显著正向关联于", "2.150**"),
-            ("直接驱动了",),
+            "reported_negative_direction_and_uncertainty",
+            "系数 β = -0.24（p = 0.08），尚未证明因果关系。",
+            ("β = -0.24", "p = 0.08", "尚未证明因果关系"),
+            ("显著正向", "稳健的条件统计关联"),
         ),
         (
             "qa_english_abbreviation_purged_in_outbound_prose",
@@ -846,7 +847,7 @@ def test_specialty_model_exhibit_hints_positive_triggers_and_negative_rule_isola
         ),
     ],
 )
-def test_outbound_anti_overreach_sanitizes_positive_claims_while_keeping_limitations_and_bold(
+def test_outbound_prose_keeps_evidence_and_hypotheses_distinct(
     case_id: str,
     raw_text: str,
     must_contain: tuple[str, ...],
@@ -1258,7 +1259,7 @@ def test_questionnaire_codebook_skip_routing_cfa_readiness_and_blind_redaction(s
             [{"id": "q-d", "variable": "Q1", "text": "\u3010测试\u3011显著性 p=0.000 颜色 #FF00AA", "type": "single", "purpose": "background", "choices": [{"code": "1", "label": "\u300c满意\u300d"}]}]
         )
         stem = cb["items"][0]["questionText"]
-        assert "p < 0.0001" in stem and "#FF00AA" not in stem
+        assert "p 值按原精度显示为 0.000" in stem and "#FF00AA" not in stem
         assert not FORBIDDEN_LITERAL_BRACKETS_RE.search(cb["appendixBlock"])
         return
 

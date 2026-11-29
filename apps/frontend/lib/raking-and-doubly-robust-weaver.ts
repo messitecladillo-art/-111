@@ -21,7 +21,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { tCritical, tTwoSided } from './inference.ts';
+import { formatReportedPValues, tCritical, tTwoSided } from './inference.ts';
 
 export const RAKING_DEFAULT_WEIGHT_BOUNDS: readonly [number, number] = [0.25, 4.0];
 export const RAKING_DEFAULT_MAX_ITERATIONS = 100;
@@ -55,11 +55,10 @@ export type AipwWarningCode =
 export type AipwOverlapMode = 'clamp' | 'trim';
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

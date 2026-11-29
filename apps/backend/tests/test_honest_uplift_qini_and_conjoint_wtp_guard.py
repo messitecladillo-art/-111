@@ -726,13 +726,16 @@ def test_conjoint_noiseless_exact_recovery_of_zero_sum_partworths_and_price_slop
 def test_conjoint_sum_to_zero_algebraic_identity_across_arbitrary_level_counts(
     n_levels_tuple: tuple[int, ...],
 ) -> None:
-    n_rows = 96
+    # Cross every attribute profile with all four prices to identify each part-worth.
+    n_rows = 4 * math.prod(n_levels_tuple)
     attr_specs = []
     y_vec = []
     p_vec = []
+    stride = 4
     for a_idx, l_cnt in enumerate(n_levels_tuple):
         lv_names = [f"档位{l + 1}" for l in range(l_cnt)]
-        vals = [lv_names[(i // (2 ** a_idx) + a_idx) % l_cnt] for i in range(n_rows)]
+        vals = [lv_names[(i // stride) % l_cnt] for i in range(n_rows)]
+        stride *= l_cnt
         attr_specs.append({"name": f"属性{a_idx + 1}", "values": vals, "levels": lv_names})
     for i in range(n_rows):
         p_v = 15.0 + 10.0 * (i % 4)
@@ -751,6 +754,31 @@ def test_conjoint_sum_to_zero_algebraic_identity_across_arbitrary_level_counts(
         ]
         assert len(attr_pws) == n_levels_tuple[a_idx]
         assert sum(attr_pws) == pytest.approx(0.0, abs=1e-11)
+
+
+@pytest.mark.parametrize("alias", ["duplicate_attribute", "price"])
+def test_conjoint_refuses_unidentifiable_attributes_on_both_runtimes(alias: str) -> None:
+    levels = ["A", "B"] * 10
+    prices = [10.0 + i // 2 for i in range(20)]
+    attributes = [{"name": "service", "values": levels}]
+    if alias == "duplicate_attribute":
+        attributes.append({"name": "delivery", "values": levels})
+    else:
+        prices = [1e8 if level == "A" else 2e8 for level in levels]
+    scores = [20 + (4 if level == "A" else 0) - i // 2 for i, level in enumerate(levels)]
+
+    with pytest.raises(ValueError, match="strict_multicollinearity_in_conjoint_design_matrix"):
+        compute_conjoint_part_worth_and_wtp(outcome_vec=scores, price_vec=prices, attributes=attributes)
+    error = _run_node_weaver(
+        """
+        let reason = null;
+        try { weaver.computeConjointPartWorthAndWtp(payload); }
+        catch (error) { reason = error.message; }
+        console.log(JSON.stringify(reason));
+        """,
+        {"outcome": scores, "price": prices, "attributes": attributes},
+    )
+    assert error and "多重共线性" in error
 
 
 @pytest.mark.parametrize("se_mode", ["hc1", "ols"])

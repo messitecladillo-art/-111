@@ -658,8 +658,7 @@ function cleanRubricText(raw: string): string {
     .replace(/[\u300d\u300f]/gu, '”')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '')
-    .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001');
+    .replace(/\bQ\/A\b/gu, '问辩');
 }
 
 function estimateMainPagesQuick(content: EditorContent): number {

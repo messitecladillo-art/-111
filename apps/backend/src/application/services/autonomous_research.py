@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import json
 import math
 import random
@@ -13,12 +16,14 @@ from types import SimpleNamespace
 from typing import Any, Callable
 from uuid import uuid4
 
-from sqlalchemy import func, select, text as sql_text
+from sqlalchemy import and_, func, or_, select, text as sql_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session as DBSession
 
 from application.providers import AuthoredProvider, summarize_receipts_honesty as _summarize_receipts_honesty
-from application.workflow_data_tools import SurveyDataTools, build_falsification_reviewer_tools, build_inline_sandbox
+from application.workflow_data_tools import (
+    SurveyDataTools, build_falsification_reviewer_tools, build_inline_sandbox, inline_dataset_legacy_digest,
+)
 from infrastructure.database.models import (
     AutonomousRun,
     AutonomousRunEvent,
@@ -30,6 +35,7 @@ from infrastructure.database.models import (
 )
 from infrastructure.security import config_view, decrypt
 from multi_agent.agents.contracts import ToolResult
+from multi_agent.autonomous_prose import clean_outbound_text
 from multi_agent.context_memory import compact_agent_messages, format_project_epistemic_memory
 from multi_agent.epistemic_graph import EpistemicGraph, EpistemicNode
 from multi_agent.grounding_tools import (
@@ -58,6 +64,14 @@ from multi_agent.tool_registry import (
 )
 from shared.contracts import canonical, fingerprint, integer, object_fields, strict_json, text, uuid_string
 from shared.errors import ApiError, ProviderFailure
+
+# Shared by plot and stat requests. A cancelled await cannot free a running child's worker.
+_SANDBOX_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="evix-sandbox")
+
+
+class _RunSuperseded(Exception):
+    """This execution revision no longer owns the persisted run."""
+
 
 AUTONOMOUS_SCOPE = "autonomous-research-run/v1"
 MAX_TOOL_BUDGET = 32
@@ -189,7 +203,7 @@ def _propose_milestone_action(alerts: list[str]) -> str:
     if any(a.startswith(("HIGH_VIF_COLLINEARITY:", "SEPARATION_DETECTED:")) for a in alerts):
         return "建议切换 Ridge 收缩回归或 L2 惩罚 Logistic 稳定参数后，继续异质性反证。"
     if any(a.startswith("SUBGROUP_SIGN_REVERSAL:") for a in alerts):
-        return "已捕获辛普森悖论方向反转信号，建议确认分层口径后进入对抗式审稿核验。"
+        return "样本分层斜率方向相反，建议确认分层口径后进入对抗式审稿核验。"
     if "SAMPLE_YEARBOOK_DEVIATION_HIGH" in alerts:
         return "检出调查样本较统计年鉴基准偏离达 15% 及以上，建议启用事后分层加权与极值截尾后再解读总体比例。"
     if "BOOTSTRAP_MEDIATION:SUPPRESSOR" in alerts:
@@ -301,18 +315,15 @@ def _clean_action_token(raw: Any, max_len: int = 36) -> str:
     return (txt[:max_len].strip(" ，。；：、") or "核心服务指标")
 
 
-def _select_named_target_entity(geography: str, goal: str, var_label: str) -> str:
-    geo = _clean_action_token(geography, 18) if str(geography or "").strip() else "样本地区"
-    corpus = f"{goal} {var_label}"
-    if any(k in corpus for k in ("养老", "助餐", "老年", "银发", "守护", "照料", "独居", "社区", "护理", "医疗")):
-        return f"{geo}民政养老服务科、街道综合为老服务中心与社区驻点运营专班"
-    if any(k in corpus for k in ("高校", "学生", "校园", "就业", "实训", "课程", "教务", "青年")):
-        return f"{geo}高校教务实践管理科、学生就业指导中心与院系一线督导组"
-    if any(k in corpus for k in ("消费", "零售", "品牌", "门店", "电商", "直播", "文旅", "景区", "餐饮", "非遗")):
-        return f"{geo}商务流通促进科、品牌产品运营部与终端门店店长执行组"
-    if any(k in corpus for k in ("农户", "农业", "合作社", "冷链", "乡村", "补贴", "县域")):
-        return f"{geo}农业农村经管服务站、县域供应链调度中心与村社协理员队伍"
-    return f"{geo}业务主管单位基层执行科、一线服务交付组与质量稽核专班"
+def _pilot_measure(sandbox: StatisticalSandbox, variable: str, goal: str) -> str:
+    question = next((q for q in sandbox.questions if q.get("variable") == variable), {})
+    title = str(question.get("text") or variable)
+    metric_name = re.split(r"[（(]", title, maxsplit=1)[0].strip()
+    # Apply a direction only if the goal explicitly names this outcome.
+    for verb in ("缩短", "减少", "降低", "提高", "增加", "提升"):
+        if any(verb + name in goal for name in (metric_name, variable) if name):
+            return f"试点前后记录“{title}”的基线和变化，核对能否达到“{verb}{metric_name}”的目标。"
+    return f"试点前后按相同口径记录“{title}”的基线及其变化，由团队确认期望方向与可接受幅度。"
 
 
 def synthesize_national_award_recommendations(
@@ -323,7 +334,7 @@ def synthesize_national_award_recommendations(
     is_small_sample_null: bool = False,
 ) -> dict[str, Any]:
     """Synthesize National-Award 4-element recommendations (KPI + ROI + Stop-Loss) while strictly isolating p >= 0.05 variables."""
-    valid_snaps = {str(r.get("snapshot_id") or "") for r in sandbox.receipts if r.get("snapshot_id")}
+    valid_snaps = {str(r["snapshot_id"]) for r in sandbox.receipts if r.get("snapshot_id") and sandbox.is_current_receipt(r)}
     latest_lin: dict[str, dict[str, Any]] = {}
     latest_logit: dict[str, dict[str, Any]] = {}
     latest_group: dict[tuple[str, str], dict[str, Any]] = {}
@@ -426,7 +437,7 @@ def synthesize_national_award_recommendations(
             ),
         })
 
-    # 1. Verified Simpson's Paradox subgroup reversals (both strata p < 0.05)
+    # 1. Opposite within-stratum slopes (both strata p < 0.05)
     seen_reversals: set[tuple[str, str, str]] = set()
     for snap_id, params, rev in subgroup_reversals:
         mod_code = str(rev.get("moderator") or "")
@@ -670,51 +681,35 @@ def synthesize_national_award_recommendations(
         out_label = str(cand["out_label"])
         p_val = float(cand["p_val"])
         p_fmt = _fmt_p(p_val)
-        entity = _select_named_target_entity(geography, goal, f"{var_label} {out_label}")
+        entity = "由项目团队与实际服务负责人确认的试点执行组"
 
         if cand["kind"] == "subgroup_reversal":
             empirical_anchor = (
                 f"实证断点锚点（快照 {snap_id}）：按“{cand['mod_label']}”分层检验表明，"
-                f"“{cand['pos_group']}”群体呈显著正向驱动（B={cand['pos_slope']}，{_fmt_p(cand['pos_p'])}），"
-                f"而“{cand['neg_group']}”群体呈显著负向抑制（B={cand['neg_slope']}，{_fmt_p(cand['neg_p'])}）"
+                f"“{cand['pos_group']}”组在当前样本中呈正向关联（B={cand['pos_slope']}，{_fmt_p(cand['pos_p'])}），"
+                f"而“{cand['neg_group']}”组在当前样本中呈负向关联（B={cand['neg_slope']}，{_fmt_p(cand['neg_p'])}）"
             )
             concrete_action = (
-                f"摒弃全样本单一推行方案，面向“{cand['neg_group']}”群体开通免复杂绑定的语音直连与社区人工代办通道以降低学习摩擦，"
-                f"面向“{cand['pos_group']}”群体配置亲属协同提醒与标准化进阶服务清单"
+                f"分别在“{cand['neg_group']}”与“{cand['pos_group']}”中访谈并试行可选措施，"
+                f"分组记录“{out_label}”变化，再决定是否扩大试点"
             )
         elif cand["kind"] == "linear":
             b_val = float(cand["b_val"])
             beta_val = float(cand["beta_val"])
-            dir_txt = "正向驱动" if b_val >= 0 else "负向制约"
+            dir_txt = "正向关联" if b_val >= 0 else "负向关联"
             empirical_anchor = (
                 f"实证断点锚点（快照 {snap_id}）：回归模型证实“{var_label}”对“{out_label}”呈统计显著{dir_txt}"
                 f"（B={round(b_val, 4)}，标准化 β={round(beta_val, 4)}，{p_fmt}）"
             )
-            if b_val >= 0:
-                concrete_action = (
-                    f"围绕“{var_label}”实施标准化触点升级，将关键服务体验指标纳入一线网点周度核查清单，"
-                    "按片区网格配备现场操作指引卡与首问响应专员"
-                )
-            else:
-                concrete_action = (
-                    f"针对“{var_label}”暴露的体验阻力开展流程精简整改，裁撤非必要前置审批与繁琐验证环节，"
-                    "建立异常反馈 24 小时跟进处置台账"
-                )
+            concrete_action = f"记录“{var_label}”与“{out_label}”的基线，试点前核实可调整的环节并选定对照条件"
         elif cand["kind"] == "logistic":
             b_val = float(cand["b_val"])
             or_val = float(cand["or_val"])
             empirical_anchor = (
-                f"实证断点锚点（快照 {snap_id}）：二元 Logistic 检验表明“{var_label}”显著改变“{out_label}”发生优势比"
+                f"实证断点锚点（快照 {snap_id}）：二元 Logistic 检验表明“{var_label}”与“{out_label}”的发生优势存在显著关联"
                 f"（Logit B={round(b_val, 4)}，OR={round(or_val, 3)}，{p_fmt}）"
             )
-            if b_val >= 0:
-                concrete_action = (
-                    f"聚焦“{var_label}”达标阈值开展阶梯式试用转正服务，为首次体验合格对象提供透明计费对照单与到期续约提醒"
-                )
-            else:
-                concrete_action = (
-                    f"围绕“{var_label}”对应的流失风险点设立前置预警与人工回访机制，优先修复高频受阻操作步骤"
-                )
+            concrete_action = f"按“{var_label}”记录各组“{out_label}”的发生率及分母，试点检验候选措施的作用"
         else:
             est_txt = round(float(cand["est_val"]), 4) if cand.get("est_val") is not None else "显著"
             empirical_anchor = (
@@ -725,13 +720,10 @@ def synthesize_national_award_recommendations(
                 f"依据“{var_label}”显著差异特征制定分档资源投放标准，优先向薄弱队列倾斜基层服务频次与履约巡检配额"
             )
 
-        lift_pct = round(min(18.0, max(5.0, float(cand["strength"]) * 14.0)), 1)
-        kpi_target = f"首期 8 周对照试点内，试点组“{out_label}”核心均值或转化率较基线净提升 ≥{lift_pct}%，履约准点合格率保持 ≥92.0%"
-        roi_constraint = "单样本边际改造成本控制在预算上限 10% 以内，试点周期边际投入产出比 ROI ≥ 1.25"
-        stoploss_threshold = (
-            "止损熔断阈值：若连续 2 周试点组核心指标净增幅低于 2.0%、单均履约成本超支逾 15%，"
-            "或服务退订与投诉率超过 3.0%，立即触发试点熔断并回退至基线方案复盘"
-        )
+
+        kpi_target = _pilot_measure(sandbox, str(cand["out_code"]), goal)
+        roi_constraint = "试点单列新增成本与收益，取得预算和收益口径后再估算 ROI。"
+        stoploss_threshold = "止损熔断阈值由负责人依据基线、成本与可承受风险在试点前确认。"
         kpi_and_stoploss = f"{kpi_target}；{roi_constraint}；{stoploss_threshold}。"
         full_statement = (
             f"（{idx}）{empirical_anchor}。建议由{entity}牵头，{concrete_action}。"
@@ -740,6 +732,7 @@ def synthesize_national_award_recommendations(
 
         recommendations.append({
             "recommendation_id": f"rec_{idx}",
+            "status": "proposed",
             "target_variable": str(cand["var_code"]),
             "target_label": var_label,
             "outcome_variable": str(cand["out_code"]),
@@ -761,7 +754,7 @@ def synthesize_national_award_recommendations(
             break
 
     guardrail_notice = (
-        f"已输出 {len(recommendations)} 项满足实证断点、具名科室、实体方案与量化 KPI 及止损阈值的四要素行动建议；"
+        f"已输出 {len(recommendations)} 项已关联统计结果的候选试点建议；"
         f"同时将 {len(isolated_nonsig)} 项 p>=0.05 非显著路径予以硬性隔离，杜绝无显著依据的对策外推。"
         if recommendations or isolated_nonsig
         else "当前尚未执行参数显著性检验，待完成回归或组间检验后自动生成量化行动方案。"
@@ -2832,6 +2825,96 @@ def build_planted_trap_benchmark() -> tuple[str, list[dict[str, Any]], list[dict
     return title, questions, rows
 
 
+def _finding_for_review(sandbox: StatisticalSandbox, data_summary_payload: dict[str, Any]) -> tuple[dict, list[dict]]:
+    available = {
+        rec["snapshot_id"]: rec for rec in sandbox.receipts
+        if rec.get("snapshot_id") and sandbox.is_current_receipt(rec)
+        and rec.get("n_effective", 0) > 0
+    }
+    requested = data_summary_payload.get("snapshot_ids")
+    referenced = isinstance(requested, list) and bool(requested) and all(
+        isinstance(sid, str) and sid in available for sid in requested
+    )
+    if referenced:
+        receipts = [available[sid] for sid in dict.fromkeys(requested)]
+    elif requested:
+        # An explicit outdated or malformed citation cannot be replaced with unrelated evidence.
+        receipts = []
+    else:
+        # Select one result to summarize in its own words; do not attach an uncited model narrative.
+        receipts = [next(reversed(available.values()))] if available else []
+    reversal_receipt = next((
+        rec for rec in receipts if rec.get("operator") == "scan_subgroup_heterogeneity" and rec.get("reversals")
+    ), None)
+
+    cleaned_n = len(sandbox.active_rows)
+    honesty = _summarize_receipts_honesty(receipts, cleaned_n)
+    default_scope = "所有定量发现仅对已清洗样本在受控横断口径下成立，外推前须经历小规模对照试点验证。"
+    raw_summary = str(data_summary_payload.get("summary") or "").strip() if referenced else ""
+    states_small_null = False
+
+    if reversal_receipt is not None:
+        headline = reversal_receipt["summary"]
+        paradox_detail = "全样本和各组斜率分别估计。组内检验只比较各自斜率与零的差异。"
+        scope_boundary = "这是当前样本的分层关联。比较组间斜率差异还需要单独检验交互项；行动效果需另行验证。"
+        if honesty["special_warnings"]:
+            scope_boundary += f"专项边界告警：{', '.join(honesty['special_warnings'])}。"
+    elif honesty["is_small_sample_null"]:
+        states_small_null = (
+            bool(raw_summary)
+            and ("小样本" in raw_summary or f"n={cleaned_n}" in raw_summary)
+            and any(tok in raw_summary for tok in ("未达到", "不显著", "p≥0.05", "未检出稳健主效应", "未支持", "功效不足"))
+        )
+        headline = (
+            raw_summary
+            if states_small_null
+            else f"小样本（n={cleaned_n}）下已执行的主效应检验未达到统计显著水平（p≥0.05），未支持存在稳健主效应。"
+        )
+        paradox_detail = f"受限于样本量较小（n={cleaned_n}）与统计功效不足，已执行的主效应检验结果不显著；严禁将不显著解释为“无差异”或对外推广。"
+        scope_boundary = f"当前有效样本量不足（n={cleaned_n}<30）且核心检验均不显著，仅可作为探索性先导基线，严禁据此作出因果或政策推广断言。"
+    else:
+        headline = raw_summary or (str(receipts[0].get("summary") or "请根据结果表补写发现。") if receipts else "尚无可引用的统计结果，待补充分析。")
+        detail_parts: list[str] = []
+        if honesty["has_ridge"] and honesty["has_pen_logit"]:
+            detail_parts.append("主效应回归与二元转化模型已分别经 Ridge 收缩与 L2 惩罚 Logistic 修正。")
+        elif honesty["has_ridge"]:
+            detail_parts.append("高共线特征已切换 Ridge 收缩估计。")
+        elif honesty["has_pen_logit"]:
+            detail_parts.append("二元转化模型已针对准完全分离启用 L2 惩罚 Logistic 稳定参数。")
+        if honesty["has_scale_purified"]:
+            detail_parts.append("量表异常 CITC 题项已完成自主净化并重构构念。")
+        if honesty["has_nonparam_fallback"]:
+            detail_parts.append("强偏态连续结果已自动降级为非参数检验（Mann-Whitney U / Kruskal-Wallis H）。")
+        if honesty["special_warnings"]:
+            detail_parts.append(
+                f"针对触发的专项稳健边界预警（{', '.join(honesty['special_warnings'])}），已按对应稳健估计与样本约束规则限定结论口径。"
+            )
+        paradox_detail = (
+            "".join(detail_parts)
+            if detail_parts
+            else "解释限于列出的样本与统计结果。" if receipts else "请提供当前研究问题对应的结果表、样本口径和计算记录。"
+        )
+        scope_boundary = (
+            f"已触发专项边界告警（{', '.join(honesty['special_warnings'])}），相关因果/试验/合并结论严格受限于当前识别假设与删失/异质性边界，禁止无条件外推。"
+            if honesty["special_warnings"]
+            else default_scope
+        )
+
+    mechanism_text = (
+        headline
+        if reversal_receipt is not None or (honesty["is_small_sample_null"] and not states_small_null)
+        else (raw_summary or headline)
+    )
+
+    return {
+        "headline": clean_outbound_text(headline),
+        "mechanism": clean_outbound_text(mechanism_text),
+        "paradoxDetail": clean_outbound_text(paradox_detail),
+        "scopeBoundary": clean_outbound_text(scope_boundary),
+        "supportingSnapshots": [rec["snapshot_id"] for rec in receipts],
+    }, receipts
+
+
 async def execute_autonomous_research_core(
     *,
     project_id: str,
@@ -2852,6 +2935,7 @@ async def execute_autonomous_research_core(
     steering_note: str = "",
     max_rework_rounds: int = 2,
     prior_memory: list[dict[str, Any]] | None = None,
+    check_active: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Execute the 4-phase autonomous research loop against a fenced StatisticalSandbox."""
     use_native_agent_step = callable(getattr(provider, "agent_step", None))
@@ -2899,6 +2983,8 @@ async def execute_autonomous_research_core(
 
     def _consume(count: int = 1) -> None:
         nonlocal used_calls
+        if check_active is not None:
+            check_active()
         if used_calls + count > budget_cap_eff:
             raise ApiError(409, "run_lease_budget_exhausted", "研究探索租约预算已耗尽。")
         used_calls += count
@@ -2934,7 +3020,7 @@ async def execute_autonomous_research_core(
             "briefText": recalled_memory["briefText"],
         })
 
-    if not is_resuming:
+    if not is_resuming or (resume_state or {}).get("rebuildEvidence"):
         # ---- Phase 1: Grounding & Hypothesis Setup ----
         rq_node = graph.upsert_node(
             node_id="rq-main",
@@ -3224,6 +3310,7 @@ async def execute_autonomous_research_core(
         "你是 EVI-X 自主实证研究 Agent（Data Explorer）。你看不到逐行答卷，只能调用受控统计分析工具。"
         "你必须根据工具回执中的 diagnostics 主动纠错：遇到直选样本执行清洗；使用 check_common_method_bias 检验 Harman 单因子(<40%)与游程随机性；"
         "遇到负向/低 CITC 剔除害群之马重算构念；用 compute_correlation_matrix 排查变量高共线并遇 VIF>5 切换 Ridge；遇到分离启用 L2 惩罚 Logit；遇到多期试点采用 estimate_staggered_did_att，高不确定预测使用 compute_conformal_prediction_band，需求属性优先分级调用 run_kano_better_worse，政策阈值门槛因果评估调用 estimate_rdd_sharp_local，观察性选择偏误采用 run_psm_balance_att，内生性混杂采用 estimate_iv_2sls，随机分流实验采用 run_ab_sequential_test，留存时长与删失分析采用 estimate_kaplan_meier_logrank，跨文献效应合成采用 run_meta_random_effects，多指标综合评价与区域排名采用 compute_entropy_topsis_rank，最后做中介与子群异质性扫描寻找方向反转，并在重大转向时调用 mutate_epistemic_graph。"
+        "最终总结在 summary 中写明观察到的结果，在 snapshot_ids 中仅列直接支持该总结的快照 ID。缺少结果时描述证据缺口。"
         "当常规 21 项统计检验工具不足以覆盖需求（如 Bootstrap 自助法置信区间、Cliff's Delta 非参效应量、基尼系数或特定分布稳健估计）时，可调用 run_custom_stat_script 执行纯 NumPy/标准库只读统计脚本并设置 RESULT={'summary','n_effective','metrics','table'} 登记结果；需要核验关键方法学文献或地区区县背景时可分别调用 verify_scholarly_citation 与 lookup_county_gazetteer。"
     )
     sandbox_context_obj: dict[str, Any] = {
@@ -3534,7 +3621,7 @@ async def execute_autonomous_research_core(
                 pivot_note = "已完成定制非参数与自助抽样稳健统计补充检验，并将可复核结果纳入证据链"
             elif op_name == "scan_subgroup_heterogeneity" and any(d.startswith("SUBGROUP_SIGN_REVERSAL:") for d in diags):
                 pivot_bucket = "h1"
-                pivot_note = "在分人群检验中捕获辛普森悖论式子群符号反转，已升级为核心母洞察"
+                pivot_note = "分层扫描发现两组斜率方向相反，已列为待独立审阅的样本内关联"
 
             if op_name not in ("mutate_epistemic_graph", "run_sandbox_plot") and snap_id:
                 graph.upsert_node(
@@ -3609,6 +3696,7 @@ async def execute_autonomous_research_core(
     def _build_checkpoint(next_iteration: int, pending_milestone: dict[str, Any] | None) -> dict[str, Any]:
         cp: dict[str, Any] = {
             "runId": effective_run_id,
+            "evidenceVersion": 2,
             "phase": "explore_and_pivot_data",
             "nextIteration": next_iteration,
             "budgetCap": budget_cap,
@@ -3675,11 +3763,16 @@ async def execute_autonomous_research_core(
                     ),
                 })
 
+            current_ids = list(dict.fromkeys(r["snapshot_id"] for r in sandbox.receipts if sandbox.is_current_receipt(r)))
+            model_messages = [*messages, {"role": "user", "content": (
+                "最终结论仅引用当前样本及变量版本有效的快照。\n<current-statistics>"
+                + json.dumps({"ids": current_ids}, separators=(",", ":")) + "</current-statistics>"
+            )}]
             if use_native_agent_step:
                 turn = await provider.agent_step(
                     cfg,
                     decrypted_key,
-                    messages,
+                    model_messages,
                     tools=phase2_tool_specs,
                     tool_choice="none" if iteration == iter_end else "auto",
                     limit=196608,
@@ -3766,7 +3859,7 @@ async def execute_autonomous_research_core(
                         "content": json.dumps(clipped, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                     })
             else:
-                raw_reply = await provider.workflow_step(cfg, decrypted_key, messages, 65536)
+                raw_reply = await provider.workflow_step(cfg, decrypted_key, model_messages, 65536)
                 parsed = strict_json(str(raw_reply))
                 if type(parsed) is not dict:
                     raise ProviderFailure("invalid_response")
@@ -3949,13 +4042,25 @@ async def execute_autonomous_research_core(
     rework_history: list[dict[str, Any]] = []
     reviewer_output: dict[str, Any] = {}
     deliverable_rev: dict[str, Any] = {}
-    rev_decision = "approve"
+    rev_decision = "pending"
     phase3_tool_specs = to_agent_tools(reviewer_tool_specs())
     plan_hints = AuthoredProvider._plan_variables_for_sandbox(sandbox.questions)
 
     for rework_round in range(max_rework_rounds + 1):
-        all_snap_ids = [rec["snapshot_id"] for rec in sandbox.receipts if rec.get("snapshot_id")]
+        candidate, evidence = _finding_for_review(sandbox, data_summary_payload)
+        supporting = candidate["supportingSnapshots"]
+        all_snap_ids = list(dict.fromkeys(rec["snapshot_id"] for rec in sandbox.receipts if sandbox.is_current_receipt(rec)))
         rev_tools = build_falsification_reviewer_tools(sandbox=sandbox, claimed_snapshot_ids=all_snap_ids)
+        verified_ids: set[str] = set()
+        evidence_gaps: list[str] = []
+        # Aggregate result excerpts are sufficient for checking the actual wording; raw survey rows stay local.
+        review_evidence = [{
+            "snapshotId": rec["snapshot_id"], "hash": rec["result_hash"], "operator": rec["operator"],
+            "n": rec["n_effective"], "metrics": rec["metrics"][:12], "metricCount": len(rec["metrics"]),
+            "summary": rec["summary"][:600], "headers": rec["table"]["headers"],
+            "rows": rec["table"]["rows"][:16], "rowCount": len(rec["table"]["rows"]),
+        } for rec in evidence]
+        candidate_hash = fingerprint({"candidate": candidate, "evidence": [rec["result_hash"] for rec in evidence]})
         rev_pred = next((k for k in sandbox.derived_variables), None) or (
             plan_hints["numeric_pool"][0] if plan_hints["numeric_pool"] else ""
         )
@@ -3965,7 +4070,7 @@ async def execute_autonomous_research_core(
         rev_messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": "你是独立对抗审稿 Agent（Adversarial Reviewer），必须用核验与子群挑战工具检验数据结论的稳健性与边界。",
+                "content": "你是独立对抗审稿 Agent（Adversarial Reviewer）。逐句核对 candidate 与 evidence，检查样本、方向和边界；用 verify_evidence_hashes 核验引用。若摘录中没有支撑具体主张的数据，返回 revise 并列明所缺结果。通过返回 deliverable.decision=approve。",
             },
             {
                 "role": "user",
@@ -3976,6 +4081,10 @@ async def execute_autonomous_research_core(
                     + json.dumps(
                         {
                             "reworkRound": rework_round,
+                            "goal": goal,
+                            "classification": sandbox.classification,
+                            "candidate": candidate,
+                            "evidence": review_evidence,
                             "outcome": plan_hints["outcome"] if can_challenge_sub else "",
                             "predictor": rev_pred if can_challenge_sub else "",
                             "moderators": plan_hints["moderators"] if can_challenge_sub else [],
@@ -3994,6 +4103,8 @@ async def execute_autonomous_research_core(
             try:
                 cres = rev_tools[cname](**cargs)
                 cdata = cres.data
+                if cname == "verify_evidence_hashes" and cdata.get("auditVerified") is True:
+                    verified_ids.update(cdata.get("verifiedSnapshots") or [])
                 diags = list(cdata.get("diagnostics") or [])
                 trace.append({
                     "phase": "falsify_and_review",
@@ -4141,7 +4252,20 @@ async def execute_autonomous_research_core(
             })
 
         deliverable_rev = reviewer_output.get("deliverable") if isinstance(reviewer_output.get("deliverable"), dict) else {}
-        rev_decision = str(deliverable_rev.get("decision") or "approve")
+        decision = deliverable_rev.get("decision")
+        rev_decision = decision if decision in ("approve", "revise") else "pending"
+        if rev_decision == "pending":
+            evidence_gaps.append("缺少明确的独立审稿决定，请复核本次候选措辞。")
+        if not supporting:
+            evidence_gaps.append("缺少与候选结论对应的当前统计结果，请补充结果表及有效样本口径。")
+        elif not set(supporting).issubset(verified_ids):
+            evidence_gaps.append("引用的统计快照尚未全部通过本轮核验，请重新核对结果与来源。")
+        if any(isinstance(check, dict) and check.get("result") == "fail" for check in (deliverable_rev.get("consistency_checks") or [])):
+            evidence_gaps.append("独立审稿仍有未通过的核查项，请修订后重新复核。")
+        if rev_decision == "approve" and (evidence_gaps or deliverable_rev.get("evidence_gaps")):
+            rev_decision = "pending"
+        if rev_decision == "revise" and not deliverable_rev.get("evidence_gaps"):
+            evidence_gaps.append(str(deliverable_rev.get("revision_request") or "请处理独立审稿的返工意见并再次提交。"))
         if rev_decision != "revise" or rework_round >= max_rework_rounds:
             break
 
@@ -4192,103 +4316,32 @@ async def execute_autonomous_research_core(
             phase_label="reanalyze",
         )
 
-    reversals = [
-        rev
-        for rec in sandbox.receipts
-        if rec.get("operator") == "scan_subgroup_heterogeneity"
-        for rev in (rec.get("reversals") or [])
-    ]
-    all_snap_ids = [rec["snapshot_id"] for rec in sandbox.receipts if rec.get("snapshot_id")]
-
-    # ---- Phase 4: Synthesize Mother Insight & Lock Epistemic Completeness ----
-    cleaned_n = len(sandbox.active_rows)
-    honesty = _summarize_receipts_honesty(sandbox.receipts, cleaned_n)
-    default_scope = "所有定量发现仅对已清洗样本在受控横断口径下成立，外推前须经历小规模对照试点验证。"
-    raw_summary = str(data_summary_payload.get("summary") or "").strip()
-    states_small_null = False
-
-    if reversals:
-        rev = reversals[0]
-        headline = (
-            f"按“{rev['moderator']}”分层后出现辛普森悖论式分化，“{rev['positive_stratum']['group']}”呈显著正向驱动"
-            f"（B={rev['positive_stratum']['slope']}, {_fmt_p(rev['positive_stratum']['p'])}），"
-            f"而“{rev['negative_stratum']['group']}”呈显著负向抑制（B={rev['negative_stratum']['slope']}, {_fmt_p(rev['negative_stratum']['p'])}）。"
-        )
-        paradox_detail = (
-            f"若不按“{rev['moderator']}”分层而直接解释总体均数（总斜率 B={rev['overall_slope']}, {_fmt_p(rev['overall_p'])}），"
-            f"将完全掩盖两类人群方向相反的行为机制。"
-        )
-        scope_boundary = (
-            f"已触发专项边界告警（{', '.join(honesty['special_warnings'])}）；{default_scope}"
-            if honesty["special_warnings"]
-            else default_scope
-        )
-    elif honesty["is_small_sample_null"]:
-        states_small_null = (
-            bool(raw_summary)
-            and ("小样本" in raw_summary or f"n={cleaned_n}" in raw_summary)
-            and any(tok in raw_summary for tok in ("未达到", "不显著", "p≥0.05", "未检出稳健主效应", "未支持", "功效不足"))
-        )
-        headline = (
-            raw_summary
-            if states_small_null
-            else f"小样本（n={cleaned_n}）下核心差异检验与回归均未达到统计显著水平（p≥0.05），未支持存在稳健主效应。"
-        )
-        paradox_detail = f"受限于样本量较小（n={cleaned_n}）与统计功效不足，未观测到显著效应或子群方向反转；严禁将不显著解释为“无差异”或对外推广。"
-        scope_boundary = f"当前有效样本量不足（n={cleaned_n}<30）且核心检验均不显著，仅可作为探索性先导基线，严禁据此作出因果或政策推广断言。"
-    else:
-        headline = raw_summary or f"围绕“{goal[:40]}”形成经实证检验的核心驱动机制。"
-        detail_parts: list[str] = []
-        if honesty["has_ridge"] and honesty["has_pen_logit"]:
-            detail_parts.append("主效应回归与二元转化模型已分别经 Ridge 收缩与 L2 惩罚 Logistic 修正，未检出子群方向反转。")
-        elif honesty["has_ridge"]:
-            detail_parts.append("高共线特征已切换 Ridge 收缩估计，未检出子群方向反转。")
-        elif honesty["has_pen_logit"]:
-            detail_parts.append("二元转化模型已针对准完全分离启用 L2 惩罚 Logistic 稳定参数，未检出子群方向反转。")
-        if honesty["has_scale_purified"]:
-            detail_parts.append("量表异常 CITC 题项已完成自主净化并重构构念。")
-        if honesty["has_nonparam_fallback"]:
-            detail_parts.append("强偏态连续结果已自动降级为非参数检验（Mann-Whitney U / Kruskal-Wallis H）。")
-        if honesty["special_warnings"]:
-            detail_parts.append(
-                f"针对触发的专项稳健边界预警（{', '.join(honesty['special_warnings'])}），已按对应稳健估计与样本约束规则限定结论口径。"
-            )
-        paradox_detail = (
-            "".join(detail_parts)
-            if detail_parts
-            else "未检出显著人群方向反转，全部核心统计结果已完成一致性复核。"
-        )
-        scope_boundary = (
-            f"已触发专项边界告警（{', '.join(honesty['special_warnings'])}），相关因果/试验/合并结论严格受限于当前识别假设与删失/异质性边界，禁止无条件外推。"
-            if honesty["special_warnings"]
-            else default_scope
-        )
-
-    mechanism_text = (
-        headline
-        if honesty["is_small_sample_null"] and not states_small_null
-        else (raw_summary or headline)
-    )
-
-    supporting = [sid for sid in all_snap_ids[-4:] if sid in graph.nodes]
+    supporting = candidate["supportingSnapshots"]
+    headline = candidate["headline"]
+    verified = rev_decision == "approve"
+    if not verified:
+        for node in graph.nodes.values():
+            if node.kind in ("claim", "mother_insight", "policy_lever") and node.status == "verified":
+                node.status = "dirty"
     graph.upsert_node(
         node_id="mother-insight",
         kind="mother_insight",
         label=headline[:240],
-        status="verified",
-        summary=paradox_detail,
+        status="verified" if verified else "dirty",
+        summary=candidate["paradoxDetail"],
         snapshot_ids=supporting,
     )
     for sid in supporting:
-        graph.add_edge(sid, "mother-insight", "synthesizes", note="核心统计快照聚合提炼母洞察")
+        if sid in graph.nodes:
+            graph.add_edge(sid, "mother-insight", "synthesizes", note="本轮审阅的候选结论引用此统计快照")
 
     falsification_node = graph.upsert_node(
         node_id="falsification-gate",
         kind="falsification_check",
-        label=f"独立结论复核{'已通过' if rev_decision == 'approve' else '建议复核'}（共核验 {len(all_snap_ids)} 项统计结果）",
+        label=f"独立结论复核{'已通过' if rev_decision == 'approve' else '建议复核'}（共核验 {len(verified_ids)} 项统计结果）",
         status="verified" if rev_decision == "approve" else "dirty",
-        summary=str(reviewer_output.get("summary") or "已完成分人群稳健性检验与结果一致性复核。"),
-        snapshot_ids=all_snap_ids[:10],
+        summary=str(reviewer_output.get("summary") or "等待独立审阅结论。"),
+        snapshot_ids=sorted(verified_ids),
     )
     graph.add_edge("mother-insight", falsification_node.id, "falsified_by")
 
@@ -4296,19 +4349,23 @@ async def execute_autonomous_research_core(
         sandbox,
         geography=geography,
         goal=goal,
-        is_small_sample_null=bool(honesty["is_small_sample_null"]),
+        is_small_sample_null=_summarize_receipts_honesty(sandbox.receipts, len(sandbox.active_rows))["is_small_sample_null"],
     )
-    policy_snaps = [sid for sid in action_synthesis["supporting_snapshots"] if sid in graph.nodes]
-    if action_synthesis["actionable_recommendations"] and policy_snaps:
+    approved_actions = [
+        rec for rec in action_synthesis["actionable_recommendations"]
+        if verified and rec["snapshot_id"] in supporting
+    ]
+    policy_snaps = list(dict.fromkeys(rec["snapshot_id"] for rec in approved_actions))
+    if approved_actions:
         policy_node = graph.upsert_node(
             node_id="policy-lever-pack",
             kind="policy_lever",
-            label=f"四要素量化行动建议与止损熔断方案（共 {len(action_synthesis['actionable_recommendations'])} 项显著干预条目）",
-            status="verified",
-            summary="；".join(r["full_statement"] for r in action_synthesis["actionable_recommendations"][:3])[:1450],
+            label=f"待确认的试点建议（共 {len(approved_actions)} 项）",
+            status="proposed",
+            summary="；".join(r["full_statement"] for r in approved_actions[:3])[:1450],
             snapshot_ids=policy_snaps[:10],
         )
-        graph.add_edge("mother-insight", policy_node.id, "mitigated_by", note="仅基于 p<0.05 显著断点构建量化KPI与止损阈值方案")
+        graph.add_edge("mother-insight", policy_node.id, "mitigated_by", note="建议经团队确认后试点，实施效果待评估")
 
     for node in graph.nodes.values():
         if node.status == "dirty" and node.kind in ("hypothesis", "claim") and any(
@@ -4319,9 +4376,9 @@ async def execute_autonomous_research_core(
     completeness = graph.audit_completeness()
     registered_results = export_registered_results(sandbox)
     deliverable_out = sandbox.build_deliverable()
-    deliverable_out["actionable_recommendations"] = action_synthesis["actionable_recommendations"]
+    deliverable_out["actionable_recommendations"] = approved_actions
     deliverable_out["isolated_nonsignificant_predictors"] = action_synthesis["isolated_nonsignificant_predictors"]
-    deliverable_out["recommendation_guardrail_notice"] = action_synthesis["guardrail_notice"]
+    deliverable_out["recommendation_guardrail_notice"] = f"可供讨论的试点建议 {len(approved_actions)} 项。实施目标和停止条件需要负责人确认。"
     deliverable_out["grand_finals_exhibits"] = summarize_grand_finals_exhibits(sandbox)
     _emit("completed", {
         "status": "completed",
@@ -4364,15 +4421,13 @@ async def execute_autonomous_research_core(
             **graph.to_dict(),
             "completeness": completeness,
         },
-        "motherInsight": {
-            "headline": headline,
-            "mechanism": mechanism_text,
-            "paradoxDetail": paradox_detail,
-            "scopeBoundary": scope_boundary,
-            "supportingSnapshots": all_snap_ids,
-        },
+        "motherInsight": candidate,
         "falsificationReport": {
             "decision": rev_decision,
+            "evidenceStatus": "verified" if verified else "pending",
+            "candidateHash": candidate_hash,
+            "verifiedSnapshots": sorted(verified_ids),
+            "evidenceGaps": [*evidence_gaps, *(deliverable_rev.get("evidence_gaps") or [])],
             "summary": str(reviewer_output.get("summary") or ""),
             "findings": list(deliverable_rev.get("findings") or []),
             "consistencyChecks": list(deliverable_rev.get("consistency_checks") or []),
@@ -4425,9 +4480,19 @@ class AutonomousResearchService:
         project_id: str,
         run_id: str,
         initial_seq: int,
+        execution_revision: int,
         preserved_meta: dict[str, Any],
     ):
         seq_box = [initial_seq]
+
+        def check_active() -> None:
+            with self._fenced_db(engine, user_id) as s:
+                state = s.execute(
+                    select(AutonomousRun.status, AutonomousRun.revision)
+                    .where(AutonomousRun.id == run_id, AutonomousRun.project_id == project_id)
+                ).one_or_none()
+                if state != ("running", execution_revision):
+                    raise _RunSuperseded()
 
         def emit_event(event_type: str, payload: dict[str, Any]) -> None:
             with self._fenced_db(engine, user_id) as s:
@@ -4436,9 +4501,8 @@ class AutonomousResearchService:
                     .where(AutonomousRun.id == run_id, AutonomousRun.project_id == project_id)
                     .with_for_update()
                 ).scalar_one_or_none()
-                if run_row is None or run_row.status == "cancelled":
-                    s.rollback()
-                    return
+                if run_row is None or (run_row.status, run_row.revision) != ("running", execution_revision):
+                    raise _RunSuperseded()
                 current_max = s.scalar(
                     select(func.coalesce(func.max(AutonomousRunEvent.seq), 0)).where(AutonomousRunEvent.run_id == run_id)
                 ) or 0
@@ -4465,9 +4529,8 @@ class AutonomousResearchService:
                     .where(AutonomousRun.id == run_id, AutonomousRun.project_id == project_id)
                     .with_for_update()
                 ).scalar_one_or_none()
-                if run_row is None or run_row.status == "cancelled":
-                    s.rollback()
-                    return
+                if run_row is None or (run_row.status, run_row.revision) != ("running", execution_revision):
+                    raise _RunSuperseded()
                 merged_cp = {**deepcopy(preserved_meta), **deepcopy(checkpoint_data)}
                 run_row.checkpoint_json = merged_cp
                 run_row.epistemic_graph_json = deepcopy(graph_dict)
@@ -4475,7 +4538,7 @@ class AutonomousResearchService:
                 run_row.updated_at = now()
                 s.commit()
 
-        return emit_event, save_checkpoint
+        return emit_event, save_checkpoint, check_active
 
     def _upsert_project_memory(
         self,
@@ -4490,54 +4553,33 @@ class AutonomousResearchService:
         ts = now()
         entries: list[tuple[str, str, str, str, list[str]]] = []
 
-        # 1. Cleaning rules
-        cleaning_log = list((view.get("deliverable") or {}).get("cleaning_log") or [])
-        for entry in cleaning_log[:8]:
-            if not isinstance(entry, dict):
-                continue
-            rule = str(entry.get("rule") or "cleaning_rule").strip()
-            reason = str(entry.get("reason") or rule).strip()
-            affected = entry.get("affected_rows")
-            summary = f"{reason}（影响 {affected} 行）" if affected is not None else reason
-            entries.append((f"cleaning:{rule}"[:120], "cleaning_rule", "active", summary[:1000], []))
-
-        # 2. Hypotheses & refuted/pivoted claims
-        ep_graph = view.get("epistemicGraph") or {}
-        for node in ep_graph.get("nodes") or []:
-            if not isinstance(node, dict):
-                continue
-            nid = str(node.get("id") or "").strip()
-            nkind = str(node.get("kind") or "")
-            nstatus = str(node.get("status") or "")
-            nlabel = str(node.get("label") or "")
-            nsum = str(node.get("summary") or "")
-            snaps = [str(s) for s in (node.get("snapshot_ids") or [])[:20]]
-            if not nid:
-                continue
-            if nstatus == "refuted":
-                entries.append((
-                    f"refuted:{nid}"[:120],
-                    "refuted_claim",
-                    "refuted",
-                    f"{nlabel} — {nsum}".strip(" —")[:1000],
-                    snaps,
-                ))
-            elif nstatus == "pivoted" and nkind in ("hypothesis", "construct", "claim"):
-                entries.append((
-                    f"pivot:{nid}"[:120],
-                    "hypothesis",
-                    "pivoted",
-                    f"{nlabel} — {nsum}".strip(" —")[:1000],
-                    snaps,
-                ))
-            elif nkind == "claim" and nstatus == "verified":
-                entries.append((
-                    f"claim:{nid}"[:120],
-                    "hypothesis",
-                    "active",
-                    f"{nlabel} — {nsum}".strip(" —")[:1000],
-                    snaps,
-                ))
+        dataset = view.get("datasetSummary") or {}
+        classification = dataset.get("classification")
+        if classification not in ("simulated", "user_provided"):
+            return
+        report = view.get("falsificationReport") or {}
+        insight = view.get("motherInsight") or {}
+        refs = list(insight.get("supportingSnapshots") or [])
+        hashes = {
+            item["id"]: item["resultHash"] for item in (view.get("registeredResults") or [])
+            if item.get("id") and item.get("resultHash") and item.get("sourceHash") == dataset.get("sha256")
+            and item.get("classification") == classification
+        }
+        reviewed = (
+            view.get("status") == "completed" and report.get("decision") == "approve"
+            and report.get("evidenceStatus") == "verified" and bool(refs)
+            and set(refs).issubset(report.get("verifiedSnapshots") or []) and set(refs).issubset(hashes)
+            and report.get("candidateHash") == fingerprint({"candidate": insight, "evidence": [hashes[sid] for sid in refs]})
+        )
+        if reviewed:
+            for entry in (view.get("deliverable") or {}).get("cleaning_log", [])[:8]:
+                if not isinstance(entry, dict):
+                    continue
+                rule = str(entry.get("rule") or "cleaning_rule").strip()
+                reason = str(entry.get("reason") or rule).strip()
+                affected = entry.get("affected_rows")
+                summary = f"{reason}（影响 {affected} 行）" if affected is not None else reason
+                entries.append((f"cleaning:{rule}"[:120], "cleaning_rule", "active", summary[:1000], []))
 
         # 3. Steering preference
         clean_steer = steering_note.strip()
@@ -4563,7 +4605,7 @@ class AutonomousResearchService:
                 ))
         elif view.get("status") == "completed":
             mi = view.get("motherInsight") or {}
-            if isinstance(mi, dict) and mi.get("headline"):
+            if reviewed and mi.get("headline"):
                 entries.append((
                     f"mother_insight:{run_id[:16]}",
                     "mother_insight",
@@ -4572,13 +4614,12 @@ class AutonomousResearchService:
                     [str(s) for s in (mi.get("supportingSnapshots") or [])[:20]],
                 ))
             rep = view.get("falsificationReport") or {}
-            decision = str(rep.get("decision") or "approve")
             findings = [f for f in (rep.get("findings") or []) if isinstance(f, dict)]
-            if decision == "approve":
+            if reviewed:
                 summary_gap = (
                     f"已核验通过，需注意结论适用边界（{findings[0].get('issue', '')}）"[:1000]
                     if findings
-                    else "全部统计证据链与子群稳健性检验已闭环解决。"
+                    else "本轮候选发现的引用结果已复核。"
                 )
                 entries.append((f"gap:{run_id[:16]}", "evidence_gap", "resolved", summary_gap, []))
             else:
@@ -4587,6 +4628,9 @@ class AutonomousResearchService:
 
         deduped: dict[str, tuple[str, str, str, str, list[str]]] = {item[0]: item for item in entries}
         for memory_key, kind, status, summary, snapshot_refs in deduped.values():
+            if classification == "simulated":
+                memory_key = ("sim:" + memory_key)[:120]
+                summary = ("模拟材料：" + summary)[:1000]
             stmt = pg_insert(ProjectEpistemicMemory).values(
                 id=new_id(),
                 project_id=project_id,
@@ -4689,7 +4733,7 @@ class AutonomousResearchService:
                 "title": str(cp.get("datasetTitle") or run_row.goal[:150]),
                 "datasetRef": run_row.dataset_ref,
                 "datasetMode": run_row.dataset_mode,
-                "classification": "simulated" if run_row.dataset_mode == "planted_trap_benchmark" else "user_provided",
+                "classification": "simulated" if run_row.dataset_mode == "planted_trap_benchmark" or cp.get("datasetClassification") == "simulated" else "user_provided",
                 "rawRowCount": 0,
                 "cleanedRowCount": 0,
                 "variables": 0,
@@ -4719,10 +4763,25 @@ class AutonomousResearchService:
             "recalledMemory": deepcopy(cp.get("recalledMemory")) if isinstance(cp.get("recalledMemory"), dict) else format_project_epistemic_memory([]),
         }
 
-    def _load_prior_memory(self, session, project_id: str) -> list[dict[str, Any]]:
+    def _load_prior_memory(self, session, project_id: str, sandbox: StatisticalSandbox) -> list[dict[str, Any]]:
+        report = AutonomousRun.checkpoint_json["lastView"]["falsificationReport"]
+        source = AutonomousRun.checkpoint_json["lastView"]["datasetSummary"]
+        classification = "simulated" if sandbox.classification == "simulated" else "user_provided"
         mem_rows = session.execute(
             select(ProjectEpistemicMemory)
-            .where(ProjectEpistemicMemory.project_id == project_id)
+            .join(AutonomousRun, AutonomousRun.id == ProjectEpistemicMemory.run_id)
+            .where(
+                ProjectEpistemicMemory.project_id == project_id, AutonomousRun.project_id == project_id,
+                source["classification"].as_string() == classification,
+                or_(
+                    ProjectEpistemicMemory.kind == "preference",
+                    and_(ProjectEpistemicMemory.kind == "evidence_gap", ProjectEpistemicMemory.status == "active",
+                         AutonomousRun.dataset_sha256 == sandbox.dataset_sha256),
+                    and_(AutonomousRun.status == "completed", AutonomousRun.dataset_sha256 == sandbox.dataset_sha256,
+                         report["evidenceStatus"].as_string() == "verified",
+                         report["decision"].as_string() == "approve"),
+                ),
+            )
             .order_by(ProjectEpistemicMemory.updated_at.desc())
             .limit(40)
         ).scalars().all()
@@ -4737,7 +4796,7 @@ class AutonomousResearchService:
             for m in mem_rows
         ]
 
-    def _record_execution_failure(self, *, engine, user_id: str, project_id: str, run_id: str, idempotency_key: str | None, exc: Exception) -> None:
+    def _record_execution_failure(self, *, engine, user_id: str, project_id: str, run_id: str, idempotency_key: str | None, exc: Exception, execution_revision: int | None = None) -> bool:
         err_code = str(getattr(exc, "code", None) or "execution_failed")[:48]
         err_msg = str(getattr(exc, "message", None) or str(exc) or err_code)[:300]
         with self._fenced_db(engine, user_id) as s:
@@ -4746,25 +4805,28 @@ class AutonomousResearchService:
                 .where(AutonomousRun.id == run_id, AutonomousRun.project_id == project_id)
                 .with_for_update()
             ).scalar_one_or_none()
-            if run_row is not None and run_row.status in ("running", "awaiting_milestone"):
-                current_max = s.scalar(
-                    select(func.coalesce(func.max(AutonomousRunEvent.seq), 0)).where(AutonomousRunEvent.run_id == run_id)
-                ) or 0
-                s.add(
-                    AutonomousRunEvent(
-                        id=new_id(),
-                        run_id=run_id,
-                        project_id=project_id,
-                        created_by=user_id,
-                        seq=int(current_max) + 1,
-                        event_type="error",
-                        payload_json={"code": err_code, "message": err_msg},
-                        created_at=now(),
-                    )
+            if run_row is None or run_row.status != "running":
+                return False
+            if execution_revision is not None and run_row.revision != execution_revision:
+                return False
+            current_max = s.scalar(
+                select(func.coalesce(func.max(AutonomousRunEvent.seq), 0)).where(AutonomousRunEvent.run_id == run_id)
+            ) or 0
+            s.add(
+                AutonomousRunEvent(
+                    id=new_id(),
+                    run_id=run_id,
+                    project_id=project_id,
+                    created_by=user_id,
+                    seq=int(current_max) + 1,
+                    event_type="error",
+                    payload_json={"code": err_code, "message": err_msg},
+                    created_at=now(),
                 )
-                run_row.status = "failed"
-                run_row.revision += 1
-                run_row.updated_at = now()
+            )
+            run_row.status = "failed"
+            run_row.revision += 1
+            run_row.updated_at = now()
             if idempotency_key:
                 op_row = s.execute(
                     select(Operation)
@@ -4774,6 +4836,7 @@ class AutonomousResearchService:
                 if op_row is not None:
                     op_row.response = {"status": "failed", "runId": run_id, "projectId": project_id, "errorCode": err_code}
             s.commit()
+            return True
 
     async def create_run(self, *, project_id: str, user, session, check_session, raw_data: dict[str, Any]):
         uuid_string(project_id)
@@ -4886,11 +4949,12 @@ class AutonomousResearchService:
             sandbox = sdt.create_sandbox(artifact_refs=[ref])
 
         # Load prior project epistemic memories (summary only, no raw data)
-        prior_memory = self._load_prior_memory(session, project_id)
+        prior_memory = self._load_prior_memory(session, project_id, sandbox)
 
         engine = self.engine or session.get_bind()
         run_id = new_id()
         preserved_meta: dict[str, Any] = {
+            "evidenceVersion": 2,
             **service_meta,
             "datasetTitle": ds_title,
             "datasetClassification": sandbox.classification,
@@ -4938,12 +5002,13 @@ class AutonomousResearchService:
         session.commit()
 
         active_provider = self._resolve_provider()
-        emit_event, save_checkpoint = self._make_runtime_callbacks(
+        emit_event, save_checkpoint, check_active = self._make_runtime_callbacks(
             engine=engine,
             user_id=user.id,
             project_id=project_id,
             run_id=run_id,
             initial_seq=0,
+            execution_revision=0,
             preserved_meta=preserved_meta,
         )
 
@@ -4963,18 +5028,23 @@ class AutonomousResearchService:
                 run_id=run_id,
                 emit_event=emit_event,
                 save_checkpoint=save_checkpoint,
+                check_active=check_active,
                 prior_memory=prior_memory,
             )
+        except _RunSuperseded:
+            view = None
         except Exception as exc:
-            self._record_execution_failure(
+            if self._record_execution_failure(
                 engine=engine,
                 user_id=user.id,
                 project_id=project_id,
                 run_id=run_id,
                 idempotency_key=data["idempotencyKey"],
                 exc=exc,
-            )
-            raise
+                execution_revision=0,
+            ):
+                raise
+            view = None
         finally:
             secret_key = ""
 
@@ -4987,6 +5057,10 @@ class AutonomousResearchService:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one()
+        if view is None or (run_row.status, run_row.revision) != ("running", 0):
+            current = self._run_to_view(session, run_row)
+            session.commit()
+            return current
         event_count = int(
             session.scalar(select(func.count()).select_from(AutonomousRunEvent).where(AutonomousRunEvent.run_id == run_id)) or 0
         )
@@ -5217,7 +5291,8 @@ class AutonomousResearchService:
             session.commit()
             return result
 
-        # Reconstruct sandbox safely from dataset_mode before dropping DB locks
+        # Reconstruct from the frozen input; earlier checkpoints used a weaker working-sample identity.
+        rebuild_evidence = cp.get("evidenceVersion") != 2
         dataset_mode = run_row.dataset_mode
         if dataset_mode == "planted_trap_benchmark":
             ds_title, ds_questions, ds_rows = build_planted_trap_benchmark()
@@ -5255,12 +5330,17 @@ class AutonomousResearchService:
                 questions=inline_questions,
                 rows=inline_rows,
                 classification=ds_cls,
-                ref=str(cp.get("datasetRef") or run_row.dataset_ref or "") or None,
+                ref=None if rebuild_evidence else str(cp.get("datasetRef") or run_row.dataset_ref or "") or None,
             )
+
+        if dataset_mode in ("inline_dataset", "planted_trap_benchmark") and sandbox.dataset_sha256 != run_row.dataset_sha256:
+            if not rebuild_evidence or inline_dataset_legacy_digest(sandbox, ds_title) != run_row.dataset_sha256:
+                raise ApiError(409, "dataset_changed", "调查材料与暂停时的版本不一致，请重新启动探索。")
 
         svc_config = None
         secret_key = ""
         preserved_meta: dict[str, Any] = {
+            "evidenceVersion": 2,
             "datasetTitle": ds_title,
             "datasetClassification": sandbox.classification,
             "datasetRef": sandbox.dataset_ref,
@@ -5280,12 +5360,22 @@ class AutonomousResearchService:
             svc_config = config_view(service)
             secret_key = decrypt(self.settings, service)
 
-        prior_memory = self._load_prior_memory(session, project_id)
+        prior_memory = self._load_prior_memory(session, project_id, sandbox)
         current_max_seq = int(
             session.scalar(select(func.coalesce(func.max(AutonomousRunEvent.seq), 0)).where(AutonomousRunEvent.run_id == run_id)) or 0
         )
+        if rebuild_evidence:
+            cp = {
+                "rebuildEvidence": True, "usedCalls": run_row.used_calls, "budgetCap": run_row.budget_cap,
+                "epistemicGraph": EpistemicGraph(project_id=project_id).to_dict(),
+            }
+            run_row.dataset_sha256 = sandbox.dataset_sha256
+            run_row.dataset_ref = sandbox.dataset_ref
+            run_row.checkpoint_json = {**preserved_meta, **cp}
+            run_row.epistemic_graph_json = cp["epistemicGraph"]
         run_row.status = "running"
         run_row.revision += 1
+        execution_revision = run_row.revision
         run_row.updated_at = now()
         engine = self.engine or session.get_bind()
         run_goal = run_row.goal
@@ -5297,12 +5387,13 @@ class AutonomousResearchService:
         session.commit()
 
         active_provider = self._resolve_provider()
-        emit_event, save_checkpoint = self._make_runtime_callbacks(
+        emit_event, save_checkpoint, check_active = self._make_runtime_callbacks(
             engine=engine,
             user_id=user.id,
             project_id=project_id,
             run_id=run_id,
             initial_seq=current_max_seq,
+            execution_revision=execution_revision,
             preserved_meta=preserved_meta,
         )
 
@@ -5323,20 +5414,25 @@ class AutonomousResearchService:
                 run_id=run_id,
                 emit_event=emit_event,
                 save_checkpoint=save_checkpoint,
+                check_active=check_active,
                 resume_state=cp,
                 steering_note=effective_steering,
                 prior_memory=prior_memory,
             )
+        except _RunSuperseded:
+            view = None
         except Exception as exc:
-            self._record_execution_failure(
+            if self._record_execution_failure(
                 engine=engine,
                 user_id=user.id,
                 project_id=project_id,
                 run_id=run_id,
                 idempotency_key=run_idem_key if run_creator == user.id else None,
                 exc=exc,
-            )
-            raise
+                execution_revision=execution_revision,
+            ):
+                raise
+            view = None
         finally:
             secret_key = ""
 
@@ -5348,6 +5444,10 @@ class AutonomousResearchService:
             .with_for_update()
             .execution_options(populate_existing=True)
         ).scalar_one()
+        if view is None or (run_row.status, run_row.revision) != ("running", execution_revision):
+            current = self._run_to_view(session, run_row)
+            session.commit()
+            return current
         event_count = int(
             session.scalar(select(func.count()).select_from(AutonomousRunEvent).where(AutonomousRunEvent.run_id == run_id)) or 0
         )
@@ -5454,11 +5554,16 @@ class AutonomousResearchService:
         uuid_string(project_id)
         self.lock_user(session, user)
         self.owned_project(session, user, project_id)
+        last_view = AutonomousRun.checkpoint_json["lastView"]
         rows = session.execute(
-            select(ProjectEpistemicMemory)
+            select(ProjectEpistemicMemory,
+                   last_view["datasetSummary"]["classification"].as_string(),
+                   last_view["falsificationReport"]["evidenceStatus"].as_string())
+            .outerjoin(AutonomousRun, and_(AutonomousRun.id == ProjectEpistemicMemory.run_id,
+                                          AutonomousRun.project_id == ProjectEpistemicMemory.project_id))
             .where(ProjectEpistemicMemory.project_id == project_id)
             .order_by(ProjectEpistemicMemory.updated_at.desc())
-        ).scalars().all()
+        ).all()
         memories = [
             {
                 "id": m.id,
@@ -5468,16 +5573,18 @@ class AutonomousResearchService:
                 "kind": m.kind,
                 "status": m.status,
                 "summary": m.summary,
+                "classification": source_classification or "unknown",
+                "evidenceStatus": (evidence_status or "pending") if m.kind == "mother_insight" else "recorded",
                 "snapshotRefs": list(m.snapshot_refs or []),
                 "createdAt": _iso(m.created_at),
                 "updatedAt": _iso(m.updated_at),
             }
-            for m in rows
+            for m, source_classification, evidence_status in rows
         ]
         session.commit()
         return {"memories": memories}
 
-    def run_project_plot_sandbox(
+    async def run_project_plot_sandbox(
         self,
         *,
         project_id: str,
@@ -5533,14 +5640,15 @@ class AutonomousResearchService:
 
         session.commit()
         try:
-            res = execute_sandbox_plot(script, payload_data or {}, auto_repair=auto_repair)
+            render = partial(execute_sandbox_plot, script, payload_data or {}, auto_repair=auto_repair)
+            res = await asyncio.get_running_loop().run_in_executor(_SANDBOX_POOL, render)
         except SandboxSecurityError as exc:
             raise ApiError(422, "sandbox_security_error", f"图表绘制脚本未通过安全校验（{exc}）。") from None
         except SandboxExecutionError as exc:
             raise ApiError(422, "sandbox_execution_error", f"图表绘制执行未通过（{exc}）。") from None
         return {"projectId": project_id, **res}
 
-    def run_project_stat_sandbox(
+    async def run_project_stat_sandbox(
         self,
         *,
         project_id: str,
@@ -5629,13 +5737,15 @@ class AutonomousResearchService:
 
         session.commit()
         try:
-            res = execute_sandbox_readonly_stat(
+            compute = partial(
+                execute_sandbox_readonly_stat,
                 script,
                 questions=questions,
                 rows=rows,
                 dataset_sha256=ds_sha,
                 classification=cls_tag,
             )
+            res = await asyncio.get_running_loop().run_in_executor(_SANDBOX_POOL, compute)
         except SandboxSecurityError as exc:
             raise ApiError(422, "sandbox_security_error", f"统计计算脚本未通过安全校验（{exc}）。") from None
         except SandboxExecutionError as exc:

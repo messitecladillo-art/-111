@@ -63,7 +63,7 @@ import {
   computeSubgroupHeterogeneity,
   type StandardErrorMode,
 } from './heterogeneity-moderation-did.ts';
-import { tTwoSided } from './inference.ts';
+import { formatReportedPValues, tTwoSided } from './inference.ts';
 import {
   LPA_DEFAULT_K_RANGE,
   LPA_ENTROPY_THRESHOLD,
@@ -773,10 +773,9 @@ export interface GrandFinalsSourceMeta {
 }
 
 function cleanDisplayText(raw: string, fallback = ''): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

@@ -3,7 +3,7 @@
 Symmetrically implements the 6-module one-page empirical policy brief (`《致决策部门一页纸实证政策内参专报》`)
 alongside `apps/frontend/lib/executive-policy-brief.ts`:
 1. `recipient_and_hook` — 主送决策主体与核心母洞察
-2. `three_empirical_findings` — 三条核心实证发现与样本边界（附效应量、p < 0.0001 规范化、非强因果表述）
+2. `three_empirical_findings` — 三条核心实证发现与样本边界（附效应量、p 值原文精度、非强因果表述）
 3. `segment_targeting_matrix` — 异质性目标客群靶向清单（纯中文群组命名、拒绝 Cluster_0 裸代号）
 4. `thirty_day_parallel_pilot` — 30 天小步平行对照试点路径（干预组 vs 平行对照组、三阶段核验节奏）
 5. `budget_and_stoploss_redline` — 存量预算约束、目标 KPI 与一票止损熔断红线（拦截零成本 100% 夸张 ROI）
@@ -91,7 +91,7 @@ _FORBIDDEN_BRACKETS_TRANSLATE = str.maketrans(
 )
 _FORBIDDEN_BRACKETS_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])([pP])\s*[=＝]\s*(?:0\.0+|\.00+)(?![0-9])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _INLINE_BOLD_RE = re.compile(r"\*\*")
 
 
@@ -307,7 +307,7 @@ def _purify_brief_prose(raw: str, custom_terms: tuple[str, ...] | list[str] = ()
     text = text.translate(_FORBIDDEN_BRACKETS_TRANSLATE)
     text = _INLINE_BOLD_RE.sub("", text)
     text = _HEX_COLOR_RE.sub("", text)
-    text = _ZERO_P_RE.sub(r"\1 < 0.0001", text)
+    text = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", text)
     text = _QA_ABBREV_RE.sub("问辩", text)
     for rx, rep in _PRIVATE_JARGON_SUBS:
         text = rx.sub(rep, text)
@@ -897,7 +897,7 @@ def build_executive_policy_brief(
             if re.search(r"回归|OR\s*=|β|Bootstrap|中介|调节|简单斜率|Moran|KANO|WTP|组态|显著", s, re.IGNORECASE)
             and s != f1_cand
         ),
-        "多模型递进归因与机制分解显示，核心履约质量与可感知信任维度同目标行为意愿呈稳健正向条件统计关联（p < 0.0001）",
+        "待补充效应估计与检验原表，再判断关联方向和不确定性",
     )
     f3_cand = next(
         (

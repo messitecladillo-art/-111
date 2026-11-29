@@ -113,7 +113,7 @@ _FORBIDDEN_BRACKETS_TRANSLATE = str.maketrans(
 _FORBIDDEN_BRACKETS_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _NON_MATH_BRACE_RE = re.compile(r"[{}]")
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])([pP])\s*[=＝]\s*(?:0(?:\.0+)?|\.00+)(?![0-9.])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _INLINE_BOLD_RE = re.compile(r"\*\*")
 
 
@@ -187,7 +187,7 @@ def sanitize_rehearsal_prose(raw: str) -> str:
     text = _NON_MATH_BRACE_RE.sub("", text)
     text = _INLINE_BOLD_RE.sub("", text)
     text = _HEX_COLOR_RE.sub("", text)
-    text = _ZERO_P_RE.sub(r"\1 < 0.0001", text)
+    text = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", text)
     text = _QA_ABBREV_RE.sub("问辩", text)
     for rx, rep in _GLUED_STAT_RES:
         text = rx.sub(rep, text)
@@ -907,7 +907,16 @@ def _extract_empirical_anchors(payload: dict[str, Any], q_obj: dict[str, Any]) -
     m_alpha = re.search(r"(?:Cronbach['’]?s?\s*α|信度系数)\s*[=≈]\s*(0\.\d{2,3})", corpus, re.IGNORECASE)
     m_ave = re.search(r"AVE\s*[=≈>≥]\s*(0\.\d{2,3})", corpus, re.IGNORECASE)
     m_htmt = re.search(r"HTMT\s*[<≤=≈]\s*(0\.\d{2,3})", corpus, re.IGNORECASE)
-    m_or = re.search(r"\bOR\s*[=≈]\s*(\d+\.\d+)", corpus, re.IGNORECASE)
+    m_or = re.search(
+        r"\bOR\s*[=≈]\s*(\d+\.\d+)"
+        r"(?:[ \t]*[(（,，][ \t]*([pP]\s*[=＝<≤>≥]\s*(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?))?",
+        corpus, re.IGNORECASE,
+    )
+    effect_text = "核心解释变量的效应估计与不确定性待核对原表"
+    if m_or:
+        effect_text = f"优势比 OR = {m_or.group(1)}"
+        if m_or.group(2):
+            effect_text += f"（{sanitize_rehearsal_prose(m_or.group(2))}）"
     m_oster = re.search(r"[|｜]?δ\*?[|｜]?\s*[=≈>≥]\s*(\d+\.\d+)", corpus)
 
     has_sim = any(str(r.get("classification") or "").lower() == "simulated" for r in results) or bool(
@@ -934,7 +943,7 @@ def _extract_empirical_anchors(payload: dict[str, Any], q_obj: dict[str, Any]) -
         "alphaText": f"Cronbach's α = {m_alpha.group(1)}" if m_alpha else "Cronbach's α >= 0.80",
         "aveText": f"AVE = {m_ave.group(1)}" if m_ave else "AVE >= 0.50 且 CR >= 0.70",
         "htmtText": f"HTMT = {m_htmt.group(1)}" if m_htmt else "HTMT < 0.85 与 Fornell-Larcker 对角线准则",
-        "effectText": f"优势比 OR = {m_or.group(1)}（p < 0.0001）" if m_or else "核心解释变量条件关联显著（p < 0.0001）",
+        "effectText": effect_text,
         "osterText": f"Oster 选择比阈值 |δ*| = {m_oster.group(1)}" if m_oster else "Oster 未观测混淆选择比阈值 |δ*| >= 1.00 与 1%–99% 双侧缩尾检验",
         "hasSimulated": has_sim,
     }

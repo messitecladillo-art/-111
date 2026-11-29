@@ -65,7 +65,7 @@ def test_bad_cases_are_caught_by_preflight_gate_and_route(tmp_path: Path):
             {
                 "id": "s2",
                 "title": "二、统计建模结果",
-                "body": "有效样本量 n = 42。我们建立验证性因子分析 CFA 与 SEM 模型，RMSEA = 0.124，CFI = 0.81，模型拟合良好。Logistic回归得出 SE = 28.6。随后用 K-Means 聚类标签作为目标训练 GBDT 模型，准确率达 98%，证明分类有效。",
+                "body": "有效样本量 n = 42。我们建立验证性因子分析 CFA 与 SEM 模型，RMSEA = 0.124，CFI = 0.81，模型拟合良好。Logistic回归得出 SE = 28.6，原表 p=0。随后用 K-Means 聚类标签作为目标训练 GBDT 模型，准确率达 98%，证明分类有效。",
             },
             {
                 "id": "s3",
@@ -83,6 +83,8 @@ def test_bad_cases_are_caught_by_preflight_gate_and_route(tmp_path: Path):
     assert "blind_person_leak" in ids
     assert "page_budget_exceeded" in ids
     assert "micro_sample_factor_model" in ids
+    zero_p = next(c for c in res["checks"] if c["id"] == "zero_p_value_notation")
+    assert "核对未舍入" in zero_p["message"] and "p < 0.0001" not in zero_p["message"]
     assert "sem_fit_overreach" in ids
     assert "complete_separation_se" in ids
     assert "circular_cluster_classifier" in ids
@@ -116,7 +118,7 @@ def test_bad_cases_are_caught_by_preflight_gate_and_route(tmp_path: Path):
     draft_path.write_text(json.dumps(flawed, ensure_ascii=False), encoding="utf-8")
     cli = Path(__file__).resolve().parents[3] / "scripts" / "audit_submission_gate.py"
     proc = subprocess.run(
-        [sys.executable, str(cli), "--json", str(draft_path), "--format", "json"],
+        [sys.executable, "-X", "utf8", str(cli), "--json", str(draft_path), "--format", "json"],
         capture_output=True,
         text=True,
         encoding="utf-8",

@@ -108,7 +108,7 @@ _FORBIDDEN_BRACKET_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _NON_MATH_BRACE_RE = re.compile(r"(?<!\\)[{}]")
 _INLINE_BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])([pP])\s*=\s*0(?:\.0+)?(?![0-9.])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _QA_ABBREV_RE = re.compile(rf"(?<![A-Za-z0-9]){_w('Q', '/A')}(?![A-Za-z0-9])", re.IGNORECASE)
 
 _DE_TECH_SUBS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -265,7 +265,7 @@ def purify_citation_provenance_prose(
     out = _NON_MATH_BRACE_RE.sub("", out)
     out = _INLINE_BOLD_RE.sub(r"\1", out)
     out = _HEX_COLOR_RE.sub("", out)
-    out = _ZERO_P_RE.sub(r"\1 < 0.0001", out)
+    out = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", out)
     out = _QA_ABBREV_RE.sub("问辩", out)
     for rx, rep in _DE_TECH_SUBS:
         out = rx.sub(rep, out)

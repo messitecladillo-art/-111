@@ -481,8 +481,8 @@ test('reportFigureSVG and buildTableSVG neutralize XSS payloads and strip forbid
     }
     if (figure.kind !== 'table') {
       assert.ok(
-        texts.some(t => t.includes('p < 0.0001')),
-        `reportFigureSVG(${figure.kind}) should normalize p=0.000 to p < 0.0001`,
+        texts.some(t => t.includes('p 值按原精度显示为 0.000')),
+        `reportFigureSVG(${figure.kind}) should preserve the source precision of the rounded p value`,
       );
     }
   }

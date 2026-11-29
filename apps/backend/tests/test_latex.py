@@ -192,6 +192,39 @@ def test_two_passes_limits_slot_release_and_sanitized_diagnostics(settings, tmp_
     finally: compiler.slots.release(); compiler.slots.release()
 
 
+@pytest.mark.parametrize("timed_out, releases_on_retry", [(True, False), (True, True), (False, False)])
+def test_compile_cleanup_file_lock_preserves_timeout_and_reports_cleanup_failure(settings, tmp_path, monkeypatch, timed_out, releases_on_retry):
+    executable = tmp_path / "xelatex.exe"
+    executable.touch()
+    settings.latex_compiler = str(executable)
+    attempts = []
+    real_cleanup = latex.CompileDirectory.cleanup
+
+    def run(executable, directory, deadline):
+        if timed_out:
+            raise TimeoutError()
+        (directory / "document.pdf").write_bytes(b"%PDF-synthetic")
+        return 0, ""
+
+    def locked_cleanup(workspace):
+        attempts.append(workspace)
+        if releases_on_retry and len(attempts) > 1:
+            return real_cleanup(workspace)
+        raise PermissionError("synthetic file lock")
+
+    monkeypatch.setattr(latex, "run_pass", run)
+    monkeypatch.setattr(latex.CompileDirectory, "cleanup", locked_cleanup)
+    try:
+        result = latex.LatexCompiler(settings).compile("合成", "", SAFE, OPTIONS)
+        assert result["status"] == ("error" if timed_out else "unavailable")
+        assert ("超过时间上限" in result["diagnostics"][0]["message"]) == timed_out
+        assert result["pdfBase64"] is None
+        assert len(attempts) == (2 if timed_out else 1)
+    finally:
+        for workspace in set(attempts):
+            real_cleanup(workspace)
+
+
 def test_compiler_error_lines_are_body_relative_and_logs_are_not_exposed():
     source = latex.build_source("合成", "", "first\nsecond", OPTIONS)
     line = source.splitlines().index("% BODY START") + 3

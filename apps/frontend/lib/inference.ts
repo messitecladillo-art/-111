@@ -208,8 +208,12 @@ export function oneWayAnova(groups: number[][]): Anova | null {
   const used = groups.filter(g => g.length), all = used.flat(), k = used.length, n = all.length;
   if (k < 2 || n - k < 1) return null;
   const grand = mean(all);
-  const between = used.reduce((s, g) => s + g.length * (mean(g) - grand) ** 2, 0);
-  const within = used.reduce((s, g) => s + g.reduce((t, v) => t + (v - mean(g)) ** 2, 0), 0);
+  let between = 0, within = 0;
+  for (const group of used) {
+    const groupMean = mean(group);
+    between += group.length * (groupMean - grand) ** 2;
+    within += group.reduce((sum, value) => sum + (value - groupMean) ** 2, 0);
+  }
   if (!(within > 0)) return null;
   const df1 = k - 1, df2 = n - k, f = between / df1 / (within / df2);
   return { f, df1, df2, p: fUpper(f, df1, df2), etaSquared: between / (between + within) };
@@ -253,7 +257,12 @@ export function fisherExact(a: number, b: number, c: number, d: number): number 
   return Math.min(1, p);
 }
 
-/** APA-style number formatting used in report lines. */
+/** Preserve the precision of p values quoted from a source table. */
+export function formatReportedPValues(text: string): string {
+  return text.replace(/\bp\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?!\w|\.\d)/giu, 'p 值按原精度显示为 $1');
+}
+
+/** APA-style formatting for a computed probability. */
 export function formatP(p: number | null): string {
   if (p === null || !Number.isFinite(p)) return 'p 不定义';
   return p < 0.001 ? 'p < .001' : `p = ${p.toFixed(3).replace(/^0/, '')}`;
