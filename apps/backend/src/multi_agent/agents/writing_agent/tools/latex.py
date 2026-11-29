@@ -5,6 +5,7 @@ from ..services.page_art import image_size, FRAME_IMAGE_FILE, cover_image_bytes,
 import base64
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 import hashlib
+import logging
 import math
 import os
 from pathlib import Path
@@ -507,6 +508,21 @@ def compiler_diagnostic(log, source):
     return diagnostic(message, line)
 
 
+class CompileDirectory(tempfile.TemporaryDirectory):
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            self.cleanup()
+        except PermissionError:
+            if not isinstance(exc, TimeoutError):
+                raise
+            # Windows can retain a compiler file handle briefly after the timed-out job closes.
+            time.sleep(0.1)
+            try:
+                self.cleanup()
+            except PermissionError:
+                logging.getLogger(__name__).warning("Timed-out LaTeX working directory is still locked.", exc_info=True)
+
+
 class LatexCompiler:
     def __init__(self, settings):
         self.settings = settings
@@ -527,7 +543,7 @@ class LatexCompiler:
             raise ApiError(429, "latex_busy", "当前排版任务队列已满，请稍后重试。")
         result["engine"] = "xelatex"
         try:
-            with tempfile.TemporaryDirectory(prefix="evix-latex-") as directory:
+            with CompileDirectory(prefix="evix-latex-") as directory:
                 directory = Path(directory)
                 (directory / "document.tex").write_text(source, encoding="utf-8", newline="\n")
                 if cover_image:
@@ -554,7 +570,7 @@ class LatexCompiler:
         except OverflowError:
             result["diagnostics"] = [diagnostic("排版导出体积超过容量上限，请精简内容后重试。")]
         except (OSError, subprocess.SubprocessError):
-            result.update(status="unavailable", diagnostics=[diagnostic("排版服务暂时不可用，请稍后重试或联系管理员。")])
+            result.update(status="unavailable", pdfBase64=None, diagnostics=[diagnostic("排版服务暂时不可用，请稍后重试或联系管理员。")])
         finally:
             self.slots.release()
         return result
