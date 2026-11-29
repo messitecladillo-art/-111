@@ -94,6 +94,14 @@ jobs:
           python-version: "3.12"
       - name: Unprivileged application role (synthetic test database only)
         run: psql -h 127.0.0.1 -p 55432 -U evix_admin -d evix_p0_test -c "CREATE ROLE evix_app LOGIN PASSWORD 'local-p0-app-only' NOSUPERUSER NOBYPASSRLS"
+      - name: Start API with locked production dependencies
+        env:
+          EVIX_MIGRATION_DATABASE_URL: postgresql+psycopg://evix_admin@127.0.0.1:55432/evix_runtime_smoke
+        run: |
+          createdb -h 127.0.0.1 -p 55432 -U evix_admin evix_runtime_smoke
+          uv sync --locked --no-dev
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync python tests/smoke_installed_runtime.py
       - run: uv sync --locked
       - name: Tests against the real migrations and RLS
         env:
