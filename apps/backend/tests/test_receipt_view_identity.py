@@ -75,3 +75,31 @@ def test_changing_a_score_invalidates_only_receipts_using_that_score():
     sb.purify_scale_reliability("score", ["b", "c"])
     assert sb.is_current_receipt(raw) and sb.is_current_receipt(other)
     assert not sb.is_current_receipt(score)
+
+
+def test_recalibrating_entropy_weights_clears_excluded_rows_and_expires_old_receipt():
+    variables = ("outcome", "partial_outcome", "treatment", "covariate")
+    questions = [{"id": name, "variable": name, "type": "number"} for name in variables]
+    answers = []
+    for i in range(48):
+        treatment = i % 2
+        covariate = (i // 2) % 12
+        outcome = 10 + covariate + treatment
+        answers.append({
+            "outcome": outcome, "partial_outcome": outcome if i else None,
+            "treatment": treatment, "covariate": covariate,
+        })
+    sandbox = make_sandbox(questions, answers)
+    first = sandbox.compute_entropy_balancing_att("outcome", "treatment", ["covariate"]).data
+    weight = first["derived_weight_variable"]
+    excluded_row = sandbox.active_rows[0]
+    assert excluded_row.visibility[weight] and excluded_row.answers[weight] > 0
+    assert sandbox.is_current_receipt(first)
+
+    second = sandbox.compute_entropy_balancing_att("partial_outcome", "treatment", ["covariate"]).data
+    assert second["derived_weight_variable"] == weight
+    assert excluded_row.answers[weight] is None
+    assert not excluded_row.visibility[weight]
+    assert all(row.visibility[weight] and row.answers[weight] > 0 for row in sandbox.active_rows[1:])
+    assert not sandbox.is_current_receipt(first)
+    assert sandbox.is_current_receipt(second)

@@ -12974,6 +12974,13 @@ class StatisticalSandbox:
 
         # Persist calibrated weight variable inside sandbox working view (zero raw row exfiltration in receipt)
         weight_var = "weight:ebal_calibrated"
+        self.derived_variables[weight_var] = {
+            "id": weight_var, "variable": weight_var, "label": "熵平衡校准权数", "type": "number",
+        }
+        # A later calibration can exclude rows which had a weight in an earlier fit.
+        for row in self.active_rows:
+            row.answers[weight_var] = None
+            row.visibility[weight_var] = False
         ctrl_pos_map = {idx_c: pos for pos, idx_c in enumerate(ctrl_idx)}
         for i_r, r_obj in enumerate(complete_row_refs):
             r_obj.answers[weight_var] = 1.0 if t_vec[i_r] == 1.0 else round(float(w_ctrl[ctrl_pos_map[i_r]]), 8)
