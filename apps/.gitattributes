@@ -1,0 +1,6 @@
+# Preserve the exact bytes used by the frozen asset manifest.
+backend/src/multi_agent/assets/survey-corpus-skills.json -text
+frontend/lib/agent/demo-study.ts text eol=lf
+frontend/lib/agent/draft.ts text eol=lf
+frontend/lib/agent/local-gateway-policy.ts text eol=lf
+frontend/lib/repro-script.ts text eol=lf

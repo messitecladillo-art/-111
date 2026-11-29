@@ -19,7 +19,7 @@ FROZEN_26_CORE_SHA256: dict[str, str] = {
     "apps/frontend/content/topic-advisor/regions.catalog.json": "db55266d7e1ca53cc75c6f7b83bfad03a216b950a2700441611660bf7a942595",
     "apps/frontend/content/topic-advisor/source-versions.json": "4df083cee5041fb1c035244d2e7c3a10a218d31393bfc53da27931b0e66f6525",
     "apps/frontend/content/topic-advisor/sources.json": "904b15899ac0f96796a214829297ddacf38a283ef83fe4653a7268f5c09961a7",
-    "apps/frontend/content/topic-advisor/topic-agent-source-versions.json": "611859993138c2797e679fd63699fc830a5268edd2075a8409a86e9542913093",
+    "apps/frontend/content/topic-advisor/topic-agent-source-versions.json": "3c11fa399ec7ccb0aab8e766f7b592bde56e3c58117cd5cadbe8ee62e34cd005",
     "apps/frontend/content/topic-advisor/train.json": "18f067e920f8a35a94d72ffafe09b5969d9f11808a6aa03c59e56fb82c454e1f",
     "apps/frontend/lib/agent/demo-study.ts": "69919274ca5bd14a5e03d1ee139e7a3c01fa07d85c659376f8d27bd5556433c6",
     "apps/frontend/lib/agent/draft.ts": "124b7f5c180ef11ad52f08a3160b122bb348adada9f7e52884c77c88616eb6df",
@@ -220,6 +220,11 @@ def test_verify_sha256_manifest_catches_tamper_deletion_and_unapproved_addition(
         "drifted": [],
         "unexpected": [],
     }
+
+    # A line-ending-only change must still fail the byte-for-byte guard.
+    f_a.write_bytes(b'{"v":1}\r\n')
+    report = verify_sha256_manifest(tmp_path, manifest, exhaustive_dirs=("packages/evi-x-shared",))
+    assert len(report["drifted"]) == 1 and report["drifted"][0].startswith("packages/evi-x-shared/a.json")
 
     # 1-byte tamper + unapproved extra file + deleted file
     f_a.write_bytes(b'{"v":2}\n')
