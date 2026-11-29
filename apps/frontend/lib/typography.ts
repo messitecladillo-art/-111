@@ -2,10 +2,12 @@
  * Shared academic punctuation & display sanitizer for Chinese survey reports.
  *
  * Eliminates informal lenticular brackets (【】), corner quotes (「」/『』),
- * stray literal curly braces ({}), p=0.0 statistical rounding artifacts, and
+ * stray literal curly braces ({}), and
  * label-colon ("Method: ...") dictionary headers while preserving TeX math
  * formulas ($...$ / $$...$$).
  */
+
+import { formatReportedPValues } from './inference.ts';
 
 const INLINE_OR_DISPLAY_TEX_RE = /(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/gu;
 
@@ -47,11 +49,11 @@ export type SanitizeTypographyOptions = {
 
 function cleanPlainSegment(segment: string, preserveBraces = false): string {
   const pre = normalizeStatSymbolSpacing(
-    segment
+    formatReportedPValues(segment)
       .replace(/[「『]/gu, '“')
       .replace(/[」』]/gu, '”')
       .replace(/\brho\s*=/giu, 'ρ='),
-  ).replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001');
+  );
 
   const withoutBrackets = pre.replace(
     /【([^】]*)】/gu,

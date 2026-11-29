@@ -438,7 +438,7 @@ test('CI-FE-30.33 — forgeNationalAwardRoadshowSlides + buildRoadshowDefenseOut
   };
   const cleanedMd = buildRoadshowDefenseOutlineMarkdown('\u3010草稿\u3011', [dirtySlide], ['阶段一']);
   assert.doesNotMatch(cleanedMd, FORBIDDEN_BRACKETS_RE);
-  assert.equal(cleanedMd.includes('p < 0.0001'), true);
+  assert.equal(cleanedMd.includes('p 值按原精度显示为 0.000'), true);
 });
 
 test('CI-FE-30.34 — QaDefenseStudio.tsx 与 studio-tools.ts 静态接线、无障碍及纯 LF 零污染门禁', () => {

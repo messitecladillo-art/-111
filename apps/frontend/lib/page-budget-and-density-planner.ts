@@ -204,7 +204,6 @@ function cleanBudgetProse(raw: string): string {
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f\u3014\u3015{}]/gu, '')
     .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '')
     .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001')
     .replace(JARGON_LLM_RE, '智能辅助工具')
     .replace(JARGON_PROMPT_CN_RE, '研究指令')
     .replace(JARGON_PROMPT_EN_RE, '研究指令')

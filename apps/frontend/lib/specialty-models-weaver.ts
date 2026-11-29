@@ -24,7 +24,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { tTwoSided, Z975 } from './inference.ts';
+import { formatReportedPValues, tTwoSided, Z975 } from './inference.ts';
 
 // ============================================================================
 // 跨栈共享常量与预警码（与后端 statistical_isa.py 1:1 对称对齐）
@@ -70,13 +70,12 @@ function cleanText(raw: string, fallback: string): string {
 }
 
 function cleanProseNote(raw: string): string {
-  return (raw ?? '')
+  return formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011]/gu, '（')
     .replace(/（([^（）]*?)（/gu, '（$1）')
     .replace(/[\u300c\u300d]/gu, '“')
     .replace(/[\u300e\u300f]/gu, '‘')
     .replace(/\*\*/gu, '')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
 }

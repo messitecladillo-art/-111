@@ -48,7 +48,7 @@ function cleanGlyphText(raw: string): string {
     .replace(R_CORNER_RE, '”')
     .replace(LENTICULAR_RE, '')
     .replace(/\brho\s*=/giu, 'ρ=')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
+    .replace(/\bp\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?!\w|\.\d)/giu, 'p 值按原精度显示为 $1')
     .replace(/(?<![A-Za-z])Mann[-–—]Whitney\s*U(?![A-Za-z])/giu, 'Mann-Whitney U')
     .replace(/(?<![A-Za-z])Cliff['’]s\s*(?:δ(?![A-Za-z\u0370-\u03ff])|Delta(?![A-Za-z]))/giu, "Cliff's δ")
     .replace(/(?<![A-Za-z])Kruskal[-–—]Wallis\s*H(?![A-Za-z])/giu, 'Kruskal-Wallis H')

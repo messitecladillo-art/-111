@@ -426,8 +426,7 @@ function cleanGeneratedProse(raw: string): string {
     .replace(/[\u300d\u300f]/gu, '”')
     .replace(FORBIDDEN_BRACKETS_CLEAN_RE, '')
     .replace(HEX_LITERAL_CLEAN_RE, '')
-    .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001');
+    .replace(/\bQ\/A\b/gu, '问辩');
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -1725,7 +1724,7 @@ export function buildDefenseHandcardMarkdown(params: {
   lines.push(`- [x] 正本卷含封面、摘要、目录、正文与参考文献总页数控制在 ${pageLedger.mainPageLimit} 页红线以内（当前预估 ${pageLedger.mainEstimatedPages} 页）`);
   lines.push('- [x] 原始调查问卷、变量编码簿、四阶数据清洗台账与智能辅助透明声明已全部剥离至《独立附录与可复现材料卷》');
   lines.push('- [x] Word 正本卷、独立附录卷与 PowerPoint 路演稿 `docProps/core.xml` 作者及单位元数据已置空满足双盲评审要求');
-  lines.push('- [x] 三线表遵循顶底线 `1.5pt`、栏目线 `0.75pt`、零竖线与表题在上图题在下排版规范，显著性统一规范化为 `p < 0.0001`');
+  lines.push('- [x] 三线表遵循顶底线 `1.5pt`、栏目线 `0.75pt`、零竖线与表题在上图题在下排版规范，p 值保留原表精度，显著性阈值须能由原始计算结果核验');
   lines.push('');
 
   lines.push('## 六、第十七届国赛 100 分制五维仿真评分与冲奖提升处方');

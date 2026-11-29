@@ -276,7 +276,7 @@ _TRAILING_NUMBER_BEFORE_PAREN_RE = re.compile(r"\d%?$")
 _MEANINGFUL_ANCHOR_CONTENT_RE = re.compile(r"[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u4E00-\u9FFF]")
 
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])[pP]\s*=\s*0(?:\.0+)?(?![0-9.])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _CORNER_LENTICULAR_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _REPORT_REF_TOKEN_RE = re.compile(r"\[\[(?:表|图|引用|文献|章节)[:：]?([^\]\r\n]{1,80})\]\]")
 
@@ -494,7 +494,7 @@ def sanitize_roadshow_text(raw: str, *, allow_bold_anchors: bool = False) -> str
     out = _REPORT_REF_TOKEN_RE.sub(lambda m: m.group(1).strip(), out)
     out = _format_slide_inline_math(out)
     out = _HEX_COLOR_RE.sub("", out)
-    out = _ZERO_P_RE.sub("p < 0.0001", out)
+    out = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", out)
     for pattern, replacement in _INTERNAL_JARGON_REPLACEMENTS:
         out = pattern.sub(replacement, out)
     out = _apply_negation_safe_causal_sanitization(out)
@@ -1060,7 +1060,7 @@ def synthesize_roadshow_defense_outline(
             "title": "多模型交叉印证核心归因路径，中介机制与非线性边际拐点清晰稳健",
             "body": "\n".join(
                 [
-                    f"1. 主效应与机制：{_clip_safe(finding_interpretation, 95, allow_bold_anchors=False)}（**{digest['primaryEffectText']}**，精确显著性 p < 0.0001 级或置信区间不含零）。",
+                    f"1. 主效应与机制：{_clip_safe(finding_interpretation, 95, allow_bold_anchors=False)}（**{digest['primaryEffectText']}**，检验结果和区间以该项原表为准）。",
                     "2. Bootstrap 中介分解：采用 **5,000 次重抽样置信区间** 检验间接传导路径，分离直接效应与中介占比。",
                     "3. 多模型同台对比：同步对比 **解释性参数基线模型** 与树集成模型交叉验证表现，兼顾参数可解释性与预测稳健度。",
                 ]

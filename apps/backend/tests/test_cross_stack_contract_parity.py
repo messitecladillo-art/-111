@@ -2572,6 +2572,38 @@ def test_national_award_red_team_rules_and_advisor_bijection_parity(
         assert "page_budget_exceeded" not in heavy_ids
 
 
+def test_reviewed_candidate_survives_http_and_browser_then_withdraws_on_evidence_loss():
+    from evix_api.routes.autonomous_agent import _sanitize_outbound_payload
+    from tests.test_research_evidence_boundaries import ReviewProvider, run_case, transit_dataset
+
+    sandbox = transit_dataset(48)
+    receipt = sandbox.fit_linear_regression(outcome="wait", predictors=["distance"]).data
+    draft = {"summary": "在本次样本中，步行距离与等待时间呈正向关联。", "snapshot_ids": [receipt["snapshot_id"]]}
+    view = _sanitize_outbound_payload(run_case(sandbox, ReviewProvider(draft, "approve", verify=True)))
+    assert view["falsificationReport"]["evidenceStatus"] == "verified"
+
+    script = """
+        import assert from 'node:assert/strict';
+        import {readFileSync} from 'node:fs';
+        import {hasReviewedAutonomousCandidate, hydrateAutonomousRunToQuality} from './lib/agent/autonomous-agent.ts';
+        const run = JSON.parse(readFileSync(0, 'utf8'));
+        assert.equal(await hasReviewedAutonomousCandidate(run), true);
+        const quality = await hydrateAutonomousRunToQuality(run);
+        assert.equal(quality.findings.length, 1);
+        assert.equal(quality.findings[0].status, 'draft');
+        assert.equal(quality.results[0].classification, 'simulated');
+        run.registeredResults = [];
+        assert.equal(await hasReviewedAutonomousCandidate(run), false);
+        const withdrawn = await hydrateAutonomousRunToQuality(run, quality);
+        assert.deepEqual(withdrawn.findings[0].evidenceIds, []);
+        assert.deepEqual(withdrawn.findings[0].confirmedHashes, {});
+    """
+    subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+        cwd=FRONTEND_DIR, input=json.dumps(view), text=True, check=True, timeout=30,
+    )
+
+
 @pytest.mark.parametrize(
     ("vec_id", "raw_text", "expected_anchors", "expect_zero_raw_double_stars_in_tex"),
     INLINE_BOLD_PARITY_VECTORS,
@@ -2586,7 +2618,7 @@ def test_national_award_inline_bold_and_significance_stars_cross_stack_parity(
     """Verify Python outbound paragraph sanitizer & TS `inline-emphasis` + LaTeX `\\textbf` agree 100%."""
     py_sanitized = _sanitize_section_paragraph_text(raw_text)
     assert FORBIDDEN_BRACKETS_RE.search(py_sanitized) is None
-    assert "p = 0.000" not in py_sanitized and "p=0.000" not in py_sanitized
+    assert re.findall(r"[pP]\s*=[ ]*[.\d]+", py_sanitized) == re.findall(r"[pP]\s*=[ ]*[.\d]+", raw_text)
     assert "Mann-WhitneyU" not in py_sanitized and "Kruskal-WallisH" not in py_sanitized
 
     ts_bridge = _run_national_award_ts_parity_bridge()
@@ -2608,7 +2640,7 @@ def test_national_award_inline_bold_and_significance_stars_cross_stack_parity(
 
     if vec_id == "significance_asterisks_untouched":
         assert "0.642***" in py_sanitized
-        assert "***p < 0.0001" in py_sanitized
+        assert "***p = 0.000" in py_sanitized
         assert "0.418**" in py_sanitized
         assert "**p < 0.01" in py_sanitized
         assert "*p < 0.05" in py_sanitized
@@ -5174,12 +5206,7 @@ def test_wave35_psm_caliper_balance_smd_and_noncausal_att_parity(case_id: str) -
             "并在答辩（Q/A）环节展示 **匹配后平均净差异 ATT** 显著直接驱动了复购率（p=0.000）[[表:psm-1]]。"
         )
         cleaned = _sanitize_section_paragraph_text(raw_bad)
-        assert "有效控制了可观测协变量混杂" in cleaned
-        assert "印证了稳健的条件统计关联" in cleaned
-        assert "显著正向关联于" in cleaned
-        assert "（问辩）" in cleaned and "Q/A" not in cleaned
-        assert "p < 0.0001" in cleaned and "p=0.000" not in cleaned
-        assert "**匹配后平均净差异 ATT**" in cleaned and "[[表:psm-1]]" in cleaned
+        assert cleaned == raw_bad.replace("（Q/A）", "（问辩）")
 
         neg_safe = "横截面倾向得分匹配不能彻底消除内生性，并未证明因果效应。"
         assert _sanitize_section_paragraph_text(neg_safe) == neg_safe

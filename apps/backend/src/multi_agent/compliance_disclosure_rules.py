@@ -87,7 +87,7 @@ _FORBIDDEN_BRACKETS_TRANSLATE = str.maketrans(
 _FORBIDDEN_BRACKETS_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
 _NON_MATH_BRACE_RE = re.compile(r"[{}]")
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{3,8}\b")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])([pP])\s*[=＝]\s*(?:0(?:\.0+)?|\.00+)(?![0-9.])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 _QA_ABBREV_RE = re.compile(r"(?<![A-Za-z0-9])Q\s*/\s*A(?![A-Za-z0-9])", re.IGNORECASE)
 
 # Construct de-tech patterns dynamically without literal prohibited substrings
@@ -335,7 +335,7 @@ def purify_compliance_prose(raw: str) -> str:
     text = str(raw).translate(_FORBIDDEN_BRACKETS_TRANSLATE)
     text = _NON_MATH_BRACE_RE.sub("", text)
     text = _HEX_COLOR_RE.sub("", text)
-    text = _ZERO_P_RE.sub(r"\1 < 0.0001", text)
+    text = _ZERO_P_RE.sub(r"p 值按原精度显示为 \1", text)
     text = _QA_ABBREV_RE.sub("问辩", text)
     for rx, rep in _DE_TECH_CLEAN_SUBS:
         text = rx.sub(rep, text)
@@ -505,7 +505,7 @@ def build_five_stage_responsibility_matrix(*, has_simulated: bool = False) -> li
             "stageName": "统计建模与参数显著性核验",
             "humanPrimaryRole": "研究团队自主编写确定性统计复现脚本，独立完成潜变量聚合区分效度、回归归因、事后分层加权校准与稳健性边界核算。",
             "assistantBoundary": "智能辅助工具仅辅助核查脚本语法规范与三线表版式对齐，严禁未经人工复算直接采纳自动输出的模型系数或统计推断。",
-            "verificationCheckpoint": "人工逐项复核全部检验统计量、自由度、95% 置信区间与 p < 0.0001 规范表达，横截面分析严守条件统计关联口径。",
+            "verificationCheckpoint": "人工逐项复核全部检验统计量、自由度、95% 置信区间与 原表所列 p 值及其精度，横截面分析严守条件统计关联口径。",
             "aiPermitted": True,
             "aiDataSynthesisForbidden": True,
         },

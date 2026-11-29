@@ -79,7 +79,7 @@ _CAPTION_NUM_RE = re.compile(r"(?:^|\n)\s*(表|图)\s*(\d+(?:[-—–.]\d+)?)\s+
 _OUTBOUND_BRACKET_STRIP_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f\[\]\{\}]")
 _FORMULA_OR_ANCHOR_RE = re.compile(r"\[\[[^\]]+\]\]|\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]")
 _VISIBLE_CORNER_LENTICULAR_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f]")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])[pP]\s*=\s*0\.0+(?![0-9])")
+_ZERO_P_RE = re.compile(r"(?<![A-Za-z0-9_])[pP]\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?![A-Za-z0-9_]|\.\d)")
 
 # Wave 33: 17th-Edition Main-Body vs Independent Appendix Volume + 8 National-Award Red-Team Detectors
 _APPENDIX_SECTION_TITLE_RE = re.compile(r"(?:^|[\s：:、—\-])(?:附\s*录|附\s*件|补充材料|Appendix\b)", re.IGNORECASE)
@@ -4651,8 +4651,8 @@ def run_preflight_audit(payload: dict[str, Any] | None) -> dict[str, Any]:
                 "zero_p_value_notation",
                 "statistics",
                 "warn",
-                "显著性概率缺少下界规范表述",
-                f"“{stitle}”出现“{zero_p.group(0)}”写法，极小显著性概率应规范写作 p < 0.0001。",
+                "p 值以零值显示，需核对原表精度",
+                f"“{stitle}”出现“{zero_p.group(0)}”写法，请保留原表显示精度，如需报告显著性界限请核对未舍入的检验结果。",
                 section_title=stitle,
                 excerpt=zero_p.group(0),
             )

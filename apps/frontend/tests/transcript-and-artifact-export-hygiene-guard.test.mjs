@@ -189,7 +189,7 @@ test('transcript-export heals informal brackets, glued statistical symbols, p=0.
   assert.match(markdown, /Kruskal-Wallis H/u);
   assert.match(markdown, /Cronbach's α/u);
   assert.match(markdown, /Spearman ρ/u);
-  assert.match(markdown, /p < 0\.0001/u);
+  assert.match(markdown, /p 值按原精度显示为 0\.000/u);
   assert.match(markdown, /ρ=0\.618/u);
   assert.match(markdown, /“当前居住模式”/u);
   assert.match(markdown, /‘服务可及性’/u);
@@ -440,7 +440,7 @@ test('artifact-library collection, revision candidate, and report placement pres
   );
   assert.match(serializedLibrary, /Mann-Whitney U/u);
   assert.match(serializedLibrary, /Cliff's δ/u);
-  assert.match(serializedLibrary, /p < 0\.0001/u);
+  assert.match(serializedLibrary, /p 值按原精度显示为 0\.000/u);
 
   // Verify sectionRevisionArtifact and applyArtifactToReport hygiene
   const prepared = prepareSectionRevision(
@@ -550,7 +550,7 @@ test('report-appendices (questionnaire, data, and AI disclosure appendices) enfo
   assertAcademicExportHygiene(qJoined, 'questionnaireAppendix');
   assert.match(qJoined, /“智慧助餐”/u);
   assert.match(qJoined, /Mann-Whitney U/u);
-  assert.match(qJoined, /p < 0\.0001/u);
+  assert.match(qJoined, /p 值按原精度显示为 0\.000/u);
   assert.doesNotMatch(qJoined, /\[\[/u, 'literalText must neutralize [[...]] reference token injection');
   assert.deepEqual(
     splitInlineMath(qJoined).filter(part => part.math),
@@ -643,7 +643,7 @@ test('report-appendices (questionnaire, data, and AI disclosure appendices) enfo
   assertAcademicExportHygiene(aiUsed, 'aiAppendix-used');
   assert.match(aiUsed, /“通义千问” 2\.5/u);
   assert.match(aiUsed, /Cliff's δ/u);
-  assert.match(aiUsed, /p < 0\.0001/u);
+  assert.match(aiUsed, /p 值按原精度显示为 0\.000/u);
 
   // Write appendices into blueprint sections while keeping report formula blocks intact
   const withQ = writeAppendix(blueprintContent, 'appendix.questionnaire', qLines);

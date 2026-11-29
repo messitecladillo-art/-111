@@ -112,10 +112,10 @@ const EMAIL_OR_MOBILE_RE =
 function cleanCellText(raw: string, fallback = '—'): { text: string; redactions: number } {
   let redactions = 0;
   const source = (raw ?? '')
+    .replace(/\bp\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?!\w|\.\d)/giu, 'p 值按原精度显示为 $1')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
-    .replace(/\bQ\/A\b/giu, '问辩')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001');
+    .replace(/\bQ\/A\b/giu, '问辩');
 
   const scrubbed = source
     .replace(BLIND_PERSON_META_RE, () => {

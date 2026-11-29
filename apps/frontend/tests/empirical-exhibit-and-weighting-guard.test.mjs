@@ -104,7 +104,7 @@ test('2. renderMarkdownBooktabs builds aligned three-line pipe tables, cleans br
   assert.doesNotMatch(md, ZERO_P_ARTIFACT_RE);
   assert.match(md, /\| 分层｜类别 \| 样本数 \| 占比（%） \|/u);
   assert.match(md, /\| :--- \| ---: \| ---: \|/u);
-  assert.match(md, /^注：卡方检验 p < 0\.0001/mu);
+  assert.match(md, /^注：卡方检验 p 值按原精度显示为 0\.000/mu);
 });
 
 test('3. renderLatexBooktabs emits authentic toprule/midrule/bottomrule Booktabs without vertical bars and escapes TeX specials', () => {

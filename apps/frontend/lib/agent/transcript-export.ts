@@ -1,5 +1,6 @@
 // A conversation as a Markdown record, for the AI-use statement a 正大杯 entry needs: who said what, which answers a
 // model wrote (with its service, step and how the call ended), and which the platform gave by rule without a model.
+import { formatReportedPValues } from '../inference.ts';
 import { spanText, turnText } from './chat.ts';
 import type { AgentCard, AgentTurn, Line } from './router.ts';
 
@@ -46,7 +47,7 @@ const STAT_SYMBOL_SPACING_RULES: readonly [RegExp, string][] = [
 ];
 
 function sanitizePlainTranscriptSegment(segment: string): string {
-  let out = segment
+  let out = formatReportedPValues(segment)
     // Neutralize Markdown links pointing to executable/HTML schemes
     .replace(/\[([^\]]*)\]\(\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^)]*\)/giu, '[$1](#)')
     // Neutralize inline event handler attributes before escaping HTML angle brackets
@@ -65,9 +66,8 @@ function sanitizePlainTranscriptSegment(segment: string): string {
     .replace(/\u300d/gu, '”')
     .replace(/\u300e/gu, '‘')
     .replace(/\u300f/gu, '’')
-    // Heal p=0.000 rounding artifacts and rho= notation
+    // Normalize rho notation in plain transcript text.
     .replace(/\brho\s*=/giu, 'ρ=')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     // De-technicalize internal architecture tokens if present in raw messages
     .replace(/\bEpistemicGraph\b/gu, '证据图谱')
     .replace(/\bReAct\b/gu, '多步推演')

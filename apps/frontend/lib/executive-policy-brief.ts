@@ -235,7 +235,6 @@ function cleanBriefProse(raw: string): string {
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f\u3014\u3015]/gu, '')
     .replace(/#[0-9A-Fa-f]{3,8}\b/gu, '')
     .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001')
     .replace(RAW_CLUSTER_CODE_RE, '细分客群')
     .replace(CAUSAL_OVERREACH_RE, '显著正向关联于')
     .replace(/\[\[(?:引|图|表|式):[^\]]+\]\]/gu, '')

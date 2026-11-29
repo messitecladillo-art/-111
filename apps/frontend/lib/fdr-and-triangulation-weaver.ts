@@ -24,7 +24,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { tTwoSided } from './inference.ts';
+import { formatReportedPValues, tTwoSided } from './inference.ts';
 import type { Questionnaire } from './questionnaire.ts';
 
 export const FDR_DEFAULT_ALPHA = 0.05;
@@ -74,12 +74,11 @@ export const TRIANGULATION_CONCORDANCE_LABELS: Readonly<
 };
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/[{}]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

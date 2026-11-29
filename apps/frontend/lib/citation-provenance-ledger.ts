@@ -288,7 +288,6 @@ function cleanCitationProse(raw: string): string {
     .replace(FORBIDDEN_BRACKETS_CLEAN_RE, '')
     .replace(HEX_LITERAL_CLEAN_RE, '')
     .replace(/\bQ\/A\b/gu, '问辩')
-    .replace(/\bp\s*=\s*0\.000+\b/giu, 'p < 0.0001')
     .replace(JARGON_LLM_RE, '智能辅助工具')
     .replace(JARGON_PROMPT_CN_RE, '研究指令')
     .replace(JARGON_PROMPT_EN_RE, '研究指令')

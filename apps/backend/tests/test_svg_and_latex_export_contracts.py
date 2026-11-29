@@ -240,7 +240,7 @@ def test_plot_sandbox_live_svg_xml_validity_and_zero_leak_contracts(chart_kind: 
     assert len(text_contents) >= 6
     assert "服务感知综合分 & 医疗响应" in joined_text
     assert "“适老易用度” & 语音交互" in joined_text
-    assert "p < 0.0001" in joined_text
+    assert "p 值按原精度显示为 0.000" in joined_text
     assert "ρ=0.54" in joined_text
 
     audit = res["audit"]
@@ -307,7 +307,7 @@ def test_plot_text_and_title_humanizer_contracts() -> None:
 
     humanized = _humanize_plot_text("\u3010Q_trap\u3011\u300econstruct:service_perception\u300f p=0.000")
     assert FORBIDDEN_BRACKETS_RE.search(humanized) is None
-    assert humanized == "反向异常题项“服务感知综合分” p < 0.0001"
+    assert humanized == "反向异常题项“服务感知综合分” p 值按原精度显示为 0.000"
 
 
 def test_latex_formula_and_booktabs_tables_strict_brace_balance() -> None:

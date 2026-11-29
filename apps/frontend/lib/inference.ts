@@ -259,7 +259,7 @@ export function fisherExact(a: number, b: number, c: number, d: number): number 
 
 /** Preserve the precision of p values quoted from a source table. */
 export function formatReportedPValues(text: string): string {
-  return text.replace(/\bp\s*=\s*(0(?:\.0+)?|\.0+)(?!\w|\.\d)/giu, 'p 值按原精度显示为 $1');
+  return text.replace(/\bp\s*[=＝]\s*(0(?:\.0+)?|\.0+)(?!\w|\.\d)/giu, 'p 值按原精度显示为 $1');
 }
 
 /** APA-style formatting for a computed probability. */

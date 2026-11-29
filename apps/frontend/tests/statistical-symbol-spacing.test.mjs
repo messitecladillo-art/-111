@@ -83,7 +83,7 @@ test('heals historical glued Chinese keywords and prose sentences idempotently a
   const healed = autospace(normalizePaperProse(inlineChinese));
   assert.equal(
     healed,
-    "本研究综合运用 Mann-Whitney U 检验、Cliff's δ 效应量、Wilcoxon W 秩和、Welch's t 检验、Student's t 分布、Cohen's d 与 Cronbach's α 系数（p < 0.0001）。",
+    "本研究综合运用 Mann-Whitney U 检验、Cliff's δ 效应量、Wilcoxon W 秩和、Welch's t 检验、Student's t 分布、Cohen's d 与 Cronbach's α 系数（p 值按原精度显示为 0.000）。",
   );
   assert.equal(autospace(normalizePaperProse(healed)), healed);
 });
@@ -172,4 +172,11 @@ test('frontend source tree contains zero hardcoded glued statistical test symbol
     [],
     `Found glued statistical test symbols in frontend source files: ${violations.join(' | ')}`,
   );
+});
+
+test('rounded p values retain their displayed precision without changing adjacent numeric literals', () => {
+  const source = 'p＝.00，P=0.000。p=0.004，p=0.00e-2，p < 0.001。';
+  const rendered = 'p 值按原精度显示为 .00，p 值按原精度显示为 0.000。p=0.004，p=0.00e-2，p < 0.001。';
+  assert.equal(normalizePaperProse(source), rendered);
+  assert.equal(normalizePaperProse(rendered), rendered);
 });

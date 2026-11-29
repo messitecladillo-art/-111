@@ -21,7 +21,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { tCritical, tTwoSided } from './inference.ts';
+import { formatReportedPValues, tCritical, tTwoSided } from './inference.ts';
 
 export const OSTER_DEFAULT_RMAX_MULTIPLIER = 1.3;
 export const OSTER_DEFAULT_DELTA = 1.0;
@@ -62,11 +62,10 @@ export type RobustnessSpecId =
 export type SubsampleSelectionMode = 'duration_trimmed' | 'extremity_trimmed';
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

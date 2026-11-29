@@ -410,7 +410,7 @@ def test_synthetic_fabrication_detection_and_negation_exemptions(
         ("purge_prompt_cn", f"留存全部{_glue('提', '示', '词')}记录。", "研究指令"),
         ("purge_prompt_en", f"规范记录 {_glue('Pro', 'mpt')} 模板。", "研究指令"),
         ("purge_sandbox_op", f"在{_glue('沙', '盒')}执行{_glue('算', '子')}复核。", "受控核验环境"),
-        ("purge_fallback_qa", f"准备{_glue('兜', '底')} {_glue('Q/', 'A')} 预案（{_glue('p = ', '0.000')}）。", "p < 0.0001"),
+        ("purge_fallback_qa", f"准备{_glue('兜', '底')} {_glue('Q/', 'A')} 预案（{_glue('p = ', '0.000')}）。", "p 值按原精度显示为 0.000"),
         ("purge_brackets_hex", f"\u3010合规结论\u3011配色 {_glue('#1F4', 'E79')} 校对。", "（合规结论）"),
     ],
 )

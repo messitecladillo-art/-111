@@ -224,12 +224,12 @@ test('6. normalizeAcademicPunctuation eliminates forbidden CJK brackets and stra
   assert.equal(out.includes('$$\\chi^{2}_{(2)} = 18.42$$'), true);
 });
 
-test('7. normalizeAcademicPunctuation rewrites p=0 / p=0.000 to p < 0.0001 and rho= to ρ= without mutating non-zero p-values', () => {
+test('7. normalizeAcademicPunctuation retains the original precision of rounded zero p-values and rho= to ρ= without mutating non-zero p-values', () => {
   const raw = '秩相关检验显示 rho=0.618（p=0.000），稳健子群 P = 0.0000，对照变量 p = 0.042 且 $p = 0.008$。';
   const out = normalizeAcademicPunctuation(raw);
   assertCleanProse(out, 'normalizeAcademicPunctuation p-value');
   assert.match(out, /ρ=0\.618/u);
-  assert.match(out, /p < 0\.0001/u);
+  assert.match(out, /p 值按原精度显示为 0\.000/u);
   assert.match(out, /p = 0\.042/u);
   assert.equal(out.includes('$p = 0.008$'), true);
 });

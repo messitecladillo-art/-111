@@ -59,17 +59,10 @@ _SECTION_PROTECTED_RE = re.compile(
     r"|\\\[[\s\S]*?\\\]"
 )
 _CJK_SINGLE_BRACKET_RE = re.compile(r"\[([^\[\]]*[\u4e00-\u9fa5][^\[\]]*)\]")
-_ZERO_P_RE = re.compile(r"(?<![A-Za-z])([pP])\s*=\s*(?:0\.0+|\.00+)(?![0-9])")
 _GLUED_STAT_SYMBOL_RES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Mann[-–]Whitney\s*U(?=[A-Za-z0-9\u4e00-\u9fa5])|Mann[-–]WhitneyU\b"), "Mann-Whitney U"),
     (re.compile(r"Kruskal[-–]Wallis\s*H(?=[A-Za-z0-9\u4e00-\u9fa5])|Kruskal[-–]WallisH\b"), "Kruskal-Wallis H"),
     (re.compile(r"Cram[eé]r['’]sV\b"), "Cramér's V"),
-)
-_NEGATION_PREFIX_WINDOW_RE = re.compile(r"(?:不|未|非|难|无|莫|禁|勿|尚待|有待)[\u4e00-\u9fa5]{0,3}$")
-_OUTBOUND_ANTI_OVERREACH_RES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?:彻底|完全)消除(?:了)?内生性(?:偏误|问题)?"), "有效控制了可观测协变量混杂"),
-    (re.compile(r"(?:严格)?(?:证明|证实)了?(?:二者(?:之间)?的)?因果(?:效应|关系|机制)"), "印证了稳健的条件统计关联"),
-    (re.compile(r"直接驱动了"), "显著正向关联于"),
 )
 _OUTBOUND_QA_ABBREV_RES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"[（(]\s*Q\s*/\s*A\s*[）)]"), "（问辩）"),
@@ -80,6 +73,7 @@ ALL_REPORT_AND_APPENDIX_NODES = ALL_SECTION_NODES | APPENDIX_SECTION_NODES
 
 
 def _sanitize_section_paragraph_text(text_val: str) -> str:
+    # Presentation edits must preserve the evidence, including its reported precision.
     protected: list[str] = []
 
     def _stash(match: re.Match[str]) -> str:
@@ -91,18 +85,8 @@ def _sanitize_section_paragraph_text(text_val: str) -> str:
     staged = staged.replace("\u3010", "").replace("\u3011", "")
     staged = staged.replace("{", "").replace("}", "")
     staged = _CJK_SINGLE_BRACKET_RE.sub(r"（\1）", staged)
-    staged = _ZERO_P_RE.sub(r"\1 < 0.0001", staged)
     for pattern, replacement in _GLUED_STAT_SYMBOL_RES:
         staged = pattern.sub(replacement, staged)
-    for pattern, replacement in _OUTBOUND_ANTI_OVERREACH_RES:
-        staged = pattern.sub(
-            lambda m, rep=replacement: (
-                m.group(0)
-                if _NEGATION_PREFIX_WINDOW_RE.search(m.string[max(0, m.start() - 5):m.start()])
-                else rep
-            ),
-            staged,
-        )
     for pattern, replacement in _OUTBOUND_QA_ABBREV_RES:
         staged = pattern.sub(replacement, staged)
     for idx, token in enumerate(protected):
@@ -344,11 +328,11 @@ def _action_policy_stage(node_id: str, topic_label: str, needs_intervention: boo
         "plan.feasibility": "资源测算、边际成本/ROI盈亏平衡与风险防控边界",
         "conclusion.suggestions": "与核心实证结论一一咬合的决策建议矩阵与交付物清单",
     }[node_id]
-    intervention_clause = "若涉及现场干预试点，须同步写明对照组基线与试点止损触发阈值；" if needs_intervention else ""
+    intervention_clause = "若涉及现场干预试点，须说明如何记录对照组基线，试点止损触发阈值以团队确认的试点方案为准；" if needs_intervention else ""
     return (
         f"对策落地与属地政策锚定（{role_focus}）：严禁输出“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力”等大空话；"
         f"必须紧扣“{topic_label}”的基层微观实情与课题所属领域的真实属地制度/政策工具（严格按当前课题所属行业与已登记资料自然匹配，严禁跨领域套用无关行业示例，严禁捏造未登记统计数字），"
-        "逐条完整落实“断点参数（前文实证断点、图表号与指标差值）→具名科室/事业部（精准执行主体与属地政策工具）→实体工程/制度举措（去黑话具体现场落地动作）→分期 KPI 与 ROI/止损红线（量化核验口径、边际成本约束与监测阈值）”四要素刚性闭环；"
+        "依据材料逐项核对“断点参数（前文实证断点、图表号与指标差值）→具名科室/事业部（精准执行主体与属地政策工具）→实体工程/制度举措（去黑话具体现场落地动作）→分期 KPI 与 ROI/止损红线（量化核验口径、边际成本约束与监测阈值）”四要素；负责人、方向、预算或阈值缺失时，写明待确认项与观测方法。"
         "严禁对 p >= 0.05（统计不显著）的变量硬提改进对策，严禁口号升华尾句。"
         + intervention_clause
     )
@@ -432,7 +416,8 @@ def section_node_stage_guidance(node_id, topic_label="当前研究课题", exhib
         return (
             "摘要单页锁死（规格A黄金区间 900–1,020 中文字，兼容单页物理上限 920–1,030 字，严禁落入 1,050–1,450 字跨页悬空死区）："
             "严格输出四段式五步高密结构单页摘要（①宏观势能与微观痛点剪刀差破题→②前哨语料与抽样方案、跳题路由下的结构性未观测项按路径分母归口统计及预试质控漏斗→"
-            f"③四阶“动词+模型+测度对象”演进链及信效度与OLS/Logit/SEM/聚类/SHAP核心实证指标→{step4_target}→⑤实证价值平实收束），"
+            f"③按已执行的方法组织“动词+模型+测度对象”，只报告有来源的实证指标→{step4_target}→⑤实证价值平实收束），"
+            "方法名是可选示例；只有描述性结果时仅汇报这些结果。只写团队已确认的指标方向、预算和阈值，未知部分列为试点待核。"
             "正文内嵌 10–14 处四类白名单 **概念加粗扫视锚点**（议题痛点锚、抽样质控锚、算法模型锚、结论交付锚，占总字数8%–15%，单句不超2处，禁整句加粗，严护 *p < 0.05、**p < 0.01、***p < 0.001 显著性星号），"
             "并在末段独立输出一行“关键词：词1；词2；词3；词4；词5”（4–6个中文分号分隔关键词），严禁少于900字导致半页空荡或超长跨页悬空，禁喊空洞政治口号或意义升华尾句。"
         )
@@ -478,9 +463,9 @@ def _section_skill_guidance(node_id, prompt_text=""):
         "禁用“综上所述、值得注意的是、由此可见、赋能、闭环、抓手、不言而喻、双刃剑”及“本章分析了……下一章将……”式机械报幕过渡（章末统一用待解统计悬念过渡桥自然衔接）；"
         "严禁各节段首反复套用“……不等于……”式口号起笔，严禁在正文中用纯文本行内复写已有独立公式块的方程表达式；"
         "允许在核心实体、方法模型与关键结论处使用成对 **概念加粗扫视锚点**（单句不超2处，禁整句加粗，严护 *p < 0.05、**p < 0.01、***p < 0.001 显著性星号）；"
-        "横截面数据严守因果克制文法（写显著关联、统计预测或边际贡献，禁写导致或决定了），严格匿名盲审（禁露真实高校或导师名）；"
+        "按结果回执描述方向与不确定性；横截面关联不能单独支持因果推断，严格匿名盲审（禁露真实高校或导师名）；"
         "严禁输出方头括号、直角引号、非公式花括号、词典冒号段首或未汉化软件字段（如 聚类类别_1、Cluster_0、VAR00001），"
-        "极小显著性概率统一写作 p < 0.0001 而禁写 p = 0.000。"
+        "仅当原始检验值小于 0.0001 才写 p < 0.0001；只有舍入值时提示核对原表，禁止猜测精度或显著性。"
         + (f"{stage.rstrip('。；')}；{exhibit_hints}。" if exhibit_hints else stage)
         + "</corpus-skill-guidance>"
     )
@@ -496,11 +481,11 @@ def _section_rhetorical_contract(node_id, prompt_text=""):
             "加最后 1 段独立“关键词：……”行（4–6 个分号分隔关键词，共 5 个段落对象）。"
         )
     if node_id in ACTION_POLICY_NODES:
-        intervention_tail = "涉及现场干预试点时同步写明对照方案与止损阈值，" if needs_intervention else ""
+        intervention_tail = "涉及现场试点时写明对照方案与已确认的止损阈值，尚缺阈值时标为待定，" if needs_intervention else ""
         return (
             f"本节修辞骨架须围绕“{topic_label}”落实“断点参数（前文实证断点与指标差值）→具名科室/事业部（执行主体与属地政策工具）→实体工程/制度举措（具体现场落地动作）→分期 KPI 与 ROI/止损红线（量化核验口径与监测阈值）”四要素，"
             f"{intervention_tail}"
-            "严禁对 p >= 0.05 非显著变量强配改进对策，严禁出现“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力”等泛化空话或口号尾句，严禁跨领域套用无关政策工具或编造未登记数字。"
+            "严禁对 p >= 0.05 非显著变量强配改进对策，严禁出现“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力”等泛化空话或口号尾句，只采用项目材料中已确认的指标方向与预算阈值；缺少依据时提出试点观测方案。严禁跨领域套用无关政策工具或编造未登记数字。"
         )
     return ""
 

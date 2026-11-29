@@ -23,7 +23,7 @@ import {
   renderMarkdownBooktabs,
   type EmpiricalBooktabsExhibit,
 } from './empirical-exhibit-weaver.ts';
-import { chiSquareUpper, normalUpper, Z975 } from './inference.ts';
+import { formatReportedPValues, chiSquareUpper, normalUpper, Z975 } from './inference.ts';
 
 export const ORDINAL_MIN_CATEGORIES = 3;
 export const ORDINAL_MAX_CATEGORIES = 7;
@@ -39,11 +39,10 @@ export const LPA_LOW_ENTROPY_WARNING = 'LPA_LOW_ENTROPY_LT_080' as const;
 export const LPA_TINY_CLASS_WARNING = 'LPA_TINY_SPURIOUS_CLASS_LT_5PCT' as const;
 
 function cleanText(raw: string | undefined, fallback: string): string {
-  const s = (raw ?? '')
+  const s = formatReportedPValues(raw ?? '')
     .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
     .replace(/\*\*/gu, '')
     .replace(/\|/gu, '｜')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim();
   return s || fallback;

@@ -1,6 +1,7 @@
 /** Checks observable report evidence completeness, not award quality or methodological correctness.
  * Counts are descriptive. Adding methods, words, figures or formulas never earns credit by itself.
  */
+import { formatReportedPValues } from './inference.ts';
 import { sectionProseText, type EditorContent, type ReportSection } from './editor-model.ts';
 import { findingNeedsReview } from './research-quality.ts';
 import { reportHeadingLevel, reportPart, type ReportPart } from './report-format.ts';
@@ -404,10 +405,9 @@ function hasConjointPitfallLine(line: string, fullContext: string): boolean {
 }
 
 function sanitizeDiagnosticSnippet(raw: string): string {
-  return raw
+  return formatReportedPValues(raw)
     .replace(/[【】「」『』{}]/gu, '')
     .replace(/\*\*/gu, '')
-    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
     .replace(/\s+/gu, ' ')
     .trim()
     .slice(0, 28);
