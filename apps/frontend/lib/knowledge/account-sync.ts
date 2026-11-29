@@ -1,11 +1,13 @@
-import { parseKnowledgeUserState, type KnowledgeEntryReferenceWire, type KnowledgePreferencesWire, type KnowledgeUserStateWire } from './api-contracts.ts';
+import { parseKnowledgeUserState, type KnowledgePreferencesWire, type KnowledgeUserStateWire } from './api-contracts.ts';
+import {
+  emptyKnowledgeAccount,
+  isFavoriteReference,
+  type KnowledgeAccountSnapshot,
+  type KnowledgeAccountStatus,
+} from './account-empty.ts';
 import type { KnowledgeEntry } from './types.ts';
 
-export type KnowledgeAccountStatus = 'guest' | 'loading' | 'ready' | 'saving' | 'unknown' | 'conflict' | 'error';
-export type KnowledgeAccountSnapshot = {
-  accountId: string | null; state: KnowledgeUserStateWire; serverRevision: number;
-  status: KnowledgeAccountStatus; notice: string; dirty: boolean;
-};
+export { emptyKnowledgeAccount, isFavoriteReference, type KnowledgeAccountSnapshot, type KnowledgeAccountStatus };
 export type KnowledgeStateWrite = {
   expectedRevision: number; idempotencyKey: string; state: Omit<KnowledgeUserStateWire, 'revision'>;
 };
@@ -17,9 +19,6 @@ type SyncOptions = {
   createId?: () => string; storage?: Storage | null; debounceMs?: number;
 };
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
-export function emptyKnowledgeAccount(accountId: string | null = null): KnowledgeAccountSnapshot {
-  return { accountId, state: { revision: 0, favorites: [], recent: [], preferences: {} }, serverRevision: 0, status: accountId ? 'loading' : 'guest', notice: '', dirty: false };
-}
 const contentOf = (state: KnowledgeUserStateWire) => ({ favorites: state.favorites, recent: state.recent, preferences: state.preferences });
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -210,7 +209,6 @@ export function parseStoredKnowledgeLookup(serialized: string | null, accountId:
     return value;
   } catch { return null; }
 }
-export function isFavoriteReference(favorites: readonly KnowledgeEntryReferenceWire[], entry: Pick<KnowledgeEntry, 'id' | 'version'>): boolean { return favorites.some(item => item.entryId === entry.id && item.entryVersion === entry.version); }
 
 /** A conflicting idempotency key may already identify a billable operation. */
 export function isKnownLookupRejection(status: number, code: string, hasReceipt = false): boolean {

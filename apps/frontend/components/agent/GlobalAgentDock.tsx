@@ -8,7 +8,6 @@ import { useKnowledge } from '@/components/knowledge/KnowledgeProvider';
 import { matchCommands } from '@/lib/agent/commands';
 import { AGENT_HANDOFF_KEY, buildHandoffPayload, needsAgentShellHandoff, shouldShowGlobalDock } from '@/lib/agent/dock';
 import type { AgentAction, AgentTurn, Span } from '@/lib/agent/router';
-import { Icon } from './icons';
 import styles from './GlobalAgentDock.module.css';
 
 function cleanDockText(raw: string): string {
@@ -209,7 +208,20 @@ export default function GlobalAgentDock() {
               进入研究主工作台 ↗
             </button>
             <button type="button" className={styles.closeBtn} aria-label="收起悬浮回复" onClick={() => setOpenDrawer(false)}>
-              <Icon name="close" />
+              <svg
+                viewBox="0 0 24 24"
+                width={16}
+                height={16}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.85"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                focusable="false"
+                aria-hidden="true"
+              >
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
             </button>
           </header>
           <div className={styles.replyBody} role="status" aria-live="polite">
@@ -348,7 +360,20 @@ export default function GlobalAgentDock() {
         </Link>
 
         <button type="submit" className={styles.sendBtn} disabled={!value.trim()} aria-label="发送研究指令">
-          <Icon name="up" />
+          <svg
+            viewBox="0 0 24 24"
+            width={16}
+            height={16}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            focusable="false"
+            aria-hidden="true"
+          >
+            <path d="M12 19V5M6 11l6-6 6 6" />
+          </svg>
         </button>
       </form>
     </div>

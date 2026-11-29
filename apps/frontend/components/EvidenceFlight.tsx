@@ -228,7 +228,7 @@ export default function EvidenceFlight() {
 
   return (
     <section className={`${styles.panel} ${complete ? styles.completed : ""}`} aria-labelledby="evidence-flight-title" data-testid="evidence-flight" data-phase={phase} data-stage={STAGES[active].code}>
-      <div className={styles.topline}><span className={styles.wordmark}>Evidence playground</span><span className={styles.badge}>互动演示</span></div>
+      <div className={styles.topline}><span className={styles.wordmark}>循证交互沙盘</span><span className={styles.badge}>互动演示</span></div>
       <h2 className={styles.heading} id="evidence-flight-title">让证据，走完最后一程。</h2>
       <p className={styles.subtitle}>一次轻轻的拖动，连接问题与行动。</p>
       <div className={styles.stageStrip} aria-label="演示节点">

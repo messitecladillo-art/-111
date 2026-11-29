@@ -1,7 +1,7 @@
 import { createEditorContent, sectionProseText, type EditorContent } from '../editor-model.ts';
 import { newQuestionnaire, type Questionnaire } from '../questionnaire.ts';
 import type { DatasetValue } from '../canvas/execute.ts';
-import { canonical } from '../questionnaire-mapping.ts';
+import { canonical } from '../canonical-json.ts';
 import { DEFAULT_REPORT_FORMAT_SETTINGS, DEFAULT_REPORT_OPTIONS } from '../report-format.ts';
 
 export type ReportRunSource={design:Questionnaire|null;dataset:DatasetValue|null;report:EditorContent|null;inputPending?:boolean};

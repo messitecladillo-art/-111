@@ -33,7 +33,8 @@
 .pagesFrame { position: relative; flex: none; margin-inline: auto; overflow: hidden; }
 .pages { position: absolute; top: 0; left: 0; display: grid; gap: 18px; inline-size: 210mm; transform-origin: 0 0; }
 .pages[data-manual-zoom="true"] { transition: transform var(--evix-dur-ink, 260ms) var(--evix-ease-prism, cubic-bezier(0.16, 1, 0.3, 1)); }
-.page { position: relative; inline-size: 210mm; block-size: 297mm; flex: none; background: #fff; border-radius: 3px; box-shadow: 0 1px 2px oklch(0% 0 0 / 0.05), 0 14px 36px -14px oklch(0% 0 0 / 0.22); }
+.page { position: relative; inline-size: 210mm; block-size: 297mm; flex: none; background: #fff; border-radius: 3px; box-shadow: 0 1px 2px oklch(0% 0 0 / 0.05), 0 14px 36px -14px oklch(0% 0 0 / 0.22); content-visibility: auto; contain-intrinsic-size: auto 1123px; }
+.page[data-active-page="true"], .page[data-has-highlight="true"], .page[aria-busy="true"] { content-visibility: visible; contain-intrinsic-size: none; }
 .page[aria-busy="true"] { background: linear-gradient(90deg, #f6f8f7, #fff, #f6f8f7); }
 .body { position: absolute; top: 25.4mm; left: 31.8mm; overflow-x: visible; overflow-y: clip; }
 .slice { will-change: transform; }
@@ -334,6 +335,8 @@
     margin: 0 auto !important;
     border-radius: 0 !important;
     box-shadow: none !important;
+    content-visibility: visible !important;
+    contain-intrinsic-size: none !important;
     break-inside: avoid;
     page-break-inside: avoid;
     break-after: page;

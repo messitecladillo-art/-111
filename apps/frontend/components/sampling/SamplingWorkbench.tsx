@@ -6,6 +6,7 @@ import { useKeyedListMotion } from '../motion/useWorkspaceMotion';
 import { Formula } from '../math/Tex';
 import SamplingDesigner from './SamplingDesigner';
 import DesignBuilder from './DesignBuilder';
+import type { QuickRakingSurveySummary } from '@/lib/raking-and-doubly-robust-weaver';
 import type { ReportInsert } from '@/lib/report-insert';
 import SamplingLab from './SamplingLab';
 import { PowerCalc, SrsCalc } from './calculators/basic';
@@ -19,6 +20,9 @@ import { RrCalc } from './calculators/sensitive';
 import { ComplexCalc, WeightingCalc, type SharedWeights } from './calculators/dataset';
 import { Rich } from './ui';
 import styles from './Sampling.module.css';
+
+type WorkbenchQuickRakingFn = typeof import('@/lib/raking-and-doubly-robust-weaver')['computeQuickRakingFromSurveyRows'];
+let cachedWorkbenchQuickRaking: WorkbenchQuickRakingFn | null = null;
 
 type Page = 'guide' | 'builder' | 'size' | 'selection' | 'estimate' | 'complex' | 'weighting' | 'lab' | 'refs' | `ch-${string}`;
 type NavItem = { id: Page; label: string; number?: string };
@@ -125,7 +129,15 @@ const PAGE_TITLES: Partial<Record<Page, { title: string; intro: string }>> = {
   refs: { title: '参考文献', intro: '本手册按抽样技术课程的常见顺序组织，说明文字为本系统编写，公式为下列文献中的标准结果。' },
 };
 
-export default function SamplingWorkbench({ dataset, onReportInsert }: { dataset: DatasetValue | null; onReportInsert?: (insert: ReportInsert) => void }) {
+export default function SamplingWorkbench({
+  dataset,
+  onReportInsert,
+  rakingMarginTargets,
+}: {
+  dataset: DatasetValue | null;
+  onReportInsert?: (insert: ReportInsert) => void;
+  rakingMarginTargets?: Readonly<Record<number, Readonly<Record<string, number>>>>;
+}) {
   const [page, setPageState] = useState<Page>(() => { try { const p = window.localStorage.getItem('evix.sampling.page') as Page | null; return p && ALL_PAGES.includes(p) ? p : 'builder'; } catch { return 'builder'; } });
   const [visitedPages, setVisitedPages] = useState<Page[]>([page]);
   const [visitedEstimators, setVisitedEstimators] = useState<string[]>(['srs']);
@@ -133,6 +145,23 @@ export default function SamplingWorkbench({ dataset, onReportInsert }: { dataset
   const [estimator, setEstimator] = useState<string>('srs');
   const [raked, setRaked] = useState<SharedWeights | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [rakingReady, setRakingReady] = useState(() => cachedWorkbenchQuickRaking !== null);
+  const [selectedMarginCol, setSelectedMarginCol] = useState<number | null>(null);
+  const [insertedRakingSig, setInsertedRakingSig] = useState<string | null>(null);
+  const [rakingNotice, setRakingNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+  useEffect(() => {
+    if (cachedWorkbenchQuickRaking) return;
+    let cancelled = false;
+    import('@/lib/raking-and-doubly-robust-weaver')
+      .then(mod => {
+        cachedWorkbenchQuickRaking = mod.computeQuickRakingFromSurveyRows;
+        if (!cancelled) setRakingReady(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   function setPage(next: Page, method: string | null = null) {
     setVisitedPages(previous => previous.includes(next) ? previous : [...previous, next]);
     setPageState(next); setFocus(method);
@@ -147,6 +176,93 @@ export default function SamplingWorkbench({ dataset, onReportInsert }: { dataset
     if (!q) return [];
     return HANDBOOK.flatMap(c => c.methods.filter(m => [m.title, m.english ?? '', m.summary, ...m.formulas.map(f => f.label)].join(' ').toLowerCase().includes(q)).map(m => ({ chapter: c, method: m }))).slice(0, 12);
   }, [query]);
+  const stratifiableCols = useMemo(() => {
+    if (!dataset) return [] as { index: number; label: string }[];
+    const missingSet = new Set(dataset.missingCodes.map(c => c.trim()));
+    const result: { index: number; label: string }[] = [];
+    for (let c = 0; c < dataset.table.headers.length; c++) {
+      const seen = new Set<string>();
+      for (let r = 0; r < dataset.table.rows.length; r++) {
+        const val = String(dataset.table.rows[r]?.[c] ?? '').trim();
+        if (!val || missingSet.has(val)) continue;
+        seen.add(val);
+        if (seen.size > 8) break;
+      }
+      if (seen.size >= 2 && seen.size <= 8) {
+        const rawHeader = dataset.table.headers[c] ?? `第 ${c + 1} 列`;
+        result.push({ index: c, label: dataset.table.columnLabels?.[rawHeader] ?? rawHeader });
+      }
+    }
+    return result;
+  }, [dataset]);
+  const rakingSummary = useMemo<QuickRakingSurveySummary | null>(() => {
+    if (!rakingReady || !cachedWorkbenchQuickRaking || !dataset || dataset.table.rows.length < 15 || dataset.table.headers.length < 1) {
+      return null;
+    }
+    try {
+      return cachedWorkbenchQuickRaking(dataset.table.rows, dataset.table.headers, {
+        columnLabels: dataset.table.columnLabels,
+        missingCodes: dataset.missingCodes,
+        ...(selectedMarginCol !== null ? { marginCols: [selectedMarginCol] } : {}),
+        ...(rakingMarginTargets ? { marginTargets: rakingMarginTargets } : {}),
+      });
+    } catch {
+      return null;
+    }
+  }, [rakingReady, dataset, selectedMarginCol, rakingMarginTargets]);
+  const rakingSignature =
+    rakingSummary && dataset
+      ? JSON.stringify([
+          rakingSummary.marginCols,
+          rakingSummary.outcomeCol,
+          rakingMarginTargets ?? null,
+          dataset.missingCodes,
+          dataset.sourceHash,
+          dataset.table.rows.length,
+        ])
+      : '';
+  async function insertWorkbenchRaking() {
+    if (!rakingSummary || !dataset || !onReportInsert || insertedRakingSig === rakingSignature) return;
+    const captured = rakingSignature;
+    const margins = rakingSummary.marginCols.map((col, idx) => {
+      const mSummary = rakingSummary.raking.marginSummaries[idx];
+      const targets: Record<string, number> = {};
+      for (const catRow of mSummary?.categories ?? []) {
+        targets[catRow.category] = Number((catRow.targetShare * 100).toFixed(6));
+      }
+      return { col, targets };
+    });
+    try {
+      const mod = await import('@/lib/grand-finals-insert');
+      const { insert } = await mod.computeAndBuildGrandFinalsBundle(
+        {
+          method: 'raking_post_stratification',
+          margins,
+          ...(rakingSummary.outcomeCol !== null ? { outcomeCol: rakingSummary.outcomeCol } : {}),
+          populationSource: rakingSummary.raking.populationSource,
+          weightBounds: rakingSummary.raking.weightBounds,
+        },
+        dataset.table,
+        {
+          name: dataset.name,
+          hash: dataset.sourceHash,
+          simulated: dataset.kind === 'simulated',
+        },
+        { missingCodes: dataset.missingCodes },
+      );
+      onReportInsert(insert);
+      setInsertedRakingSig(captured);
+      setRakingNotice({
+        tone: 'info',
+        text: '已将事后加权校准与有效样本量三线表写入报告样本特征章节，可在编辑器中撤销。',
+      });
+    } catch (e) {
+      setRakingNotice({
+        tone: 'error',
+        text: `未能写入事后加权校准三线表，${(e as Error).message}`,
+      });
+    }
+  }
 
   return <section className={styles.workbench} data-self-styled aria-label="抽样设计">
     <div className={styles.layout}>
@@ -160,6 +276,130 @@ export default function SamplingWorkbench({ dataset, onReportInsert }: { dataset
       </nav>
       <div className={styles.content}>
         <label className={styles.railSelect}>页面<select value={page} onChange={e => setPage(e.target.value as Page)}>{NAV.map(g => <optgroup key={g.label} label={g.label}>{g.items.map(i => <option key={i.id} value={i.id}>{i.number ? `${i.number}. ` : ''}{i.label}</option>)}</optgroup>)}</select></label>
+        <details className={styles.tryIt} data-testid="raking-representativeness-strip" aria-label="样本结构事后加权校准与 Kish 有效样本量速览">
+          <summary>
+            样本结构事后加权校准与 Kish 有效样本量速览（
+            {rakingSummary
+              ? `${rakingSummary.deffBadgeText} · ${rakingSummary.nEffBadgeText} · ${rakingSummary.convergenceBadgeText}`
+              : dataset
+                ? '待识别至少 1 列人口学分层变量与 15 份有效记录'
+                : '待在数据分析工作台载入回收样本'}
+            ）
+          </summary>
+          <div className={styles.output}>
+            {!rakingSummary ? (
+              <p className={styles.muted}>
+                {dataset
+                  ? '当前数据表尚未识别到不少于 15 行且含 2 至 6 类的分层人口学列；补充性别、年龄、片区等分层列后将自动核算 Deff_w 与有效样本量 n_eff。'
+                  : '在数据分析工作台导入回收答卷后，此处将实时核算事后分层迭代比例拟合设计效应 Deff_w、Kish 有效样本量 n_eff 与最大分层偏差收敛状态，并支持一键插入样本特征三线表。'}
+              </p>
+            ) : (
+              <>
+                <div className={styles.row}>
+                  <span className={styles.badge} data-tone={rakingSummary.raking.deffW > 2.0 ? 'warn' : undefined}>
+                    {rakingSummary.deffBadgeText}
+                  </span>
+                  <span className={styles.badge}>{rakingSummary.nEffBadgeText}</span>
+                  <span className={styles.badge} data-tone={rakingSummary.raking.calibrationPassed ? undefined : 'warn'}>
+                    {rakingSummary.convergenceBadgeText}
+                  </span>
+                </div>
+                <div className={styles.metrics}>
+                  <div className={styles.metric}>
+                    <span>加权设计效应 Deff_w</span>
+                    <strong>{rakingSummary.raking.deffW.toFixed(3)}</strong>
+                    <em>权重离散损耗</em>
+                  </div>
+                  <div className={styles.metric} data-accent>
+                    <span>Kish 有效样本量 n_eff</span>
+                    <strong>
+                      {rakingSummary.raking.nEff.toFixed(1)} <small>/ {rakingSummary.n}</small>
+                    </strong>
+                    <em>代表性折算效率 {(rakingSummary.raking.efficiencyRatio * 100).toFixed(1)}%</em>
+                  </div>
+                  <div className={styles.metric}>
+                    <span>最大分层偏差收敛</span>
+                    <strong>{rakingSummary.raking.maxPostRakingAbsDiffPct.toFixed(2)}%</strong>
+                    <em>校准前 {rakingSummary.raking.maxPreRakingAbsDiffPct.toFixed(1)}%</em>
+                  </div>
+                </div>
+                {stratifiableCols.length >= 2 && (
+                  <div className={styles.field}>
+                    <label>
+                      校准分层维度
+                      <select
+                        aria-label="事后加权分层维度"
+                        className={styles.select}
+                        value={selectedMarginCol ?? ''}
+                        onChange={e => {
+                          setSelectedMarginCol(e.target.value === '' ? null : Number(e.target.value));
+                          setRakingNotice(null);
+                        }}
+                      >
+                        <option value="">自动识别多维分层（{rakingSummary.marginLabels.join('、')}）</option>
+                        {stratifiableCols.map(col => (
+                          <option key={col.index} value={col.index}>
+                            {col.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+                <div className={styles.resultTable}>
+                  <table>
+                    <thead>
+                      <tr>
+                        {rakingSummary.raking.headers.map(h => (
+                          <th key={h}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rakingSummary.raking.rows.map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx}>{cell}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {rakingSummary.raking.warnings.length > 0 && (
+                  <ul className={styles.notes}>
+                    {rakingSummary.raking.warnings.map(item => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                )}
+                <div className={styles.row}>
+                  <button type="button" className={styles.ghost} onClick={() => setPage('weighting')}>
+                    前往加权调整计算器
+                  </button>
+                  {onReportInsert && (
+                    <button
+                      type="button"
+                      className={styles.primary}
+                      disabled={insertedRakingSig === rakingSignature}
+                      onClick={insertWorkbenchRaking}
+                    >
+                      {insertedRakingSig === rakingSignature ? '已插入事后加权校准三线表' : '一键插入事后加权校准三线表'}
+                    </button>
+                  )}
+                </div>
+                {rakingNotice && (
+                  <p
+                    className={rakingNotice.tone === 'error' ? styles.error : styles.callout}
+                    role={rakingNotice.tone === 'error' ? 'alert' : 'status'}
+                  >
+                    {rakingNotice.text}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+        </details>
         {visitedPages.map(panel => {
           const chapter = panel.startsWith('ch-') ? HANDBOOK.find(c => `ch-${c.id}` === panel) ?? null : null;
           const meta = PAGE_TITLES[panel];

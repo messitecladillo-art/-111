@@ -1,11 +1,16 @@
 "use client";
 
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import type {Questionnaire} from '@/lib/questionnaire';
+import type {QuestionnaireCodebook} from '@/lib/questionnaire-codebook';
 import type {QuestionnaireVersion} from '@/lib/questionnaire-library';
+import {auditQuestionnaireRedTeam} from '@/lib/questionnaire-redteam';
 import {verifyQuestionnaireReviewReceipt,type QuestionnaireReviewRecord,type QuestionnaireReviewFinding} from '@/lib/questionnaire-review';
 import {verifyQuestionnaireVersion,questionnaireCurrentRevision} from '@/lib/questionnaire-version';
 import {compareQuestionnaireRevision,type QuestionnaireRevisionComparison} from '@/lib/questionnaire-revision';
 import styles from './QuestionnaireReview.module.css';
+
+let cachedCodebookBuilder:((design:Questionnaire)=>QuestionnaireCodebook)|null=null;
 
 type Props={source:QuestionnaireVersion;scope:string;currentRevision:number;disabled:boolean;isCurrent:()=>boolean;onPrepareRevision:(finding:QuestionnaireReviewFinding,record:QuestionnaireReviewRecord)=>void};
 export default function QuestionnaireReview({source,scope,currentRevision,disabled,isCurrent,onPrepareRevision}:Props){
@@ -13,8 +18,31 @@ export default function QuestionnaireReview({source,scope,currentRevision,disabl
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[uncertain,setUncertain]=useState(false),[latest,setLatest]=useState(currentRevision);
   const [comparison,setComparison]=useState<QuestionnaireRevisionComparison|null>(null),[comparisonError,setComparisonError]=useState('');
   const origin=source.repairOrigin??null;
+  const redTeam=useMemo(()=>{try{return auditQuestionnaireRedTeam(source.content);}catch{return null;}},[source.content]);
+  const [codebookReady,setCodebookReady]=useState(()=>cachedCodebookBuilder!==null);
+  const [copiedKind,setCopiedKind]=useState<'markdown'|'appendix'|null>(null);
   const alive=useRef(true),lock=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  useEffect(()=>{
+    if(cachedCodebookBuilder)return;
+    let cancelled=false;
+    import('@/lib/questionnaire-codebook').then(mod=>{cachedCodebookBuilder=mod.buildQuestionnaireCodebook;if(!cancelled&&alive.current)setCodebookReady(true);}).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[]);
+  const codebook=useMemo(()=>{
+    if(!codebookReady||!cachedCodebookBuilder)return null;
+    try{return cachedCodebookBuilder(source.content);}catch{return null;}
+  },[codebookReady,source.content]);
+  async function copyCodebook(kind:'markdown'|'appendix'){
+    if(!codebook)return;
+    const payload=kind==='markdown'?codebook.markdownBooktabs:codebook.blindSafeAppendixBlock;
+    try{
+      if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
+        await navigator.clipboard.writeText(payload);
+        if(alive.current)setCopiedKind(kind);
+      }
+    }catch{}
+  }
   async function run(write:boolean){
     if(lock.current||disabled||!isCurrent()||(write&&!consent&&!uncertain))return;
     lock.current=true;setBusy(true);setError('');setConsent(false);setComparison(null);setComparisonError('');
@@ -60,9 +88,11 @@ export default function QuestionnaireReview({source,scope,currentRevision,disabl
     finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   return <section className={styles.review} aria-label="本版自动设计检查">
-    <header><div><span className={styles.eyebrow}>VERSION-BOUND CHECK</span><h4>本版设计检查与修订记录</h4></div><span className={styles.badge}>机器检查 · 非人工批准</span></header>
+    <header><div><span className={styles.eyebrow}>版本绑定核验</span><h4>本版设计检查与修订记录</h4></div><span className={styles.badge}>机器检查 · 非人工批准</span></header>
     <p>检查对象是已保存的 <strong>v{source.revision}</strong>，不是本页未保存设计。目录最新为 v{latest}（截至本次读取）；{source.revision<latest?'这是历史版，结果不能用于替代新版检查。':'后续新版本须分别检查。'}</p>
     <p className={styles.muted}>读取服务器上的本版设计，执行结构与用途检查，保存版本指纹、引擎版本和问题清单。不修改问卷，不发送给外部模型，不核验真实调研或自动通过 Gate。</p>
+    {redTeam&&<details aria-label="国奖问卷源头防偏红队诊断"><summary>国奖问卷源头防偏红队诊断 · {redTeam.summary.blockers} 项红线阻断 · {redTeam.summary.warnings} 项防偏预警</summary><p className={styles.muted}>对照正大杯国奖问卷高频失分项，在发放前对已保存 v{source.revision} 执行 12 维源头防偏核查；不改写问卷内容，也不替代持久化结构检查回执。</p><div className={styles.counts}><span><strong>{redTeam.summary.blockers}</strong> 红线阻断</span><span><strong>{redTeam.summary.warnings}</strong> 防偏预警</span><span><strong>{redTeam.summary.passedRules} / {redTeam.summary.totalRules}</strong> 维通过</span></div>{!redTeam.findings.length?<p>当前版本未检出 12 类常见源头偏误，发放前仍须完成预试与人工伦理核查。</p>:<ol className={styles.findings}>{redTeam.findings.map(item=><li key={item.id}><span className={item.level==='blocker'?styles.risk:styles.muted}>{item.level==='blocker'?'红线阻断':'防偏预警'} · {item.title} · {item.questionNumber===null?'导语与整体结构':`第 ${item.questionNumber} 题 ${item.variable||'未编码'}`}</span><p>{item.message}</p><p className={styles.muted}>修订建议：{item.suggestion}</p></li>)}</ol>}</details>}
+    {codebook&&<details aria-label="调查问卷变量编码簿与构念操作化对照表" data-testid="questionnaire-codebook-preview"><summary>调查问卷变量编码簿与构念操作化对照表 · {codebook.summary.totalQuestions} 题 · {codebook.summary.constructCount} 个构念 · {codebook.summary.reverseCount} 道反向题</summary><p className={styles.muted}>基于已保存 v{source.revision} 自动生成第十七届独立附录标准变量编码簿（统一约定 -99 为跳题或系统缺失、-98 为拒答或不确定缺失，反向量表题按 (min + max) - x 重编码），可直接复制至独立附录分卷。</p><div className={styles.counts}><span><strong>{codebook.summary.totalQuestions}</strong> 登记题项</span><span><strong>{codebook.summary.likertCount}</strong> 量表题</span><span><strong>{codebook.summary.conditionalCount}</strong> 条件跳题</span><span><strong>{codebook.summary.constructCount}</strong> 潜变量构念</span></div><div className={styles.actions}><button type="button" onClick={()=>void copyCodebook('markdown')}>{copiedKind==='markdown'?'已复制三线表 Markdown':'复制三线表 Markdown'}</button><button type="button" onClick={()=>void copyCodebook('appendix')}>{copiedKind==='appendix'?'已复制盲审安全附录块':'复制盲审安全附录块'}</button></div><ol className={styles.findings}>{codebook.entries.map(entry=><li key={entry.questionId}><strong>{entry.questionNumberLabel} · {entry.variable} · {entry.measurementScale}</strong><p>有效编码域：{entry.validCodingDomain} · 反向计分：{entry.reverseFormulaDisplay} · 缺失值：{entry.missingCodeSpec}</p><p className={styles.muted}>跳题条件：{entry.skipCondition} · 归属构念：{entry.construct} · 拟配模型：{entry.plannedStatisticalModel}</p></li>)}</ol><p className={styles.muted}>{codebook.note}</p></details>}
     {origin&&<aside className={styles.origin} aria-label="本版持久化修订来源"><strong>本版沿自 v{origin.sourceRevision} 的一项检查</strong><p>{origin.questionId?`题目 ID ${origin.questionId}`:'研究简介 / 整体结构'} · {origin.code}</p><details><summary>查看来源记录与指纹</summary><dl><dt>原检查</dt><dd>{origin.reviewId}</dd><dt>原版本</dt><dd>{origin.sourceVersionId}</dd><dt>源 SHA-256</dt><dd>{origin.sourceSha256}</dd><dt>原引擎</dt><dd>{origin.engine}</dd></dl></details><p>这是保存时记录的修订来历，不是已解决证明。{!record?'请读取或运行本版检查，再与原检查对照。':'对照会按需读取并核验原版本与原检查。'}</p><button type="button" disabled={disabled||busy||!record} onClick={()=>void compare()}>核验原检查并对照本版</button></aside>}
     {disabled&&<p className={styles.warning}>当前预览已失效或另有操作进行中。请完成操作后重新预览。</p>}
     {error&&<p className={styles.error} role="alert">{error}</p>}

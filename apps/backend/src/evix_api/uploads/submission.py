@@ -145,11 +145,16 @@ class TemporarySubmissionPreflights:
                 raise ApiError(415, "preflight_content_type", "请直接上传 DOCX、PPTX 或 PDF 文件。")
             if request.headers.get("content-encoding", "identity").strip().lower() != "identity":
                 raise ApiError(415, "preflight_content_encoding", "请上传原始 DOCX、PPTX 或 PDF 文件。")
-            length = request.headers.get("content-length")
+            lengths = [item.strip() for item in request.headers.getlist("content-length")]
+            if len(set(lengths)) > 1:
+                raise ApiError(422, "preflight_content_length", "文件大小信息无效，请重新选择文件。")
+            declared_length: int | None = None
+            length = lengths[0] if lengths else None
             if length is not None:
                 if not re.fullmatch(r"[0-9]{1,10}", length):
                     raise ApiError(422, "preflight_content_length", "文件大小信息无效，请重新选择文件。")
-                if int(length) > submission_preflight.MAX_BYTES:
+                declared_length = int(length)
+                if declared_length > submission_preflight.MAX_BYTES:
                     raise ApiError(413, "preflight_too_large", submission_preflight.MESSAGES["preflight_too_large"])
             self._claim(user_id)
             claimed = True
@@ -180,6 +185,8 @@ class TemporarySubmissionPreflights:
                 raise ApiError(499, "preflight_cancelled", submission_preflight.MESSAGES["preflight_cancelled"]) from None
             if not content:
                 raise ApiError(422, "preflight_empty", submission_preflight.MESSAGES["preflight_empty"])
+            if declared_length is not None and len(content) != declared_length:
+                raise ApiError(422, "preflight_content_length", "文件大小信息与实际内容不一致，请重新选择文件。")
             self._ensure_open(state)
 
             source_bytes = len(content)
@@ -235,7 +242,15 @@ class TemporarySubmissionPreflights:
                 raise ApiError(503, "preflight_worker_failed", submission_preflight.MESSAGES["preflight_worker_failed"]) from None
             if len(encoded) > MAX_RESPONSE_BYTES:
                 raise ApiError(413, "preflight_limits", submission_preflight.MESSAGES["preflight_limits"])
-            return Response(encoded, media_type="application/json")
+            return Response(
+                encoded,
+                media_type="application/json",
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Vary": "Cookie",
+                },
+            )
         finally:
             cancelled.set()
             interrupted = False

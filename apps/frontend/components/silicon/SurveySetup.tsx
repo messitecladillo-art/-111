@@ -13,8 +13,8 @@ type Props = { config: LabConfig; update: (patch: Partial<LabConfig>) => void; d
 const TOKEN = /(\{情境\}|\{[A-Za-z][A-Za-z0-9_]{0,31}\})/g;
 function cleanSetupText(value: string): string {
   return value
-    .replace(/[【「『]/gu, '“')
-    .replace(/[】」』]/gu, '”')
+    .replace(/[\u3010\u300c\u300e]/gu, '“')
+    .replace(/[\u3011\u300d\u300f]/gu, '”')
     .replace(/\[/gu, '（')
     .replace(/\]/gu, '）');
 }
@@ -74,7 +74,7 @@ export default function SurveySetup({ config, update, design, studioDesign, stud
     </section>
 
     <section className={styles.block} aria-labelledby="sx-memory">
-      <div className={styles.blockHead}><h3 id="sx-memory">记忆与答案传递</h3><p>在题干中标记前序题目的 <mark className={styles.token}>变量名</mark>（如 <mark className={styles.token}>FREQ</mark>）时，系统会自动替换成这位受访者此前对该题的回答。</p></div>
+      <div className={styles.blockHead}><h3 id="sx-memory">记忆与答案传递</h3><p>在题干中标记前序题目的 <mark className={styles.token}>变量名</mark>（如 <mark className={styles.token}>频数</mark>）时，系统会自动替换成这位受访者此前对该题的回答。</p></div>
       <fieldset className={styles.segmented}><legend>作答方式</legend>
         <label><input type="radio" name="sx-memory" aria-label="连续作答（保留前序问答）" checked={config.memory === 'carry'} onChange={() => update({ memory: 'carry' })}/><span>连续作答<small>保留前序问答，适合整卷走查</small></span></label>
         <label><input type="radio" name="sx-memory" aria-label="逐题独立作答" checked={config.memory === 'independent'} onChange={() => update({ memory: 'independent' })}/><span>逐题独立<small>每题单独提问且互不影响，便于检查单题表述，所需推演轮次相对更多</small></span></label>

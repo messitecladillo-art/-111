@@ -4,7 +4,11 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EditorContent } from '@/lib/editor-model';
 import { parseEditorContent } from '@/lib/editor-model';
+import type { MixedMethodsTriangulationResult } from '@/lib/fdr-and-triangulation-weaver';
 import type { Questionnaire } from '@/lib/questionnaire';
+import type { QuestionnaireCodebook } from '@/lib/questionnaire-codebook';
+import type { QuickConjointSimulationSummary } from '@/lib/uplift-qini-and-conjoint-wtp-weaver';
+import { auditQuestionnaireRedTeam } from '@/lib/questionnaire-redteam';
 import { buildQuickQuestionnaire } from '@/lib/agent/studio-tools';
 import { demoRun, NO_SCENARIO } from '@/lib/silicon/run';
 
@@ -28,6 +32,20 @@ import styles from './Studio.module.css';
 const AtypicaLiveTheater = dynamic(() => import('@/components/silicon/AtypicaLiveTheater'), {
   ssr: false,
 });
+
+let cachedQuickCodebookBuilder: ((value: Questionnaire) => QuestionnaireCodebook) | null = null;
+type BuildTriangulationFn = typeof import('@/lib/fdr-and-triangulation-weaver')['buildStudyTriangulationMatrix'];
+type UpsertTriangulationFn = typeof import('@/lib/fdr-and-triangulation-weaver')['upsertMixedTriangulationAppendix'];
+type QuickConjointFromDesignFn = typeof import('@/lib/uplift-qini-and-conjoint-wtp-weaver')['computeQuickConjointWtpFromDesign'];
+let cachedBuildTriangulation: BuildTriangulationFn | null = null;
+let cachedUpsertTriangulation: UpsertTriangulationFn | null = null;
+let cachedQuickConjointFromDesign: QuickConjointFromDesignFn | null = null;
+
+const CONJOINT_PRICE_SCHEMES: Record<'standard' | 'economy' | 'premium', readonly number[]> = {
+  standard: [15, 25, 35, 45],
+  economy: [9, 15, 21, 27],
+  premium: [29, 49, 69, 89],
+};
 
 interface RoundtableTurn {
   code: string;
@@ -133,6 +151,165 @@ export default function QuickSurveyStudio({
   );
 
   const exportReview = useMemo(() => reviewWjxExport(quickDesign), [quickDesign]);
+  const redTeamAudit = useMemo(() => auditQuestionnaireRedTeam(quickDesign), [quickDesign]);
+  const [codebookReady, setCodebookReady] = useState(() => cachedQuickCodebookBuilder !== null);
+  const [copiedCodebookKind, setCopiedCodebookKind] = useState<'markdown' | 'appendix' | null>(null);
+  const [triangulationReady, setTriangulationReady] = useState(() => cachedBuildTriangulation !== null);
+  const [copiedTriangulation, setCopiedTriangulation] = useState(false);
+  const [conjointReady, setConjointReady] = useState(() => cachedQuickConjointFromDesign !== null);
+  const [conjointPriceScheme, setConjointPriceScheme] = useState<'standard' | 'economy' | 'premium'>('standard');
+  const [copiedConjoint, setCopiedConjoint] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (!cachedQuickCodebookBuilder) {
+      import('@/lib/questionnaire-codebook')
+        .then(mod => {
+          cachedQuickCodebookBuilder = mod.buildQuestionnaireCodebook;
+          if (!cancelled) setCodebookReady(true);
+        })
+        .catch(() => {});
+    }
+    if (!cachedBuildTriangulation || !cachedUpsertTriangulation) {
+      import('@/lib/fdr-and-triangulation-weaver')
+        .then(mod => {
+          cachedBuildTriangulation = mod.buildStudyTriangulationMatrix;
+          cachedUpsertTriangulation = mod.upsertMixedTriangulationAppendix;
+          if (!cancelled) setTriangulationReady(true);
+        })
+        .catch(() => {});
+    }
+    if (!cachedQuickConjointFromDesign) {
+      import('@/lib/uplift-qini-and-conjoint-wtp-weaver')
+        .then(mod => {
+          cachedQuickConjointFromDesign = mod.computeQuickConjointWtpFromDesign;
+          if (!cancelled) setConjointReady(true);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const quickCodebook = useMemo(() => {
+    if (!codebookReady || !cachedQuickCodebookBuilder) return null;
+    try {
+      return cachedQuickCodebookBuilder(quickDesign);
+    } catch {
+      return null;
+    }
+  }, [codebookReady, quickDesign]);
+  const activeTriangulationDesign = dims.length > 0 ? quickDesign : design ?? quickDesign;
+  const triangulationMatrix = useMemo<MixedMethodsTriangulationResult | null>(() => {
+    if (!triangulationReady || !cachedBuildTriangulation) return null;
+    try {
+      return cachedBuildTriangulation(content, activeTriangulationDesign);
+    } catch {
+      return null;
+    }
+  }, [triangulationReady, content, activeTriangulationDesign]);
+  const copyTriangulationTable = async () => {
+    if (!triangulationMatrix) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(triangulationMatrix.markdown);
+        setCopiedTriangulation(true);
+        setStatus('已复制质性深访三级编码与定量路径 1:1 三角互证三线表。');
+      }
+    } catch {}
+  };
+  const syncTriangulationAppendix = async () => {
+    try {
+      let upsertFn = cachedUpsertTriangulation;
+      if (!upsertFn) {
+        const mod = await import('@/lib/fdr-and-triangulation-weaver');
+        cachedBuildTriangulation = mod.buildStudyTriangulationMatrix;
+        cachedUpsertTriangulation = mod.upsertMixedTriangulationAppendix;
+        upsertFn = mod.upsertMixedTriangulationAppendix;
+      }
+      const nextContent = upsertFn(content, activeTriangulationDesign);
+      onUpdateReport(nextContent, '已更新附录质性深访三级编码与定量实证路径三角互证对照表。');
+      setStatus('已将质性深访三级编码与定量实证路径 1:1 三角互证对照表写入报告独立附录。');
+    } catch {}
+  };
+  const conjointTarget = dims.length >= 2 ? dims : design ?? quickDesign;
+  const conjointSimulation = useMemo<QuickConjointSimulationSummary | null>(() => {
+    if (!conjointReady || !cachedQuickConjointFromDesign) return null;
+    try {
+      return cachedQuickConjointFromDesign(conjointTarget, {
+        priceLevels: CONJOINT_PRICE_SCHEMES[conjointPriceScheme],
+        seed: 20261127 + revision,
+        currencyUnit: '元',
+      });
+    } catch {
+      return null;
+    }
+  }, [conjointReady, conjointTarget, conjointPriceScheme, revision]);
+  const copyConjointTable = async () => {
+    if (!conjointSimulation) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(conjointSimulation.booktabsMarkdown);
+        setCopiedConjoint(true);
+        setStatus('已复制正交联合分析分值效用与边际支付意愿三线表。');
+      } else {
+        setStatus('当前环境未开启剪贴板权限，请使用一键写入报告按钮保存联合分析表。');
+      }
+    } catch {}
+  };
+  const syncConjointAppendix = async () => {
+    try {
+      let sim = conjointSimulation;
+      if (!sim) {
+        const mod = await import('@/lib/uplift-qini-and-conjoint-wtp-weaver');
+        cachedQuickConjointFromDesign = mod.computeQuickConjointWtpFromDesign;
+        sim = mod.computeQuickConjointWtpFromDesign(conjointTarget, {
+          priceLevels: CONJOINT_PRICE_SCHEMES[conjointPriceScheme],
+          seed: 20261127 + revision,
+          currencyUnit: '元',
+        });
+      }
+      const appendixId = 'appendix-conjoint-wtp-simulation';
+      const appendixTitle = '附录 正交联合分析属性相对重要度与边际支付意愿模拟测算表';
+      const appendixBody = `${sim.summaryText}\n\n${sim.booktabsMarkdown}\n\n注：本附录表基于问卷维度正交轮廓轮换生成教学预演模拟评分，用于方案设计阶段的价格梯度与属性权衡预演，正式实证结论须以真实受访者评测样本为准。`;
+      const exists = content.report.some(sec => sec.id === appendixId);
+      const nextReport = exists
+        ? content.report.map(sec =>
+            sec.id === appendixId
+              ? { ...sec, title: appendixTitle, body: appendixBody, source: '问卷工坊 · 联合分析预演' }
+              : sec,
+          )
+        : [
+            ...content.report,
+            {
+              id: appendixId,
+              title: appendixTitle,
+              body: appendixBody,
+              source: '问卷工坊 · 联合分析预演',
+            },
+          ];
+      onUpdateReport(
+        { ...content, report: nextReport },
+        '已更新附录正交联合分析属性相对重要度与边际支付意愿模拟测算表。',
+      );
+      setStatus('已将正交联合分析属性重要度与边际支付意愿三线表写入报告独立附录。');
+    } catch {}
+  };
+  const copyQuickCodebook = async (kind: 'markdown' | 'appendix') => {
+    if (!quickCodebook) return;
+    const payload =
+      kind === 'markdown' ? quickCodebook.markdownBooktabs : quickCodebook.blindSafeAppendixBlock;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(payload);
+        setCopiedCodebookKind(kind);
+        setStatus(
+          kind === 'markdown'
+            ? '已复制 9 列变量编码簿三线表 Markdown。'
+            : '已复制第十七届盲审安全编码簿附录块。',
+        );
+      }
+    } catch {}
+  };
 
   const activeTemplate = PANEL_TEMPLATES[templateKey] ?? PANEL_TEMPLATES.residents;
   const siliconPersonas = useMemo<Array<{ persona: Persona; profile: PersonaProfile }>>(() => {
@@ -303,13 +480,24 @@ export default function QuickSurveyStudio({
               ? '模拟受访角色与焦点圆桌'
               : '定性深访语料（自然口语润色）'}
         </h4>
-        <span className={styles.monoTag}>
-          {subMode === 'survey'
-            ? `${quickDesign.questions.length} 题量表`
-            : subMode === 'personas'
-              ? `${siliconPersonas.length} 位人设`
-              : `${interviewCorpus.transcripts.length} 位受访者`}
-        </span>
+        <div className={styles.row} style={{ gap: 6 }}>
+          {subMode === 'survey' && (
+            <span className={styles.badge} aria-label="问卷源头防偏状态">
+              {redTeamAudit.summary.blockers > 0
+                ? `防偏阻断 ${redTeamAudit.summary.blockers} 项`
+                : redTeamAudit.summary.warnings > 0
+                  ? `防偏预警 ${redTeamAudit.summary.warnings} 项`
+                  : `源头防偏 ${redTeamAudit.summary.passedRules}/${redTeamAudit.summary.totalRules} 通过`}
+            </span>
+          )}
+          <span className={styles.monoTag}>
+            {subMode === 'survey'
+              ? `${quickDesign.questions.length} 题量表`
+              : subMode === 'personas'
+                ? `${siliconPersonas.length} 位人设`
+                : `${interviewCorpus.transcripts.length} 位受访者`}
+          </span>
+        </div>
       </div>
 
       <div className={styles.segBar} role="tablist" aria-label="问卷与深访语料模式切换">
@@ -579,6 +767,123 @@ export default function QuickSurveyStudio({
             </details>
           </div>
 
+          <details
+            className={styles.panel}
+            aria-label="国奖问卷 12 维源头防偏实时诊断"
+            open={redTeamAudit.summary.blockers > 0}
+          >
+            <summary style={{ cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}>
+              国奖问卷 12 维源头防偏实时诊断 · {redTeamAudit.summary.blockers} 项阻断 · {redTeamAudit.summary.warnings} 项预警（{redTeamAudit.summary.passedRules}/{redTeamAudit.summary.totalRules} 维通过）
+            </summary>
+            {redTeamAudit.findings.length === 0 ? (
+              <p className={styles.muted} style={{ marginTop: 8 }}>
+                当前题纲已通过全部 12 维国奖源头防偏核查，正式发放前建议结合模拟预测试进一步走查语感。
+              </p>
+            ) : (
+              <ul className={styles.list} style={{ marginTop: 8 }}>
+                {redTeamAudit.findings.map(item => (
+                  <li key={item.id} className={styles.itemCard} style={{ fontSize: 11.5 }}>
+                    <div className={styles.heroHead}>
+                      <strong>
+                        {item.level === 'blocker' ? '红线阻断' : '防偏预警'} · {item.title}
+                      </strong>
+                      <span className={styles.monoTag}>
+                        {item.questionNumber === null
+                          ? '卷首与结构'
+                          : `第 ${item.questionNumber} 题 ${item.variable || ''}`}
+                      </span>
+                    </div>
+                    <p style={{ margin: '2px 0' }}>{item.message}</p>
+                    <p className={styles.muted} style={{ margin: 0 }}>
+                      修订建议：{item.suggestion}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+
+          <details
+            className={styles.panel}
+            aria-label="调查问卷变量编码簿与构念操作化对照表"
+            data-testid="questionnaire-codebook-preview"
+          >
+            <summary style={{ cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}>
+              调查问卷变量编码簿与构念操作化对照表 ·{' '}
+              {quickCodebook
+                ? `${quickCodebook.summary.totalQuestions} 题 · ${quickCodebook.summary.constructCount} 个构念 · ${quickCodebook.summary.reverseCount} 道反向题`
+                : '正在载入变量编码簿…'}
+            </summary>
+            <p className={styles.muted} style={{ marginTop: 6 }}>
+              自动推导 9 列第十七届独立附录编码簿（-99 跳题或系统缺失、-98 拒答或不确定缺失，反向题按 6 - x 重编码，同步核验潜变量 CFA 自由度）。
+            </p>
+            {quickCodebook && (
+              <>
+                <div className={styles.row}>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    onClick={() => copyQuickCodebook('markdown')}
+                  >
+                    {copiedCodebookKind === 'markdown'
+                      ? '已复制三线表 Markdown'
+                      : '复制三线表 Markdown'}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    onClick={() => copyQuickCodebook('appendix')}
+                  >
+                    {copiedCodebookKind === 'appendix'
+                      ? '已复制盲审安全附录块'
+                      : '复制盲审安全附录块'}
+                  </button>
+                </div>
+                {quickCodebook.constructs.length > 0 && (
+                  <p className={styles.muted}>
+                    潜变量 CFA 核查：
+                    {quickCodebook.constructs
+                      .map(c => `${c.construct}（${c.cfaReadinessLabel}）`)
+                      .join('；')}
+                  </p>
+                )}
+                <div
+                  style={{ overflowX: 'auto' }}
+                  tabIndex={0}
+                  aria-label="问卷深访变量编码簿 9 列对照表，可横向滚动"
+                >
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+                    <thead>
+                      <tr>
+                        {quickCodebook.headers.map(h => (
+                          <th
+                            key={h}
+                            scope="col"
+                            style={{ textAlign: 'left', padding: '5px 6px', whiteSpace: 'nowrap' }}
+                          >
+                            {h}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {quickCodebook.rows.map((row, rIdx) => (
+                        <tr key={quickCodebook.entries[rIdx]?.questionId ?? rIdx}>
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx} style={{ padding: '5px 6px', verticalAlign: 'top' }}>
+                              {cell}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className={styles.muted}>{quickCodebook.note}</p>
+              </>
+            )}
+          </details>
+
           <details className={styles.panel}>
             <summary style={{ cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}>
               📘 问卷与质控 4 条国奖红线
@@ -665,6 +970,171 @@ export default function QuickSurveyStudio({
           </details>
         </>
       )}
+
+      <details
+        className={styles.panel}
+        data-testid="mixed-triangulation-strip"
+        aria-label="前哨深访三级编码与正式量表定量路径三角互证"
+      >
+        <summary>
+          前哨深访主轴范畴与正式量表定量路径 1:1 三角互证（
+          {triangulationMatrix
+            ? `对位 ${triangulationMatrix.linkCount} 组 · 互证完整率 ${(triangulationMatrix.concordanceRate * 100).toFixed(0)}% · Cohen's κ = ${triangulationMatrix.cohensKappa.toFixed(2)} · ${triangulationMatrix.triangulationPassed ? '收敛达标' : '待补互证'}`
+            : '正在按需加载混合方法三角互证矩阵'}
+          ）
+        </summary>
+        {!triangulationMatrix ? (
+          <p className={styles.muted}>
+            正在按需加载质性三级扎根编码与正式量表构念及定量显著路径的 1:1 三角互证核验引擎。
+          </p>
+        ) : (
+          <>
+            <div className={styles.heroHead}>
+              <span className={styles.badge}>
+                Cohen&apos;s κ = {triangulationMatrix.cohensKappa.toFixed(3)}（
+                {triangulationMatrix.kappaPassed ? '双人背靠背高信度' : '一致性待复核'}）
+              </span>
+              <span className={styles.badge}>
+                强收敛互证 {triangulationMatrix.strongConvergenceCount}/{triangulationMatrix.linkCount} · 边界互补修正{' '}
+                {triangulationMatrix.boundaryComplementaryCount}/{triangulationMatrix.linkCount}
+              </span>
+              <span className={styles.monoTag}>
+                理论饱和预留 {triangulationMatrix.saturationHoldoutCount} 份 · 新范畴 {triangulationMatrix.saturationNewCodes}
+              </span>
+            </div>
+            <p className={styles.muted}>
+              统领核心范畴：{triangulationMatrix.selectiveCoreTheme}
+            </p>
+            <ul className={styles.list}>
+              {triangulationMatrix.evaluatedLinks.map(lk => (
+                <li key={lk.axialCode} className={styles.itemCard}>
+                  <div className={styles.heroHead}>
+                    <strong>
+                      {lk.axialCode} · {lk.axialCategory} ↔ {lk.constructName}
+                    </strong>
+                    <span className={styles.badge}>{lk.concordanceLabel}</span>
+                  </div>
+                  <p className={styles.muted}>
+                    定量路径：{lk.quantPathLabel}（效应量 = {lk.quantEffect.toFixed(3)}，{lk.qFormattedBh}）
+                  </p>
+                  <p className={styles.muted}>对策转化靶点：{lk.governanceTarget}</p>
+                </li>
+              ))}
+            </ul>
+            <div className={styles.row}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                onClick={syncTriangulationAppendix}
+              >
+                ✦ 一键写入报告三角互证附录
+              </button>
+              <button type="button" className={styles.btn} onClick={copyTriangulationTable}>
+                {copiedTriangulation ? '已复制三角互证三线表' : '复制三角互证三线表'}
+              </button>
+            </div>
+          </>
+        )}
+      </details>
+
+      <details
+        className={styles.panel}
+        data-testid="conjoint-wtp-simulator-strip"
+        aria-label="正交联合分析属性重要度与边际支付意愿模拟"
+      >
+        <summary>
+          正交联合分析属性重要度与边际支付意愿模拟（
+          {conjointSimulation
+            ? `RI 闭合 ${conjointSimulation.attributes.reduce((acc, a) => acc + a.relativeImportancePct, 0).toFixed(1)}% · 优选份额 ${conjointSimulation.marketShares.improved.toFixed(1)}%（较基准 ${conjointSimulation.marketShares.netGainPct >= 0 ? '+' : ''}${conjointSimulation.marketShares.netGainPct.toFixed(1)}%）`
+            : '正在按需加载联合分析模拟引擎'}
+          ）
+        </summary>
+        {!conjointSimulation ? (
+          <p className={styles.muted}>
+            正在按需加载正交联合分析零和效应编码、属性相对重要度、边际支付意愿与多项 Logit 市场份额模拟引擎。
+          </p>
+        ) : (
+          <>
+            <div className={styles.heroHead}>
+              <span className={styles.badge}>
+                相对重要度闭合{' '}
+                {conjointSimulation.attributes.reduce((acc, a) => acc + a.relativeImportancePct, 0).toFixed(1)}%
+              </span>
+              <span className={styles.badge}>
+                {conjointSimulation.priceSlopeValid
+                  ? `价格斜率 β̂_price = ${conjointSimulation.priceSlope.toFixed(4)}（需求斜率核验正常）`
+                  : '价格斜率异常熔断保护'}
+              </span>
+              <span className={styles.monoTag}>
+                多项 Logit 份额：基准 {conjointSimulation.marketShares.baseline.toFixed(1)}% → 折中{' '}
+                {conjointSimulation.marketShares.balanced.toFixed(1)}% → 优选{' '}
+                {conjointSimulation.marketShares.improved.toFixed(1)}%
+              </span>
+            </div>
+            <p className={styles.muted}>{conjointSimulation.summaryText}</p>
+            <label className={styles.field}>
+              <span>套餐价格梯度档位（教学预演模拟）</span>
+              <select
+                className={styles.select}
+                aria-label="套餐价格梯度档位"
+                value={conjointPriceScheme}
+                onChange={e => {
+                  setConjointPriceScheme(e.target.value as 'standard' | 'economy' | 'premium');
+                  setCopiedConjoint(false);
+                }}
+              >
+                <option value="standard">标准梯度档（15 / 25 / 35 / 45 元）</option>
+                <option value="economy">普惠亲民档（9 / 15 / 21 / 27 元）</option>
+                <option value="premium">品质升级档（29 / 49 / 69 / 89 元）</option>
+              </select>
+            </label>
+            <ul className={styles.list}>
+              {conjointSimulation.attributes.map(attr => {
+                const topUpgrade = attr.isPrice
+                  ? null
+                  : conjointSimulation.wtpRows
+                      .filter(r => r.attributeName === attr.attributeName && !r.isReference && r.wtp !== null)
+                      .sort((x, y) => (y.wtp ?? 0) - (x.wtp ?? 0))[0] ?? null;
+                return (
+                  <li key={attr.attributeName} className={styles.itemCard}>
+                    <div className={styles.heroHead}>
+                      <strong>
+                        {attr.attributeName}（{attr.isPrice ? '连续价格项' : `${attr.levelCount} 档正交水平`}）
+                      </strong>
+                      <span className={styles.badge}>RI = {attr.relativeImportancePct.toFixed(1)}%</span>
+                    </div>
+                    <p className={styles.muted}>
+                      最优水平：{attr.bestLevel} ↔ 基准水平：{attr.worstLevel}（效用极差 = {attr.utilityRange.toFixed(3)}）
+                    </p>
+                    {!attr.isPrice && (
+                      <p className={styles.muted}>
+                        最高升级边际支付意愿：
+                        {!conjointSimulation.priceSlopeValid
+                          ? '斜率异常熔断不予换算'
+                          : topUpgrade && topUpgrade.wtp !== null
+                            ? `${topUpgrade.levelLabel} WTP = ${topUpgrade.wtp.toFixed(2)} 元，95% CI (${(topUpgrade.ciLowerWtp ?? 0).toFixed(2)}, ${(topUpgrade.ciUpperWtp ?? 0).toFixed(2)})`
+                            : '0.00 元'}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className={styles.row}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                onClick={syncConjointAppendix}
+              >
+                ✦ 一键写入报告联合分析附录
+              </button>
+              <button type="button" className={styles.btn} onClick={copyConjointTable}>
+                {copiedConjoint ? '已复制联合分析三线表' : '复制联合分析三线表'}
+              </button>
+            </div>
+          </>
+        )}
+      </details>
 
       <div className={styles.statusBar} role="status" aria-live="polite">{status}</div>
 
@@ -773,7 +1243,7 @@ function QuickSurveyTheaterModal({
           borderRadius: '14px',
           overflow: 'hidden',
           border: '1px solid var(--wb-line-strong, rgba(10, 31, 51, 0.2))',
-          background: 'var(--wb-bg, #f3efe5)',
+          background: 'var(--wb-bg, Canvas)',
           outline: 'none',
         }}
       >

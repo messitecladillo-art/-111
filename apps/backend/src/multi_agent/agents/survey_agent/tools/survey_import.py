@@ -18,6 +18,7 @@ import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -401,6 +402,8 @@ async def parse_sav_bytes(
     content: bytes, *, timeout_seconds: float = 15,
     temp_root: Path | None = None, cancel_event: asyncio.Event | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
+    include_quality_summary: bool = False,
+    construct_map: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Apply one spawn+parse deadline, then finish protected termination and cleanup."""
     entered_at = time.monotonic()
@@ -513,9 +516,604 @@ async def parse_sav_bytes(
             raise SurveyImportError("sav_cleanup_failed") from None
         if completed and value is not None:
             value["cleanup"] = {"completed": True, "reason": "temporary-upload"}
+            if include_quality_summary:
+                value["qualitySummary"] = build_fieldwork_import_quality_summary(
+                    value,
+                    construct_map=construct_map,
+                )
         _emit(on_event, identifier, "completed_cleaned" if completed else "failed_cleaned")
         if interrupted:
             raise asyncio.CancelledError
+
+
+CFA_MIN_ITEMS_PER_CONSTRUCT = 3
+STRAIGHTLINING_MIN_ANSWERED_ITEMS = 3
+HIGH_ROW_MISSING_RATIO = 0.50
+LIKERT_CARDINALITY_MIN = 3
+LIKERT_CARDINALITY_MAX = 11
+LIKERT_MEAN_IMPUTATION_BAN_NOTE = (
+    "定序李克特量表缺失值严禁采用邻近行均值或算术均值插补，以免扭曲定序分布离散度与组间方差；"
+    "请依据缺失机制选用多重插补、随机森林迭代填补或全信息最大似然估计，跳题路由产生的结构性未观测项须按条件路径分母归口统计。"
+)
+
+_DEMOGRAPHIC_OR_ID_COL_RE = re.compile(
+    r"(?:^(?:id|uid|uuid|respondent|case_?id|ip|phone|mobile|time|duration|elapsed|submit|start|end|gender|sex|age|edu|income|city|region|province|occupation|grade)\b"
+    r"|编号|序号|作答时长|提交时间|开始时间|性别|年龄|学历|收入|职业|省份|城市|地区|年级)",
+    re.IGNORECASE,
+)
+_POSITIVE_ANCHOR_RE = re.compile(r"(?:非常同意|完全同意|非常满意|非常符合|极高|完全愿意|强烈推荐|非常好)")
+_NEGATIVE_ANCHOR_RE = re.compile(r"(?:非常不同意|完全不同意|非常不满意|完全不符合|极低|完全不愿意|绝不推荐|非常差)")
+_REVERSE_ITEM_CUE_RE = re.compile(
+    r"(?:(?:^|[_\-.])(?:r|rev|reverse)(?:$|[0-9_\-.])|反向|逆向|倒置|感到困难|难以理解|繁琐复杂|流于形式|形同虚设|毫无帮助)",
+    re.IGNORECASE,
+)
+_QUESTION_PREFIX_STRIP_RE = re.compile(
+    r"^\s*(?:第?\s*[0-9一二三四五六七八九十]+\s*[题部分章节.]|[QqＱ]\s*0*\d+(?:[_\-.]\d+)?[.:：_\-\s]*|\d+(?:[_\-.]\d+)?[.:：、_\-\s]+)+",
+)
+_CONSTRUCT_VAR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^([A-Za-z\u4e00-\u9fa5]{2,24}?)[_\-.]0*\d+$"),
+    re.compile(r"^([Qq]\d+)[_\-.]0*\d+$"),
+    re.compile(r"^([A-Za-z]{2,16})0*\d+$"),
+)
+_CONSTRUCT_LABEL_SPLIT_RE = re.compile(r"^\s*([\u4e00-\u9fa5A-Za-z]{2,18})\s*[_\-—:：｜|/]\s*(.+)$")
+
+
+def is_user_missing_value(value: Any, column: dict[str, Any]) -> bool:
+    """Return True when a non-null SAV cell matches discrete or ranged user-defined missing codes."""
+    if value is None or isinstance(value, bool):
+        return False
+    discrete = column.get("userMissingValues") or ()
+    if any(value == code and type(value) is type(code) for code in discrete):
+        return True
+    if isinstance(value, numbers.Real):
+        num = float(value)
+        if any(isinstance(code, numbers.Real) and not isinstance(code, bool) and float(code) == num for code in discrete):
+            return True
+        for rng in column.get("userMissingRanges") or ():
+            lo, hi = rng.get("lo"), rng.get("hi")
+            if isinstance(lo, numbers.Real) and isinstance(hi, numbers.Real) and float(lo) <= num <= float(hi):
+                return True
+    return False
+
+
+def _substantive_value_labels(column: dict[str, Any]) -> list[dict[str, Any]]:
+    result = []
+    for entry in column.get("valueLabels") or ():
+        val = entry.get("value")
+        if isinstance(val, bool) or not isinstance(val, numbers.Real):
+            continue
+        if is_user_missing_value(val, column):
+            continue
+        result.append({"value": float(val), "label": str(entry.get("label") or "")})
+    result.sort(key=lambda item: item["value"])
+    return result
+
+
+def infer_likert_and_scale_columns(
+    columns: list[dict[str, Any]],
+    rows: list[list[Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Identify ordinal Likert and numeric rating columns, polarity direction, and reverse-coding cues."""
+    diagnostics: list[dict[str, Any]] = []
+    safe_rows = rows or []
+    for col_idx, col in enumerate(columns):
+        if col.get("dateEncoding") is not None:
+            continue
+        name = str(col.get("name") or "")
+        label = str(col.get("label") or "")
+        combined_header = f"{name} {label}".strip()
+        if _DEMOGRAPHIC_OR_ID_COL_RE.search(combined_header):
+            continue
+
+        measurement = str(col.get("measurement") or "unknown")
+        labeled = _substantive_value_labels(col)
+        observed_nums: list[float] = []
+        for row in safe_rows:
+            if col_idx >= len(row):
+                continue
+            cell = row[col_idx]
+            if cell is None or isinstance(cell, bool) or not isinstance(cell, numbers.Real):
+                continue
+            if is_user_missing_value(cell, col):
+                continue
+            observed_nums.append(float(cell))
+
+        is_likert_labeled = (
+            LIKERT_CARDINALITY_MIN <= len(labeled) <= LIKERT_CARDINALITY_MAX
+            and all(float(item["value"]).is_integer() for item in labeled)
+        )
+        distinct_obs = sorted(set(observed_nums))
+        is_integer_bounded = (
+            bool(distinct_obs)
+            and all(float(v).is_integer() and 1.0 <= v <= 10.0 for v in distinct_obs)
+            and (max(distinct_obs) - min(distinct_obs) <= 10.0)
+        )
+
+        if measurement == "nominal" and not is_likert_labeled:
+            continue
+        if not (is_likert_labeled or (measurement in {"ordinal", "scale"} and (labeled or is_integer_bounded))):
+            continue
+
+        if labeled:
+            min_code = labeled[0]["value"]
+            max_code = labeled[-1]["value"]
+            min_label = labeled[0]["label"]
+            max_label = labeled[-1]["label"]
+            cardinality = len(labeled)
+        elif distinct_obs:
+            min_code = min(distinct_obs)
+            max_code = max(distinct_obs)
+            min_label = ""
+            max_label = ""
+            cardinality = int(max_code - min_code + 1)
+        else:
+            continue
+
+        polarity_inverted = bool(
+            min_label
+            and max_label
+            and _POSITIVE_ANCHOR_RE.search(min_label)
+            and _NEGATIVE_ANCHOR_RE.search(max_label)
+        )
+        needs_reverse = bool(_REVERSE_ITEM_CUE_RE.search(name) or _REVERSE_ITEM_CUE_RE.search(label))
+        recode_formula = (
+            f"X_rev = {int(min_code + max_code) if (min_code + max_code).is_integer() else (min_code + max_code)} - X"
+            if (needs_reverse or polarity_inverted)
+            else None
+        )
+        diagnostics.append(
+            {
+                "name": name,
+                "label": label or None,
+                "columnIndex": col_idx,
+                "measurement": measurement,
+                "isOrdinalLikert": measurement == "ordinal" or is_likert_labeled,
+                "minCode": int(min_code) if float(min_code).is_integer() else min_code,
+                "maxCode": int(max_code) if float(max_code).is_integer() else max_code,
+                "cardinality": cardinality,
+                "polarityInverted": polarity_inverted,
+                "needsReverseCoding": needs_reverse,
+                "reverseRecodeFormula": recode_formula,
+            }
+        )
+    return diagnostics
+
+
+def detect_straightlining_rows(
+    rows: list[list[Any]],
+    columns: list[dict[str, Any]],
+    *,
+    scale_column_names: list[str] | tuple[str, ...] | None = None,
+    min_answered_items: int = STRAIGHTLINING_MIN_ANSWERED_ITEMS,
+) -> dict[str, Any]:
+    """Count rows where substantive responses across Likert/scale items have zero standard deviation (SD = 0)."""
+    if isinstance(min_answered_items, bool) or not isinstance(min_answered_items, int) or min_answered_items < 2:
+        raise ValueError("min_answered_items must be an integer >= 2")
+
+    if scale_column_names is not None:
+        wanted = set(scale_column_names)
+        target_indices = [idx for idx, col in enumerate(columns) if col.get("name") in wanted]
+    else:
+        inferred = infer_likert_and_scale_columns(columns, rows)
+        target_indices = [item["columnIndex"] for item in inferred]
+
+    flagged_indices: list[int] = []
+    uniform_values: dict[int, float | int] = {}
+    evaluated_rows = 0
+
+    for row_idx, row in enumerate(rows):
+        scores: list[float] = []
+        for col_idx in target_indices:
+            if col_idx >= len(row):
+                continue
+            cell = row[col_idx]
+            col = columns[col_idx]
+            if cell is None or isinstance(cell, bool) or not isinstance(cell, numbers.Real):
+                continue
+            if is_user_missing_value(cell, col):
+                continue
+            scores.append(float(cell))
+        if len(scores) < min_answered_items:
+            continue
+        evaluated_rows += 1
+        mean_val = sum(scores) / len(scores)
+        variance = sum((val - mean_val) ** 2 for val in scores) / len(scores)
+        sd_val = math.sqrt(variance)
+        if sd_val == 0.0:
+            flagged_indices.append(row_idx)
+            first = scores[0]
+            uniform_values[row_idx] = int(first) if first.is_integer() else first
+
+    total_rows = len(rows)
+    rate_pct = round((len(flagged_indices) / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
+    return {
+        "scaleColumnsChecked": [str(columns[idx]["name"]) for idx in target_indices],
+        "minAnsweredItems": min_answered_items,
+        "evaluatedRowCount": evaluated_rows,
+        "straightliningRowCount": len(flagged_indices),
+        "straightliningRatePct": rate_pct,
+        "straightliningRowIndices": flagged_indices,
+        "uniformValuesByRow": uniform_values,
+    }
+
+
+def _auto_group_constructs(
+    columns: list[dict[str, Any]],
+    scale_meta_by_name: dict[str, dict[str, Any]],
+) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    for col in columns:
+        name = str(col.get("name") or "")
+        if name not in scale_meta_by_name:
+            continue
+        label = str(col.get("label") or "").strip()
+        cleaned_label = _QUESTION_PREFIX_STRIP_RE.sub("", label).strip()
+        label_match = _CONSTRUCT_LABEL_SPLIT_RE.match(cleaned_label)
+        prefix_key: str | None = None
+        if label_match:
+            prefix_key = label_match.group(1).strip()
+        else:
+            for pattern in _CONSTRUCT_VAR_PATTERNS:
+                var_match = pattern.match(name.strip())
+                if var_match:
+                    candidate = var_match.group(1)
+                    if not re.fullmatch(r"[Qq]", candidate):
+                        prefix_key = candidate
+                        break
+        if prefix_key:
+            grouped.setdefault(prefix_key, []).append(name)
+    return grouped
+
+
+def diagnose_construct_cfa_readiness(
+    columns: list[dict[str, Any]],
+    *,
+    rows: list[list[Any]] | None = None,
+    construct_map: dict[str, list[str]] | None = None,
+    min_items: int = CFA_MIN_ITEMS_PER_CONSTRUCT,
+) -> dict[str, Any]:
+    """Check whether each latent construct meets the >= 3 indicator CFA identification lower bound."""
+    if isinstance(min_items, bool) or not isinstance(min_items, int) or min_items < 2:
+        raise ValueError("min_items must be an integer >= 2")
+
+    known_columns = {str(col.get("name") or ""): col for col in columns}
+    scale_list = infer_likert_and_scale_columns(columns, rows)
+    scale_by_name = {item["name"]: item for item in scale_list}
+
+    resolved_map = (
+        {str(k): [str(item) for item in v] for k, v in construct_map.items()}
+        if construct_map is not None
+        else _auto_group_constructs(columns, scale_by_name)
+    )
+
+    construct_reports: list[dict[str, Any]] = []
+    underidentified: list[str] = []
+    single_item: list[str] = []
+
+    for construct_name, requested_items in resolved_map.items():
+        present_items = [item for item in requested_items if item in known_columns]
+        missing_columns = [item for item in requested_items if item not in known_columns]
+        reverse_items = [
+            item
+            for item in present_items
+            if item in scale_by_name
+            and (scale_by_name[item]["needsReverseCoding"] or scale_by_name[item]["polarityInverted"])
+        ]
+        count = len(present_items)
+        identifiable = count >= min_items and not missing_columns
+        if count == 1:
+            status = "single_item_invalid_latent"
+            single_item.append(construct_name)
+            underidentified.append(construct_name)
+            advice = (
+                f"构念“{construct_name}”仅含 1 个观测题项，严禁将单题项显变量直接充当验证性因子分析潜变量，"
+                f"请至少补充至 {min_items} 个同质题项或改作显变量纳入回归。"
+            )
+        elif count < min_items:
+            status = "underidentified_below_three"
+            underidentified.append(construct_name)
+            advice = (
+                f"构念“{construct_name}”当前仅含 {count} 个有效观测题项，低于验证性因子分析每潜变量不少于 {min_items} 题的识别下限，"
+                "单独估计自由度不足，建议补充同构念测量题项或施加理论等价约束。"
+            )
+        elif missing_columns:
+            status = "missing_mapped_columns"
+            underidentified.append(construct_name)
+            advice = f"构念“{construct_name}”存在未在数据表中找到的映射列，请先核对变量名映射。"
+        else:
+            status = "ready"
+            advice = (
+                f"构念“{construct_name}”含 {count} 个观测题项，满足每潜变量不少于 {min_items} 题的识别下限。"
+                + ("计算信度与因子载荷前请先完成反向题重编码。" if reverse_items else "")
+            )
+        construct_reports.append(
+            {
+                "construct": construct_name,
+                "items": present_items,
+                "missingColumns": missing_columns,
+                "itemCount": count,
+                "minItemsRequired": min_items,
+                "cfaIdentifiable": identifiable,
+                "reverseCodingItems": reverse_items,
+                "status": status,
+                "recommendation": advice,
+            }
+        )
+
+    ready_count = sum(1 for item in construct_reports if item["cfaIdentifiable"])
+    return {
+        "cfaMinItemsRequired": min_items,
+        "constructCount": len(construct_reports),
+        "cfaReadyCount": ready_count,
+        "underidentifiedConstructs": underidentified,
+        "singleItemConstructs": single_item,
+        "allConstructsCfaReady": bool(construct_reports) and len(underidentified) == 0,
+        "constructs": construct_reports,
+    }
+
+
+def _normalize_stem_token(raw: str) -> str:
+    folded = unicodedata.normalize("NFKC", raw or "").lower().strip()
+    stripped = _QUESTION_PREFIX_STRIP_RE.sub("", folded)
+    return re.sub(r"[\s_\-.:：、，,？?（）()\[\]【】「」『』\"'“”‘’]+", "", stripped)
+
+
+def _extract_question_code(raw: str) -> str | None:
+    folded = unicodedata.normalize("NFKC", raw or "").strip()
+    q_match = re.match(r"^\s*[Qq]\s*0*(\d+(?:[_\-.]\d+)?)", folded)
+    if q_match:
+        return "q" + re.sub(r"[_\-.]+", "_", q_match.group(1))
+    n_match = re.match(r"^\s*0*(\d+(?:[_\-.]\d+)?)\s*[.、:：_\-]", folded)
+    if n_match:
+        return "q" + re.sub(r"[_\-.]+", "_", n_match.group(1))
+    return None
+
+
+def suggest_fieldwork_column_handoff(
+    columns: list[dict[str, Any]],
+    questionnaire_items: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Match imported SAV/platform columns to questionnaire items with graded human-review confidence."""
+    prepared_targets = []
+    for item in questionnaire_items:
+        q_id = str(item.get("id") or item.get("questionId") or "").strip()
+        q_title = str(item.get("title") or item.get("stem") or item.get("label") or "").strip()
+        if not q_id:
+            continue
+        prepared_targets.append(
+            {
+                "questionId": q_id,
+                "title": q_title,
+                "normId": unicodedata.normalize("NFKC", q_id).lower(),
+                "code": _extract_question_code(q_id) or _extract_question_code(q_title),
+                "normStem": _normalize_stem_token(q_title),
+            }
+        )
+
+    suggestions: list[dict[str, Any]] = []
+    used_questions: set[str] = set()
+    for col in columns:
+        col_name = str(col.get("name") or "")
+        col_label = str(col.get("label") or "")
+        norm_col_name = unicodedata.normalize("NFKC", col_name).lower().strip()
+        col_code = _extract_question_code(col_name) or _extract_question_code(col_label)
+        norm_col_stem = _normalize_stem_token(col_label or col_name)
+
+        best_match: dict[str, Any] | None = None
+        confidence = "unmatched"
+        reason = "未命中高置信度题项，请人工核对变量映射。"
+
+        for target in prepared_targets:
+            if target["questionId"] in used_questions:
+                continue
+            if norm_col_name == target["normId"]:
+                best_match = target
+                confidence = "high"
+                reason = "变量名与问卷题项编码精确一致，仍请人工确认量表方向。"
+                break
+            if target["normStem"] and norm_col_stem and norm_col_stem == target["normStem"]:
+                best_match = target
+                confidence = "high"
+                reason = "去除题号前缀后的题干文本完全一致，请人工确认编码值标签。"
+                break
+
+        if best_match is None:
+            for target in prepared_targets:
+                if target["questionId"] in used_questions:
+                    continue
+                stem_overlap = bool(
+                    target["normStem"]
+                    and norm_col_stem
+                    and len(min(target["normStem"], norm_col_stem, key=len)) >= 4
+                    and (target["normStem"] in norm_col_stem or norm_col_stem in target["normStem"])
+                )
+                if col_code and target["code"] and col_code == target["code"] and stem_overlap:
+                    best_match = target
+                    confidence = "high"
+                    reason = "题号前缀与核心题干双重吻合，请人工复核缺失码设置。"
+                    break
+                if stem_overlap:
+                    best_match = target
+                    confidence = "medium"
+                    reason = "题干核心语义高度重合，请人工核对是否为同一测量题项。"
+                    break
+                if col_code and target["code"] and col_code == target["code"]:
+                    best_match = target
+                    confidence = "low"
+                    reason = "仅题号序号对应一致，必须人工核对题干内容防止平台导出错位。"
+                    break
+
+        if best_match is not None:
+            used_questions.add(best_match["questionId"])
+
+        suggestions.append(
+            {
+                "column": col_name,
+                "columnLabel": col_label or None,
+                "suggestedQuestionId": best_match["questionId"] if best_match else None,
+                "confidence": confidence,
+                "requiresHumanConfirmation": True,
+                "reason": reason,
+            }
+        )
+    return suggestions
+
+
+def build_fieldwork_import_quality_summary(
+    decoded: dict[str, Any],
+    *,
+    construct_map: dict[str, list[str]] | None = None,
+    questionnaire_items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Generate a 4-stage fieldwork quality-control, straight-lining, CFA readiness, and Likert imputation summary."""
+    columns = list(decoded.get("columns") or ())
+    rows = list(decoded.get("rows") or ())
+    row_count = len(rows)
+    col_count = len(columns)
+
+    scale_columns = infer_likert_and_scale_columns(columns, rows)
+    scale_names = {item["name"] for item in scale_columns}
+    ordinal_names = {item["name"] for item in scale_columns if item["isOrdinalLikert"]}
+
+    straightlining = detect_straightlining_rows(rows, columns)
+    construct_readiness = diagnose_construct_cfa_readiness(
+        columns,
+        rows=rows,
+        construct_map=construct_map,
+    )
+
+    column_missing_profiles: list[dict[str, Any]] = []
+    ordinal_columns_with_missing: list[str] = []
+    out_of_scale_cells = 0
+
+    labeled_bounds: dict[int, tuple[float, float]] = {}
+    for idx, col in enumerate(columns):
+        sub_labels = _substantive_value_labels(col)
+        if sub_labels:
+            labeled_bounds[idx] = (sub_labels[0]["value"], sub_labels[-1]["value"])
+
+    high_missing_rows: set[int] = set()
+    rows_with_out_of_scale: set[int] = set()
+    user_missing_counts = [0] * col_count
+    sys_missing_counts = [0] * col_count
+
+    for row_idx, row in enumerate(rows):
+        missing_in_row = 0
+        for col_idx, col in enumerate(columns):
+            cell = row[col_idx] if col_idx < len(row) else None
+            if cell is None or (isinstance(cell, str) and not cell.strip()):
+                sys_missing_counts[col_idx] += 1
+                missing_in_row += 1
+            elif is_user_missing_value(cell, col):
+                user_missing_counts[col_idx] += 1
+                missing_in_row += 1
+            elif col_idx in labeled_bounds and isinstance(cell, numbers.Real) and not isinstance(cell, bool):
+                lo_bound, hi_bound = labeled_bounds[col_idx]
+                if float(cell) < lo_bound or float(cell) > hi_bound:
+                    out_of_scale_cells += 1
+                    rows_with_out_of_scale.add(row_idx)
+        if col_count > 0 and (missing_in_row / col_count) > HIGH_ROW_MISSING_RATIO:
+            high_missing_rows.add(row_idx)
+
+    for col_idx, col in enumerate(columns):
+        col_name = str(col.get("name") or "")
+        total_miss = sys_missing_counts[col_idx] + user_missing_counts[col_idx]
+        miss_pct = round((total_miss / row_count) * 100.0, 2) if row_count > 0 else 0.0
+        is_ord = col_name in ordinal_names or col.get("measurement") == "ordinal"
+        if is_ord and total_miss > 0:
+            ordinal_columns_with_missing.append(col_name)
+        column_missing_profiles.append(
+            {
+                "name": col_name,
+                "isOrdinalOrLikert": is_ord,
+                "isScaleItem": col_name in scale_names,
+                "systemMissingCount": sys_missing_counts[col_idx],
+                "userMissingCount": user_missing_counts[col_idx],
+                "totalMissingCount": total_miss,
+                "missingRatePct": miss_pct,
+            }
+        )
+
+    straight_set = set(straightlining["straightliningRowIndices"])
+    flagged_union = high_missing_rows | straight_set | rows_with_out_of_scale
+    clean_row_count = max(0, row_count - len(flagged_union))
+    retention_pct = round((clean_row_count / row_count) * 100.0, 2) if row_count > 0 else 0.0
+
+    warnings: list[str] = []
+    if straightlining["straightliningRowCount"] > 0:
+        warnings.append(
+            f"检出 {straightlining['straightliningRowCount']} 份量表同行同分直线作答样本（SD = 0，占 {straightlining['straightliningRatePct']:.2f}%），"
+            "建议结合注意力核验题与作答时长执行四阶清洗并在正文中完整披露剔除标准。"
+        )
+    if construct_readiness["underidentifiedConstructs"]:
+        names_joined = "、".join(construct_readiness["underidentifiedConstructs"])
+        warnings.append(
+            f"构念（{names_joined}）有效观测题项少于 {CFA_MIN_ITEMS_PER_CONSTRUCT} 题，不满足验证性因子分析三指标识别下限。"
+        )
+    reverse_cols = [
+        item["name"] for item in scale_columns if item["needsReverseCoding"] or item["polarityInverted"]
+    ]
+    if reverse_cols:
+        warnings.append(
+            f"检测到 {len(reverse_cols)} 个反向计分或极性倒置题项（{'、'.join(reverse_cols[:6])}），"
+            "进入信度与因子建模前须先执行 k + 1 - X 同向化重编码。"
+        )
+    if ordinal_columns_with_missing:
+        warnings.append(LIKERT_MEAN_IMPUTATION_BAN_NOTE)
+    if out_of_scale_cells > 0:
+        warnings.append(
+            f"检测到 {out_of_scale_cells} 个超出值标签定义区间的异常编码单元格，请先核实是否属于未声明的拒答或跳题编码。"
+        )
+
+    summary: dict[str, Any] = {
+        "schema": "survey-import-qc/v1",
+        "rowCount": row_count,
+        "columnCount": col_count,
+        "scaleColumnCount": len(scale_columns),
+        "ordinalColumnCount": len(ordinal_names),
+        "scaleColumns": scale_columns,
+        "straightlining": straightlining,
+        "constructReadiness": construct_readiness,
+        "missingnessAndImputation": {
+            "forbidMeanImputationOnOrdinal": True,
+            "imputationGuidance": LIKERT_MEAN_IMPUTATION_BAN_NOTE,
+            "ordinalColumnsWithMissing": ordinal_columns_with_missing,
+            "columns": column_missing_profiles,
+        },
+        "fourStageCleaningFunnel": {
+            "stage1HighMissingRows": len(high_missing_rows),
+            "stage2StraightliningSdZeroRows": straightlining["straightliningRowCount"],
+            "stage3OutOfScaleRows": len(rows_with_out_of_scale),
+            "stage3OutOfScaleCells": out_of_scale_cells,
+            "stage4CleanRetainedRows": clean_row_count,
+            "effectiveRetentionPct": retention_pct,
+        },
+        "warnings": warnings,
+    }
+    if questionnaire_items is not None:
+        summary["columnHandoffSuggestions"] = suggest_fieldwork_column_handoff(columns, questionnaire_items)
+    return summary
+
+
+async def parse_sav_with_fieldwork_qc(
+    content: bytes,
+    *,
+    timeout_seconds: float = 15,
+    temp_root: Path | None = None,
+    cancel_event: asyncio.Event | None = None,
+    on_event: Callable[[dict[str, Any]], None] | None = None,
+    construct_map: dict[str, list[str]] | None = None,
+) -> dict[str, Any]:
+    """Decode SAV in the isolated disposable worker and attach the structured fieldwork QC summary."""
+    return await parse_sav_bytes(
+        content,
+        timeout_seconds=timeout_seconds,
+        temp_root=temp_root,
+        cancel_event=cancel_event,
+        on_event=on_event,
+        include_quality_summary=True,
+        construct_map=construct_map,
+    )
 
 
 

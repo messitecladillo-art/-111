@@ -3,7 +3,34 @@
  * Designed for transparent always-on-top overlays (Tauri/PySide6) and web panels alike.
  */
 
-import { PET_STATES } from './pet-contract.js';
+import { PET_STATES, isSafeFrameSpecifier } from './pet-contract.js';
+
+const SAFE_HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u;
+
+function escapeXmlAttr(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function safeColor(value, fallback) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return SAFE_HEX_RE.test(trimmed) ? trimmed : fallback;
+}
+
+function safeClassList(value) {
+  const cleaned = String(value || 'evix-pet-rig').replace(/[^A-Za-z0-9_ -]/gu, '').trim();
+  return cleaned || 'evix-pet-rig';
+}
+
+function safeDim(value, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(64, Math.min(1024, Math.round(num)));
+}
 
 export function petRigCss(rootSelector = '.evix-pet-rig') {
   return `
@@ -92,6 +119,20 @@ ${rootSelector}[data-state="dragging"] [data-bone="legs"] {
   animation: evix-pet-kick 0.35s ease-in-out infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  ${rootSelector},
+  ${rootSelector} [data-bone] {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  ${rootSelector} {
+    forced-color-adjust: auto;
+  }
+}
+
 @keyframes evix-pet-breathe {
   0%, 100% { transform: translateY(0) scaleY(1); }
   50% { transform: translateY(1.5px) scaleY(0.985); }
@@ -157,8 +198,22 @@ ${rootSelector}[data-state="dragging"] [data-bone="legs"] {
 `.trim();
 }
 
+function normalizePalette(rawPalette = {}) {
+  return {
+    outline: safeColor(rawPalette.outline, '#18181B'),
+    fur: safeColor(rawPalette.fur, '#F8FAFC'),
+    furShadow: safeColor(rawPalette.furShadow, '#E2E8F0'),
+    muzzle: safeColor(rawPalette.muzzle, '#FFFFFF'),
+    nose: safeColor(rawPalette.nose, '#1E293B'),
+    collar: safeColor(rawPalette.collar, '#0F766E'),
+    tag: safeColor(rawPalette.tag, '#F59E0B'),
+    accent: safeColor(rawPalette.accent, '#10B981'),
+    alert: safeColor(rawPalette.alert, '#DC2626'),
+    glasses: safeColor(rawPalette.glasses, '#18181B'),
+  };
+}
+
 function renderEyesAndBrows(state, p) {
-  // Expressive eye/brow variations inspired by clean bold-ink comic minimalism
   if (state === 'redteam_alert') {
     return `
       <path d="M84 62 Q92 56 100 62" fill="none" stroke="${p.outline}" stroke-width="2.6" stroke-linecap="round"/>
@@ -362,9 +417,13 @@ function renderPropAndFx(state, p) {
 
 export function renderVectorRigSvg({ state = 'idle', skin, className = 'evix-pet-rig' }) {
   const safeState = PET_STATES.includes(state) ? state : 'idle';
-  const p = skin.palette;
+  const p = normalizePalette(skin?.palette);
+  const safeClass = safeClassList(className);
+  const w = safeDim(skin?.canvasSize?.width, 220);
+  const h = safeDim(skin?.canvasSize?.height, 240);
+  const ariaLabel = escapeXmlAttr(skin?.persona?.displayName || skin?.name || '证见桌面伴侣');
   const { arms, prop, fx } = renderPropAndFx(safeState, p);
-  const glasses = skin.features?.glasses !== false
+  const glasses = skin?.features?.glasses !== false
     ? `
       <g data-bone="glasses">
         <rect x="81" y="61" width="24" height="19" rx="5" fill="none" stroke="${p.glasses}" stroke-width="2.8"/>
@@ -374,7 +433,7 @@ export function renderVectorRigSvg({ state = 'idle', skin, className = 'evix-pet
       </g>
     `
     : '';
-  const collar = skin.features?.collar !== false
+  const collar = skin?.features?.collar !== false
     ? `
       <g data-bone="collar">
         <path d="M84 123 Q110 131 136 123 L138 134 Q110 142 82 134 Z" fill="${p.collar}" stroke="${p.outline}" stroke-width="2.8" stroke-linejoin="round"/>
@@ -384,7 +443,7 @@ export function renderVectorRigSvg({ state = 'idle', skin, className = 'evix-pet
     `
     : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 240" width="${skin.canvasSize?.width || 220}" height="${skin.canvasSize?.height || 240}" class="${className}" data-state="${safeState}" role="img" aria-label="${skin.persona?.displayName || skin.name}">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 240" width="${w}" height="${h}" class="${safeClass}" data-state="${safeState}" role="img" aria-label="${ariaLabel}">
   <ellipse data-bone="shadow" cx="110" cy="218" rx="54" ry="11" fill="#0F172A" fill-opacity="0.14"/>
   <g data-bone="tail">
     <path d="M78 182 Q52 174 48 152 Q58 160 80 171 Z" fill="${p.fur}" stroke="${p.outline}" stroke-width="3.2" stroke-linejoin="round"/>
@@ -418,15 +477,28 @@ export function renderVectorRigSvg({ state = 'idle', skin, className = 'evix-pet
 /** Render either custom sprite frames for a state (if present) or fall back to the vector skeleton. */
 export function renderPetFrameOrVector({ state = 'idle', skin, spriteBaseUrl = '', className = 'evix-pet-rig' }) {
   const safeState = PET_STATES.includes(state) ? state : 'idle';
-  const spec = skin.renderer === 'sprite-frames' ? skin.states?.[safeState] : null;
-  if (spec && Array.isArray(spec.frames) && spec.frames.length > 0) {
-    const firstSrc = spriteBaseUrl ? `${spriteBaseUrl.replace(/\/$/, '')}/${spec.frames[0]}` : spec.frames[0];
-    const framesAttr = JSON.stringify(
-      spec.frames.map(f => (spriteBaseUrl ? `${spriteBaseUrl.replace(/\/$/, '')}/${f}` : f)),
-    ).replaceAll('"', '&quot;');
-    const w = skin.canvasSize?.width || 220;
-    const h = skin.canvasSize?.height || 240;
-    return `<div class="${className} evix-pet-sprite" data-state="${safeState}" data-fps="${Number(spec.fps || 6)}" data-frames="${framesAttr}" style="width:${w}px;height:${h}px;display:flex;align-items:center;justify-content:center;"><img src="${firstSrc}" alt="${skin.persona?.displayName || skin.name}" style="max-width:100%;max-height:100%;object-fit:contain;pointer-events:none;user-select:none;" /></div>`;
+  const safeClass = safeClassList(className);
+  const spec = skin?.renderer === 'sprite-frames' ? skin.states?.[safeState] : null;
+  const cleanPrefix = typeof spriteBaseUrl === 'string' && !/["'<>]/u.test(spriteBaseUrl)
+    ? spriteBaseUrl.replace(/\/+$/u, '')
+    : '';
+  const validFrames =
+    spec && Array.isArray(spec.frames)
+      ? spec.frames.filter((f) => isSafeFrameSpecifier(f))
+      : [];
+
+  if (validFrames.length > 0) {
+    const resolvedList = validFrames.map((f) => {
+      const normalized = f.replaceAll('\\', '/').replace(/^\.\//u, '');
+      return cleanPrefix ? `${cleanPrefix}/${normalized}` : normalized;
+    });
+    const firstSrc = escapeXmlAttr(resolvedList[0]);
+    const framesAttr = escapeXmlAttr(JSON.stringify(resolvedList));
+    const w = safeDim(skin?.canvasSize?.width, 220);
+    const h = safeDim(skin?.canvasSize?.height, 240);
+    const fps = Math.max(1, Math.min(24, Math.round(Number(spec.fps || 6) || 6)));
+    const altText = escapeXmlAttr(skin?.persona?.displayName || skin?.name || '证见桌面伴侣');
+    return `<div class="${safeClass} evix-pet-sprite" data-state="${safeState}" data-fps="${fps}" data-frames="${framesAttr}" style="width:${w}px;height:${h}px;display:flex;align-items:center;justify-content:center;"><img src="${firstSrc}" alt="${altText}" style="max-width:100%;max-height:100%;object-fit:contain;pointer-events:none;user-select:none;" /></div>`;
   }
-  return renderVectorRigSvg({ state: safeState, skin, className });
+  return renderVectorRigSvg({ state: safeState, skin, className: safeClass });
 }

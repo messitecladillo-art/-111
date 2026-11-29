@@ -1,9 +1,30 @@
 /** Metadata provenance only. This reference contains neither a literature corpus nor proof of fulltext review. */
-import type { LiteratureEvidenceReference } from './workspace.ts';
-export type { LiteratureEvidenceReference } from './workspace.ts';
+export type LiteratureEvidenceReference = {
+  schema: 'literature-evidence/v1';
+  classification: 'metadata_analysis';
+  corpusHash: string;
+  parameterHash: string;
+  snapshotHash: string;
+  sourceIds: string[];
+  selectedTerms: string[];
+};
+
+export type LiteratureEvidenceSnapshotInput = {
+  corpus: {
+    lists: ReadonlyArray<ReadonlyArray<{ title: string; year: number | null; doi: string }>>;
+  } | null;
+  settings: {
+    basket: readonly string[];
+  };
+  corpusHash: string;
+  parameterHash: string;
+  snapshotHash: string;
+};
 
 export const MAX_LITERATURE_EVIDENCE_REFERENCE_BYTES = 1024 * 1024;
 const KEYS = ['schema', 'classification', 'corpusHash', 'parameterHash', 'snapshotHash', 'sourceIds', 'selectedTerms'];
+const titleKey = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
 function fail(): never { throw Error('文献证据引用格式、大小或版本无效。'); }
 function text(value: unknown, max: number): string {
   if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f\u007f]/u.test(value)) fail();
@@ -19,6 +40,31 @@ function list(value: unknown, max: number, length: number): string[] {
   if (new Set(result).size !== result.length) fail();
   return result;
 }
+
+export function literatureEvidenceReference(snapshot: LiteratureEvidenceSnapshotInput): LiteratureEvidenceReference {
+  const seen = new Set<string>();
+  const sourceIds: string[] = [];
+  if (snapshot.corpus) {
+    for (const group of snapshot.corpus.lists) {
+      for (const r of group) {
+        const keys = [r.doi ? 'doi:' + r.doi : '', 't:' + titleKey(r.title) + ':' + (r.year ?? '')].filter(Boolean);
+        if (keys.some(k => seen.has(k))) continue;
+        keys.forEach(k => seen.add(k));
+        sourceIds.push(`p${sourceIds.length}`);
+      }
+    }
+  }
+  return {
+    schema: 'literature-evidence/v1',
+    classification: 'metadata_analysis',
+    corpusHash: snapshot.corpusHash,
+    parameterHash: snapshot.parameterHash,
+    snapshotHash: snapshot.snapshotHash,
+    sourceIds,
+    selectedTerms: [...snapshot.settings.basket],
+  };
+}
+
 export function parseLiteratureEvidenceReference(value: unknown): LiteratureEvidenceReference {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) fail();
   const fields = Object.getOwnPropertyDescriptors(value);
