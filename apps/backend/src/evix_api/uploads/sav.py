@@ -143,11 +143,16 @@ class TemporarySavImports:
                 raise ApiError(415, "sav_content_type", "请直接上传 SAV 文件。")
             if request.headers.get("content-encoding", "identity").strip().lower() != "identity":
                 raise ApiError(415, "sav_content_encoding", "请上传未压缩的 SAV 文件。")
-            length = request.headers.get("content-length")
+            lengths = [item.strip() for item in request.headers.getlist("content-length")]
+            if len(set(lengths)) > 1:
+                raise ApiError(422, "sav_content_length", "文件大小信息无效，请重新选择文件。")
+            declared_length: int | None = None
+            length = lengths[0] if lengths else None
             if length is not None:
                 if not re.fullmatch(r"[0-9]{1,10}", length):
                     raise ApiError(422, "sav_content_length", "文件大小信息无效，请重新选择文件。")
-                if int(length) > survey_import.MAX_BYTES:
+                declared_length = int(length)
+                if declared_length > survey_import.MAX_BYTES:
                     raise ApiError(413, "sav_too_large", survey_import.MESSAGES["sav_too_large"])
             self._claim(user_id)
             claimed = True
@@ -168,6 +173,8 @@ class TemporarySavImports:
                 raise ApiError(499, "sav_cancelled", survey_import.MESSAGES["sav_cancelled"]) from None
             if not content:
                 raise ApiError(422, "sav_empty", survey_import.MESSAGES["sav_empty"])
+            if declared_length is not None and len(content) != declared_length:
+                raise ApiError(422, "sav_content_length", "文件大小信息与实际内容不一致，请重新选择文件。")
             self._ensure_open(state)
 
             async def watch_disconnect():
@@ -215,7 +222,15 @@ class TemporarySavImports:
                 raise ApiError(503, "sav_worker_failed", survey_import.MESSAGES["sav_worker_failed"]) from None
             if len(encoded) > MAX_RESPONSE_BYTES:
                 raise ApiError(413, "sav_result_too_large", survey_import.MESSAGES["sav_result_too_large"])
-            return Response(encoded, media_type="application/json")
+            return Response(
+                encoded,
+                media_type="application/json",
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Vary": "Cookie",
+                },
+            )
         finally:
             cancelled.set()
             interrupted = False

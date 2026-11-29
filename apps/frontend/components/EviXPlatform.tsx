@@ -1,6 +1,5 @@
 "use client";
 import type { ChartThemeId } from '@/lib/chart-types';
-
 import {
   FormEvent,
   cloneElement,
@@ -10,23 +9,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactElement,
+  type ReactNode,
 } from "react";
-import {
-  GATE_NAMES,
-  PROJECT_STAGES,
-  type GateName,
-  type ProjectStage,
-} from "@/data/control-plane-contract.generated";
-import { RULE_CORPUS_META } from "@/data/rule-corpus.generated";
-import { COMPETITION_UPDATE } from "@/data/competition-update";
-import {normalizeResultRegistration} from '@/lib/result-registration';
-import EvidenceFlight from "@/components/EvidenceFlight";
-import ChoiceGroup from "@/components/ChoiceGroup";
+import type { GateName, ProjectStage } from "@/data/control-plane-contract.generated";
 import { useWorkbenchNav, type WorkbenchPanel } from "@/components/workbench/nav-context";
 import { useWorkbenchTheme } from "@/components/workbench/shell-kit";
-import type { ReactElement, ReactNode } from "react";
-import { createEditorContent, parseEditorContent, type EditorContent } from "@/lib/editor-model";
-import { parseQuestionnaire, type Questionnaire } from "@/lib/questionnaire";
+import type { EditorContent } from "@/lib/editor-model";
+import type { Questionnaire } from "@/lib/questionnaire";
 import type { ProjectView } from "@/lib/agent/illumination";
 import type { EditingStudioHandle } from '@/components/editors/EditingStudio';
 import type { SectionRevisionProposal, RevisionApplyResult } from '@/lib/agent/section-revision';
@@ -36,19 +26,12 @@ import type { DemoPack } from "@/lib/agent/demo-study";
 import type { AgentQuestionnaireProposal } from "@/lib/agent-questionnaire-proposal";
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+
+const ChoiceGroup = dynamic(() => import('@/components/ChoiceGroup'), { loading: () => <p role="status">正在载入证据选项…</p> });
 const WorkbenchShell = dynamic(() => import('@/components/WorkbenchShell'));
-const CaseLibrary = dynamic(() => import('@/components/cases/ReportCaseLibrary'), {
-  ssr: false,
-  loading: () => <p role="status">正在载入案例研究库</p>,
-});
-const ProjectPortal = dynamic(() => import('@/components/workspace/ProjectPortal'), {
-  ssr: false,
-  loading: () => <p role="status">正在载入项目门户</p>,
-});
-const DiagnosisActions = dynamic(() => import('@/components/DiagnosisActions'), {
-  ssr: false,
-  loading: () => <p role="status">正在载入诊断建议面板</p>,
-});
+const CaseLibrary = dynamic(() => import('@/components/cases/ReportCaseLibrary'), { ssr: false, loading: () => <p role="status">正在载入案例研究库</p> });
+const ProjectPortal = dynamic(() => import('@/components/workspace/ProjectPortal'), { ssr: false, loading: () => <p role="status">正在载入项目门户</p> });
+const DiagnosisActions = dynamic(() => import('@/components/DiagnosisActions'), { ssr: false, loading: () => <p role="status">正在载入诊断建议面板</p> });
 const EditingStudio = dynamic(() => import('@/components/editors/EditingStudio'));
 const SurveyLab = dynamic(() => import('@/components/analysis/SurveyLab'));
 const QuestionnaireStudio = dynamic(() => import('@/components/design/QuestionnaireStudio'));
@@ -57,293 +40,145 @@ const SamplingWorkbench = dynamic(() => import('@/components/sampling/SamplingWo
 const SubmissionPreflight = dynamic(() => import('@/components/preflight/SubmissionPreflight'), { ssr: false, loading: () => <p role="status">正在载入提交前体检…</p> });
 const DefenseStudio = dynamic(() => import('@/components/defense/DefenseStudio'));
 const SiliconLab = dynamic(() => import('@/components/silicon/SiliconLab'));
-// React Flow and the canvas engine load only when the canvas is first opened.
 const ResearchCanvas = dynamic(() => import('@/components/canvas/ResearchCanvas'), { ssr: false, loading: () => <p className="wb-canvas-loading" role="status">正在载入研究画布…</p> });
 const TopicLab = dynamic(() => import('@/components/topic-lab/TopicLab'), { ssr: false, loading: () => <p className="topic-lab-loading" role="status">正在载入词云与选题…</p> });
 const TopicAdvisor = dynamic(() => import('@/components/topic-advisor/TopicAdvisor'), { ssr: false, loading: () => <p role="status">正在载入选题顾问…</p> });
-const TopicModelProposalLazy = dynamic(() => import('@/components/topic-advisor/TopicModelProposalLazy'), {
-  ssr: false,
-  loading: () => <p role="status">正在载入研究提案面板</p>,
-});
-const HostedServices = dynamic(() => import('@/components/hosted/HostedServices'), {
-  loading: () => <p role="status">正在载入个人服务面板</p>,
-});
+const TopicModelProposalLazy = dynamic(() => import('@/components/topic-advisor/TopicModelProposalLazy'), { ssr: false, loading: () => <p role="status">正在载入研究提案面板</p> });
+const HostedServices = dynamic(() => import('@/components/hosted/HostedServices'), { loading: () => <p role="status">正在载入个人服务面板</p> });
+const WorkbenchOverviewStack = dynamic(() => import('@/components/overview/WorkbenchOverviewStack'), { loading: () => <p role="status">正在载入研究概览…</p> });
+const RuleWorkbenchLazy = dynamic(() => import('@/components/workbench/RuleWorkbenchPanel'), { loading: () => <p role="status">正在载入五维赛事规则…</p> });
+export const RuleWorkbench = RuleWorkbenchLazy;
+
 import { useHostedSession } from '@/components/hosted/HostedSession';
 import { anonymousCanvasIdentity, LOCAL_CANVAS_WORKSPACE, type CanvasIdentity } from '@/lib/canvas/scope';
 import { useHandoffAcknowledgement, useWorkbenchHandoffs } from '@/components/workbench/useWorkbenchHandoffs';
-import CompetitionCalendar from '@/components/overview/CompetitionCalendar';
-import ResearchPipeline from '@/components/overview/ResearchPipeline';
-import { parseDiagnosisBriefSource, type DiagnosisBriefInput, type DiagnosisBriefSource } from '@/lib/diagnosis-actions';
+import { parseDiagnosisBriefSource, type DiagnosisBriefInput, type DiagnosisBriefSource } from '@/lib/diagnosis-brief-source';
 import type { DesignSnapshot } from '@/lib/questionnaire-mapping';
 import type { DatasetValue } from '@/lib/canvas/execute';
-import { archiveReportDraft, flushReportDraft, readReportDraft, readReportVersions, saveReportDraft } from '@/lib/agent/report-draft';
-import { hasUserResearchSource, reportSourceKey, type ReportRunSource } from '@/lib/agent/report-run';
+import type { ReportRunSource } from '@/lib/agent/report-run';
 import type { FullReportPack } from '@/lib/agent/full-report-pipeline';
 import type { FigureTweak } from '@/lib/agent/figure-tweak';
-import { literatureEvidenceReference, type LiteratureWorkspaceSnapshot, type LiteratureEvidenceReference } from '@/lib/topic-lab/workspace';
-import { parseLiteratureEvidenceReference, literatureEvidenceReferencesEqual } from '@/lib/topic-lab/evidence-reference';
+import type { LiteratureWorkspaceSnapshot } from '@/lib/topic-lab/workspace';
+import { literatureEvidenceReference, parseLiteratureEvidenceReference, literatureEvidenceReferencesEqual, type LiteratureEvidenceReference } from '@/lib/topic-lab/evidence-reference';
 import type { ResearchStageId } from '@/lib/agent/research-stages';
-import { researchStageHash } from '@/lib/agent/research-navigation';
+
+const researchStageHash = (stage: ResearchStageId): string => `#research/${stage}`;
 
 type UnknownRecord = Record<string, unknown>;
-
 type DiagnosisResult = {
-  score: number | null;
-  verdict: string;
-  summary: string;
-  risks: string[];
-  nextActions: string[];
-  actionCodes: string[];
+  score: number | null; verdict: string; summary: string; risks: string[]; nextActions: string[]; actionCodes: string[];
   dimensions: Array<{ label: string; score: number }>;
-  transitionPlan: {
-    currentStage: ProjectStage;
-    nextStage: ProjectStage | null;
-    requiredGates: GateName[];
-    requiredArtifacts: string[];
-    note: string;
-  } | null;
+  transitionPlan: { currentStage: ProjectStage; nextStage: ProjectStage | null; requiredGates: GateName[]; requiredArtifacts: string[]; note: string } | null;
 };
 
-type RuleScopeInput = {
-  edition: string;
-  group: string;
-  region: string;
-  track: string;
-  stage: string;
+type DraftRuntime = {
+  draft: typeof import('@/lib/agent/report-draft');
+  model: typeof import('@/lib/editor-model');
 };
+let cachedDraftRuntime: DraftRuntime | null = null;
+let draftRuntimePromise: Promise<DraftRuntime> | null = null;
+const loadDraftRuntime = () =>
+  (draftRuntimePromise ??= Promise.all([import('@/lib/agent/report-draft'), import('@/lib/editor-model')])
+    .then(([draft, model]) => (cachedDraftRuntime = { draft, model }))
+    .catch(err => { draftRuntimePromise = null; throw err; }));
 
-type RuleEvidence = {
-  id: string;
-  ruleType: string;
-  rule: string;
-  severity: "hard" | "disqualifying";
-  sourceTitle: string;
-  sourceUrl: string;
-  publishedDate: string;
-  verifiedAt: string;
-};
+type ResultRegMod = typeof import('@/lib/result-registration');
+let cachedResultReg: ResultRegMod | null = null;
+let resultRegPromise: Promise<ResultRegMod> | null = null;
+const loadResultReg = () =>
+  (resultRegPromise ??= import('@/lib/result-registration')
+    .then(m => (cachedResultReg = m))
+    .catch(err => { resultRegPromise = null; throw err; }));
 
-type RuleSource = {
-  id: string;
-  title: string;
-  url: string;
-  authorityName: string;
-  publishedDate: string;
-  verifiedAt: string;
-  sha256: string;
-};
-
-type RuleResolution = {
-  match: "exact" | "none";
-  blocking: boolean;
-  requested: RuleScopeInput;
-  rules: RuleEvidence[];
-  sources: RuleSource[];
-  unknowns: string[];
-  sourceRawSha256: string;
-  snapshotVerifiedAt: string;
-};
-
-const QDIA = [
-  { code: "Q", name: "问题", english: "Question", detail: "锁定真实决策与证据缺口" },
-  { code: "D", name: "数据", english: "Data", detail: "建立可追溯的样本与来源" },
-  { code: "I", name: "洞察", english: "Insight", detail: "区分事实、解释与限制" },
-  { code: "A", name: "行动", english: "Action", detail: "落实责任、优先级与指标" },
-] as const;
-
-const GATE_LABELS = {
-  rule: "规则",
-  problem: "问题",
-  design: "设计",
-  fieldwork: "田野",
-  data: "数据",
-  inference: "推断",
-  action: "行动",
-  visual: "视觉",
-  submission: "提交",
-} satisfies Record<GateName, string>;
-
-const STAGE_LABELS = {
-  intake: "项目接入",
-  rule_lock: "规则锁定",
-  problem_framing: "问题定义",
-  exploratory_research: "探索研究",
-  survey_design: "调研设计",
-  fieldwork: "田野执行",
-  data_analysis: "数据分析",
-  insight_action: "洞察行动",
-  report_visual: "报告视觉",
-  defense: "答辩准备",
-  submission_ready: "提交就绪",
-  closed: "已封存",
-} satisfies Record<ProjectStage, string>;
-
-const STAGES = PROJECT_STAGES.map(
-  (stage) => [stage, STAGE_LABELS[stage]] as const,
-);
-
-
-function isRecord(value: unknown): value is UnknownRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function createBlankReportFallback(): EditorContent {
+  return {
+    version: 1,
+    title: "我的市场调查研究",
+    subtitle: "研究报告 · 写作草稿",
+    accent: "teal",
+    report: [{ id: "section-1", title: "摘要", body: "摘要写作提示\n概括研究问题、调查方式、核心发现与行动建议。", source: "" }],
+    slides: [{ id: "slide-1", title: "我的市场调查研究", body: "从真实问题到可执行的建议", aside: "", notes: "先介绍研究对象和核心问题。", layout: "cover" }],
+  };
 }
 
-function readString(record: UnknownRecord, keys: string[], fallback = "未知") {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-    if (typeof value === "number") return String(value);
-    if (Array.isArray(value)) {
-      const text = value
-        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim())
-        .join("、");
-      if (text) return text;
+const GATE_LABELS: Record<GateName, string> = { rule: "规则", problem: "问题", design: "设计", fieldwork: "田野", data: "数据", inference: "推断", action: "行动", visual: "视觉", submission: "提交" };
+const STAGE_LABELS: Record<ProjectStage, string> = { intake: "项目接入", rule_lock: "规则锁定", problem_framing: "问题定义", exploratory_research: "探索研究", survey_design: "调研设计", fieldwork: "田野执行", data_analysis: "数据分析", insight_action: "洞察行动", report_visual: "报告视觉", defense: "答辩准备", submission_ready: "提交就绪", closed: "已封存" };
+const GATE_NAME_IDS = Object.keys(GATE_LABELS) as GateName[];
+const PROJECT_STAGE_IDS = Object.keys(STAGE_LABELS) as ProjectStage[];
+const STAGES = PROJECT_STAGE_IDS.map(stage => [stage, STAGE_LABELS[stage]] as const);
+
+const isRecord = (v: unknown): v is UnknownRecord => typeof v === "object" && v !== null && !Array.isArray(v);
+function readString(r: UnknownRecord, keys: string[], fallback = "未知") {
+  for (const k of keys) {
+    const v = r[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+    if (typeof v === "number") return String(v);
+    if (Array.isArray(v)) {
+      const t = v.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map(x => x.trim()).join("、");
+      if (t) return t;
     }
   }
   return fallback;
 }
-
-function readStringArray(record: UnknownRecord, keys: string[]) {
-  for (const key of keys) {
-    const value = record[key];
-    if (Array.isArray(value)) {
-      return value
-        .map((item) => (typeof item === "string" ? item : isRecord(item) ? readString(item, ["text", "title", "action", "message"], "") : ""))
-        .filter(Boolean);
-    }
+function readStringArray(r: UnknownRecord, keys: string[]) {
+  for (const k of keys) {
+    const v = r[k];
+    if (Array.isArray(v)) return v.map(x => (typeof x === "string" ? x : isRecord(x) ? readString(x, ["text", "title", "action", "message"], "") : "")).filter(Boolean);
   }
   return [];
 }
-
-function safeScore(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  const normalized = value <= 1 ? value * 100 : value;
-  return Math.max(0, Math.min(100, Math.round(normalized)));
-}
+const safeScore = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v <= 1 ? v * 100 : v))) : null);
 
 function normalizeDiagnosis(payload: unknown): DiagnosisResult {
-  const root = isRecord(payload) && isRecord(payload.diagnosis)
-    ? payload.diagnosis
-    : isRecord(payload) && isRecord(payload.data)
-      ? payload.data
-      : payload;
-  const record = isRecord(root) ? root : {};
+  const root = isRecord(payload) && isRecord(payload.diagnosis) ? payload.diagnosis : isRecord(payload) && isRecord(payload.data) ? payload.data : payload;
+  const r = isRecord(root) ? root : {};
   const dimensions: Array<{ label: string; score: number }> = [];
-  const rawDimensions = record.dimensions ?? record.dimensionScores ?? record.dimension_scores;
-  const rawScores = isRecord(record.scores) ? record.scores : {};
-  const rawTransition = isRecord(record.transitionPlan) ? record.transitionPlan : null;
-  if (Array.isArray(rawDimensions)) {
-    rawDimensions.forEach((item) => {
-      if (!isRecord(item)) return;
-      const score = safeScore(item.score ?? item.value);
-      if (score !== null) dimensions.push({ label: readString(item, ["label", "name", "dimension"], "维度"), score });
-    });
-  } else if (isRecord(rawDimensions)) {
-    Object.entries(rawDimensions).forEach(([label, value]) => {
-      const directScore = safeScore(isRecord(value) ? value.score : value);
-      const quarterScore = typeof rawScores[label] === "number" ? Math.min(100, Number(rawScores[label]) * 4) : null;
-      const score = directScore ?? quarterScore;
-      if (score !== null) dimensions.push({ label: typeof value === "string" ? value : label, score });
-    });
+  const rawDim = r.dimensions ?? r.dimensionScores ?? r.dimension_scores;
+  const rawScores = isRecord(r.scores) ? r.scores : {};
+  const rawPlan = isRecord(r.transitionPlan) ? r.transitionPlan : null;
+  if (Array.isArray(rawDim)) {
+    for (const item of rawDim) {
+      if (!isRecord(item)) continue;
+      const s = safeScore(item.score ?? item.value);
+      if (s !== null) dimensions.push({ label: readString(item, ["label", "name", "dimension"], "维度"), score: s });
+    }
+  } else if (isRecord(rawDim)) {
+    for (const [label, val] of Object.entries(rawDim)) {
+      const s = safeScore(isRecord(val) ? val.score : val) ?? (typeof rawScores[label] === "number" ? Math.min(100, Number(rawScores[label]) * 4) : null);
+      if (s !== null) dimensions.push({ label: typeof val === "string" ? val : label, score: s });
+    }
   }
   return {
-    score: safeScore(record.score ?? record.readiness ?? record.overallScore ?? record.overall_score),
-    verdict: readString(record, ["verdict", "level", "rating"], "项目准备度"),
-    summary: readString(record, ["summary", "analysis", "message", "disclaimer"], "接口已返回诊断结果，请结合风险和下一步执行。"),
-    risks: readStringArray(record, ["risks", "riskItems", "risk_items", "blockers"]),
-    nextActions: readStringArray(record, ["nextSteps", "nextActions", "next_actions", "recommendations", "actions"]),
-    actionCodes: Array.isArray(record.nextSteps) ? [...new Set(record.nextSteps.filter(isRecord).map(item=>item.code).filter((code):code is string=>typeof code==='string'&&code.length<=100))].slice(0,10) : [],
+    score: safeScore(r.score ?? r.readiness ?? r.overallScore ?? r.overall_score),
+    verdict: readString(r, ["verdict", "level", "rating"], "项目准备度"),
+    summary: readString(r, ["summary", "analysis", "message", "disclaimer"], "接口已返回诊断结果，请结合风险和下一步执行。"),
+    risks: readStringArray(r, ["risks", "riskItems", "risk_items", "blockers"]),
+    nextActions: readStringArray(r, ["nextSteps", "nextActions", "next_actions", "recommendations", "actions"]),
+    actionCodes: Array.isArray(r.nextSteps) ? [...new Set(r.nextSteps.filter(isRecord).map(x => x.code).filter((c): c is string => typeof c === 'string' && c.length <= 100))].slice(0, 10) : [],
     dimensions,
-    transitionPlan: rawTransition && (PROJECT_STAGES as readonly string[]).includes(String(rawTransition.currentStage))
+    transitionPlan: rawPlan && (PROJECT_STAGE_IDS as readonly string[]).includes(String(rawPlan.currentStage))
       ? {
-          currentStage: rawTransition.currentStage as ProjectStage,
-          nextStage: (PROJECT_STAGES as readonly string[]).includes(String(rawTransition.nextStage)) ? rawTransition.nextStage as ProjectStage : null,
-          requiredGates: readStringArray(rawTransition, ["requiredGates"]).filter((gate): gate is GateName => (GATE_NAMES as readonly string[]).includes(gate)),
-          requiredArtifacts: readStringArray(rawTransition, ["requiredArtifacts"]),
-          note: readString(rawTransition, ["note"], "只读材料清单不代表质量门禁已通过。"),
+          currentStage: rawPlan.currentStage as ProjectStage,
+          nextStage: (PROJECT_STAGE_IDS as readonly string[]).includes(String(rawPlan.nextStage)) ? (rawPlan.nextStage as ProjectStage) : null,
+          requiredGates: readStringArray(rawPlan, ["requiredGates"]).filter((g): g is GateName => (GATE_NAME_IDS as readonly string[]).includes(g)),
+          requiredArtifacts: readStringArray(rawPlan, ["requiredArtifacts"]),
+          note: readString(rawPlan, ["note"], "只读材料清单不代表质量门禁已通过。"),
         }
       : null,
   };
 }
 
-function normalizeRuleResolution(payload: unknown): RuleResolution | null {
-  if (!isRecord(payload) || (payload.match !== "exact" && payload.match !== "none") || !isRecord(payload.requested)) return null;
-  const requested = payload.requested;
-  const dimensions = ["edition", "group", "region", "track", "stage"] as const;
-  if (!dimensions.every((dimension) => typeof requested[dimension] === "string" && requested[dimension].trim())) return null;
-  const rules = Array.isArray(payload.rules)
-    ? payload.rules.map((item) => {
-        if (!isRecord(item)) return null;
-        const severity: RuleEvidence["severity"] = item.severity === "disqualifying" ? "disqualifying" : "hard";
-        return {
-          id: readString(item, ["id"], "rule-unknown"),
-          ruleType: readString(item, ["rule_type"], "other"),
-          rule: readString(item, ["rule"], "规则原文未提供"),
-          severity,
-          sourceTitle: readString(item, ["source_title"], "来源未标注"),
-          sourceUrl: readString(item, ["source_url"], ""),
-          publishedDate: readString(item, ["published_date"], "未标注"),
-          verifiedAt: readString(item, ["verified_at"], "未标注"),
-        } satisfies RuleEvidence;
-      }).filter((item): item is RuleEvidence => item !== null)
-    : [];
-  const sources = Array.isArray(payload.sources)
-    ? payload.sources.map((item) => {
-        if (!isRecord(item)) return null;
-        return {
-          id: readString(item, ["id"], "source-unknown"),
-          title: readString(item, ["title"], "来源未标注"),
-          url: readString(item, ["url"], ""),
-          authorityName: readString(item, ["authority_name"], "发布主体未标注"),
-          publishedDate: readString(item, ["published_date"], "未标注"),
-          verifiedAt: readString(item, ["verified_at"], "未标注"),
-          sha256: readString(item, ["sha256"], ""),
-        } satisfies RuleSource;
-      }).filter((item): item is RuleSource => item !== null)
-    : [];
-  const corpus = isRecord(payload.corpus) ? payload.corpus : {};
-  const snapshot = isRecord(corpus.snapshot) ? corpus.snapshot : {};
-  return {
-    match: payload.match,
-    blocking: payload.blocking === true,
-    requested: Object.fromEntries(dimensions.map((dimension) => [dimension, String(requested[dimension])])) as RuleScopeInput,
-    rules,
-    sources,
-    unknowns: Array.isArray(payload.unknowns) ? payload.unknowns.filter((item): item is string => typeof item === "string") : [],
-    sourceRawSha256: readString(corpus, ["sourceRawSha256"], RULE_CORPUS_META.sourceRawSha256),
-    snapshotVerifiedAt: readString(snapshot, ["verified_at"], RULE_CORPUS_META.snapshot.verified_at),
-  };
-}
-
 async function apiRequest(path: string, init?: RequestInit) {
-  const timeoutController = new AbortController();
+  const ctl = new AbortController();
   let timedOut = false;
-  const timeout = window.setTimeout(() => {
-    timedOut = true;
-    timeoutController.abort();
-  }, 10_000);
-  const signal = init?.signal
-    ? AbortSignal.any([init.signal, timeoutController.signal])
-    : timeoutController.signal;
+  const timeout = window.setTimeout(() => { timedOut = true; ctl.abort(); }, 10_000);
+  const signal = init?.signal ? AbortSignal.any([init.signal, ctl.signal]) : ctl.signal;
   try {
-    const response = await fetch(path, {
-      ...init,
-      signal,
-      headers: {
-        Accept: "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-        ...init?.headers,
-      },
-    });
-    const contentType = response.headers.get("content-type") ?? "";
-    const payload = contentType.includes("application/json") ? await response.json() : null;
-    if (!response.ok) {
-      const detail = isRecord(payload)
-        ? isRecord(payload.error)
-          ? readString(payload.error, ["message", "detail"], "")
-          : readString(payload, ["message", "detail"], "")
-        : "";
-      throw new Error(detail || `服务暂时不可用（${response.status}）`);
+    const res = await fetch(path, { ...init, signal, headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}), ...init?.headers } });
+    const payload = (res.headers.get("content-type") ?? "").includes("application/json") ? await res.json() : null;
+    if (!res.ok) {
+      const detail = isRecord(payload) ? (isRecord(payload.error) ? readString(payload.error, ["message", "detail"], "") : readString(payload, ["message", "detail"], "")) : "";
+      throw new Error(detail || `服务暂时不可用（${res.status}）`);
     }
     return payload;
   } catch (error) {
@@ -516,416 +351,275 @@ export function DiagnosisPanel({onBriefSource,incomingSource,requestedMode,liter
   );
 }
 
-function RuleWorkbench() {
-  const [form, setForm] = useState<RuleScopeInput>({
-    edition: RULE_CORPUS_META.snapshot.edition,
-    group: RULE_CORPUS_META.snapshot.group,
-    region: RULE_CORPUS_META.snapshot.region,
-    track: RULE_CORPUS_META.snapshot.track,
-    stage: RULE_CORPUS_META.snapshot.stage,
-  });
-  const [result, setResult] = useState<RuleResolution | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  function update(dimension: keyof RuleScopeInput, value: string) {
-    setForm((current) => ({ ...current, [dimension]: value }));
-  }
-
-  async function resolveRules(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setLoading(true);
-    setError("");
-    try {
-      const payload = await apiRequest("/api/rules", {
-        method: "POST",
-        body: JSON.stringify(form),
-      });
-      const normalized = normalizeRuleResolution(payload);
-      if (!normalized) throw new Error("规则服务返回了无法识别的结果");
-      setResult(normalized);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "规则服务暂时不可用");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return (
-    <section className="section rules-section" id="rules" aria-labelledby="rules-title">
-      <div className="section-heading">
-        <div><span className="eyebrow">五维赛事规则解析器</span><h2 id="rules-title">五个维度同时匹配，规则才可进入项目</h2></div>
-        <p>按届次、组别、赛区、赛道与阶段匹配来源快照；五维不匹配时标为未知，停止套用。</p>
-      </div>
-
-      <aside className="rule-scope-banner" aria-label="规则快照使用边界">
-        <div><strong>当前证据快照</strong><span>{RULE_CORPUS_META.snapshot.edition} · {RULE_CORPUS_META.snapshot.group} · 核验于 {RULE_CORPUS_META.snapshot.verified_at}</span></div>
-        <p>历史核验快照。正式提交前，请重新核对当前项目适用的官方通知及补充文件。</p>
-      </aside>
-
-      <aside className="rule-scope-banner" aria-label="新届次官方通知核验">
-        <div><strong>{COMPETITION_UPDATE.title}</strong><span>{COMPETITION_UPDATE.documentNumber} · 署期 {COMPETITION_UPDATE.signedDate} · 核验 {COMPETITION_UPDATE.verifiedAt}</span><a href={COMPETITION_UPDATE.source} target="_blank" rel="noreferrer">{COMPETITION_UPDATE.sourceLabel}</a></div>
-        <div><ul>{COMPETITION_UPDATE.highlights.map(item => <li key={item}>{item}</li>)}</ul><p>{COMPETITION_UPDATE.boundary}</p><p>最近核查记录（{COMPETITION_UPDATE.lastAttempt.date}）显示，{COMPETITION_UPDATE.lastAttempt.result} 本次尝试不等于完整规则重新核验。</p></div>
-      </aside>
-
-      <div className="rule-workbench">
-        <form className="rule-form" onSubmit={resolveRules} aria-busy={loading}>
-          <div className="rule-form-grid">
-            <label><span>届次</span><input required value={form.edition} onChange={(event) => update("edition", event.target.value)} /></label>
-            <label><span>组别</span><input required value={form.group} onChange={(event) => update("group", event.target.value)} /></label>
-            <label><span>赛区</span><input required value={form.region} onChange={(event) => update("region", event.target.value)} /></label>
-            <label><span>赛道</span><input required value={form.track} onChange={(event) => update("track", event.target.value)} /></label>
-            <label><span>阶段</span><input required value={form.stage} onChange={(event) => update("stage", event.target.value)} /></label>
-          </div>
-          <button className="primary-button" type="submit" disabled={loading}>{loading ? "正在核对五维范围…" : "解析适用规则"}</button>
-          <p>仅采用五维精确匹配的规则。</p>
-        </form>
-
-        <div className="rule-result" aria-live="polite" aria-busy={loading}>
-          {!result && !error && !loading && <div className="rule-placeholder"><span className="empty-mark">5D</span><h3>等待五维核对</h3><p>当前收录 1 个来源、10 条规则。点击解析后才判断是否适用。</p></div>}
-          {loading && <div className="rule-placeholder" role="status"><span className="empty-mark">…</span><h3>正在逐维匹配</h3><p>规则缺口将保持为未知，不会自动推断。</p></div>}
-          {error && !loading && <div className="rule-placeholder" role="alert"><span className="empty-mark">!</span><h3>暂时无法解析规则</h3><p>{error}。输入仍保留，可直接重试。</p></div>}
-          {result && !loading && !error && <>
-            <div className={`rule-resolution-head ${result.blocking ? "blocked" : "matched"}`}>
-              <div><span>{result.match === "exact" ? "五维范围已匹配" : "没有适用快照"}</span><h3>{result.match === "exact" ? `找到 ${result.rules.length} 条有来源规则` : "规则未知，停止套用"}</h3></div>
-              <strong>{result.blocking ? "阻断" : "精确匹配"}</strong>
-            </div>
-            <dl className="resolved-scope">
-              <div><dt>届次</dt><dd>{result.requested.edition}</dd></div>
-              <div><dt>组别</dt><dd>{result.requested.group}</dd></div>
-              <div><dt>赛区</dt><dd>{result.requested.region}</dd></div>
-              <div><dt>赛道</dt><dd>{result.requested.track}</dd></div>
-              <div><dt>阶段</dt><dd>{result.requested.stage}</dd></div>
-            </dl>
-            {result.rules.length > 0 && <div className="resolved-rules">{result.rules.map((rule) => <article key={rule.id} className={rule.severity === "disqualifying" ? "disqualifying" : "hard"}><div><span>{ruleTypeLabel(rule.ruleType)}</span><strong>{rule.severity === "disqualifying" ? "违规可取消资格" : "硬规则"}</strong></div><p>{rule.rule}</p><small>{rule.sourceTitle} · 发布 {rule.publishedDate} · 核验 {rule.verifiedAt}</small></article>)}</div>}
-            {result.unknowns.length > 0 && <div className="rule-unknowns"><h4>仍需核验</h4><ul>{result.unknowns.map((item) => <li key={item}>{item}</li>)}</ul></div>}
-            {result.sources.length > 0 && <div className="rule-source-ledger"><h4>来源证据</h4>{result.sources.map((source) => <article key={source.id}><div><strong>{source.title}</strong><span>{source.authorityName}</span></div><p>来源校验指纹 {source.sha256.slice(0, 16)}…</p><a href={source.url} target="_blank" rel="noreferrer">打开公开原始来源（新窗口） <span aria-hidden="true">↗</span></a></article>)}</div>}
-            <p className="rule-contract-note">规则语料快照 {result.sourceRawSha256.slice(0, 12)}… · 核验日期 {result.snapshotVerifiedAt}</p>
-          </>}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function ruleTypeLabel(value: string) {
-  return ({
-    eligibility: "参赛资格",
-    topic: "选题",
-    submission: "报告提交",
-    anonymity: "匿名要求",
-    map: "地图合规",
-    integrity: "学术诚信",
-    ai: "智能工具合规",
-    format: "赛段形式",
-  } as Record<string, string>)[value] ?? "其他规则";
-}
-
-function CanvasPanel({ dataset, design, projectId }: { dataset: DatasetValue | null; design: DesignSnapshot | null; projectId: string|null }) {
-  const nav = useWorkbenchNav();
-  const auth = useHostedSession();
-  const mounted=useRef(true);
-  useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+function CanvasPanel({ dataset, design, projectId }: { dataset: DatasetValue | null; design: DesignSnapshot | null; projectId: string | null }) {
+  const nav = useWorkbenchNav(), auth = useHostedSession(), mounted = useRef(true);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [guest] = useState<CanvasIdentity>(() => {
     let storage: Storage | null = null;
-    try { storage = typeof window === 'undefined' ? null : window.sessionStorage; } catch { /* This mount can use an ephemeral guest scope. */ }
+    try { storage = typeof window === 'undefined' ? null : window.sessionStorage; } catch { /* Ephemeral guest scope */ }
     return anonymousCanvasIdentity(storage, () => crypto.randomUUID());
   });
   if (auth.loading || !auth.session) return <p className="wb-canvas-loading" role="status">{auth.error ? '账号状态暂未就绪，请重新连接。' : '正在核对画布归属…'}</p>;
   const ownerId = auth.session.authenticated ? auth.session.user?.id ?? null : null;
   if (auth.session.authenticated && !ownerId) return <p className="wb-canvas-loading" role="alert">画布归属未确定，请重新登录。</p>;
-  return <ResearchCanvas storageScope={{ identity: ownerId ? { kind: 'account', id: ownerId } : guest, projectId: projectId??LOCAL_CANVAS_WORKSPACE }} identityEpoch={auth.identityEpoch} isCurrentScope={() => mounted.current&&auth.isCurrentIdentity(ownerId, auth.identityEpoch)} workspaceDataset={dataset} design={design} onOpen={nav.openFromCanvas} onShowWorkbench={nav.showWorkbench} focus={nav.canvasFocus} active={nav.section === 'canvas'} />;
+  return <ResearchCanvas storageScope={{ identity: ownerId ? { kind: 'account', id: ownerId } : guest, projectId: projectId ?? LOCAL_CANVAS_WORKSPACE }} identityEpoch={auth.identityEpoch} isCurrentScope={() => mounted.current && auth.isCurrentIdentity(ownerId, auth.identityEpoch)} workspaceDataset={dataset} design={design} onOpen={nav.openFromCanvas} onShowWorkbench={nav.showWorkbench} focus={nav.canvasFocus} active={nav.section === 'canvas'} />;
 }
 
-/**
- * Every workbench module, wired to the shared handoff store, and what the agent shell may read of the project:
- * the shared questionnaire and dataset, and, when observeReport is set, the report once its room has been opened.
- * `sendToReport` hands the editor content to apply as one undoable step, as the sampling module does; the editor
- * applies it once mounted.
- * The panels are memoised, so a shell re-rendering for its own state (the report being re-scored) leaves modules alone.
- */
+function canonicalSourceKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalSourceKey).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonicalSourceKey((value as Record<string, unknown>)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function isBlankDefaultReportTemplate(content: EditorContent | null | undefined): boolean {
   if (!content) return true;
-  if (content.coverImage || content.frameImage || content.illustrations?.length) return false;
-  if (content.quality?.results?.length || content.quality?.findings?.length) return false;
-  if (content.references?.length) return false;
-  const proseChars = content.report.reduce(
-    (sum, s) => sum + s.body.trim().length + (s.blocks ?? []).reduce((n, b) => n + b.text.trim().length, 0),
-    0,
-  );
-  if (proseChars >= 500) return false;
-  return content.title.trim() === "我的市场调查研究" || !content.title.trim() || proseChars === 0;
+  if (content.coverImage || content.frameImage || content.illustrations?.length || content.quality?.results?.length || content.quality?.findings?.length || content.references?.length) return false;
+  const proseChars = content.report.reduce((sum, s) => sum + s.body.trim().length + (s.blocks ?? []).reduce((n, b) => n + b.text.trim().length, 0), 0);
+  return proseChars < 500 && (content.title.trim() === "我的市场调查研究" || !content.title.trim() || proseChars === 0);
 }
 
-export function useWorkbenchModules(observeReport = false, projectId: string|null = null, requestedResearchStage: ResearchStageId | null = null, researchStageVisit = 0) {
+export function useWorkbenchModules(observeReport = false, projectId: string | null = null, requestedResearchStage: ResearchStageId | null = null, researchStageVisit = 0) {
   const { session, identityEpoch, loading, isCurrentAccount, isCurrentIdentity } = useHostedSession();
   const draftOwner = observeReport && !loading ? (session?.authenticated && session.user?.id ? session.user.id : 'guest') : null;
-  const identityScope=JSON.stringify(['workspace',session?.user?.id??null,identityEpoch]);
-  const workspaceScope=JSON.stringify([identityScope,projectId]);
-  const scopeTicket=useMemo(()=>({scope:workspaceScope}),[workspaceScope]);
-  const activeScope=useRef<typeof scopeTicket|null>(scopeTicket);
-  useLayoutEffect(()=>{activeScope.current=scopeTicket;return()=>{activeScope.current=null;flushReportDraft();};},[scopeTicket]);
-  const currentScope=useCallback(()=>activeScope.current===scopeTicket,[scopeTicket]);
-  const revisionEditor=useRef<EditingStudioHandle|null>(null);
-  const readRevisionSnapshot=useCallback(()=>currentScope()?revisionEditor.current?.readRevisionSnapshot()??null:null,[currentScope]);
-  const reviseSection=useCallback((proposal:SectionRevisionProposal,scope:ReportRunScope):RevisionApplyResult=>{
-    if(!currentScope()||loading||!scope.owner||!isCurrentAccount(scope.owner,scope.epoch)||scope.project!==projectId)return {ok:false,reason:'登录或项目已变化，请重新确认。'};
-    return revisionEditor.current?.reviseSection(proposal,scope)??{ok:false,reason:'编辑器尚未就绪。'};
-  },[currentScope,loading,isCurrentAccount,projectId]);
-  const applyArtifact=useCallback((record:ArtifactRecord,targetSection:string|null):RevisionApplyResult=>{
-    if(!currentScope()||loading||!session||!isCurrentIdentity(session.authenticated?session.user?.id??null:null,identityEpoch))return {ok:false,reason:'登录或项目已变化，请重新选择成果。'};
-    return revisionEditor.current?.applyArtifact(record,targetSection)??{ok:false,reason:'编辑器尚未就绪，请打开报告。'};
-  },[currentScope,loading,session,isCurrentIdentity,identityEpoch]);
-  const storedDraft=useMemo(()=>draftOwner&&typeof window!=='undefined'?readReportDraft(draftOwner,projectId):null,[draftOwner,projectId]);
-  const { store: handoffs, snapshot: exchange } = useWorkbenchHandoffs(workspaceScope,identityScope);
-  const [topicInput,setTopicInput]=useState<{scope:string;source:DiagnosisBriefSource}|null>(null);
+  const identityScope = JSON.stringify(['workspace', session?.user?.id ?? null, identityEpoch]);
+  const workspaceScope = JSON.stringify([identityScope, projectId]);
+  const scopeTicket = useMemo(() => ({ scope: workspaceScope }), [workspaceScope]);
+  const activeScope = useRef<typeof scopeTicket | null>(scopeTicket);
+
+  const [benchmarkEpoch, setBenchmarkEpoch] = useState(0);
+  const [draftRt, setDraftRt] = useState<DraftRuntime | null>(() => cachedDraftRuntime);
+  const draftOwnerRef = useRef(draftOwner);
+  useLayoutEffect(() => { draftOwnerRef.current = draftOwner; }, [draftOwner]);
+  useEffect(() => {
+    if (!observeReport || cachedDraftRuntime) return;
+    let alive = true;
+    void loadDraftRuntime().then(rt => {
+      if (!alive) return;
+      setDraftRt(rt);
+      if (draftOwnerRef.current && typeof window !== 'undefined' && rt.draft.readReportDraft(draftOwnerRef.current, projectId)) {
+        setBenchmarkEpoch(e => e + 1);
+      }
+    }, () => {});
+    return () => { alive = false; };
+  }, [observeReport, projectId]);
+  const activeDraftRt = draftRt ?? cachedDraftRuntime;
+  const activeDraftRtRef = useRef<DraftRuntime | null>(activeDraftRt);
+  useLayoutEffect(() => { activeDraftRtRef.current = activeDraftRt; }, [activeDraftRt]);
+
+  useLayoutEffect(() => {
+    activeScope.current = scopeTicket;
+    return () => {
+      activeScope.current = null;
+      activeDraftRtRef.current?.draft.flushReportDraft();
+    };
+  }, [scopeTicket]);
+
+  const currentScope = useCallback(() => activeScope.current === scopeTicket, [scopeTicket]);
+  const revisionEditor = useRef<EditingStudioHandle | null>(null);
+  const readRevisionSnapshot = useCallback(() => (currentScope() ? revisionEditor.current?.readRevisionSnapshot() ?? null : null), [currentScope]);
+  const reviseSection = useCallback((proposal: SectionRevisionProposal, scope: ReportRunScope): RevisionApplyResult => {
+    if (!currentScope() || loading || !scope.owner || !isCurrentAccount(scope.owner, scope.epoch) || scope.project !== projectId) return { ok: false, reason: '登录或项目已变化，请重新确认。' };
+    return revisionEditor.current?.reviseSection(proposal, scope) ?? { ok: false, reason: '编辑器尚未就绪。' };
+  }, [currentScope, loading, isCurrentAccount, projectId]);
+  const applyArtifact = useCallback((record: ArtifactRecord, targetSection: string | null): RevisionApplyResult => {
+    if (!currentScope() || loading || !session || !isCurrentIdentity(session.authenticated ? session.user?.id ?? null : null, identityEpoch)) return { ok: false, reason: '登录或项目已变化，请重新选择成果。' };
+    return revisionEditor.current?.applyArtifact(record, targetSection) ?? { ok: false, reason: '编辑器尚未就绪，请打开报告。' };
+  }, [currentScope, loading, session, isCurrentIdentity, identityEpoch]);
+
+  const storedDraft = useMemo(
+    () => (draftOwner && activeDraftRt && typeof window !== 'undefined' ? activeDraftRt.draft.readReportDraft(draftOwner, projectId) : null),
+    [draftOwner, projectId, activeDraftRt],
+  );
+  const { store: handoffs, snapshot: exchange } = useWorkbenchHandoffs(workspaceScope, identityScope);
+
+  const hasPendingResult = Boolean(exchange.pending.result);
+  const [regMod, setRegMod] = useState<ResultRegMod | null>(() => cachedResultReg);
+  useEffect(() => {
+    if (!hasPendingResult || cachedResultReg) return;
+    let alive = true;
+    void loadResultReg().then(mod => { if (alive) setRegMod(mod); }, () => {});
+    return () => { alive = false; };
+  }, [hasPendingResult]);
+  const activeRegMod = regMod ?? cachedResultReg;
+
+  const [topicInput, setTopicInput] = useState<{ scope: string; source: DiagnosisBriefSource } | null>(null);
   const routedDiagnosis = useMemo(() => {
-    const mode = requestedResearchStage === 'topic' ? 'advisor'
-      : requestedResearchStage === 'diagnosis' ? 'readiness'
-        : requestedResearchStage === 'literature' ? 'topics' : null;
-    return mode ? { id: ['research', requestedResearchStage, researchStageVisit].join('/'), mode } as const : undefined;
+    const mode = requestedResearchStage === 'topic' ? 'advisor' : requestedResearchStage === 'diagnosis' ? 'readiness' : requestedResearchStage === 'literature' ? 'topics' : null;
+    return mode ? ({ id: ['research', requestedResearchStage, researchStageVisit].join('/'), mode } as const) : undefined;
   }, [requestedResearchStage, researchStageVisit]);
-  const receiveTopic=useCallback((source:DiagnosisBriefSource)=>{
-    if(!currentScope())return;
-    const parsed=parseDiagnosisBriefSource(source),live=handoffs.getSnapshot().literature;
-    if(parsed.schemaVersion===2&&(!live||!literatureEvidenceReferencesEqual(parsed.literature,literatureEvidenceReference(live))))throw Error('文献证据版本已变化，请重新核对研究简介。');
-    setTopicInput({scope:workspaceScope,source:parsed});handoffs.publish('brief',parsed);
-  },[currentScope,handoffs,workspaceScope]);
-  const retractTopic=useCallback((sourceId:string)=>{
-    if(!currentScope())return;
-    const pending=handoffs.getSnapshot().pending.brief;
-    if(pending?.payload.id===sourceId)handoffs.acknowledge('brief',pending.deliveryId);
-    setTopicInput(value=>value?.scope===workspaceScope&&value.source.id===sourceId?null:value);
-  },[currentScope,handoffs,workspaceScope]);
-  const receiveLiterature=useCallback((snapshot:LiteratureWorkspaceSnapshot|null)=>{
-    if(!currentScope())return;
-    const pending=handoffs.getSnapshot().pending.brief;
-    if(pending?.payload.schemaVersion===2&&(!snapshot||!literatureEvidenceReferencesEqual(pending.payload.literature,literatureEvidenceReference(snapshot))))handoffs.acknowledge('brief',pending.deliveryId);
+  const receiveTopic = useCallback((source: DiagnosisBriefSource) => {
+    if (!currentScope()) return;
+    const parsed = parseDiagnosisBriefSource(source), live = handoffs.getSnapshot().literature;
+    if (parsed.schemaVersion === 2 && (!live || !literatureEvidenceReferencesEqual(parsed.literature, literatureEvidenceReference(live)))) throw Error('文献证据版本已变化，请重新核对研究简介。');
+    setTopicInput({ scope: workspaceScope, source: parsed }); handoffs.publish('brief', parsed);
+  }, [currentScope, handoffs, workspaceScope]);
+  const retractTopic = useCallback((sourceId: string) => {
+    if (!currentScope()) return;
+    const pending = handoffs.getSnapshot().pending.brief;
+    if (pending?.payload.id === sourceId) handoffs.acknowledge('brief', pending.deliveryId);
+    setTopicInput(value => (value?.scope === workspaceScope && value.source.id === sourceId ? null : value));
+  }, [currentScope, handoffs, workspaceScope]);
+  const receiveLiterature = useCallback((snapshot: LiteratureWorkspaceSnapshot | null) => {
+    if (!currentScope()) return;
+    const pending = handoffs.getSnapshot().pending.brief;
+    if (pending?.payload.schemaVersion === 2 && (!snapshot || !literatureEvidenceReferencesEqual(pending.payload.literature, literatureEvidenceReference(snapshot)))) handoffs.acknowledge('brief', pending.deliveryId);
     handoffs.setLiterature(snapshot);
-  },[currentScope,handoffs]);
-  const research=useMemo(()=>({topic:receiveTopic,retractTopic,literature:exchange.literature,setLiterature:receiveLiterature}),[receiveTopic,retractTopic,exchange.literature,receiveLiterature]);
-  const datasetChanged=useCallback((value:DatasetValue|null)=>{if(currentScope())handoffs.setDataset(value);},[handoffs,currentScope]);
-  const designChanged=useCallback((snapshot:DesignSnapshot)=>{if(currentScope())handoffs.setDesign(snapshot);},[handoffs,currentScope]);
-  const revisionInputVersion=useMemo(()=>({dataset:exchange.dataset,design:exchange.design,pending:[exchange.pending.design,exchange.pending.dataset,exchange.pending.result],token:crypto.randomUUID()}),[exchange.dataset,exchange.design,exchange.pending.design,exchange.pending.dataset,exchange.pending.result]);
+  }, [currentScope, handoffs]);
+  const research = useMemo(() => ({ topic: receiveTopic, retractTopic, literature: exchange.literature, setLiterature: receiveLiterature }), [receiveTopic, retractTopic, exchange.literature, receiveLiterature]);
+  const datasetChanged = useCallback((value: DatasetValue | null) => { if (currentScope()) handoffs.setDataset(value); }, [handoffs, currentScope]);
+  const designChanged = useCallback((snapshot: DesignSnapshot) => { if (currentScope()) handoffs.setDesign(snapshot); }, [handoffs, currentScope]);
+  const revisionInputVersion = useMemo(() => ({ dataset: exchange.dataset, design: exchange.design, pending: [exchange.pending.design, exchange.pending.dataset, exchange.pending.result], token: crypto.randomUUID() }), [exchange.dataset, exchange.design, exchange.pending.design, exchange.pending.dataset, exchange.pending.result]);
   const resultHandled = useHandoffAcknowledgement(handoffs, 'result', exchange.pending.result?.deliveryId);
-  const datasetHandled=useHandoffAcknowledgement(handoffs,'dataset',exchange.pending.dataset?.deliveryId);
-  const datasetDelivery=useMemo(()=>exchange.pending.dataset?{...exchange.pending.dataset.payload,id:exchange.pending.dataset.deliveryId}:null,[exchange.pending.dataset]);
+  const datasetHandled = useHandoffAcknowledgement(handoffs, 'dataset', exchange.pending.dataset?.deliveryId);
+  const datasetDelivery = useMemo(() => (exchange.pending.dataset ? { ...exchange.pending.dataset.payload, id: exchange.pending.dataset.deliveryId } : null), [exchange.pending.dataset]);
   const briefHandled = useHandoffAcknowledgement(handoffs, 'brief', exchange.pending.brief?.deliveryId);
   const proposalHandled = useHandoffAcknowledgement(handoffs, 'questionnaire', exchange.pending.questionnaire?.deliveryId);
-  const publishProposal = useCallback((proposal: AgentQuestionnaireProposal) => { if(currentScope())handoffs.publish('questionnaire', proposal); }, [handoffs,currentScope]);
-  const [pendingInsert,setPendingInsert]=useState<{scope:string;value:import("@/lib/report-insert").ReportInsert}|null>(null);
-  const reportInsert=pendingInsert?.scope===workspaceScope?pendingInsert.value:null;
-  const setReportInsert=useCallback((value:import("@/lib/report-insert").ReportInsert|null)=>{if(currentScope())setPendingInsert(value?{scope:workspaceScope,value}:null);},[workspaceScope,currentScope]);
-  const [pendingTweak,setPendingTweak]=useState<{scope:string;value:FigureTweak}|null>(null);
-  const figureTweak=pendingTweak?.scope===workspaceScope?pendingTweak.value:null;
-  const tweakFigure=useCallback((value:FigureTweak)=>{if(currentScope())setPendingTweak({scope:workspaceScope,value});},[workspaceScope,currentScope]);
-  const figureTweakHandled=useCallback(()=>{if(currentScope())setPendingTweak(null);},[currentScope]);
-  const [edited,setReport]=useState<{scope:string;content:EditorContent}|null>(null);
-  const [benchmarkEpoch,setBenchmarkEpoch]=useState(0);
-  const userEditedScopes=useRef(new Set<string>());
-  const hydratedScopes=useRef(new Set<string>());
-  const emptyReport=useMemo(()=>createEditorContent(),[]);
-  const report=edited?.scope===workspaceScope?edited.content:(storedDraft??(observeReport?emptyReport:null));
-  const reportRef=useRef(report);
-  useLayoutEffect(()=>{reportRef.current=report;},[report]);
-  const reportChanged=useCallback((content:EditorContent)=>{
-    if(!currentScope())return;
-    if(!isBlankDefaultReportTemplate(content)||hydratedScopes.current.has(workspaceScope)){
-      userEditedScopes.current.add(workspaceScope);
-    }
-    setReport({scope:workspaceScope,content});
-    if(draftOwner)saveReportDraft(draftOwner,content,projectId);
-  },[draftOwner,projectId,workspaceScope,currentScope]);
-  const reportSource=useMemo<ReportRunSource>(()=>({design:exchange.design?.design??null,dataset:exchange.dataset,report,inputPending:!!exchange.design?.pending||!!exchange.pending.result||!!exchange.pending.dataset||!!reportInsert||!!figureTweak}),[exchange.design,exchange.dataset,exchange.pending.result,exchange.pending.dataset,report,reportInsert,figureTweak]);
-  const sourceRef=useRef(reportSource);
-  useLayoutEffect(()=>{sourceRef.current=reportSource;},[reportSource]);
-  useEffect(()=>{
-    if(!observeReport||loading||!session?.authenticated||!session.user?.id||!projectId||typeof fetch!=='function')return;
-    if(hydratedScopes.current.has(workspaceScope)||userEditedScopes.current.has(workspaceScope))return;
-    const needReport=isBlankDefaultReportTemplate(reportRef.current);
-    const needDesign=!handoffs.getSnapshot().design?.design;
-    if(!needReport&&!needDesign){
-      hydratedScopes.current.add(workspaceScope);
-      return;
-    }
-    let aborted=false;
-    const controller=typeof AbortController==='function'?new AbortController():null;
-    const encodedId=encodeURIComponent(projectId);
-    void (async()=>{
-      let shouldRemountStudio=false;
-      await Promise.allSettled([
-        needReport
-          ? (async()=>{
-              const res=await fetch(`/api/projects/${encodedId}/report`,{
-                method:'GET',
-                credentials:'same-origin',
-                cache:'no-store',
-                headers:{Accept:'application/json'},
-                signal:controller?.signal,
-              });
-              if(!res.ok||aborted||!currentScope()||userEditedScopes.current.has(workspaceScope))return;
-              const raw:unknown=await res.json();
-              if(aborted||!currentScope()||userEditedScopes.current.has(workspaceScope))return;
-              const rawContent=isRecord(raw)&&isRecord(raw.report)
-                ? raw.report.content
-                : isRecord(raw)&&'content' in raw
-                  ? raw.content
-                  : null;
-              if(!rawContent)return;
-              const cloudReport=parseEditorContent(rawContent);
-              if(aborted||!currentScope()||userEditedScopes.current.has(workspaceScope))return;
-              if(draftOwner){
-                saveReportDraft(draftOwner,cloudReport,projectId);
-                flushReportDraft();
-              }
-              sourceRef.current={...sourceRef.current,report:cloudReport};
-              setReport({scope:workspaceScope,content:cloudReport});
-              shouldRemountStudio=true;
-            })()
-          : Promise.resolve(),
-        needDesign
-          ? (async()=>{
-              const res=await fetch(`/api/projects/${encodedId}/questionnaire`,{
-                method:'GET',
-                credentials:'same-origin',
-                cache:'no-store',
-                headers:{Accept:'application/json'},
-                signal:controller?.signal,
-              });
-              if(!res.ok||aborted||!currentScope()||handoffs.getSnapshot().design?.design)return;
-              const raw:unknown=await res.json();
-              if(aborted||!currentScope()||handoffs.getSnapshot().design?.design)return;
-              const rawDesign=isRecord(raw)&&isRecord(raw.questionnaire)
-                ? raw.questionnaire.design
-                : isRecord(raw)&&isRecord(raw.design)
-                  ? raw.design
-                  : null;
-              if(!rawDesign)return;
-              const cloudDesign=typeof parseQuestionnaire==='function'
-                ? parseQuestionnaire(JSON.stringify(rawDesign))
-                : (rawDesign as Questionnaire);
-              if(aborted||!currentScope()||handoffs.getSnapshot().design?.design)return;
-              sourceRef.current={...sourceRef.current,design:cloudDesign};
-              handoffs.setDesign({design:cloudDesign,pending:false});
-              shouldRemountStudio=true;
-            })()
-          : Promise.resolve(),
-      ]);
-      if(!aborted&&currentScope()){
-        hydratedScopes.current.add(workspaceScope);
-        if(shouldRemountStudio)setBenchmarkEpoch(e=>e+1);
-      }
-    })().catch(()=>{});
-    return ()=>{
-      aborted=true;
-      controller?.abort();
+  const publishProposal = useCallback((proposal: AgentQuestionnaireProposal) => { if (currentScope()) handoffs.publish('questionnaire', proposal); }, [handoffs, currentScope]);
+  const [pendingInsert, setPendingInsert] = useState<{ scope: string; value: import("@/lib/report-insert").ReportInsert } | null>(null);
+  const reportInsert = pendingInsert?.scope === workspaceScope ? pendingInsert.value : null;
+  const setReportInsert = useCallback((value: import("@/lib/report-insert").ReportInsert | null) => { if (currentScope()) setPendingInsert(value ? { scope: workspaceScope, value } : null); }, [workspaceScope, currentScope]);
+  const [pendingTweak, setPendingTweak] = useState<{ scope: string; value: FigureTweak } | null>(null);
+  const figureTweak = pendingTweak?.scope === workspaceScope ? pendingTweak.value : null;
+  const tweakFigure = useCallback((value: FigureTweak) => { if (currentScope()) setPendingTweak({ scope: workspaceScope, value }); }, [workspaceScope, currentScope]);
+  const figureTweakHandled = useCallback(() => { if (currentScope()) setPendingTweak(null); }, [currentScope]);
+  const [edited, setReport] = useState<{ scope: string; content: EditorContent } | null>(null);
+  const userEditedScopes = useRef(new Set<string>());
+  const hydratedScopes = useRef(new Set<string>());
+  const emptyReport = useMemo(() => (activeDraftRt ? activeDraftRt.model.createEditorContent() : createBlankReportFallback()), [activeDraftRt]);
+  const report = edited?.scope === workspaceScope ? edited.content : (storedDraft ?? (observeReport ? emptyReport : null));
+  const reportRef = useRef(report);
+  useLayoutEffect(() => { reportRef.current = report; }, [report]);
+  const reportChanged = useCallback((content: EditorContent) => {
+    if (!currentScope()) return;
+    if (!isBlankDefaultReportTemplate(content) || hydratedScopes.current.has(workspaceScope)) userEditedScopes.current.add(workspaceScope);
+    setReport({ scope: workspaceScope, content });
+    if (draftOwner) activeDraftRtRef.current?.draft.saveReportDraft(draftOwner, content, projectId);
+  }, [draftOwner, projectId, workspaceScope, currentScope]);
+  const reportSource = useMemo<ReportRunSource>(() => ({ design: exchange.design?.design ?? null, dataset: exchange.dataset, report, inputPending: !!exchange.design?.pending || !!exchange.pending.result || !!exchange.pending.dataset || !!reportInsert || !!figureTweak }), [exchange.design, exchange.dataset, exchange.pending.result, exchange.pending.dataset, report, reportInsert, figureTweak]);
+  const sourceRef = useRef(reportSource);
+  useLayoutEffect(() => { sourceRef.current = reportSource; }, [reportSource]);
+
+  useEffect(() => {
+    if (!observeReport || loading || !session?.authenticated || !session.user?.id || !projectId || typeof fetch !== 'function') return;
+    if (hydratedScopes.current.has(workspaceScope) || userEditedScopes.current.has(workspaceScope)) return;
+    const needReport = isBlankDefaultReportTemplate(reportRef.current), needDesign = !handoffs.getSnapshot().design?.design;
+    if (!needReport && !needDesign) { hydratedScopes.current.add(workspaceScope); return; }
+    let aborted = false;
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const encodedId = encodeURIComponent(projectId);
+    const getJson = async (url: string) => {
+      const res = await fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: ctl?.signal });
+      return res.ok ? res.json() : null;
     };
-  },[observeReport,loading,session?.authenticated,session?.user?.id,projectId,workspaceScope,draftOwner,currentScope,handoffs]);
-  const sourceMatches=useCallback((expected:ReportRunSource)=>{
-    if(!currentScope())return false;
-    const live=handoffs.getSnapshot();
-    const source={...sourceRef.current,report:revisionEditor.current?.readRevisionSnapshot().content??sourceRef.current.report,design:live.design?.design??null,dataset:live.dataset,inputPending:!!sourceRef.current.inputPending||!!live.design?.pending||!!live.pending.result||!!live.pending.dataset};
-    return !source.inputPending&&reportSourceKey(source)===reportSourceKey(expected);
-  },[currentScope,handoffs]);
-  const applyCandidate=useCallback((pack:FullReportPack,expected:ReportRunSource):'applied'|'conflict'|'storage_failed'=>{
-    if(!sourceMatches(expected))return 'conflict';
-    if(!draftOwner||!archiveReportDraft(draftOwner,projectId,expected.report??createEditorContent()))return 'storage_failed';
-    saveReportDraft(draftOwner,pack.report,projectId);
-    if(!flushReportDraft())return 'storage_failed';
+    void (async () => {
+      let remount = false;
+      await Promise.allSettled([
+        needReport ? (async () => {
+          const [raw, rt] = await Promise.all([getJson(`/api/projects/${encodedId}/report`), loadDraftRuntime()]);
+          if (!raw || aborted || !currentScope() || userEditedScopes.current.has(workspaceScope)) return;
+          const rawContent = isRecord(raw) && isRecord(raw.report) ? raw.report.content : isRecord(raw) && 'content' in raw ? raw.content : null;
+          if (!rawContent) return;
+          const cloudReport = rt.model.parseEditorContent(rawContent);
+          if (aborted || !currentScope() || userEditedScopes.current.has(workspaceScope)) return;
+          if (draftOwner) { rt.draft.saveReportDraft(draftOwner, cloudReport, projectId); rt.draft.flushReportDraft(); }
+          sourceRef.current = { ...sourceRef.current, report: cloudReport };
+          setReport({ scope: workspaceScope, content: cloudReport });
+          remount = true;
+        })() : Promise.resolve(),
+        needDesign ? (async () => {
+          const raw: unknown = await getJson(`/api/projects/${encodedId}/questionnaire`);
+          if (!raw || aborted || !currentScope() || handoffs.getSnapshot().design?.design) return;
+          const rawDesign = isRecord(raw) && isRecord(raw.questionnaire) ? raw.questionnaire.design : isRecord(raw) && isRecord(raw.design) ? raw.design : null;
+          if (!rawDesign) return;
+          const qMod = await import("@/lib/questionnaire");
+          const cloudDesign = typeof qMod.parseQuestionnaire === 'function' ? qMod.parseQuestionnaire(JSON.stringify(rawDesign)) : (rawDesign as Questionnaire);
+          if (aborted || !currentScope() || handoffs.getSnapshot().design?.design) return;
+          sourceRef.current = { ...sourceRef.current, design: cloudDesign };
+          handoffs.setDesign({ design: cloudDesign, pending: false });
+          remount = true;
+        })() : Promise.resolve(),
+      ]);
+      if (!aborted && currentScope()) { hydratedScopes.current.add(workspaceScope); if (remount) setBenchmarkEpoch(e => e + 1); }
+    })().catch(() => {});
+    return () => { aborted = true; ctl?.abort(); };
+  }, [observeReport, loading, session?.authenticated, session?.user?.id, projectId, workspaceScope, draftOwner, currentScope, handoffs]);
+
+  const sourceMatches = useCallback((expected: ReportRunSource) => {
+    if (!currentScope()) return false;
+    const live = handoffs.getSnapshot();
+    const source = { ...sourceRef.current, report: revisionEditor.current?.readRevisionSnapshot().content ?? sourceRef.current.report, design: live.design?.design ?? null, dataset: live.dataset, inputPending: !!sourceRef.current.inputPending || !!live.design?.pending || !!live.pending.result || !!live.pending.dataset };
+    return !source.inputPending && canonicalSourceKey(source) === canonicalSourceKey(expected);
+  }, [currentScope, handoffs]);
+
+  const applyCandidate = useCallback((pack: FullReportPack, expected: ReportRunSource): 'applied' | 'conflict' | 'storage_failed' => {
+    if (!sourceMatches(expected)) return 'conflict';
+    const rt = activeDraftRtRef.current;
+    if (!draftOwner || !rt || !rt.draft.archiveReportDraft(draftOwner, projectId, expected.report ?? rt.model.createEditorContent())) return 'storage_failed';
+    rt.draft.saveReportDraft(draftOwner, pack.report, projectId);
+    if (!rt.draft.flushReportDraft()) return 'storage_failed';
     userEditedScopes.current.add(workspaceScope);
-    sourceRef.current={design:pack.design,dataset:pack.dataset,report:pack.report,inputPending:false};
-    handoffs.setDesign({design:pack.design,pending:false});handoffs.setDataset(pack.dataset);
-    setReport({scope:workspaceScope,content:pack.report});setBenchmarkEpoch(e=>e+1);
+    sourceRef.current = { design: pack.design, dataset: pack.dataset, report: pack.report, inputPending: false };
+    handoffs.setDesign({ design: pack.design, pending: false }); handoffs.setDataset(pack.dataset);
+    setReport({ scope: workspaceScope, content: pack.report }); setBenchmarkEpoch(e => e + 1);
     return 'applied';
-  },[sourceMatches,draftOwner,projectId,handoffs,workspaceScope]);
-  const reportVersions=useMemo(()=>{void benchmarkEpoch;return draftOwner?readReportVersions(draftOwner,projectId):[];},[draftOwner,projectId,benchmarkEpoch]);
-  const restoreReportVersion=useCallback((content:EditorContent,expected:ReportRunSource):'applied'|'conflict'|'storage_failed'=>{
-    if(!sourceMatches(expected))return 'conflict';
-    if(!draftOwner||!archiveReportDraft(draftOwner,projectId,expected.report??createEditorContent()))return 'storage_failed';
-    saveReportDraft(draftOwner,content,projectId);if(!flushReportDraft())return 'storage_failed';
-    userEditedScopes.current.add(workspaceScope);
-    sourceRef.current={...expected,report:content};setReport({scope:workspaceScope,content});setBenchmarkEpoch(e=>e+1);return 'applied';
-  },[sourceMatches,draftOwner,projectId,workspaceScope]);
-  const loadBenchmark=useCallback(async(id:string,customPack?:DemoPack)=>{
-    const expected=sourceRef.current;
-    if(!currentScope()||hasUserResearchSource(expected))return false;
-    let pack:DemoPack;
-    try{
-      if(customPack){
-        pack=customPack;
-      }else if(!expected.design){
-        const {buildRichDemoPack}=await import('@/lib/agent/rich-study');
-        pack=await buildRichDemoPack(id==='current'?undefined:id,null,{classification:'simulated'});
-      }else{
-        const {buildDemoPack}=await import('@/lib/agent/demo-study');
-        pack=await buildDemoPack(id==='current'?undefined:id,expected.design);
-      }
-    }catch{return false;}
-    return applyCandidate(pack,expected)==='applied';
-  },[currentScope,applyCandidate]);
-  const sendSiliconToAnalysis = useCallback(
-    (handoff: { id: string; name: string; csv: string }) => {
-      if (!currentScope()) return;
-      handoffs.publish('dataset', handoff);
-      window.location.hash = 'analysis';
-    },
-    [currentScope, handoffs],
+  }, [sourceMatches, draftOwner, projectId, handoffs, workspaceScope]);
+
+  const reportVersions = useMemo(
+    () => { void benchmarkEpoch; return draftOwner && activeDraftRt ? activeDraftRt.draft.readReportVersions(draftOwner, projectId) : []; },
+    [draftOwner, projectId, benchmarkEpoch, activeDraftRt],
   );
-  const dataset=exchange.dataset;
-  const view=useMemo<ProjectView>(()=>({design:exchange.design?.design??null,dataset:dataset?{name:dataset.name,rows:dataset.table.rows.length,simulated:dataset.kind==='simulated',hash:dataset.sourceHash,screened:dataset.lineage.some(step=>step.startsWith('质控'))}:null,report,resultPending:!!exchange.pending.result}),[exchange.design,dataset,report,exchange.pending.result]);
+
+  const restoreReportVersion = useCallback((content: EditorContent, expected: ReportRunSource): 'applied' | 'conflict' | 'storage_failed' => {
+    if (!sourceMatches(expected)) return 'conflict';
+    const rt = activeDraftRtRef.current;
+    if (!draftOwner || !rt || !rt.draft.archiveReportDraft(draftOwner, projectId, expected.report ?? rt.model.createEditorContent())) return 'storage_failed';
+    rt.draft.saveReportDraft(draftOwner, content, projectId);
+    if (!rt.draft.flushReportDraft()) return 'storage_failed';
+    userEditedScopes.current.add(workspaceScope);
+    sourceRef.current = { ...expected, report: content }; setReport({ scope: workspaceScope, content }); setBenchmarkEpoch(e => e + 1); return 'applied';
+  }, [sourceMatches, draftOwner, projectId, workspaceScope]);
+
+  const loadBenchmark = useCallback(async (id: string, customPack?: DemoPack) => {
+    const expected = sourceRef.current;
+    if (!currentScope()) return false;
+    let pack: DemoPack;
+    try {
+      const [{ hasUserResearchSource }] = await Promise.all([import('@/lib/agent/report-run'), loadDraftRuntime()]);
+      if (!currentScope() || hasUserResearchSource(expected)) return false;
+      if (customPack) pack = customPack;
+      else if (!expected.design) pack = await (await import('@/lib/agent/rich-study')).buildRichDemoPack(id === 'current' ? undefined : id, null, { classification: 'simulated' });
+      else pack = await (await import('@/lib/agent/demo-study')).buildDemoPack(id === 'current' ? undefined : id, expected.design);
+    } catch { return false; }
+    return applyCandidate(pack, expected) === 'applied';
+  }, [currentScope, applyCandidate]);
+
+  const sendSiliconToAnalysis = useCallback((handoff: { id: string; name: string; csv: string }) => { if (!currentScope()) return; handoffs.publish('dataset', handoff); window.location.hash = 'analysis'; }, [currentScope, handoffs]);
+  const dataset = exchange.dataset;
+  const view = useMemo<ProjectView>(() => ({ design: exchange.design?.design ?? null, dataset: dataset ? { name: dataset.name, rows: dataset.table.rows.length, simulated: dataset.kind === 'simulated', hash: dataset.sourceHash, screened: dataset.lineage.some(step => step.startsWith('质控')) } : null, report, resultPending: !!exchange.pending.result }), [exchange.design, dataset, report, exchange.pending.result]);
   const panels = useMemo<Record<WorkbenchPanel, ReactNode>>(() => {
-    const registration=normalizeResultRegistration(exchange.pending.result?.payload);
-    const entries:Record<WorkbenchPanel,ReactNode>={
-      overview: <>
-      <section className="hero" id="overview" aria-labelledby="hero-title">
-        <div className="hero-grid" aria-hidden="true" />
-        <div className="hero-content">
-          <div className="hero-copy">
-            <span className="hero-kicker"><i /> 市场调查与分析研究工作台</span>
-            <h1 id="hero-title">让每个问题，<br /><em>都循证抵达行动。</em></h1>
-            <p>从规则锁定、获奖案例证据、研究设计到报告答辩，证见把问题、数据、洞察和行动收进一条可复核的证据链。</p>
-            <div className="hero-actions"><Link className="primary-button gold-button" href="/projects">进入我的项目</Link><a className="ghost-button" href="#cases">查看获奖案例 <span aria-hidden="true">↗</span></a></div>
-            <div className="hero-proof"><span><strong>12</strong> 阶段权威合约</span><span><strong>9</strong> 道质量门禁</span><span><strong>5</strong> 维规则快照</span></div>
-            <div className="wb-quick-start" aria-label="工作台快捷入口">
-              <h2>从这里开始</h2>
-              <a href="#cases"><span>01</span><div><strong>读一份真实案例</strong><small>看看好问题如何落到证据与行动</small></div><span aria-hidden="true">↗</span></a>
-              <a href="#diagnose"><span>02</span><div><strong>检查当前准备度</strong><small>把模糊的不足变成下一步清单</small></div><span aria-hidden="true">↗</span></a>
-              <a href="#rules"><span>03</span><div><strong>核对适用规则</strong><small>先锁定五维边界，再推进研究</small></div><span aria-hidden="true">↗</span></a>
-            </div>
-          </div>
-          <EvidenceFlight />
-        </div>
-      </section>
-
-      <CompetitionCalendar />
-      <ResearchPipeline />
-
-      <section className="section qdia-section" aria-labelledby="qdia-title">
-        <div className="section-heading"><div><span className="eyebrow">Q–D–I–A 方法链</span><h2 id="qdia-title">让问题、数据、洞察与行动对应</h2></div><p>每一阶段都回答一个可验证问题；上游证据变化时，相关质量门禁必须在控制面中重新核验。</p></div>
-        <div className="qdia-cards">{QDIA.map((item, index) => <article key={item.code}><span className="step-number">0{index + 1}</span><div className="step-code">{item.code}</div><h3>{item.name} <small>{item.english}</small></h3><p>{item.detail}</p><span className="step-check">{["决策主体 · 目标人群 · 证据缺口", "来源 · 样本 · 清洗 · 台账", "方法适配 · 结果 · 限制", "负责人 · 优先级 · 量化指标"][index]}</span></article>)}</div>
-      </section>
-
-      <section className="closing-cta"><div><span className="eyebrow">从真实状态开始</span><h2>把下一步，变成可验证的行动。</h2><p>梳理当前证据缺口，生成下一步行动清单。</p></div><a className="primary-button gold-button" href="#diagnose">开始项目诊断</a></section>
-
-      </>,
+    const registration = exchange.pending.result && activeRegMod ? activeRegMod.normalizeResultRegistration(exchange.pending.result.payload) : null;
+    const entries: Record<WorkbenchPanel, ReactNode> = {
+      overview: observeReport ? <div hidden /> : <WorkbenchOverviewStack />,
       exam: <NetExamStudio />,
       preflight: <SubmissionPreflight />,
-      sampling: <SamplingWorkbench dataset={exchange.dataset} onReportInsert={insert=>{setReportInsert(insert);window.location.hash="editor";}} />,
+      sampling: <SamplingWorkbench dataset={exchange.dataset} onReportInsert={insert => { setReportInsert(insert); window.location.hash = "editor"; }} />,
       cases: <CaseLibrary />,
-      editor: <EditingStudio requestedResearchStage={requestedResearchStage} researchStageVisit={researchStageVisit} controllerRef={revisionEditor} revisionInputVersion={revisionInputVersion.token} localOnly resultProposal={registration?.result} resultFigures={registration?.figures} resultVisualStyle={registration?.visualStyle} onResultHandled={resultHandled} reportInsert={reportInsert} onReportInsertHandled={()=>setReportInsert(null)} questionnaire={exchange.design?.design??null} onContentChange={observeReport?reportChanged:undefined} figureTweak={figureTweak} onFigureTweakHandled={figureTweakHandled} key={`${workspaceScope}:${benchmarkEpoch}`} initialContent={report??storedDraft} savedInBrowser={!!draftOwner}/>,
+      editor: <EditingStudio requestedResearchStage={requestedResearchStage} researchStageVisit={researchStageVisit} controllerRef={revisionEditor} revisionInputVersion={revisionInputVersion.token} localOnly resultProposal={registration?.result} resultFigures={registration?.figures} resultVisualStyle={registration?.visualStyle} onResultHandled={resultHandled} reportInsert={reportInsert} onReportInsertHandled={() => setReportInsert(null)} questionnaire={exchange.design?.design ?? null} onContentChange={observeReport ? reportChanged : undefined} figureTweak={figureTweak} onFigureTweakHandled={figureTweakHandled} key={`${workspaceScope}:${benchmarkEpoch}`} initialContent={report ?? storedDraft} savedInBrowser={!!draftOwner} />,
       defense: <DefenseStudio />,
-      analysis: <SurveyLab requestedResearchStage={requestedResearchStage} researchStageVisit={researchStageVisit} key={`${workspaceScope}:${benchmarkEpoch}`} initialDataset={exchange.dataset} onReportInsert={insert=>{setReportInsert(insert);window.location.hash="editor";}} onResultSnapshot={(result,figures,visualStyle)=>{if(!currentScope())return;handoffs.publish('result',{result,figures,visualStyle});window.location.hash="editor";}} designSnapshot={exchange.design} designTransfer={exchange.pending.design?.payload} datasetTransfer={datasetDelivery} onDatasetTransferHandled={datasetHandled} onDatasetChange={datasetChanged}/>,
+      analysis: <SurveyLab requestedResearchStage={requestedResearchStage} researchStageVisit={researchStageVisit} key={`${workspaceScope}:${benchmarkEpoch}`} initialDataset={exchange.dataset} onReportInsert={insert => { setReportInsert(insert); window.location.hash = "editor"; }} onResultSnapshot={(result, figures, visualStyle) => { if (!currentScope()) return; handoffs.publish('result', { result, figures, visualStyle }); window.location.hash = "editor"; }} designSnapshot={exchange.design} designTransfer={exchange.pending.design?.payload} datasetTransfer={datasetDelivery} onDatasetTransferHandled={datasetHandled} onDatasetChange={datasetChanged} />,
       canvas: <CanvasPanel dataset={exchange.dataset} design={exchange.design} projectId={projectId} />,
-      silicon: <SiliconLab designSnapshot={exchange.design} onSendToAnalysis={sendSiliconToAnalysis}/>,
-      design: <QuestionnaireStudio key={`${workspaceScope}:${benchmarkEpoch}`} initialDesign={exchange.design?.design??null} localOnly agentProposal={exchange.pending.questionnaire?.payload ?? null} onAgentHandled={proposalHandled} briefSource={exchange.pending.brief?.payload} onBriefHandled={briefHandled} onSnapshot={designChanged} onAnalyze={snapshot=>{if(!currentScope())return;handoffs.setDesign(snapshot);handoffs.publish('design',{id:crypto.randomUUID(),snapshot});}} />,
-      diagnose: <DiagnosisPanel projectPaletteId={report?.visualStyle?.paletteId} incomingSource={topicInput?.scope===workspaceScope?topicInput.source:null} requestedMode={routedDiagnosis} literature={exchange.literature} onLiterature={receiveLiterature} onBriefSource={source=>{if(!currentScope())return;if(source)handoffs.publish('brief',source);else briefHandled();}} />,
+      silicon: <SiliconLab designSnapshot={exchange.design} onSendToAnalysis={sendSiliconToAnalysis} />,
+      design: <QuestionnaireStudio key={`${workspaceScope}:${benchmarkEpoch}`} initialDesign={exchange.design?.design ?? null} localOnly agentProposal={exchange.pending.questionnaire?.payload ?? null} onAgentHandled={proposalHandled} briefSource={exchange.pending.brief?.payload} onBriefHandled={briefHandled} onSnapshot={designChanged} onAnalyze={snapshot => { if (!currentScope()) return; handoffs.setDesign(snapshot); handoffs.publish('design', { id: crypto.randomUUID(), snapshot }); }} />,
+      diagnose: <DiagnosisPanel projectPaletteId={report?.visualStyle?.paletteId} incomingSource={topicInput?.scope === workspaceScope ? topicInput.source : null} requestedMode={routedDiagnosis} literature={exchange.literature} onLiterature={receiveLiterature} onBriefSource={source => { if (!currentScope()) return; if (source) handoffs.publish('brief', source); else briefHandled(); }} />,
       workspace: <ProjectPortal />,
-      rules: <RuleWorkbench />,
-      services: <><p className="hosted-notice"><Link href="/services">打开个人模型服务页面 →</Link></p><HostedServices/></>,
+      rules: <RuleWorkbenchLazy />,
+      services: <><p className="hosted-notice"><Link href="/services">打开个人模型服务页面 →</Link></p><HostedServices /></>,
     };
-    return Object.fromEntries(Object.entries(entries).map(([key,panel])=>[key,cloneElement(panel as ReactElement,{key:`${workspaceScope}:${(panel as ReactElement).key??key}`})])) as Record<WorkbenchPanel,ReactNode>;
-  }, [exchange,handoffs,resultHandled,briefHandled,proposalHandled,reportInsert,observeReport,reportChanged,draftOwner,storedDraft,report,benchmarkEpoch,figureTweak,figureTweakHandled,workspaceScope,projectId,currentScope,setReportInsert,datasetChanged,designChanged,datasetDelivery,datasetHandled,revisionInputVersion,topicInput,receiveLiterature,requestedResearchStage,researchStageVisit,routedDiagnosis,sendSiliconToAnalysis]);
-  return {panels,view,research,publishProposal,sendToReport:setReportInsert,tweakFigure,loadBenchmark,setLiveReport:reportChanged,reportSource,applyCandidate,reportVersions,restoreReportVersion,readRevisionSnapshot,reviseSection,applyArtifact,sendSiliconToAnalysis};
+    return Object.fromEntries(Object.entries(entries).map(([key, panel]) => [key, cloneElement(panel as ReactElement, { key: `${workspaceScope}:${(panel as ReactElement).key ?? key}` })])) as Record<WorkbenchPanel, ReactNode>;
+  }, [exchange, activeRegMod, handoffs, resultHandled, briefHandled, proposalHandled, reportInsert, observeReport, reportChanged, draftOwner, storedDraft, report, benchmarkEpoch, figureTweak, figureTweakHandled, workspaceScope, projectId, currentScope, setReportInsert, datasetChanged, designChanged, datasetDelivery, datasetHandled, revisionInputVersion, topicInput, receiveLiterature, requestedResearchStage, researchStageVisit, routedDiagnosis, sendSiliconToAnalysis]);
+  return { panels, view, research, publishProposal, sendToReport: setReportInsert, tweakFigure, loadBenchmark, setLiveReport: reportChanged, reportSource, applyCandidate, reportVersions, restoreReportVersion, readRevisionSnapshot, reviseSection, applyArtifact, sendSiliconToAnalysis };
 }
 
 export default function EviXPlatform() {

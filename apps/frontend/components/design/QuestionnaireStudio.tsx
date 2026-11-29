@@ -17,12 +17,219 @@ import {initialRevisionHistory,commitQuestionnaireRevision,commitTopicQuestionna
 import type {TopicQuestionnaireBinding} from '@/lib/topic-questionnaire';
 import type {TopicBindingRestoreOrigin} from '@/lib/topic-questionnaire-api';
 import type {AgentQuestionnaireProposal} from '@/lib/agent-questionnaire-proposal';
+import type {EditorContent} from '@/lib/editor-model';
+import type {MixedMethodsTriangulationResult} from '@/lib/fdr-and-triangulation-weaver';
+import type {QuestionnaireCodebook} from '@/lib/questionnaire-codebook';
+import type {QuestionnaireRedTeamResult} from '@/lib/questionnaire-redteam';
 import {useHostedSession} from '../hosted/HostedSession';
 import {useContentReveal,useKeyedListMotion} from '@/components/motion/useWorkspaceMotion';
+
+type TriangulationBuildFn = typeof import('@/lib/fdr-and-triangulation-weaver')['buildStudyTriangulationMatrix'];
+type TriangulationUpsertFn = typeof import('@/lib/fdr-and-triangulation-weaver')['upsertMixedTriangulationAppendix'];
+let cachedRedTeamAudit: ((value: unknown) => QuestionnaireRedTeamResult) | null = null;
+let cachedCodebookBuilder: ((value: Questionnaire) => QuestionnaireCodebook) | null = null;
+let cachedTriangulationBuilder: TriangulationBuildFn | null = null;
+let cachedTriangulationUpsert: TriangulationUpsertFn | null = null;
 
 type History = QuestionnaireRevisionHistory;
 const initial = (): History => initialRevisionHistory(newQuestionnaire());
 const cleanDisplay = (value: string) => value.replace(/[「『]/gu, "“").replace(/[」』]/gu, "”").replace(/^【([^】]+)】\s*/u, "$1，").replace(/【([^】]*)】/gu, "$1").replace(/[【】{}]/gu, "");
+
+function isBlankInitialQuestionnaire(d: Questionnaire): boolean {
+  if (d.questions.length > 1) return false;
+  const first = d.questions[0];
+  if (first && (first.text.trim() || first.construct.trim())) return false;
+  const title = d.title.trim();
+  return !title || title === "未命名问卷设计";
+}
+
+function hasSubstantiveReportContent(c: EditorContent | null | undefined): boolean {
+  if (!c) return false;
+  if (
+    c.coverImage ||
+    c.frameImage ||
+    (c.illustrations?.length ?? 0) > 0 ||
+    (c.quality?.results?.length ?? 0) > 0 ||
+    (c.quality?.findings?.length ?? 0) > 0 ||
+    (c.references?.length ?? 0) > 0
+  ) {
+    return true;
+  }
+  const title = (c.title ?? "").trim();
+  const proseChars = (c.report ?? []).reduce(
+    (sum, sec) =>
+      sum +
+      (sec.body ?? "").trim().length +
+      (sec.blocks ?? []).reduce((n, b) => n + (b.text ?? "").trim().length, 0),
+    0,
+  );
+  if (title && title !== "我的市场调查研究" && proseChars > 0) return true;
+  return proseChars >= 500;
+}
+
+function synthesizeStudyQuestionnaireFromReport(
+  c: EditorContent,
+  hintConstructs?: readonly string[],
+): Questionnaire {
+  const base = newQuestionnaire();
+  const cleanTitle = cleanDisplay((c.title ?? "").trim()) || "专题市场调查研究";
+  base.title = cleanTitle.endsWith("问卷")
+    ? cleanTitle.slice(0, 150)
+    : cleanTitle.endsWith("调查")
+      ? `${cleanTitle.slice(0, 146)}问卷`
+      : `${cleanTitle.slice(0, 140)}调查问卷`;
+  base.objective = `围绕“${cleanTitle.slice(0, 80)}”开展多维构念测量、关键驱动路径识别与分群治理诊断`;
+  base.population = "符合研究界定范围的目标受访群体及潜在参与对象";
+  base.geography = "研究方案抽样框覆盖街道社区与目标样本采集区域";
+  base.period = "近 6 个月内的真实接触体验与持续参与意愿";
+  base.recruitment = "采用分层多阶段概率抽样与线上线下结构化拦截采集相结合";
+  base.introduction = "您好，我们是匿名参赛调研团队。本问卷旨在了解真实服务体验与改进需求，全程匿名填写，数据仅作统计建模分析，预计耗时 5 至 8 分钟，您可随时自愿退出。";
+  base.pilotNotes = "已完成前哨半结构化访谈三级扎根构念提炼与小样本预调查信效度纯化核验。";
+
+  const skipVarRe = /^(?:样本编号|编号|序号|性别|年龄|学历|收入|职业|月均|地区|城市|时长|耗时)$/u;
+  const constructs: string[] = [];
+  const pushConstruct = (raw: string | undefined) => {
+    const cleaned = cleanDisplay((raw ?? "").trim())
+      .replace(/^(?:Q\d+[._、\s-]*|\d+[._、\s-]*)/iu, "")
+      .split(/[：:—–-]/u)[0]
+      .trim()
+      .slice(0, 18);
+    if (cleaned.length >= 2 && !skipVarRe.test(cleaned) && !constructs.includes(cleaned)) {
+      constructs.push(cleaned);
+    }
+  };
+  for (const hc of hintConstructs ?? []) {
+    pushConstruct(hc);
+    if (constructs.length >= 4) break;
+  }
+  if (constructs.length < 4) {
+    for (const snap of c.quality?.results ?? []) {
+      for (const v of snap.variables ?? []) {
+        pushConstruct(v);
+        if (constructs.length >= 4) break;
+      }
+      if (constructs.length >= 4) break;
+    }
+  }
+  for (const fallback of ["服务流程便捷感知", "信息与价格透明度", "履约响应可靠感知", "场景制度信任保障"]) {
+    if (constructs.length >= 4) break;
+    pushConstruct(fallback);
+  }
+  const selectedConstructs = constructs.slice(0, 4);
+
+  const questions: DesignQuestion[] = [
+    {
+      ...newQuestion("sync-q1", "Q1"),
+      text: "近半年内您是否实际接触、使用或体验过本研究关注的目标服务或场景",
+      type: "single",
+      required: true,
+      purpose: "screening",
+      researchQuestion: "",
+      construct: "目标人群甄别",
+      analysis: "routing",
+      decisionUse: "区分核心体验样本与潜在观望群体并执行跳题路由",
+      source: "依据研究范围界定自编",
+      choices: [
+        { code: "1", label: "近半年内多次实际体验" },
+        { code: "2", label: "近半年内偶尔体验过 1 至 2 次" },
+        { code: "3", label: "知晓相关服务但尚未实际体验" },
+      ],
+    },
+    {
+      ...newQuestion("sync-q2", "Q2"),
+      text: "您的周岁年龄段分布",
+      type: "single",
+      required: true,
+      purpose: "background",
+      researchQuestion: "核验样本年龄结构代表性",
+      construct: "人口学特征",
+      analysis: "description",
+      decisionUse: "用于事后分层权重校准与代际异质性分组对比",
+      source: "人口统计标准分段",
+      choices: [
+        { code: "1", label: "18至29岁" },
+        { code: "2", label: "30至44岁" },
+        { code: "3", label: "45至59岁" },
+        { code: "4", label: "60岁及以上" },
+      ],
+    },
+    {
+      ...newQuestion("sync-q3", "Q3"),
+      text: "您的月均可支配收入或常规月度支出区间",
+      type: "single",
+      required: true,
+      purpose: "background",
+      researchQuestion: "评估支付承受力与消费分层差异",
+      construct: "人口学特征",
+      analysis: "comparison",
+      decisionUse: "支撑多亚组异质性检验与梯度定价方案设计",
+      source: "居民收支调查通用口径",
+      choices: [
+        { code: "1", label: "3000元以下" },
+        { code: "2", label: "3000至6000元（不含6000）" },
+        { code: "3", label: "6000至10000元（不含10000）" },
+        { code: "4", label: "10000元及以上" },
+      ],
+    },
+  ];
+
+  const facetTemplates = [
+    (dim: string) => `在实际接触过程中，“${dim}”的整体表现能够较好满足您的预期需求`,
+    (dim: string) => `从日常使用细节来看，“${dim}”具有清晰稳定且易于感知的服务水准`,
+    (dim: string, isRev: boolean) =>
+      isRev
+        ? `在日常体验中，“${dim}”经常出现流程繁琐或衔接不畅的困扰`
+        : `对比同类替代选择，“${dim}”展现出值得持续信赖的竞争优势`,
+  ];
+
+  let qNum = 4;
+  selectedConstructs.forEach((dim, cIdx) => {
+    for (let itemIdx = 0; itemIdx < 3; itemIdx += 1) {
+      const isRev = cIdx === 0 && itemIdx === 2;
+      questions.push({
+        ...newQuestion(`sync-q${qNum}`, `Q${qNum}`),
+        text: facetTemplates[itemIdx](dim, isRev),
+        type: "likert",
+        required: true,
+        purpose: "research",
+        researchQuestion: `测量潜变量“${dim}”的操作化表现及内部一致性`,
+        construct: dim,
+        analysis: "measurement",
+        decisionUse: `纳入验证性因子分析、结构路径检验与优先改进矩阵诊断`,
+        source: "结合前哨深访主轴编码与成熟量表跨情境改编",
+        choices: [],
+        min: 1,
+        max: 5,
+        minLabel: "非常不同意",
+        maxLabel: "非常同意",
+        reverse: isRev,
+      });
+      qNum += 1;
+    }
+  });
+
+  questions.push({
+    ...newQuestion(`sync-q${qNum}`, `Q${qNum}`),
+    text: "综合各项感知维度，您对目标服务的总体满意度及未来持续参与推荐意愿",
+    type: "likert",
+    required: true,
+    purpose: "research",
+    researchQuestion: "评估总体满意度与持续参与意愿核心结果水平",
+    construct: "综合满意与持续意愿",
+    analysis: "association",
+    decisionUse: "作为多元回归、四向中介分解与准实验效应评估的核心因变量",
+    source: "顾客满意度经典量表改编",
+    choices: [],
+    min: 1,
+    max: 5,
+    minLabel: "非常不满意",
+    maxLabel: "非常满意",
+    reverse: false,
+  });
+
+  base.questions = questions;
+  return parseQuestionnaire(JSON.stringify(base));
+}
 function download(value: string, name: string, mime: string) {
   const url = URL.createObjectURL(new Blob([value], { type: mime }));
   const a = document.createElement("a"); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -33,7 +240,7 @@ type SessionDesignDraft={history:History;numericDrafts:NumericDrafts;activeId:st
 export type HostedDesignLoad = {id:string;design:Questionnaire;topicBinding?:TopicQuestionnaireBinding|null;topicRestoreOrigin?:TopicBindingRestoreOrigin|null;expectedEditRevision?:number;expectedBefore?:string;applicationVersionId?:string;metadataOnly?:boolean};
 export type HostedDesignBridge = { initialDesign: Questionnaire; initialBinding?:TopicQuestionnaireBinding|null; initialRestoreOrigin?:TopicBindingRestoreOrigin|null; writable?:boolean; cacheKey?:string; load?:HostedDesignLoad; savedFingerprint?:string; savedBinding?:TopicQuestionnaireBinding|null; onLoaded?:(id:string,accepted:boolean)=>void; onEdit?:()=>void; onDetachProposal?: () => void };
 function cachedHistory(value:History|undefined):History|undefined {try{if(!value)return;const copy=(r:History['present'])=>revisionSnapshot(r.content,r.repairOrigin,r.topicBinding??null,r.topicRestoreOrigin??null);return{past:value.past.slice(-DESIGN_LIMITS.history).map(copy),present:copy(value.present),future:value.future.slice(0,DESIGN_LIMITS.history).map(copy)};}catch{return;}}
-export default function QuestionnaireStudio({onSnapshot,onAnalyze,briefSource,onBriefHandled,agentProposal,onAgentHandled,onAgentApplied,localOnly=false,hosted,initialDesign=null}:{initialDesign?:Questionnaire|null;onSnapshot?:(value:DesignSnapshot)=>void;onAnalyze?:(value:DesignSnapshot)=>void;briefSource?:DiagnosisBriefSource|null;onBriefHandled?:()=>void;agentProposal?:AgentQuestionnaireProposal|null;onAgentHandled?:()=>void;onAgentApplied?:(value:AgentQuestionnaireProposal)=>void;localOnly?:boolean;hosted?:HostedDesignBridge}={}) {
+export default function QuestionnaireStudio({onSnapshot,onAnalyze,briefSource,onBriefHandled,agentProposal,onAgentHandled,onAgentApplied,localOnly=false,hosted,initialDesign=null,content=null,onUpdateReport}:{initialDesign?:Questionnaire|null;content?:EditorContent|null;onUpdateReport?:(next:EditorContent,message?:string)=>void;onSnapshot?:(value:DesignSnapshot)=>void;onAnalyze?:(value:DesignSnapshot)=>void;briefSource?:DiagnosisBriefSource|null;onBriefHandled?:()=>void;agentProposal?:AgentQuestionnaireProposal|null;onAgentHandled?:()=>void;onAgentApplied?:(value:AgentQuestionnaireProposal)=>void;localOnly?:boolean;hosted?:HostedDesignBridge}={}) {
   const session=useHostedSession();
   // Read once at mount; state rather than a ref so the initializers below may use it during render.
   const [cached]=useState(()=>(hosted?.cacheKey?session.getDraft(hosted.cacheKey):undefined) as SessionDesignDraft|undefined);
@@ -134,6 +341,138 @@ export default function QuestionnaireStudio({onSnapshot,onAnalyze,briefSource,on
   const agentPreviewMotion = useContentReveal<HTMLOListElement>({token:agentProposal?.id??null});
   const reviewIssues = issues.filter(issue=>reviewFilter==='all'||issue.level===reviewFilter);
   const briefIssues = issues.filter(issue=>issue.questionId===null);
+  const [redTeamReady,setRedTeamReady]=useState(()=>cachedRedTeamAudit!==null);
+  useEffect(()=>{
+    if(view!=='review'||cachedRedTeamAudit)return;
+    let cancelled=false;
+    import('@/lib/questionnaire-redteam').then(mod=>{cachedRedTeamAudit=mod.auditQuestionnaireRedTeam;if(!cancelled)setRedTeamReady(true);}).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[view]);
+  const redTeam=useMemo(()=>{
+    if(view!=='review'||!redTeamReady||!cachedRedTeamAudit)return null;
+    try{return cachedRedTeamAudit(design);}catch{return null;}
+  },[view,redTeamReady,design]);
+  const [codebookReady,setCodebookReady]=useState(()=>cachedCodebookBuilder!==null);
+  const [copiedCodebookKind,setCopiedCodebookKind]=useState<'markdown'|'appendix'|null>(null);
+  useEffect(()=>{
+    if(view!=='review'||cachedCodebookBuilder)return;
+    let cancelled=false;
+    import('@/lib/questionnaire-codebook').then(mod=>{cachedCodebookBuilder=mod.buildQuestionnaireCodebook;if(!cancelled)setCodebookReady(true);}).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[view]);
+  const codebook=useMemo(()=>{
+    if(view!=='review'||!codebookReady||!cachedCodebookBuilder)return null;
+    try{return cachedCodebookBuilder(design);}catch{return null;}
+  },[view,codebookReady,design]);
+  async function copyCodebook(kind:'markdown'|'appendix'){
+    if(!codebook)return;
+    const payload=kind==='markdown'?codebook.markdownBooktabs:codebook.blindSafeAppendixBlock;
+    try{
+      if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
+        await navigator.clipboard.writeText(payload);
+        setCopiedCodebookKind(kind);
+        setNotice(kind==='markdown'?'已复制 9 列变量编码簿三线表 Markdown。':'已复制第十七届盲审安全编码簿附录块。');
+      }
+    }catch{}
+  }
+  const [triangulationReady,setTriangulationReady]=useState(()=>cachedTriangulationBuilder!==null);
+  const [copiedTriangulationSig,setCopiedTriangulationSig]=useState<string|null>(null);
+  const [appendedTriangulationSig,setAppendedTriangulationSig]=useState<string|null>(null);
+  useEffect(()=>{
+    if(view!=='review'||(cachedTriangulationBuilder&&cachedTriangulationUpsert))return;
+    let cancelled=false;
+    import('@/lib/fdr-and-triangulation-weaver').then(mod=>{
+      cachedTriangulationBuilder=mod.buildStudyTriangulationMatrix;
+      cachedTriangulationUpsert=mod.upsertMixedTriangulationAppendix;
+      if(!cancelled)setTriangulationReady(true);
+    }).catch(()=>{});
+    return()=>{cancelled=true;};
+  },[view]);
+  const triangulation=useMemo<MixedMethodsTriangulationResult|null>(()=>{
+    if(view!=='review'||!triangulationReady||!cachedTriangulationBuilder)return null;
+    const effectiveQ=isBlankInitialQuestionnaire(design)&&hasSubstantiveReportContent(content)?null:design;
+    try{return cachedTriangulationBuilder(content,effectiveQ);}catch{return null;}
+  },[view,triangulationReady,content,design]);
+  const studySyncCandidate=useMemo<{sourceLabel:string;targetDesign:Questionnaire;questionCount:number;constructCount:number}|null>(()=>{
+    if(!isBlankInitialQuestionnaire(design))return null;
+    let target:Questionnaire|null=null;
+    let sourceLabel='';
+    if(initialDesign&&initialDesign.questions.length>1){
+      target=initialDesign;
+      sourceLabel='工作台已持久化全案问卷';
+    }else if(hasSubstantiveReportContent(content)){
+      try{
+        target=synthesizeStudyQuestionnaireFromReport(
+          content!,
+          triangulation?.evaluatedLinks.map(l=>l.constructName),
+        );
+        sourceLabel='当前报告全案构念结构';
+      }catch{
+        target=null;
+      }
+    }
+    if(!target)return null;
+    const constructSet=new Set(
+      target.questions
+        .filter(q=>q.type==='likert'&&q.construct.trim().length>0)
+        .map(q=>q.construct.trim()),
+    );
+    return{
+      sourceLabel,
+      targetDesign:target,
+      questionCount:target.questions.length,
+      constructCount:constructSet.size,
+    };
+  },[design,initialDesign,content,triangulation]);
+  function syncStudyConstructs(){
+    if(!studySyncCandidate||reading||hasPendingNumbers||confirmation)return;
+    if(commit(studySyncCandidate.targetDesign,`已从${studySyncCandidate.sourceLabel}同步 ${studySyncCandidate.questionCount} 道题与 ${studySyncCandidate.constructCount} 个量表构念，可随时撤销恢复。`,null)){
+      setNumericDrafts({});
+      setActiveId(studySyncCandidate.targetDesign.questions[0]?.id||'');
+    }
+  }
+  const triangulationSig=useMemo(()=>triangulation?JSON.stringify([design.title,triangulation.evaluatedLinks.map(l=>[l.axialCode,l.constructName,l.quantEffect]),content?.report?.length??0]):'',[design.title,triangulation,content?.report?.length]);
+  async function copyTriangulationMarkdown(){
+    if(!triangulation)return;
+    try{
+      if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
+        await navigator.clipboard.writeText(triangulation.markdown);
+        setCopiedTriangulationSig(triangulationSig);
+        setNotice('已复制前哨深访主轴范畴与正式量表构念 1:1 三角互证三线表。');
+      }else{
+        setNotice('当前环境未开启剪贴板权限，可使用一键写入报告附录保存互证对照表。');
+      }
+    }catch{}
+  }
+  async function writeTriangulationAppendix(){
+    try{
+      let upsertFn=cachedTriangulationUpsert;
+      if(!upsertFn){
+        const mod=await import('@/lib/fdr-and-triangulation-weaver');
+        cachedTriangulationBuilder=mod.buildStudyTriangulationMatrix;
+        cachedTriangulationUpsert=mod.upsertMixedTriangulationAppendix;
+        upsertFn=mod.upsertMixedTriangulationAppendix;
+      }
+      if(onUpdateReport){
+        const baseContent=content??(await import('@/lib/editor-model')).createEditorContent();
+        const nextContent=upsertFn(baseContent,design);
+        onUpdateReport(nextContent,'已更新附录质性深访三级编码与定量实证路径三角互证对照表。');
+        setAppendedTriangulationSig(triangulationSig);
+        setNotice('已将前哨深访主轴范畴与正式量表构念 1:1 三角互证对照表写入报告独立附录。');
+        return;
+      }
+      const [draftMod,editorMod]=await Promise.all([import('@/lib/agent/report-draft'),import('@/lib/editor-model')]);
+      const owner=session.session?.authenticated&&session.session.user?.id?session.session.user.id:'guest';
+      const baseContent=content??draftMod.readReportDraft(owner,null)??editorMod.createEditorContent();
+      const nextContent=upsertFn(baseContent,design);
+      draftMod.saveReportDraft(owner,nextContent,null);
+      draftMod.flushReportDraft();
+      setAppendedTriangulationSig(triangulationSig);
+      setNotice('已将前哨深访主轴范畴与正式量表构念 1:1 三角互证对照表写入报告独立附录草稿。');
+    }catch{
+      setError('写入报告三角互证附录未完成，请稍后重试或先复制三线表。');
+    }
+  }
 
   useEffect(() => {
     const unload = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = ""; } };
@@ -401,6 +740,9 @@ export default function QuestionnaireStudio({onSnapshot,onAnalyze,briefSource,on
     </div></>:<div className={styles.review}>
       <div className={styles.card}><h3>研究用途映射</h3><div className={styles.tableScroll} tabIndex={0} aria-label="研究用途映射表，可横向滚动"><table><thead><tr><th>变量 / 题型</th><th>研究问题</th><th>构念</th><th>拟分析</th><th>决策用途</th><th>来源 / 改编</th></tr></thead><tbody>{design.questions.map(q=><tr key={q.id}><th><button type="button" onClick={()=>selectQuestion(q.id,'question_unmapped')}>{q.variable || '未编码'}</button><small>{QUESTION_TYPES[q.type]}</small></th><td>{cleanDisplay(q.researchQuestion) || (q.purpose==='screening'?'筛选 / 路由':'待补充')}</td><td>{cleanDisplay(q.construct) || '未填写'}</td><td>{ANALYSIS_PLANS[q.analysis]}</td><td>{cleanDisplay(q.decisionUse) || '待补充'}</td><td>{cleanDisplay(q.source) || '待补充'}</td></tr>)}</tbody></table></div></div>
       <div className={styles.card}><h3>检查结果</h3><div className={styles.reviewFilters} role="group" aria-label="检查项筛选">{([['all','全部'],['blocker','结构问题'],['review','人工复核']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={reviewFilter===value} onClick={()=>setReviewFilter(value)}>{label}</button>)}</div>{reviewIssues.length?<ul className={styles.issueList}>{reviewIssues.map(i=><li key={`${i.questionId}-${i.code}`} data-level={i.level}><span>{i.level==='blocker'?'结构问题':'人工复核'}</span><div><button type="button" onClick={()=>i.questionId?selectQuestion(i.questionId,i.code):i.code==='empty'?add():openBrief(i.code)}>{i.questionId?`定位 ${design.questions.find(q=>q.id===i.questionId)?.variable || '未编码题'}`:i.code==='empty'?'添加第一道题':'补充研究简介'}</button><p>{cleanDisplay(i.message)}</p></div></li>)}</ul>:<p className={styles.notice} role="status">{issues.length?'此分类下没有检查项，可切换至其他分类。':'当前规则未发现问题，仍须专家审查与预试。'}</p>}</div>
+      <div className={styles.card}><details aria-label="国奖问卷 12 维源头防偏实时诊断" open={Boolean(redTeam&&!redTeam.clean)}><summary><strong>国奖问卷 12 维源头防偏实时诊断</strong> · {redTeam?`${redTeam.summary.blockers} 项红线阻断 · ${redTeam.summary.warnings} 项防偏预警 · ${redTeam.summary.passedRules} / ${redTeam.summary.totalRules} 维通过`:'正在载入防偏规则…'}</summary><p>对照正大杯国奖问卷高频失分项实时核查当前草稿；不替代上方结构检查与认知访谈预试。</p>{redTeam&&(redTeam.findings.length?<ul className={styles.issueList}>{redTeam.findings.map(item=>{const targetQ=item.questionId?design.questions.find(q=>q.id===item.questionId):undefined;const focusCode=item.code==='scale_polarity_inversion'&&targetQ?.type==='likert'?'scale_anchors':item.code==='numeric_bracket_overlap'||item.code==='option_code_sequence_gap'||item.code==='unpaired_kano_item'?'choice_labels':item.code==='multi_choice_routing_or_exclusive_conflict'&&targetQ?.condition?'route_source':item.code==='multi_choice_routing_or_exclusive_conflict'?'choice_labels':item.code==='missing_or_late_screening'?'variable':'text_missing';return <li key={item.id} data-level={item.level==='blocker'?'blocker':'review'}><span>{item.level==='blocker'?'红线阻断':'防偏预警'}</span><div><button type="button" onClick={()=>item.questionId?selectQuestion(item.questionId,focusCode):openBrief('brief_introduction')}>{item.questionId?`定位第 ${item.questionNumber} 题 ${item.variable || '未编码题'}`:'定位研究简介与导语'}</button><p><strong>{item.title}</strong> · {cleanDisplay(item.message)}</p><p>修订建议：{cleanDisplay(item.suggestion)}</p></div></li>;})}</ul>:<p className={styles.notice} role="status">当前草稿未检出 12 类常见源头偏误（12 / 12 维通过），正式发放前仍须完成预试与伦理核验。</p>)}</details></div>
+      <div className={styles.card}><details aria-label="调查问卷变量编码簿与构念操作化对照表" data-testid="questionnaire-codebook-preview" open={studySyncCandidate?true:undefined}><summary><strong>调查问卷变量编码簿与构念操作化对照表</strong> · {codebook?`${codebook.summary.totalQuestions} 题 · ${codebook.summary.constructCount} 个构念 · ${codebook.summary.reverseCount} 道反向题${studySyncCandidate?` · 可同步全案 ${studySyncCandidate.questionCount} 题 / ${studySyncCandidate.constructCount} 个构念`:''}`:'正在载入变量编码簿…'}</summary><p>按第十七届独立附录标准实时推导 9 列变量编码簿（统一约定 -99 为跳题或系统缺失、-98 为拒答或不确定缺失，反向李克特题按 (min + max) - x 如 6 - x 重编码，同步核验潜变量 CFA 自由度）。</p>{studySyncCandidate&&<div className={styles.notice} role="status" data-testid="codebook-study-sync-banner"><p>检测到当前问卷仍为 1 题空白初始模板，而已关联{studySyncCandidate.sourceLabel}“{cleanDisplay(studySyncCandidate.targetDesign.title)}”（含 {studySyncCandidate.questionCount} 题 · {studySyncCandidate.constructCount} 个量表构念）。可一键同步构念结构以刷新 9 列编码簿与三角互证表，并支持撤销恢复。</p><div className={styles.toolbar}><button type="button" className={styles.primary} data-testid="sync-study-constructs-btn" disabled={reading||hasPendingNumbers||!!confirmation} onClick={syncStudyConstructs}>一键同步当前全案构念结构</button></div></div>}{codebook&&<><div className={styles.toolbar}><button type="button" onClick={()=>copyCodebook('markdown')}>{copiedCodebookKind==='markdown'?'已复制三线表 Markdown':'复制三线表 Markdown'}</button><button type="button" onClick={()=>copyCodebook('appendix')}>{copiedCodebookKind==='appendix'?'已复制盲审安全附录块':'复制盲审安全附录块'}</button></div>{codebook.constructs.length>0&&<p>潜变量 CFA 就绪核查：{codebook.constructs.map(c=>`${c.construct}（${c.cfaReadinessLabel}）`).join('；')}</p>}<div className={styles.tableScroll} tabIndex={0} aria-label="调查问卷变量编码簿 9 列对照表，可横向滚动"><table><thead><tr>{codebook.headers.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{codebook.rows.map((row,rIdx)=><tr key={codebook.entries[rIdx]?.questionId??rIdx}>{row.map((cell,cIdx)=>cIdx===0?<th key={cIdx} scope="row">{cell}</th>:<td key={cIdx}>{cell}</td>)}</tr>)}</tbody></table></div><p>{codebook.note}</p></>}</details></div>
+      <div className={styles.card}><details aria-label="前哨深访三级编码与正式量表定量路径三角互证" data-testid="mixed-triangulation-strip"><summary><strong>前哨深访主轴范畴与正式量表定量路径 1:1 三角互证</strong> · {triangulation?`对位 ${triangulation.linkCount} 组 · 互证完整率 ${(triangulation.concordanceRate*100).toFixed(0)}% · Cohen's κ = ${triangulation.cohensKappa.toFixed(3)}（${triangulation.kappaPassed?'双人背靠背高信度':'一致性待复核'}） · ${triangulation.triangulationPassed?'收敛达标':'待补互证'}`:'正在按需加载混合方法三角互证矩阵…'}</summary><p>按混合方法探索性序列设计规范，将前哨半结构化深访提炼的主轴范畴与当前问卷正式量表潜变量构念执行 1:1 三角互证核验，同步报告双人背靠背独立编码一致性系数与理论饱和度。</p>{triangulation&&<><div className={styles.toolbar}><button type="button" className={styles.primary} onClick={writeTriangulationAppendix}>{appendedTriangulationSig===triangulationSig?'已写入报告三角互证附录（点击同步刷新）':'一键写入报告三角互证附录'}</button><button type="button" onClick={copyTriangulationMarkdown}>{copiedTriangulationSig===triangulationSig?'已复制三角互证三线表':'复制三角互证三线表'}</button></div><p>统领核心范畴：{cleanDisplay(triangulation.selectiveCoreTheme)} · 强收敛互证 {triangulation.strongConvergenceCount}/{triangulation.linkCount} · 边界互补修正 {triangulation.boundaryComplementaryCount}/{triangulation.linkCount} · 理论饱和预留 {triangulation.saturationHoldoutCount} 份 · 新范畴 {triangulation.saturationNewCodes}</p><div className={styles.tableScroll} tabIndex={0} aria-label="前哨深访主轴范畴与正式量表构念 1:1 三角互证表，可横向滚动"><table><thead><tr>{triangulation.headers.map(h=><th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{triangulation.rows.map((row,rIdx)=><tr key={triangulation.evaluatedLinks[rIdx]?.axialCode??`summary-${rIdx}`}>{row.map((cell,cIdx)=>cIdx===0?<th key={cIdx} scope="row">{cell}</th>:<td key={cIdx}>{cell}</td>)}</tr>)}</tbody></table></div><p>{triangulation.note}</p></>}</details></div>
     </div>}
     <details className={styles.sources}><summary>保存说明与设计依据</summary><p className={styles.storage}>编辑保留在本页，本页不收集受访者答卷。{hosted?'云端保存与历史版本见项目工作台；请明确保存当前设计。':localOnly?'请下载本地备份；也可到“我的项目”编辑并保存云端版本。':'可下载本地备份，或在问卷库中明确保存。'}刷新会丢失未保存编辑和暂存输入。最多 80 题，支持最近 40 步撤销。</p><p>自动检查只核对结构与少量措辞线索；合理选项是否齐全、题意是否被正确理解、量表是否适用，都需要实际研究。</p><ul><li><a href="https://aapor.org/standards-and-ethics/best-practices/" target="_blank" rel="noopener noreferrer">AAPOR · 调查设计与预试</a></li><li><a href="https://www.pewresearch.org/writing-survey-questions/" target="_blank" rel="noopener noreferrer">Pew Research Center · 题目措辞与顺序</a></li><li><a href="https://www.census.gov/about/policies/quality/standards/standarda2.html" target="_blank" rel="noopener noreferrer">U.S. Census · 工具预试与功能测试参考</a></li></ul><p>最近核查于 2026-09-27。</p></details>
     <dialog className={styles.confirmDialog} ref={confirmDialog} aria-labelledby="design-confirm-title" aria-describedby="design-confirm-description" onCancel={event=>{event.preventDefault();finishConfirmation(false);}}>

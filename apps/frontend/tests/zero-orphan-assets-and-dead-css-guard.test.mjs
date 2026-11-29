@@ -269,6 +269,46 @@ const FRONTEND_PERMANENT_CI_GUARDS = [
   'apps/frontend/tests/nextjs-api-routes-security-and-hygiene-guard.test.mjs',
   'apps/frontend/tests/public-survey-and-collection-safety-guard.test.mjs',
   'apps/frontend/tests/report-benchmark-and-advisor-honesty-guard.test.mjs',
+  'apps/frontend/tests/statistical-inference-and-sampling-honesty-guard.test.mjs',
+  'apps/frontend/tests/canvas-workflow-and-recovery-integrity-guard.test.mjs',
+  'apps/frontend/tests/frontend-lib-prose-and-error-purity-guard.test.mjs',
+  'apps/frontend/tests/topic-advisor-and-gazetteer-integrity-guard.test.mjs',
+  'apps/frontend/tests/national-award-typesetting-and-bold-anchor-guard.test.mjs',
+  'apps/frontend/tests/national-award-rich-study-and-storyline-guard.test.mjs',
+  'apps/frontend/tests/desktop-pet-and-companion-hygiene-guard.test.mjs',
+  'apps/frontend/tests/questionnaire-national-award-redteam-guard.test.mjs',
+  'apps/frontend/tests/roadshow-pptx-and-defense-notes-guard.test.mjs',
+  'apps/frontend/tests/empirical-exhibit-and-weighting-guard.test.mjs',
+  'apps/frontend/tests/sav-fieldwork-handoff-and-cleaning-guard.test.mjs',
+  'apps/frontend/tests/studio-tools-and-defense-docx-hygiene-guard.test.mjs',
+  'apps/frontend/tests/specialty-models-kano-fsqca-wtp-psm-guard.test.mjs',
+  'apps/frontend/tests/report-benchmark-grand-finals-pitfalls-guard.test.mjs',
+  'apps/frontend/tests/grand-finals-insert-and-workbench-guard.test.mjs',
+  'apps/frontend/tests/paper-pages-virtualization-and-print-guard.test.mjs',
+  'apps/frontend/tests/prose-mother-insight-and-abstract-meter-guard.test.mjs',
+  'apps/frontend/tests/narrative-coherence-and-bridge-benchmark-guard.test.mjs',
+  'apps/frontend/tests/heterogeneity-moderation-did-and-insert-guard.test.mjs',
+  'apps/frontend/tests/questionnaire-codebook-and-eight-methods-ui-guard.test.mjs',
+  'apps/frontend/tests/competition-submission-bundle-and-dual-volume-guard.test.mjs',
+  'apps/frontend/tests/econometric-moderation-did-and-volume-benchmark-guard.test.mjs',
+  'apps/frontend/tests/ordinal-brant-and-latent-profile-guard.test.mjs',
+  'apps/frontend/tests/national-jury-rubric-and-gap-prescription-guard.test.mjs',
+  'apps/frontend/tests/ordinal-lpa-and-ipa-benchmark-guard.test.mjs',
+  'apps/frontend/tests/agent-bridge-hydration-stability-and-sub1000kb-guard.test.mjs',
+  'apps/frontend/tests/psychometric-ave-htmt-and-spatial-moran-guard.test.mjs',
+  'apps/frontend/tests/competition-100-guard-century-benchmark-guard.test.mjs',
+  'apps/frontend/tests/robustness-oster-bounds-and-winsorize-guard.test.mjs',
+  'apps/frontend/tests/robustness-and-defense-bijection-73-guard.test.mjs',
+  'apps/frontend/tests/raking-weights-and-doubly-robust-aipw-guard.test.mjs',
+  'apps/frontend/tests/raking-aipw-and-compliance-bijection-76-guard.test.mjs',
+  'apps/frontend/tests/fdr-qvalue-and-mixed-triangulation-guard.test.mjs',
+  'apps/frontend/tests/fdr-triangulation-and-79-bijection-guard.test.mjs',
+  'apps/frontend/tests/rdd-cutoff-and-entropy-balancing-guard.test.mjs',
+  'apps/frontend/tests/rdd-ebal-consistency-and-82-bijection-guard.test.mjs',
+  'apps/frontend/tests/fourway-mediation-and-synthetic-control-guard.test.mjs',
+  'apps/frontend/tests/fourway-scm-budget-and-85-bijection-guard.test.mjs',
+  'apps/frontend/tests/uplift-qini-and-conjoint-wtp-guard.test.mjs',
+  'apps/frontend/tests/uplift-conjoint-citation-and-88-bijection-guard.test.mjs',
 ];
 
 const BACKEND_PERMANENT_CI_GUARDS = [
@@ -304,6 +344,54 @@ const BACKEND_PERMANENT_CI_GUARDS = [
   'apps/backend/tests/test_topics_and_topic_projects_security_guard.py',
   'apps/backend/tests/test_survey_runs_and_silicon_simulation_guard.py',
   'apps/backend/tests/test_knowledge_and_system_endpoints_guard.py',
+  'apps/backend/tests/test_projects_and_agent_chat_lifecycle_guard.py',
+  'apps/backend/tests/test_workflow_tasks_and_grants_security_guard.py',
+  'apps/backend/tests/test_autonomous_routes_and_sse_contract_guard.py',
+  'apps/backend/tests/test_cover_and_wordcloud_visual_services_guard.py',
+  'apps/backend/tests/test_pre_submission_gate_and_ai_usage_guard.py',
+  'apps/backend/tests/test_statistical_isa_and_epistemic_graph_guard.py',
+  'apps/backend/tests/test_national_award_writing_and_guidance_guard.py',
+  'apps/backend/tests/test_national_award_plot_and_exhibit_guard.py',
+  'apps/backend/tests/test_uploads_sav_and_submission_adversarial_guard.py',
+  'apps/backend/tests/test_questionnaire_redteam_and_anti_bias_guard.py',
+  'apps/backend/tests/test_fieldwork_cleaning_and_sav_handoff_guard.py',
+  'apps/backend/tests/test_specialty_models_kano_fsqca_wtp_psm_guard.py',
+  'apps/backend/tests/test_grand_finals_method_pitfalls_redteam_guard.py',
+  'apps/backend/tests/test_exports_reports_and_drafts_concurrency_guard.py',
+  'apps/backend/tests/test_mother_insight_and_orphan_section_redteam_guard.py',
+  'apps/backend/tests/test_roadshow_defense_and_rebuttal_service_guard.py',
+  'apps/backend/tests/test_heterogeneity_moderation_and_did_guard.py',
+  'apps/backend/tests/test_econometric_moderation_did_and_bundle_redteam_guard.py',
+  'apps/backend/tests/test_ordinal_parallel_and_latent_profile_guard.py',
+  'apps/backend/tests/test_national_jury_rubric_and_scoring_guard.py',
+  'apps/backend/tests/test_ordinal_lpa_and_ipa_pitfalls_redteam_guard.py',
+  'apps/backend/tests/test_fornell_larcker_ave_and_spatial_moran_guard.py',
+  'apps/backend/tests/test_executive_brief_and_reproducible_appendix_guard.py',
+  'apps/backend/tests/test_psychometric_ave_htmt_and_spatial_redteam_guard.py',
+  'apps/backend/tests/test_oster_bounds_and_winsorize_robustness_guard.py',
+  'apps/backend/tests/test_defense_rehearsal_pacing_and_crossexam_guard.py',
+  'apps/backend/tests/test_robustness_omitted_variable_and_rehearsal_redteam_guard.py',
+  'apps/backend/tests/test_ten_thousand_tests_competition_readiness_guard.py',
+  'apps/backend/tests/test_raking_weights_and_doubly_robust_aipw_guard.py',
+  'apps/backend/tests/test_blind_anonymity_and_ai_compliance_ledger_guard.py',
+  'apps/backend/tests/test_unweighted_skew_aipw_overlap_and_compliance_redteam_guard.py',
+  'apps/backend/tests/test_grand_finals_16_methods_18_plots_bijection_guard.py',
+  'apps/backend/tests/test_fdr_multiplicity_and_mixed_triangulation_guard.py',
+  'apps/backend/tests/test_brief_rehearsal_precision_and_triangulation_appendix_guard.py',
+  'apps/backend/tests/test_fdr_multiplicity_and_qual_quant_decoupling_redteam_guard.py',
+  'apps/backend/tests/test_120_guards_18_methods_20_plots_readiness_guard.py',
+  'apps/backend/tests/test_sharp_rdd_and_entropy_balancing_guard.py',
+  'apps/backend/tests/test_cross_chapter_number_and_slide_consistency_guard.py',
+  'apps/backend/tests/test_rdd_ebal_and_cross_chapter_contradiction_redteam_guard.py',
+  'apps/backend/tests/test_sub900kb_20_methods_22_plots_13000_tests_guard.py',
+  'apps/backend/tests/test_fourway_decomposition_and_synthetic_control_guard.py',
+  'apps/backend/tests/test_page_budget_allocation_and_exhibit_density_guard.py',
+  'apps/backend/tests/test_fourway_scm_and_chapter_imbalance_redteam_guard.py',
+  'apps/backend/tests/test_132_guards_22_methods_24_plots_14000_tests_guard.py',
+  'apps/backend/tests/test_honest_uplift_qini_and_conjoint_wtp_guard.py',
+  'apps/backend/tests/test_gbt7714_citation_provenance_and_order_guard.py',
+  'apps/backend/tests/test_uplift_conjoint_wtp_and_citation_fabrication_redteam_guard.py',
+  'apps/backend/tests/test_80be_138_guards_24_methods_26_plots_15500_tests_guard.py',
 ];
 
 function detectFocusOnlyLeaks(relPath, sourceText) {
@@ -338,7 +426,7 @@ function detectFocusOnlyLeaks(relPath, sourceText) {
   return leaks;
 }
 
-test('50/50 permanent CI guard meta-registry lock (18 Frontend + 32 Backend): all 50 suites exist, >= 1,000 bytes, and zero .only focus traps', () => {
+test('138/138 permanent CI guard milestone meta-registry lock (58 Frontend + 80 Backend): all 138 suites exist, >= 1,000 bytes, and zero .only focus traps', () => {
   // Self-check focus-leak detector on positive and comment-safe fixtures
   assert.equal(detectFocusOnlyLeaks('sample.mjs', '// comment about focused runner\ntest("ok", () => {});').length, 0);
   assert.equal(detectFocusOnlyLeaks('trap.mjs', ['test', '.only("leak", () => {});'].join('')).length, 1);
@@ -346,16 +434,16 @@ test('50/50 permanent CI guard meta-registry lock (18 Frontend + 32 Backend): al
   assert.equal(detectFocusOnlyLeaks('trap3.mjs', ['it', '.only("case", () => {});'].join('')).length, 1);
   assert.equal(detectFocusOnlyLeaks('trap.py', ['@pytest.mark', '.only\ndef test_x(): pass'].join('')).length, 1);
 
-  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 18, 'Expected exact 18 Frontend Permanent CI Guards');
-  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 32, 'Expected exact 32 Backend Permanent CI Guards');
+  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 58, 'Expected exact 58 Frontend Permanent CI Guards');
+  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 80, 'Expected exact 80 Backend Permanent CI Guards');
 
-  const all50Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
-  assert.equal(new Set(all50Guards).size, 50, 'Expected exact 50 unique Permanent CI Guard files');
+  const all138Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
+  assert.equal(new Set(all138Guards).size, 138, 'Expected exact 138 unique Permanent CI Guard files');
 
   const missingOrUndersized = [];
   const focusLeaks = [];
 
-  for (const relPath of all50Guards) {
+  for (const relPath of all138Guards) {
     const fullPath = path.join(REPO_ROOT, ...relPath.split('/'));
     if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
       missingOrUndersized.push(`${relPath} (missing on disk)`);
@@ -372,11 +460,11 @@ test('50/50 permanent CI guard meta-registry lock (18 Frontend + 32 Backend): al
   assert.deepEqual(
     missingOrUndersized,
     [],
-    `All 50/50 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
+    `All 138/138 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
   );
   assert.deepEqual(
     focusLeaks,
     [],
-    `Zero .only focus-leak traps allowed in any of the 50 permanent CI guard suites: ${focusLeaks.join(', ')}`,
+    `Zero .only focus-leak traps allowed in any of the 138 permanent CI guard suites: ${focusLeaks.join(', ')}`,
   );
 });

@@ -1,20 +1,27 @@
 'use client';
 
-import Link from 'next/link';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { parseCollection, parseProject, parseService, type Project, type Proposal, type Service } from '@evix/shared';
 import { useHostedSession } from '@/components/hosted/HostedSession';
-import { downloadQuestionnaire, hostedRequest, HostedApiError } from '@/components/hosted/api-client';
-import { createQuestionnaireRepository } from '@/components/hosted/questionnaire-repository';
-import { createQuestionnaireProposalRepository, QuestionnaireProposalError } from '@/components/hosted/questionnaire-proposal-repository';
+import { hostedRequest, HostedApiError } from '@/components/hosted/api-client';
 import type { AgentQuestionnaireProposal } from '@/lib/agent-questionnaire-proposal';
 import type { AgentCard, AgentTurn, Mark, Span } from '@/lib/agent/router';
 import type { RoomId } from '@/lib/agent/rooms';
-import { QUESTION_TYPES } from '@/lib/questionnaire';
-import { isDefiniteGenerationRejection, prepareQuestionnaireGeneration, type QuestionnaireGenerationRequest } from '@/lib/questionnaire-proposals';
+import type { QuestionnaireGenerationRequest } from '@/lib/questionnaire-proposals';
 import { stamp, threads } from './threads';
-import { getModelPreferences, getServerModelPreferences, getStageModelPreferences, getServerStageModelPreferences, resolveStageModelRoute, setModelPreference, setStageModelPreference, subscribeModelPreferences, MODEL_SERVICES_UPDATED, type ModelPreferences, type ModelTask } from '@/lib/agent/model-routing';
-import styles from './AgentShell.module.css';
+import {
+  getModelPreferences,
+  getServerModelPreferences,
+  getStageModelPreferences,
+  getServerStageModelPreferences,
+  resolveStageModelRoute,
+  setModelPreference,
+  setStageModelPreference,
+  subscribeModelPreferences,
+  MODEL_SERVICES_UPDATED,
+  type ModelPreferences,
+  type ModelTask,
+} from '@/lib/agent/model-routing';
 
 /**
  * 起草问卷: the agent's first tool that calls a model — the user's own service, through the hosted project API.
@@ -48,9 +55,6 @@ export const BRIEF_LIMIT = 6000;
 const EMPTY: Lists = { state: 'idle', projects: [], services: [], error: '' };
 const t = (text: string, mark?: Mark): Span => mark ? { text, mark } : { text };
 const reason = (failure: unknown) => failure instanceof Error ? failure.message : '生成请求未完成。';
-/** Only a rejection the server answered before any model call is definite; anything else may have run. */
-const definite = (failure: unknown) => failure instanceof QuestionnaireProposalError && failure.phase === 'request'
-  && failure.cause instanceof HostedApiError && isDefiniteGenerationRejection(failure.cause.status, failure.cause.code);
 
 function patchCard<K extends AgentCard['kind']>(messageId: string, kind: K, change: (card: Extract<AgentCard, { kind: K }>) => Extract<AgentCard, { kind: K }>) {
   threads.patch(messageId, m => m.role === 'agent' && m.turn.cards
@@ -76,7 +80,7 @@ function notStarted(messageId: string, detail: string) {
 /** A reply goes to the conversation the call came from, even if the user has opened another one since. */
 const reply = (afterId: string, turn: AgentTurn) => threads.appendAfter(afterId, { ...stamp(), role: 'agent', turn });
 
-const GenerationContext = createContext<Generation | null>(null);
+export const GenerationContext = createContext<Generation | null>(null);
 export const GenerationProvider = GenerationContext.Provider;
 
 export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal) => void, openRoom: (room: RoomId) => void, activeProjectId: string | null = null): Generation {
@@ -145,12 +149,22 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
   }, []);
 
   const run = useCallback(async (jobId: string, projectId: string, request: QuestionnaireGenerationRequest, service: { label: string; model: string }, current: () => boolean) => {
+    const [{ createQuestionnaireProposalRepository, QuestionnaireProposalError }, { isDefiniteGenerationRejection }] =
+      await Promise.all([
+        import('@/components/hosted/questionnaire-proposal-repository'),
+        import('@/lib/questionnaire-proposals'),
+      ]);
     try {
       const proposal = await createQuestionnaireProposalRepository(projectId, transport).generate(request, current);
       if (current() && proposal) finish(jobId, projectId, proposal, request, service);
     } catch (failure) {
       if (!current()) return;
-      if (definite(failure)) notStarted(jobId, `本次起草未能启动，${reason(failure)}`);
+      const definite =
+        failure instanceof QuestionnaireProposalError &&
+        failure.phase === 'request' &&
+        failure.cause instanceof HostedApiError &&
+        isDefiniteGenerationRejection(failure.cause.status, failure.cause.code);
+      if (definite) notStarted(jobId, `本次起草未能启动，${reason(failure)}`);
       else setJob(jobId, 'unknown', `调用结果尚未明确，${reason(failure)} 原请求已保留，核对只重放同一请求，不会产生额外费用。`, request);
     } finally { release(); }
   }, [transport, finish, release]);
@@ -177,6 +191,7 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
     void (async () => {
       let revision: number;
       try {
+        const { createQuestionnaireRepository } = await import('@/components/hosted/questionnaire-repository');
         const head = await createQuestionnaireRepository(project.id, transport).head(current);
         if (head === undefined || !current()) { release(); return; }
         revision = head?.revision ?? 0;
@@ -187,7 +202,10 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
       }
       if(!routeStillConfirmed()) { if(current())notStarted(job.id,'起草服务或配置版本已变化，请重新确认后再起草，本次未发起请求。');release();return; }
       let request: QuestionnaireGenerationRequest;
-      try { request = prepareQuestionnaireGeneration(service, brief, revision, true); }
+      try {
+        const { prepareQuestionnaireGeneration } = await import('@/lib/questionnaire-proposals');
+        request = prepareQuestionnaireGeneration(service, brief, revision, true);
+      }
       catch (failure) { if (current()) notStarted(job.id, reason(failure)); release(); return; }
       setJob(job.id, 'running', '正在生成问卷草案…', request);
       await run(job.id, project.id, request, { label: service.label, model: service.model }, current);
@@ -218,92 +236,36 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
   return useMemo(() => ({ account, activeProjectId, lists, busy, preferences, prefer, load, start, submit, cancel, reconcile, bring }), [account, activeProjectId, lists, busy, preferences, prefer, load, start, submit, cancel, reconcile, bring]);
 }
 
-/** The double frame: what is sent, where it is saved, and which service runs it. Nothing runs until 起草 (y). */
+/**
+ * Headless-compatible consent view kept as an unused harmony export for standalone VM routing tests
+ * (`TranscriptExtras.tsx` imports the styled card views from `./generation-cards`, so bundlers tree-shake this out of `/agent`).
+ */
 export function ConsentCard({ messageId, card, at }: { messageId: string; card: Consent; at: number }) {
   const g = useContext(GenerationContext);
-  const auth=useHostedSession();
-  const routeOwner=auth.session?.authenticated?auth.session.user?.id??null:null;
-  const routePreferences=useSyncExternalStore(subscribeModelPreferences,()=>getStageModelPreferences(routeOwner),getServerStageModelPreferences);
+  const auth = useHostedSession();
+  const routeOwner = auth.session?.authenticated ? auth.session.user?.id ?? null : null;
+  const routePreferences = useSyncExternalStore(subscribeModelPreferences, () => getStageModelPreferences(routeOwner), getServerStageModelPreferences);
   const [brief, setBrief] = useState(card.brief);
   const [projectId, setProjectId] = useState('');
-  // The conversation's project is followed as it changes, so filing it elsewhere moves the default with it.
   const filed = useSyncExternalStore(threads.subscribe, () => threads.projectOf(messageId), () => null);
   const ref = useRef<HTMLDivElement>(null), open = card.state === 'open';
   const load = g?.load;
   useEffect(() => { if (open) load?.(); }, [open, load]);
   useEffect(() => { if (open && Date.now() - at < 1500) ref.current?.focus(); }, [open, at]);
-  if (!g) return null;
+  if (!g || !open) return null;
   const { projects } = g.lists, services = g.lists.services.filter(s => s.capabilities.includes('questionnaire'));
-  // The conversation's own project comes first, as the preferred service does.
   const project = card.projectId
     ? projects.find(p => p.id === card.projectId)?.id ?? ''
     : [projectId, filed].find(id => projects.some(p => p.id === id)) ?? projects[0]?.id ?? '';
   const service = resolveStageModelRoute('survey.questionnaire', services, routePreferences).service?.id ?? '';
-  const ready = open && g.account === 'ready' && g.lists.state === 'ready' && !!brief.trim() && brief.length <= BRIEF_LIMIT && !!project && !!service && !g.busy;
-  const submit = () => { if (ready) g.submit(messageId, { brief, projectId: project, serviceId: service }); };
-  const key = (event: KeyboardEvent) => {
-    if (!open || event.target !== event.currentTarget) return;
-    if (event.key === 'y' || event.key === 'Y') { event.preventDefault(); submit(); }
-    if (event.key === 'n' || event.key === 'N' || event.key === 'Escape') { event.preventDefault(); g.cancel(messageId); }
-  };
-  return <div ref={ref} className={`${styles.card} ${styles.confirm}`} role="group" aria-label="需要你确认起草问卷请求" tabIndex={open ? 0 : -1} onKeyDown={key}>
-    <span className={styles.cardTitle}>待确认 · 起草研究问卷</span>
-    {open ? <div className={styles.consentForm}>
-      <label className={styles.field}><span>研究需求</span>
-        <textarea value={brief} maxLength={BRIEF_LIMIT} rows={3} placeholder="例如了解某城区居民对社区体育设施的使用频率与满意度，为改造优先级排序。" onChange={event => setBrief(event.target.value)} />
-        <small>{brief.length} / {BRIEF_LIMIT}</small>
-      </label>
-      {g.account !== 'ready' ? <p className={styles.fieldNote}>正在核对登录状态…</p>
-        : g.lists.state === 'error' ? <p className={styles.fieldError}>读取项目与服务配置未成功（{g.lists.error}） <button type="button" className={styles.chip} onClick={() => g.load(true)}>重试</button></p>
-        : g.lists.state !== 'ready' ? <p className={styles.fieldNote}>正在读取你的项目与服务配置…</p>
-        : <>
-          <label className={styles.field}><span>保存到项目</span>
-            {projects.length ? <select value={project} disabled={!!card.projectId} onChange={event => setProjectId(event.target.value)}>
-              {!project && <option value="">当前项目不可用</option>}
-              {projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</select>
-              : <span className={styles.fieldNote}>还没有项目。<Link href="/projects">新建项目 ↗</Link></span>}
-          </label>
-          <label className={styles.field}><span>起草服务</span>
-            {services.length ? <select value={service} onChange={event => setStageModelPreference(routeOwner, 'survey.questionnaire', event.target.value || null)}><option value="" disabled>请选择问卷起草模型</option>{services.map(s => <option key={s.id} value={s.id}>{s.label} · {s.model} · v{s.revision}</option>)}</select>
-              : <span className={styles.fieldNote}>还没有可用于起草问卷的服务配置。<Link href="/services">前往配置 ↗</Link></span>}
-          </label>
-        </>}
-      <p className={styles.scope}>本次仅发送上方这段研究需求，生成结果存为项目内的待审草案，不会改动现有问卷。</p>
-      <div className={styles.cardLinks}>
-        <button type="button" className={`${styles.chip} ${styles.chipPrimary}`} disabled={!ready} onClick={submit}>起草（y）</button>
-        <button type="button" className={styles.chip} onClick={() => g.cancel(messageId)}>取消（n）</button>
-      </div>
-    </div> : <p className={styles.answered}>{card.state === 'submitted' ? `已确认起草并保存至“${card.projectTitle ?? '当前项目'}”（由 ${card.serviceLabel ?? '所选服务'} 处理）。` : '已取消，未发起生成请求。'}</p>}
-  </div>;
-}
-
-const JOB_MARK: Record<Job['status'], string> = { running: '◌', done: '✓', failed: '✕', unknown: '?' };
-/** A model call as it happens. An unknown outcome offers a check that replays the original request. */
-export function JobCard({ messageId, card }: { messageId: string; card: Job }) {
-  const g = useContext(GenerationContext);
-  return <div className={`${styles.card} ${styles.job}`} data-status={card.status}>
-    <span className={styles.cardTitle}>进度 · 起草问卷 · {card.serviceLabel}</span>
-    <p className={styles.jobLine}><b aria-hidden="true">{JOB_MARK[card.status]}</b><span>{card.detail}</span></p>
-    {card.status === 'unknown' && card.request && <div className={styles.cardLinks}>
-      <button type="button" className={styles.chip} disabled={!g || g.busy} onClick={() => g?.reconcile(messageId)}>核对原请求</button>
-    </div>}
-  </div>;
-}
-
-/** The model's questionnaire as proposed: its stems in cyan, since nothing in it is verified until 问卷设计 applies it. */
-export function ProposalView({ card }: { card: ProposalCard }) {
-  const g = useContext(GenerationContext), d = card.design;
-  return <div className={`${styles.card} ${styles.proposal}`}>
-    <span className={styles.cardTitle}>问卷草案 · 待审阅</span>
-    <p className={styles.proposalTitle}>{d.title || '未命名问卷'}</p>
-    {!!d.objective.trim() && <p className={styles.proposalMeta}>{d.objective}</p>}
-    {!!d.population.trim() && <p className={styles.proposalMeta}>面向人群为{d.population}</p>}
-    <ol className={styles.proposalItems}>{d.questions.map(q => <li key={q.id}><span>{q.text}</span><small>{QUESTION_TYPES[q.type]}</small></li>)}</ol>
-    <p className={styles.proposalFoot}>智能起草建议 · 尚未预测试 · {card.serviceLabel}（{card.model}）· 基于问卷第 {card.inputRevision} 版</p>
-    <div className={styles.cardLinks}>
-      <button type="button" className={`${styles.chip} ${styles.chipPrimary}`} disabled={g?.activeProjectId !== card.projectId} onClick={() => g?.bring(card)}>带入问卷设计审阅 →</button>
-      <Link className={styles.chip} href={`/projects/${encodeURIComponent(card.projectId)}`}>在项目中打开 ↗</Link>
-      <button type="button" className={styles.chip} onClick={() => downloadQuestionnaire(d, `${(d.title || '问卷提案').replace(/[\\/:*?"<>|]/g, '-')}.json`)}>导出问卷结构文件</button>
-    </div>
+  const ready = g.account === 'ready' && g.lists.state === 'ready' && !!brief.trim() && brief.length <= BRIEF_LIMIT && !!project && !!service && !g.busy;
+  return <div ref={ref} role="group" aria-label="需要你确认起草问卷请求" tabIndex={0}>
+    <label><span>研究需求</span><textarea value={brief} maxLength={BRIEF_LIMIT} rows={3} onChange={e => setBrief(e.target.value)} /></label>
+    {g.account === 'ready' && g.lists.state === 'ready' && <>
+      <label><span>保存到项目</span><select value={project} disabled={!!card.projectId} onChange={e => setProjectId(e.target.value)}>{projects.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
+      <label><span>起草服务</span><select value={service} onChange={e => setStageModelPreference(routeOwner, 'survey.questionnaire', e.target.value || null)}><option value="" disabled>请选择问卷起草模型</option>{services.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</select></label>
+    </>}
+    <button type="button" disabled={!ready} onClick={() => { if (ready) g.submit(messageId, { brief, projectId: project, serviceId: service }); }}>起草（y）</button>
+    <button type="button" onClick={() => g.cancel(messageId)}>取消（n）</button>
   </div>;
 }

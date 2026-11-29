@@ -2,16 +2,17 @@
  * 全报告 V2 叙事总纲与完整证据三线表引擎（Storyline Brief & Complete Evidence Tables）
  *
  * 解决旧版流水线三大痛点：
- * 1. 终结 draftFacts「最多 80 条事实 / 仅前 6 行 / 每行仅 2 格」导致的统计失明：
+ * 1. 终结 draftFacts“最多 80 条事实 / 仅前 6 行 / 每行仅 2 格”导致的统计失明：
  *    formatSectionEvidenceTables 将本节及关联分析结果渲染为完整 Markdown 三线表（保留全部列：
  *    B, SE, β, t, p, VIF, OR, 95% CI, AME, Better, Worse 等，最多 20 行，附 n/total 样本分母与合格应答口径，
  *    以及 KMO、Bartlett、R²、调整 R²、F、似然比 LR χ²、McFadden 伪 R²、轮廓系数等全部模型级指标与表注）；
  * 2. 建立单主责 Claim-Evidence 矩阵（CLM-1..8）：每条核心结论指定唯一 ownerNode 详报精确数字，
  *    非主责章节仅获无数字定性要点（qualitativeTakeaway），并将全篇母洞察（motherInsight）严格限制在
  *    abstract、diagnosis.problems、conclusion.findings 三节注入，根治 28 节数字与口号复读回声；
- * 3. 蒸馏 survey-* 七大语料技能包核心规则（sectionCorpusSkillBlock）：摘要 900–1020 字五步单页锁死、
- *    12–25 字冷峻短句 + 80–120 字带括号统计复句爆发度调律、横截面因果克制、方法最小报告契约、
- *    四要素对策闭环与小规模试点可证伪止损护栏。
+ * 3. 蒸馏 survey-* 七大语料技能包核心规则（sectionCorpusSkillBlock）：摘要规格 A（900–1,020 字单页五步锁死 +
+ *    10–14 处四类白名单加粗扫视锚点 + 4–6 个分号分隔关键词 + 零口号尾句）、第 2–3 章《前哨舆情/深访发现 →
+ *    正式问卷构念与题项映射》（杜绝 NLP 词云孤岛）、第 4–6 章 15 类核心模型最小统计报告契约与统计悬念章间过渡桥、
+ *    12–25 字冷峻短句 + 80–120 字带括号统计复句爆发度调律、横截面因果克制、对策四要素刚性闭环（严禁对 p >= 0.05 非显著变量硬配改进对策）。
  */
 
 import type { EditorContent } from '../editor-model.ts';
@@ -39,7 +40,139 @@ const FIELDWORK_SCOPED_NODES: ReadonlySet<string> = new Set([
   'data.pilot',
 ]);
 
-const PLAN_SCOPED_RE = /^(?:intro|design)\./u;
+const PLAN_SCOPED_RE = /^(?:intro|secondary|design)\./u;
+
+const PRE_SURVEY_CONSTRUCT_WELD_NODES: ReadonlySet<string> = new Set([
+  'intro.literature',
+  'intro.roadmap',
+  'secondary.source',
+  'secondary.analysis',
+  'secondary.implication',
+  'design.purpose',
+  'design.population',
+  'design.content',
+  'design.methods',
+  'data.pilot',
+]);
+
+const EMPIRICAL_MODELING_CHAPTER_NODES: ReadonlySet<string> = new Set([
+  'data.testing',
+  'sample.profile',
+  'sample.descriptive',
+  'demand.preference',
+  'demand.willingness',
+  'compare.tests',
+  'drivers.model',
+  'segments.cluster',
+  'diagnosis.evaluation',
+  'diagnosis.problems',
+]);
+
+const COUNTERMEASURE_CLOSURE_NODES: ReadonlySet<string> = new Set([
+  'plan.priority',
+  'plan.measures',
+  'plan.feasibility',
+  'conclusion.suggestions',
+]);
+
+/** 第 4–6 章 15 类核心统计与机器学习模型最小统计报告契约（对齐 205 篇国奖语料红线） */
+export const CORE_15_MODEL_CONTRACTS: ReadonlyArray<{
+  id: string;
+  modelName: string;
+  matcher: RegExp;
+  contract: string;
+}> = [
+  {
+    id: 'M01_reliability',
+    modelName: '信度检验（Cronbach\'s α 与 CITC）',
+    matcher: /alpha|reliability|cronbach/iu,
+    contract: '信度契约：齐报总量表与各潜变量子量表 Cronbach\'s α 系数及校正项总相关 CITC 净化阈值（当 α > 0.95 时须主动核查同义题项冗余，严禁仅为刷高 α 盲删核心构念题项）',
+  },
+  {
+    id: 'M02_efa_cmb',
+    modelName: '探索性因子分析与共同方法偏差（EFA + Harman CMB）',
+    matcher: /validity|efa|kmo|bartlett/iu,
+    contract: '效度与共同方法偏差契约：齐报 KMO 取样适切性、Bartlett 球形检验 χ²(df, p)、旋转因子载荷矩阵、累计方差解释率及 Harman 单因子首主成分方差占比（< 40%），严禁在 n < 100 微小样本下强跑探索性因子分析',
+  },
+  {
+    id: 'M03_multi_text',
+    modelName: '多选题双分母与开放文本挖掘',
+    matcher: /multi-response|text-mining|wordcloud/iu,
+    contract: '多选与开放文本契约：多选题并列汇报以有效作答人数 n 为分母的“个案普及率”与以总勾选人次为分母的“响应占比”；开放题高频词与共现网络严格限定于主动填写实质建言的子样本分母，严禁外推夸大为全样本共性关切',
+  },
+  {
+    id: 'M04_crosstab_chi2',
+    modelName: '列联交叉卡方检验（χ² + Cramér\'s V + 期望频数<5占比）',
+    matcher: /crosstab|chi2|chisquare|fisher/iu,
+    contract: '列联卡方契约：齐报 χ² + Cramér\'s V + 期望频数<5占比（同时给出自由度 df、p 值及行/列百分比分母；当理论期望频数<5单元格占比超 20% 或最小期望频数<1 时须切换 Fisher 精确检验或合并稀疏类别）',
+  },
+  {
+    id: 'M05_two_group',
+    modelName: '两独立样本参数与非参数比较（Welch\'s t / Mann-Whitney U）',
+    matcher: /ttest|welch|mann|whitney|wilcoxon/iu,
+    contract: '两样本比较契约：近似正态齐报均值差、Welch\'s t(df, p) 与 Cohen\'s d；偏态或定序量表齐报中位数四分位距 M(IQR)、Mann-Whitney U、z、p 与 Cliff\'s δ 效应量',
+  },
+  {
+    id: 'M06_multi_group',
+    modelName: '多组比较检验（Welch ANOVA / Kruskal-Wallis H）',
+    matcher: /anova|kruskal|wallis|groups|profile/iu,
+    contract: '多组比较契约：方差不齐优先报 Welch ANOVA 与 Games-Howell 事后比较；非参数多组比较齐报 Kruskal-Wallis H(df)、Holm 多重校正 p 与 ε² 效应量，严禁将秩和检验误读为单纯中位数相等检验',
+  },
+  {
+    id: 'M07_correlation',
+    modelName: '双变量相关矩阵（Pearson r / Spearman ρ）',
+    matcher: /correlation|pearson|spearman/iu,
+    contract: '相关分析契约：按尺度分布性质齐报 Pearson r 或 Spearman ρ 系数矩阵及双侧显著性 p（极小概率值统一记为 p < 0.0001，严禁输出零值截断显著性；对 p ≥ 0.05 的非显著关系如实表述为当前样本未检出显著关联）',
+  },
+  {
+    id: 'M08_ols_ridge',
+    modelName: '多元线性回归与稳健诊断（OLS / Ridge）',
+    matcher: /regression|ols|ridge/iu,
+    contract: 'OLS 回归契约：齐报非标准化 B、SE、标准化 β、t、p、VIF 共线性诊断、R²、调整 R²、整体 F 检验及 Breusch-Pagan 异方差检验与 HC3 稳健标准误（高 VIF 共线性时交代 Ridge 收缩稳健复核）',
+  },
+  {
+    id: 'M09_logit',
+    modelName: '二元/有序 Logistic 回归（Logit B/SE/Wald/p/OR/95% CI/McFadden R²）',
+    matcher: /logistic|logit|probit|ordinal/iu,
+    contract: 'Logit 回归契约：齐报 Logit B/SE/Wald/p/OR/95% CI/McFadden R²（含平均边际效应 AME 与似然比 LR χ²；OR 仅解作发生优势倍数而非概率倍数；遇 SE > 15 或 OR > 500 准完全分离须启用 Firth 惩罚似然或合并稀疏类别）',
+  },
+  {
+    id: 'M10_sem_cfa',
+    modelName: '结构方程模型与验证性因子分析（SEM / CFA）',
+    matcher: /sem|cfa|structural|lavaan|amos/iu,
+    contract: 'SEM 与验证性因子契约：齐报 SEM χ²/df, RMSEA, CFI, TLI, SRMR + Harman CMB（含组合信度 CR、平均方差萃取值 AVE 与 HTMT 区分效度；严禁容忍标准化载荷或路径 |β| > 1.0 的 Heywood 病态解，拟合指标未达标时严禁硬吹拟合优秀）',
+  },
+  {
+    id: 'M11_mediation_moderation',
+    modelName: '中介与调节效应检验（Bootstrap 置信区间）',
+    matcher: /mediation|moderation|bootstrap|indirect/iu,
+    contract: '中介与调节契约：齐报 Bootstrap 重复抽样次数、间接效应点估计、Bootstrap SE 与偏差校正 95% CI（以区间是否跨 0 判定中介显著性）；调节模型须对交互项中心化并配简单斜率图',
+  },
+  {
+    id: 'M12_kmeans_cluster',
+    modelName: '无监督分群画像（K-Means 轮廓系数 + 未入群外生变量交叉验证）',
+    matcher: /cluster|kmeans|silhouette/iu,
+    contract: '聚类分群契约：交代变量标准化方式，严格落实 K-Means 轮廓系数 + 未入群外生变量交叉验证（赋予中文学术群组画像名，严禁残留英文原始簇编号或未汉化聚类字段标签，严禁用入群原变量方差分析循环自证分群有效）',
+  },
+  {
+    id: 'M13_ipa_kano',
+    modelName: '重要性—表现象限与 KANO 敏感度（IPA × KANO）',
+    matcher: /ipa|kano/iu,
+    contract: '评价象限与 KANO 契约：修正 IPA 齐报隐性重要度与表现均值十字分界阈值及四象限归位；KANO 正反配对题严格按列名区分 M/O/A/I 占比与 Better（正值）、Worse（负值）敏感度系数，精准移交高优短板',
+  },
+  {
+    id: 'M14_tree_shap',
+    modelName: '集成树模型与可解释机器学习（RF / GBDT / XGBoost + SHAP/PDP）',
+    matcher: /rf|random-forest|gbdt|xgboost|lightgbm|tree|shap|ml/iu,
+    contract: '树模型可解释契约：齐报交叉验证集外泛化指标（AUC / RMSE / F1），严格执行树模型必配 SHAP/PDP（输出 SHAP 特征贡献方向拆解或 PDP 偏依赖边际响应曲线，严禁黑箱只抛重要度排名或用 K-Means 入群原特征训练分类树刷伪高准确率）',
+  },
+  {
+    id: 'M15_causal_mcda',
+    modelName: '准实验评估与多准则综合评价（DID / PSM / 熵权 TOPSIS / AHP）',
+    matcher: /did|psm|topsis|ahp|entropy/iu,
+    contract: '准实验与综合评价契约：DID 必报事前平行趋势与安慰剂检验，PSM 必报共同支撑域与匹配后标准化偏差 < 10% 平衡性核验，熵权 TOPSIS 与 AHP 必报客观信息熵或一致性比率 CR < 0.10 及权重敏感性复核',
+  },
+];
 
 const SYNTHESIS_EVIDENCE_NODES: ReadonlySet<string> = new Set([
   'abstract',
@@ -83,7 +216,7 @@ export type StorylineBrief = {
   localGovernancePolicies?: string[];
   chapterBridges: Record<string, string>;
   pilotGuardrails: string[];
-  /** 自主 ReAct 探索过程中的模型修正轨迹与异质性反转发现 */
+  /** 自适应统计诊断过程中的模型修正轨迹与异质性反转发现 */
   autonomousPivots?: string[];
 };
 
@@ -918,21 +1051,28 @@ export function buildDeterministicStorylineBrief(
   ];
 
   const chapterBridges: Record<string, string> = {
-    'intro.innovation': '前文虽从政策与文献层面界定了核心矛盾，但抽象构念尚待转化为可复核的观测指标；下文据此展开调查对象界定、量表模块化设计与质控部署。',
-    'design.qc': '严密的方案设计仅确立了事前防偏规则，实际入库数据的洁净度与多维构念的测量可靠性仍需实证检验；下一章依次报告预测试、清洗漏斗与量表信效度校准。',
-    'data.testing': '清洗台账与因子信效度检验确认了观测工具结构稳健，具备进入实质统计分析的前提；下文首先从样本基线构成、量表极化分布与多选痛点刻画整体盘面。',
-    'sample.descriptive': '整体描述分布虽暴露出高关注与局部体验洼地并存的表象，但无法判断不同人群特征间是否存在统计学显著分化；下节引入列联检验与多重校正组间比较予以甄别。',
-    'compare.tests': '双变量差异与相关矩阵揭示了维度间的同向伴生关系，却难以剥离人口与接触背景混杂后的独立净效应；下一章构建多元线性回归与二元 Logistic 模型量化边际预测贡献。',
-    'drivers.model': '全样本参数回归刻画了平均边际关联，但平均效应往往掩盖细分受众内部的结构性张力；下一章采用自适应轮廓系数聚类与外生交叉验证提取典型受众画像。',
-    'segments.cluster': '受众分群厘清了不同画像的诉求分化，而在资源约束下究竟应优先修复哪几项具体服务触点仍需二维基准裁定；下一章结合修正 IPA 象限与 KANO 敏感度锁定整改先后序。',
-    'diagnosis.problems': '至此，定量象限断点、回归净效应与定性三级编码已完成多源互证；下一章按“实证断点—执行主体—工程举措—试点止损”将诊断结论逐条转译为分层面行动方案。',
-    'plan.feasibility': '在完成具体整改措施与小规模试点止损边界评估后，末章系统收束全篇研究问题结论、宏观协同建言及横截面与样本外推的诚实边界。',
+    'intro.literature': '既有文献虽厘清了宏观研究脉络，但针对本课题微观阻碍机理的操作化测量仍存空白；故需结合前哨网络舆情语义聚类与半结构化深访三级编码，将其逐项映射转化为正式问卷潜变量构念与题项。',
+    'intro.innovation': '前文虽从政策与文献层面界定了核心矛盾，但抽象构念尚待落地为可复核的观测工具；下文将前哨舆情与深访提炼的主轴范畴焊接至调查对象界定、量表模块化题项与跳题质控方案。',
+    'secondary.implication': '前哨网络舆情高频词簇与情感极化虽锁定了公众痛点焦点，但线上非概率声量无法直接替代目标总体参数推断；据此将前哨痛点范畴一对一映射为正式结构化问卷的核心构念维度、反向甄别题与条件跳题分支，杜绝舆情词云孤岛。',
+    'design.content': '前哨舆情与深访三级编码发现已悉数转译为问卷各构念模块的观测题项与跳题掩码，但不同采集渠道与抽样层级的覆盖结构仍需精确界定，故进一步部署调查方法组合与抽样框分配方案。',
+    'design.methods': '定性预研与定量问卷的方法分工虽已明确，而样本代表性与估计方差受抽样层级与设计效应制约，仍需通过严谨的抽样框界定、样本量测算与全流程质控规则加以锁定。',
+    'design.qc': '事前防偏规则仅能确立问卷发放边界，实收答卷的真实洁净度、游程随机性及多维构念的测量可靠性仍存悬念；因此须先经小样本预调查净化、四级清洗漏斗核账与信效度门禁检验，方可放行实质建模。',
+    'data.pilot': '预调查CITC净化与深访构念映射虽修正了歧义题项，但正式扩面回收样本仍面临注意力失效、直线作答与条件跳题分母错位风险，亟待执行多规则清洗对账与因子效度核验。',
+    'data.testing': '清洗分母台账与因子信效度检验确认了观测工具结构稳健，然而整体受访盘面的参与断层与态度极化特征尚未显影；下文遂从样本人口基线、量表发散分布与双分母多选痛点切入全景刻画。',
+    'sample.descriptive': '单变量描述分布虽暴露出高关注度与局部体验洼地并存的剪刀差表象，却无法裁定不同人群属性间的差异是否超越随机抽样波动；为此引入列联卡方效应量与多重校正非参数检验甄别群际异质性。',
+    'compare.tests': '双变量差异检验与相关矩阵虽证实核心感知维度与持续意愿显著同向伴生，但受人口背景与接触频次混杂干扰，尚难剥离各维度的独立净效应；故构建多元线性回归与二元 Logistic 模型量化边际预测贡献。',
+    'drivers.model': '全样本参数回归虽锁定了关键预测因子的平均边际效应与发生优势比，但总体平均斜率往往掩盖细分人群内部的结构性分化；遂采用轮廓系数自适应聚类与未入群外生变量交叉验证切分异质受众画像。',
+    'segments.cluster': '受众聚类画像虽厘清了高评深耕组与短板受阻组的诉求鸿沟，但在有限运营预算约束下究竟优先攻坚哪几项具体触点仍缺二维决策准绳；下文结合修正 IPA 隐性重要度象限与 KANO 敏感度系数锁定整改序列。',
+    'diagnosis.evaluation': '修正 IPA 象限与 KANO 敏感度虽在定量维度标定了高重要低表现短板，但受访者在真实情境下的深层顾虑机理仍需定性证据互证；下文融合深访编码与定量断点凝练核心问题清单。',
+    'diagnosis.problems': '至此，定量回归断点、异质分群短板与定性编码已完成多维证据锁定；下文严格按“图表参数断点—具名执行科室/事业部—去黑话实体工程与制度方案—分期量化 KPI 与止损熔断阈值”四要素闭环推演落地路径。',
+    'plan.measures': '分层面改进举措虽明确了具名责任科室与工程改造动作，但横截面统计关联绝不能直接外推为全面铺开的净因果收益；故须配套平行对照试点、边际成本与预期 ROI 测算及可证伪止损熔断护栏。',
+    'plan.feasibility': '在完成分期量化 KPI 预算核算与小规模对照试点止损阈值锁定后，末章系统收束全篇核心实证结论、多主体协同建言及横截面样本外推的诚实适用边界。',
   };
 
   const pilotGuardrails: string[] = [
-    '坚持先试后推原则，鉴于横截面关联不等于干预因果净效应，全面铺开前须选取特征可比的试点单元与对照单元开展小规模平行对照试运行。',
-    '实行双口径追踪验证，同步监测目标短板维度复测表现、高频痛点提及占比及目标客群留存转化变动，严禁仅凭单一主观好评宣称见效。',
-    '设立可证伪止损回退红线，若观察窗口内核心转化指标未较对照基线改善，或一线排队与投诉摩擦指标反而上升，立即暂停扩面并回退校准流程权限与规则说明。',
+    '坚持先试后推原则，鉴于横截面关联不等于干预因果净效应，全面铺开前须由具名执行科室与运营事业部选取特征可比的试点单元与对照单元开展小规模平行对照试运行。',
+    '实行分期量化追踪与边际成本核算，同步监测目标短板维度复测表现、高频痛点提及占比、单位改造成本及预期投入产出比变动，严禁对未达显著水平的变量硬配资源或仅凭主观好评宣称见效。',
+    '设立可证伪止损熔断回退阈值，若观察窗口内核心转化指标未较对照基线实质改善，或一线排队时长与投诉摩擦指标反而上升，立即触发止损熔断并回退校准流程权限与规则说明。',
   ];
 
   const autonomousPivots: string[] = [];
@@ -989,7 +1129,7 @@ export function buildStorylinePrompt(
   return [
     '你是国家级市场调查与统计分析报告的总架构师（Master Architect）。',
     `请围绕研究课题“${topic.title}”（领域：${topic.domainLabel}，研究模式：${mode}），在不编造任何统计数字的前提下，对以下确定性叙事总纲进行学术化凝练润色。`,
-    '【铁律】',
+    '核心编排铁律：',
     '1. motherInsight（50–95字）按“表层认知/行为张力 + 深层结构性断点 + 高弹性异质客群靶标 + 可验证机制反转”四元公式凝练成唯一一句母洞察，严禁包含任何阿拉伯数字或百分比，避免套用机械排比“……不等于……”口号！',
     '2. claims 保持 CLM-1 至 CLM-8 原有 claimId 与唯一 ownerNode 不变，仅优化 qualitativeTakeaway（每条 35–75 字纯定性提炼，严禁出现任何阿拉伯数字，严禁以“……不等于……”起句，防止跨节数字与句式回声）。',
     '3. clusterPersonas 请严格沿用基础总纲给定的中性实证簇名（如“多维高评组”“××低评组”，严禁自行另起第二套花哨别名、网络热梗或英文 Cluster_1，严禁含数字，确保全篇簇名一字不差统一）。',
@@ -1105,7 +1245,7 @@ export function parseStorylineBrief(
  * - CLM-1..8 仅向其唯一 ownerNode 开放详细统计数字，其余章节只提供无数字定性结论，杜绝全篇回声！
  */
 export function formatStorylineForSection(brief: StorylineBrief, nodeId: string): string {
-  const lines: string[] = ['【全篇叙事分工与防回声边界（Claim-Evidence 单主责机制）】'];
+  const lines: string[] = ['全篇叙事分工与防回声边界（Claim-Evidence 单主责机制）：'];
 
   if (brief.mode === 'empirical') {
     lines.push(
@@ -1117,10 +1257,22 @@ export function formatStorylineForSection(brief: StorylineBrief, nodeId: string)
     lines.push(`· 全篇统摄母洞察（仅限摘要、问题归纳与调查结论三节呼应，请用本节语境自然化用而非逐字照抄）：${brief.motherInsight}`);
   }
 
+  if (nodeId === 'abstract') {
+    lines.push(
+      '· 摘要规格 A 单页高密锁死指引：严格控制在 900–1,020 字单页五步结构（严禁滑入 1,050–1,450 字 A4 单页溢出跨页悬空死区），内嵌 10–14 处四类白名单 **加粗扫视锚点**（抽样架构与有效样本量、主模型核心参数效应、异质分群与短板象限、具名治理载体与试点止损阈值，严禁拆散 *p < 0.05 / **p < 0.01 / ***p < 0.001 显著性星号），末段独立以“关键词：”列出 4–6 个中文分号“；”分隔核心术语，结语严禁任何空洞口号尾句！',
+    );
+  }
+
+  if (PRE_SURVEY_CONSTRUCT_WELD_NODES.has(nodeId)) {
+    lines.push(
+      '· 《前哨舆情/深访发现 → 正式问卷构念与题项映射》焊接铁律（杜绝 NLP 词云孤岛）：凡涉及网络文本舆情挖掘、文献共现或半结构化深访三级编码（双人独立背靠背编码 Cohen\'s κ > 0.80 且经理论饱和度核验），必须显式交代各高频痛点词簇与主轴范畴如何一对一转化为正式问卷潜变量构念维度、具体测量题项编号段、注意力甄别题及条件跳题分支路由，严禁写成与后文量表脱节的独立词云孤岛！',
+    );
+  }
+
   const ownedClaims = brief.claims.filter(c => c.ownerNode === nodeId);
   if (ownedClaims.length) {
     for (const c of ownedClaims) {
-      lines.push(`· 【本节独家主责结论 ${c.claimId}｜${c.title}】本节负责完整展开该结论的具体统计量、置信区间与检验前提：${c.detailedEvidence}（适用边界：${c.boundary}）`);
+      lines.push(`· （本节独家主责结论 ${c.claimId}｜${c.title}）本节负责完整展开该结论的具体统计量、置信区间与检验前提：${c.detailedEvidence}（适用边界：${c.boundary}）`);
     }
   }
 
@@ -1192,10 +1344,20 @@ export function formatStorylineForSection(brief: StorylineBrief, nodeId: string)
 
   const bridge = brief.chapterBridges[nodeId];
   if (bridge) {
-    lines.push(`· 节末跨章逻辑搭桥指引（采用“已证事实 + 本阶方法盲区 + 下阶模型接管”，严禁机械报幕套话）：${bridge}`);
+    lines.push(`· 统计悬念章间过渡桥指引（严格采用“本节已证事实 + 当前模型解释盲区/统计悬念 → 下阶模型接管求证”，彻底封杀“本章分析了……下一章将……”“上节研究了……本节继续……”机械报幕套话）：${bridge}`);
+  } else if (EMPIRICAL_MODELING_CHAPTER_NODES.has(nodeId)) {
+    lines.push(
+      '· 统计悬念章间过渡桥铁律：节末收束必须点明本阶统计模型已揭示的实证边界及尚未解决的混杂/异质性悬念，顺理引出下一阶分析方法，严禁写出“本章分析了……下一章将……”等生硬报幕句！',
+    );
   }
 
-  const policyNodes = new Set(['plan.measures', 'plan.feasibility', 'conclusion.suggestions', 'abstract']);
+  if (COUNTERMEASURE_CLOSURE_NODES.has(nodeId)) {
+    lines.push(
+      '· 对策四要素刚性闭环铁律：每项行动建议必须严格兑现 ①（图/表号+参数断点与短板簇号）→ ②（具名科室/事业部/基层站点）→ ③（去黑话实体工程/渠道/制度方案）→ ④（分期量化 KPI + 边际成本/ROI 与止损熔断阈值）；严禁对 p >= 0.05（未达显著水平）的非显著预测变量硬配核心改进对策，严禁任何空洞口号升华尾句！',
+    );
+  }
+
+  const policyNodes = new Set(['plan.priority', 'plan.measures', 'plan.feasibility', 'conclusion.suggestions', 'abstract']);
   if (policyNodes.has(nodeId) && brief.localGovernancePolicies?.length) {
     lines.push(
       '· 基层微观实情与当地特色政策工具锚定清单（对策建议须逐条挂钩下列具象基层载体与特色制度工具，严禁写“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力”等大空话）：\n  - ' +
@@ -1226,9 +1388,9 @@ export function sectionCorpusSkillBlock(
 ): string {
   const has = (re: RegExp) => methods.some(m => re.test(m));
   const rules: string[] = [
-    '【国奖语料库七大技能蒸馏规范（survey-corpus-7pack）】',
-    `1. 句长爆发度（Burstiness）调律：打破四平八稳均长流水账，交替使用 12–25 字冷峻定性短句立判与 80–120 字嵌入括号精确统计参数的复合分析长句；全面清零“综上所述、值得注意的是、与此同时、赋能、抓手、形成闭环、双刃剑、不言而喻”等${mode === 'empirical' ? '空泛套话' : ' AI 套话'}；合并提交件严守竞赛六十五页篇幅上限。`,
-    '2. 横截面因果克制文法：单时点调查无工具变量或随机实验支撑时，严禁断言“导致、决定了、引起了、必然带来”，一律使用“呈显著统计关联、控制协变量后显著正向预测、发生优势（Odds）更高、潜在传导路径显示”。',
+    '国奖语料库七大技能蒸馏规范（survey-corpus-7pack）：',
+    `1. 句长爆发度（Burstiness）调律：打破四平八稳均长流水账，交替使用 12–25 字冷峻定性短句立判与 80–120 字嵌入括号精确统计参数的复合分析长句（全篇句长标准差保持高张力起伏）；全面清零“综上所述、总而言之、值得注意的是、与此同时、由此可见、赋能、抓手、形成闭环、双刃剑、不言而喻”等${mode === 'empirical' ? '空泛套话' : ' AI 套话'}，杜绝双字连打重字笔误与口号尾句；正文合并提交件（标题页+摘要页+目录页+正文含参考文献）严守六十五页硬上限，附录独立分卷。`,
+    '2. 横截面因果克制文法：单时点调查无工具变量或随机实验支撑时，严禁断言“导致、决定了、引起了、必然带来”，一律使用“呈显著统计关联、控制协变量后显著正向预测、发生优势（Odds）更高、潜在传导路径显示”；统计显著性极小值统一记为 p < 0.0001（严禁输出零值截断显著性），统计检验符号规范留白（如 Mann-Whitney U、Cliff\'s δ、Cramér\'s V、Cohen\'s κ）。',
   ];
 
   if (mode === 'empirical') {
@@ -1239,56 +1401,78 @@ export function sectionCorpusSkillBlock(
 
   if (nodeId === 'abstract') {
     rules.push(
-      '3. 单页五步高密摘要锁死（正文 4 段总字数必须饱满达到 920–1030 中文字，对应 900–1020 字单页黄金高密容量，严禁写成四五百字半页空荡提纲，也严防超长跨页悬空）：① 第 1 段宏观背景、核心刺激物与结构性张力（140–180字）→ ② 第 2 段 32 题跳题资格掩码、预试质控对账与四因子信效度门禁（180–230字）→ ③ 第 3 段阶梯式核心实证发现（描述与建言痛点→群际列联与秩相关→控制总体满意度的 OLS 净效应与全样本二元 Logistic 优势比/AUC→六维聚类画像与 IPA×KANO 短板锁定，360–420字）→ ④ 第 4 段锚定基层微观实情与当地特色政策工具的分层治理方案及 30 天平行对照试点止损边界（220–260字）→ ⑤ 独立第 5 段以“关键词：”开头列出 5–7 个核心术语（顿号分隔）。',
+      '3. 规格 A 单页五步高密摘要锁死（正文 4 段总字数精准锁死 900–1,020 字，即 900–1020 中文字单页黄金高密区间，严禁写成四五百字半页空荡提纲，更严禁滑入 1,050–1,450 字 A4 单页溢出跨页悬空死区）：① 第 1 段宏观现实张力、核心研究对象与决策痛点（140–175 字）→ ② 第 2 段《前哨舆情/深访发现 → 正式问卷构念与题项映射》、跳题资格掩码、四级质控对账与多维信效度门禁（175–220 字）→ ③ 第 3 段阶梯式核心实证发现（描述极化与双分母痛点→群际列联 χ²/Cramér\'s V 与秩相关→控制协变量后 OLS 净效应与二元 Logit 优势比 OR/95% CI/McFadden R²→K-Means 轮廓系数画像与 IPA×KANO 短板锁定，350–405 字）→ ④ 第 4 段四要素刚性闭环方案（具名科室/事业部、实体工程/渠道/制度举措、分期量化 KPI 与平行对照试点止损熔断阈值，210–240 字，严禁对 p >= 0.05 非显著变量硬配对策，零口号尾句）→ ⑤ 独立第 5 段以“关键词：”起首列出 4–6 个核心学术术语，统一以分号“；”分隔。',
+      '4. 摘要 10–14 处四类白名单 **加粗扫视锚点** 与零口号尾句铁律：全摘要须均匀内嵌 10–14 处成对平衡的 **加粗扫视锚点**（仅限四类白名单：①抽样架构与有效样本参数、②核心统计模型与显著主效应参数、③异质性细分簇标准名与关键短板靶点、④具名执行载体与量化试点止损阈值），严禁对普通虚词或整句涂黑，且绝不可拆散 *p < 0.05、**p < 0.01、***p < 0.001 显著性星号；严禁以“共创美好未来、谱写新篇章、贡献青春力量、再上新台阶”等空洞口号尾句收束！',
     );
   } else {
     rules.push(
-      '3. 章节差异化开篇铁律：严禁在各章节开头机械复读“……，不等于……”“……并不等于……”口号句式！各章起笔须严格贴合方法定位变化（绪论切入宏观趋势痛点与理论缺口、方案聚焦跳题路由与测量口径、检验呈现分母闭合与潜构念结构、推断阐明控制协变量后的净效应、分群拆解中心梯度、评价依二维阈值锁定短板、对策锚定对照试点与止损护栏）。',
+      '3. 章节差异化开篇与统计悬念章间过渡桥铁律：严禁在各章节开头机械复读“……，不等于……”“……并不等于……”口号句式，且严禁在节首或节末使用“本章分析了……下一章将……”“上节研究了……本节继续……”等机械报幕过渡！各节须按“本节已证事实 + 当前模型解释盲区/统计悬念 → 下一阶模型接管求证”构筑统计悬念过渡桥。',
     );
     if (nodeId === 'intro.literature') {
       rules.push(
-        '4. 理论文献构念化综述铁律（结合文献关键词共现聚类网络）：结合本节研究文献与核心构念关键词共现聚类网络图（{G编号}）及已登记经典理论文献（如 TAM、UTAUT、SERVQUAL、TPB、创新扩散或文化反哺等 {R编号} 引文），评述四大主题聚类社区演进与微观使用机制空白并顺理推演出本调查测量框架；正文中统一称“文献关键词共现聚类网络”，勿写具体制图软件英文名，严禁写出“检索来源、检索式与实收篇数待补”“实证全文待补核”等自我拆台道歉句！',
+        '4. 理论文献构念化综述铁律与《前哨舆情/深访发现 → 正式问卷构念与题项映射》：结合本节研究文献与核心构念关键词共现聚类网络图（{G编号}）及已登记经典理论文献（如 TAM、UTAUT、SERVQUAL、TPB、创新扩散或文化反哺等 {R编号} 引文），评述主题聚类社区演进与微观使用机制空白，并将文献缺口同前哨舆情/深访发现无缝焊接至本调查潜变量构念与测量题项设计（杜绝 NLP 词云孤岛）；正文中统一称“文献关键词共现聚类网络”，严禁残留制图软件英文商标水印，严禁写出“检索来源、检索式与实收篇数待补”“实证全文待补核”等自我拆台道歉句！',
+      );
+    } else if (nodeId.startsWith('secondary.')) {
+      rules.push(
+        '4. 《前哨舆情/深访发现 → 正式问卷构念与题项映射》焊接铁律（杜绝 NLP 词云孤岛）：交代公开合规平台采集范围、去重分词停用词规则与有效文本基数，将高频语义簇、情感极化焦点及半结构化深访主轴范畴逐一显式映射转化为正式问卷潜变量构念维度、具体操作化题项编号段与条件跳题假设，严禁把网络舆情词云写成与后文问卷量表脱节的炫技孤岛！',
       );
     } else if (PLAN_SCOPED_RE.test(nodeId)) {
       rules.push(
-        `4. 破题与白盒方案工艺：三拍决策张力展开（行业基线→结构性痛点反差→可测量子问题 RQ），若本节配有宏观趋势图或理论/创新/技术路线总结图（{G编号}）须自然互文引出；无概率抽样框时坦诚界定${mode === 'empirical' ? '非概率样本覆盖边界' : '非概率/模拟性质'}，严禁伪装分层/PPS 随机抽样或将 SRS 精度公式充当实测误差证明。`,
+        `4. 破题白盒方案与《前哨舆情/深访发现 → 正式问卷构念与题项映射》工艺：按三拍决策张力展开（行业基线→结构性痛点反差→可测量子问题 RQ），显式呈现《前哨舆情/深访发现 → 正式问卷构念与题项映射》对照链路（说明前哨文本高频痛点与双人独立背靠背深访编码范畴如何落位为问卷模块、题号区间与跳题掩码，杜绝 NLP 词云孤岛）；若配有框架/路线图（{G编号}）须自然互文引出；无概率抽样框时坦诚界定${mode === 'empirical' ? '非概率样本覆盖边界与事后人口结构校准口径' : '非概率/模拟性质'}，严禁伪装分层/PPS 随机抽样或将 SRS 精度公式冒充便利样本实测误差证明。`,
       );
     } else if (nodeId === 'data.pilot' || nodeId === 'data.cleaning') {
       rules.push(
-        '4. 预试净化与清洗分母台账：逐级交代原始记录、注意力甄别/直线作答剔除、重复记录处理及最终有效样本 n；涉及跳题条件模块须明确区分“结构性跳过不适用”与“题项缺失”，严禁以邻近行均值填补有序李克特量表。',
+        '4. 预试构念校准与四级清洗分母台账：预调查须回扣《前哨舆情/深访发现 → 正式问卷构念与题项映射》（杜绝 NLP 词云孤岛，交代双人独立背靠背编码与 CITC 净化及题项措辞修订）；正式清洗逐级交代原始回收、注意力甄别题拦截、直线/规律作答游程检验（Runs Test）剔除、耗时异常筛查及最终有效样本 n；严格剥离“条件跳题结构性不适用”与“题项漏答缺失”，严禁违背定序尺度用邻近均值或算术均值插补李克特量表缺失值。',
       );
-    } else if (nodeId === 'plan.measures' || nodeId === 'plan.feasibility' || nodeId === 'conclusion.suggestions') {
+    } else if (COUNTERMEASURE_CLOSURE_NODES.has(nodeId)) {
       rules.push(
-        '4. 四要素闭环与地方特色政策落地铁律（清零大空话）：严禁在生成正文中输出“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力、健全长效机制、抓手、赋能、形成闭环”等套话！每条建议必须紧扣【① 前文实证断点（对应图表锚点、精确最低分簇号与具体短板指标）→ ② 具体基层执行主体（如街道驿站、基层卫健/市监/商务部门、运营前置仓、院系教务等）→ ③ 嵌合当地特色政策工具与制度载体的实操改造动作（严格按本课题领域匹配）→ ④ 30 天平行对照试点追踪指标与一票否决止损回退红线】展开。',
+        '4. 四要素闭环刚性铁律（严禁对 p >= 0.05 非显著变量硬配改进对策、清零大空话与口号尾句）：严禁输出“加强顶层设计、加大宣传力度、完善监管机制、形成多方合力、健全长效机制、抓手、赋能、形成闭环”等套话，严禁任何“共创美好未来、谱写新篇章”式口号尾句！每条改进措施必须严格锁定：①（图/表号+参数断点与精确最低分短板簇号）→ ②（具名科室/事业部/街道驿站/运营前置仓）→ ③（去黑话实体工程/渠道/制度方案改造动作）→ ④（分期量化 KPI + 边际成本/ROI 与止损熔断阈值，配 30 天平行对照试点一票否决回退红线）；凡回归或差异检验中 p >= 0.05 的非显著变量，严禁将其强行包装为核心整改靶点！',
       );
     } else {
-      const contracts: string[] = [];
-      if (has(/alpha|validity|efa|cfa/iu)) {
-        contracts.push('信效度契约：报总表及各潜变量子量表 Cronbach α、KMO 取样适切性与 Bartlett 球形检验（χ², df, p）、旋转因子载荷与累计方差解释率（及 Harman 首因子共同方法偏差核查）');
+      const matchedContracts = CORE_15_MODEL_CONTRACTS
+        .filter(item => has(item.matcher))
+        .map(item => item.contract);
+
+      // Ensure node-intrinsic core model contracts always fire even when `methods` is empty
+      if (!matchedContracts.length) {
+        if (nodeId === 'data.testing') {
+          matchedContracts.push(CORE_15_MODEL_CONTRACTS[0].contract, CORE_15_MODEL_CONTRACTS[1].contract);
+        } else if (nodeId === 'sample.descriptive' || nodeId.startsWith('demand.')) {
+          matchedContracts.push(CORE_15_MODEL_CONTRACTS[2].contract);
+        } else if (nodeId === 'compare.tests') {
+          matchedContracts.push(
+            CORE_15_MODEL_CONTRACTS[3].contract,
+            CORE_15_MODEL_CONTRACTS[4].contract,
+            CORE_15_MODEL_CONTRACTS[5].contract,
+            CORE_15_MODEL_CONTRACTS[6].contract,
+          );
+        } else if (nodeId === 'drivers.model') {
+          matchedContracts.push(
+            CORE_15_MODEL_CONTRACTS[7].contract,
+            CORE_15_MODEL_CONTRACTS[8].contract,
+            CORE_15_MODEL_CONTRACTS[9].contract,
+            CORE_15_MODEL_CONTRACTS[10].contract,
+            CORE_15_MODEL_CONTRACTS[13].contract,
+          );
+        } else if (nodeId === 'segments.cluster') {
+          matchedContracts.push(CORE_15_MODEL_CONTRACTS[11].contract);
+        } else if (nodeId === 'diagnosis.evaluation' || nodeId === 'diagnosis.problems') {
+          matchedContracts.push(CORE_15_MODEL_CONTRACTS[12].contract, CORE_15_MODEL_CONTRACTS[14].contract);
+        }
       }
-      if (has(/crosstab|groups|profile|pearson|spearman|correlation/iu)) {
-        contracts.push('差异与关联契约：列联检验同报 χ²、df、p 与 Cramér’s V 效应量并说明行/列百分比分母；非参数多维比较报 H(df)、Holm 校正 p 与 ε²，不误读为中位数相等检验；未达显著水平的相关或差异（p ≥ 0.05）严禁升格写成“有实证依据”，须表述为当前样本下未检出显著关联');
-      }
-      if (has(/multi-response|text-mining/iu)) {
-        contracts.push('多选与开放题契约：多选题严格区分以有效作答人数 n 为分母的“个案普及率”与以总勾选人次为分母的“响应占比”；开放题高频词与共现仅代表“在主动填写实质建议的受访者中”的提及集中度，严禁外推夸大为“全样本共性关切”');
-      }
-      if (has(/regression|ols/iu)) {
-        contracts.push('OLS 回归契约：齐报非标准化 B、SE、标准化 β、t、p、VIF 共线性诊断、R²、调整 R² 及整体 F 检验（及异方差稳健检验说明）');
-      }
-      if (has(/logistic|logit/iu)) {
-        contracts.push('Logistic 契约：齐报 B、SE、Wald z、p、优势比 OR 及 95% CI、平均边际效应 AME、似然比 LR χ² 与 McFadden 伪 R²；OR 仅解作发生优势倍数而非概率倍数');
-      }
-      if (has(/cluster|kmeans/iu)) {
-        contracts.push('聚类画像契约：说明变量标准化与轮廓系数（Silhouette）定 k 依据，赋予中文学术画像名，并用未参与聚类的外生变量交叉验证，严禁原变量循环自证');
-      }
-      if (has(/ipa|kano/iu)) {
-        contracts.push('评价与 KANO 契约：IPA 报隐性重要性与表现均值十字分界阈值及四象限归位；KANO 严格按列名区分 M/O/A/I 占比与 Better、Worse 敏感度系数，点名移交重点短板');
-      }
+
       if (nodeId === 'sample.profile' || has(/^infographic$/iu)) {
-        contracts.push('总体特征全景图契约：若本节含总体特征全景示意图（{G编号}），须将其作为定性视觉导览自然引入且严禁从纯场景插图编造定量人数；若含受访者人口/行为复合画像信息图（{G编号}），只精确引用其登记表内的小人占比与进度条对应百分比，严禁捏造表外数值');
+        matchedContracts.push(
+          '总体特征全景图契约：若本节含总体特征全景示意图（{G编号}），仅作定性视觉导览自然引入，严禁从场景插图编造定量人数；若含受访者人口/行为复合画像信息图（{G编号}），只精确引用已登记百分比且严禁将未加权便利样本人口占比直接外推为总体市场份额',
+        );
       }
-      if (contracts.length) {
-        rules.push(`4. 最小统计报告契约：${contracts.join('；')}。`);
+
+      if (EMPIRICAL_MODELING_CHAPTER_NODES.has(nodeId) || matchedContracts.length) {
+        const flagshipSummary =
+          '第 4–6 章 15 类核心模型红线总纲（按实际启用模型严格兑现：χ² + Cramér\'s V + 期望频数<5占比；Welch\'s t / Mann-Whitney U + Cliff\'s δ；Kruskal-Wallis H + Holm 校正 p + ε²；OLS B/SE/β/t/p/VIF/调整 R²/HC3；Logit B/SE/Wald/p/OR/95% CI/McFadden R²；SEM χ²/df, RMSEA, CFI, TLI, SRMR + Harman CMB 且禁 |β|>1.0 病态解；Bootstrap 中介 95% CI；K-Means 轮廓系数 + 未入群外生变量交叉验证且禁未汉化原始簇标签；修正 IPA × KANO Better-Worse；树模型必配 SHAP/PDP；DID/PSM/TOPSIS 平衡与敏感性核验）';
+        rules.push(
+          `4. 15 类核心模型最小统计报告契约：${[...matchedContracts, flagshipSummary].join('；')}。`,
+        );
       }
     }
   }

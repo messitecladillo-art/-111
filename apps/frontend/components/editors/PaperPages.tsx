@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ADVISORS, ADVISOR_TONES, advisorForNode, exhibitAdvisor } from '@/lib/agent/advisors';
 import type { EditorContent, ReportSection } from '@/lib/editor-model';
@@ -11,7 +11,7 @@ import { writtenLines } from '@/lib/report-benchmark';
 import { matchBlueprintNode } from '@/lib/report-blueprint';
 import { figureFor, type ReportFigure } from '@/lib/report-figure';
 import { DEFAULT_REPORT_OPTIONS, reportHeadingLevel, reportPart } from '@/lib/report-format';
-import { blockLabel, numberedCaption, reportLabels, type BlockLabel } from '@/lib/report-numbering';
+import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, reportLabels, type BlockLabel } from '@/lib/report-numbering';
 import { isExhibitNote, sectionNotes } from '@/lib/report-tables';
 import { coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
 import { frameSVG } from '@/lib/report-frame';
@@ -59,6 +59,13 @@ type Item = {
   hardBreak?: boolean;
   /** The appendix is exported as a document of its own, with its own cover, contents and page numbers. */
   doc?: 'appendix';
+  /** Whether this box contains QA highlight terms, review annotations, or inline diffs that must stay unvirtualized. */
+  hasHighlight?: boolean;
+  /** Target exhibit or citation identifiers so cross-reference jumps keep target pages unvirtualized. */
+  xrefTargetId?: string;
+  citeTargetId?: string;
+  directoryKey?: string;
+  referencedCatalogKeys?: readonly string[];
   render: (ctx: RenderCtx) => ReactNode;
 };
 type DiffActions = {
@@ -199,10 +206,159 @@ function renderDiffCard(
   );
 }
 
+export function compileHighlightMatcher(terms: readonly string[] | undefined): (text: string) => boolean {
+  if (!terms?.length) return () => false;
+  const escaped = terms
+    .map(t => t.trim())
+    .filter(t => t.length >= 2)
+    .slice(0, 12)
+    .map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!escaped.length) return () => false;
+  const re = new RegExp(`(?:${escaped.join('|')})`, 'iu');
+  return (text: string) => {
+    if (!text) return false;
+    if (re.test(text)) return true;
+    const normalized = autospace(normalizeAcademicPunctuation(text.replace(/\*\*/gu, '')));
+    return re.test(normalized);
+  };
+}
+
+function collectCatalogKeysInText(
+  text: string,
+  labels: Map<string, BlockLabel>,
+  labelToBlockId: ReadonlyMap<string, string>,
+  citations: ReadonlyMap<string, number>,
+): readonly string[] | undefined {
+  if (!text) return undefined;
+  const found = new Set<string>();
+  const segments = referenceSegments(text, labels, citations);
+  for (const segment of segments) {
+    if (segment.missing) continue;
+    if (segment.cite) {
+      const firstNum = /\d+/u.exec(segment.text)?.[0];
+      if (firstNum) found.add(`cite:${firstNum}`);
+      continue;
+    }
+    const directBlockId = labelToBlockId.get(segment.text) ?? labelToBlockId.get(segment.text.replace(/\s+/gu, ''));
+    if (directBlockId) {
+      found.add(`xref:${directBlockId}`);
+      continue;
+    }
+    const spaced = autospace(normalizeAcademicPunctuation(segment.text));
+    for (const m of spaced.matchAll(INLINE_XREF_RE)) {
+      const token = m[0];
+      if (token.startsWith('[')) {
+        const firstNum = /\d+/u.exec(token)?.[0];
+        if (firstNum) found.add(`cite:${firstNum}`);
+      } else {
+        const normalized = token.replace(/\s+/gu, ' ').trim();
+        const compact = token.replace(/\s+/gu, '');
+        const matchedId = labelToBlockId.get(normalized) ?? labelToBlockId.get(compact) ?? normalized;
+        found.add(`xref:${matchedId}`);
+      }
+    }
+  }
+  return found.size > 0 ? Array.from(found) : undefined;
+}
+
+export type PageVirtualizationInput = {
+  pageIndex: number;
+  pageItems: readonly Pick<
+    Item,
+    'kind' | 'sectionId' | 'hasHighlight' | 'xrefTargetId' | 'citeTargetId' | 'directoryKey' | 'referencedCatalogKeys'
+  >[];
+  activeSectionId?: string | null;
+  typingSectionId?: string | null;
+  reviewSectionId?: string | null;
+  formatScanSectionId?: string | null;
+  selectionSectionId?: string | null;
+  workPlacementPage?: number | null;
+  activeCatalogKey?: string | null;
+  openNoteCounts?: ReadonlyMap<string, number>;
+  diffSectionIds?: ReadonlySet<string>;
+};
+
+export type PageVirtualizationFlags = {
+  isActivePage: boolean;
+  hasHighlight: boolean;
+};
+
+export function resolvePageVirtualizationFlags(input: PageVirtualizationInput): PageVirtualizationFlags {
+  const {
+    pageIndex,
+    pageItems,
+    activeSectionId,
+    typingSectionId,
+    reviewSectionId,
+    formatScanSectionId,
+    selectionSectionId,
+    workPlacementPage,
+    activeCatalogKey,
+    openNoteCounts,
+    diffSectionIds,
+  } = input;
+
+  let isActivePage = workPlacementPage === pageIndex;
+  let hasHighlight = false;
+
+  for (let i = 0; i < pageItems.length; i++) {
+    const item = pageItems[i];
+    const secId = item.sectionId;
+    if (!isActivePage && secId) {
+      if (
+        secId === activeSectionId ||
+        secId === typingSectionId ||
+        secId === reviewSectionId ||
+        secId === formatScanSectionId ||
+        secId === selectionSectionId
+      ) {
+        isActivePage = true;
+      }
+    }
+    if (!isActivePage && activeCatalogKey) {
+      if (
+        item.directoryKey === activeCatalogKey ||
+        (item.xrefTargetId !== undefined && activeCatalogKey === `xref:${item.xrefTargetId}`) ||
+        (item.citeTargetId !== undefined && activeCatalogKey === `cite:${item.citeTargetId}`) ||
+        item.referencedCatalogKeys?.includes(activeCatalogKey)
+      ) {
+        isActivePage = true;
+      }
+    }
+    if (!hasHighlight) {
+      if (
+        item.hasHighlight ||
+        item.kind === 'review' ||
+        (secId !== undefined && (openNoteCounts?.get(secId) ?? 0) > 0) ||
+        (secId !== undefined && diffSectionIds?.has(secId))
+      ) {
+        hasHighlight = true;
+      }
+    }
+    if (isActivePage && hasHighlight) break;
+  }
+
+  return { isActivePage, hasHighlight };
+}
+
 function buildFlow(content: EditorContent, live: Live): Item[] {
   const options = content.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS;
   const labels = reportLabels(content.report);
+  const labelToBlockId = new Map<string, string>();
+  for (const [k, v] of labels.entries()) {
+    if (!k.includes('\u0000')) {
+      labelToBlockId.set(v.reference, k);
+      labelToBlockId.set(v.reference.replace(/\s+/gu, ''), k);
+      labelToBlockId.set(v.label, k);
+      labelToBlockId.set(v.label.replace(/\s+/gu, ''), k);
+    }
+  }
   const cited = referenceNumbers(content), citations = cited.numbers;
+  const hasTextHighlight = compileHighlightMatcher(live.highlightTerms);
+  const textMeta = (raw: string) => ({
+    hasHighlight: hasTextHighlight(raw) || undefined,
+    referencedCatalogKeys: collectCatalogKeysInText(raw, labels, labelToBlockId, citations),
+  });
   const rich = (text: string) => <PaperText text={text} labels={labels} citations={citations} highlightTerms={live.highlightTerms} />;
   const richReview = (text: string, typing = false) => renderResolvedReviewText(text, labels, citations, live.highlightTerms, typing);
   const items: Item[] = [];
@@ -243,7 +399,12 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
   };
 
   const entry = (key: string, level: number, title: string, anchor: string, act: { sectionId?: string; blockId?: string }): Item => ({
-    key, kind: 'entry', style: 'front',
+    key,
+    kind: 'entry',
+    style: 'front',
+    sectionId: act.sectionId,
+    directoryKey: act.blockId ? `xref:${act.blockId}` : undefined,
+    hasHighlight: hasTextHighlight(title) || undefined,
     render: ({ onPage, folioOf, catalog }) => (
       <p
         className={css.entry}
@@ -293,6 +454,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
     const chapter = part === 'body' && level === 1 && !s.body.trim() && !s.blocks?.length;
     out.push({
       ...base, key: `h:${s.id}`, anchor: `h:${s.id}`, kind: special ? 'special' : 'heading', keepNext: true,
+      hasHighlight: hasTextHighlight(s.title) || undefined,
       pending: !chapter && !typing && !written(s) && !/写作提示】/u.test(s.body) && !(part === 'references' && cited.order.length),
       render: ({ onPage }) => <p className={special ? css.special : css[`h${Math.min(level, 3)}`]} data-report-section={onPage ? s.id : undefined}>{normalizeAcademicPunctuation(s.title) || '未命名章节'}</p>,
     });
@@ -300,6 +462,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       const records = s.body.split('\n\n');
       records.forEach((record, r) => out.push({
         ...base, key: `g:${s.id}:${r}`, kind: 'para', split: 'lines',
+        ...textMeta(record),
         render: () => <p className={css.flush}>{record.split('\n').map((line, i) => <Fragment key={i}>{i ? <br /> : null}{rich(line)}</Fragment>)}{r === records.length - 1 && s.source ? <><br />来源 / 说明：{autospace(normalizeAcademicPunctuation(s.source))}</> : null}</p>,
       }));
       return out;
@@ -340,6 +503,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       if (inner) {
         out.push({
           ...base, key: `h:${s.id}:${i}`, anchor: `h:${s.id}:${i}`, kind: 'heading', keepNext: true,
+          hasHighlight: hasTextHighlight(line) || undefined,
           render: ({ onPage: pFlag }) => (
             <p
               className={css[`h${Math.min(inner, 3)}`]}
@@ -356,6 +520,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       const keywords = (part === 'abstract' || /^关键词[:：]/u.test(line.trimStart())) ? /^(关键词[:：])\s*/u.exec(line.trimStart()) : null;
       out.push({
         ...base, key: `p:${s.id}:${i}`, kind: 'para', split: 'lines',
+        ...textMeta(line),
         render: ({ onPage: pFlag }) => (
           <p
             className={`${part === 'references' ? css.flush : css.para} ${inHint ? css.hint : ''} ${line.trim() ? '' : css.blank}`}
@@ -370,24 +535,30 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
         ),
       });
     });
-    if (part === 'references') cited.order.forEach((ref, n) => out.push({
-      ...base, key: `r:${s.id}:${ref.id}`, kind: 'ref', split: 'lines',
-      render: ({ onPage }) => <p className={css.ref} data-cite-target={onPage ? String(citations.get(ref.id) ?? n + 1) : undefined}><span className={css.refNo}>[{n + 1}]</span>{unfinishedReference(ref) ? <em className={css.unfinished}>尚未填写题名</em> : autospace(normalizeAcademicPunctuation(formatReference(ref)))}</p>,
-    }));
+    if (part === 'references') cited.order.forEach((ref, n) => {
+      const citeNo = String(citations.get(ref.id) ?? n + 1);
+      const formattedRef = unfinishedReference(ref) ? '' : formatReference(ref);
+      out.push({
+        ...base, key: `r:${s.id}:${ref.id}`, kind: 'ref', split: 'lines',
+        citeTargetId: citeNo,
+        hasHighlight: (formattedRef && hasTextHighlight(formattedRef)) || undefined,
+        render: ({ onPage }) => <p className={css.ref} data-cite-target={onPage ? citeNo : undefined}><span className={css.refNo}>[{n + 1}]</span>{unfinishedReference(ref) ? <em className={css.unfinished}>尚未填写题名</em> : autospace(normalizeAcademicPunctuation(formattedRef))}</p>,
+      });
+    });
 
     const blocks = s.blocks ?? [];
     const used: ResultSnapshot[] = [];
     blocks.forEach((block, index) => {
       const label = blockLabel(labels, s.id, block.id);
       if (block.kind === 'formula') {
-        out.push({ ...base, key: `b:${block.id}`, kind: 'equation', render: ({ onPage }) => <div className={css.equation} data-xref-target={onPage ? block.id : undefined} data-xref-label={label?.reference ?? ''}><Formula tex={block.text || '\\text{（空公式）}'} number={label?.number} copyable={false} compact print /></div> });
+        out.push({ ...base, key: `b:${block.id}`, kind: 'equation', xrefTargetId: block.id, render: ({ onPage }) => <div className={css.equation} data-xref-target={onPage ? block.id : undefined} data-xref-label={label?.reference ?? ''}><Formula tex={block.text || '\\text{（空公式）}'} number={label?.number} copyable={false} compact print /></div> });
         return;
       }
       if (isExhibitNote(blocks, index)) {
         if (typing) return;
         const noteLines = block.text.split(/\r\n|\r|\n/).filter((l, _i, arr) => l.trim().length > 0 || arr.length === 1);
         noteLines.forEach((nLine, nIdx) => {
-          out.push({ ...base, advisor: exhibitOwner, key: nIdx ? `n:${block.id}:${nIdx}` : `n:${block.id}`, kind: 'small', render: () => <p className={css.small}>{rich(nLine)}</p> });
+          out.push({ ...base, advisor: exhibitOwner, key: nIdx ? `n:${block.id}:${nIdx}` : `n:${block.id}`, kind: 'small', ...textMeta(nLine), render: () => <p className={css.small}>{rich(nLine)}</p> });
         });
         return;
       }
@@ -408,6 +579,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
             key: bIdx ? `b:${block.id}:${bIdx}` : `b:${block.id}`,
             kind: 'para',
             split: 'lines',
+            ...textMeta(bLine),
             render: () => (
               <p className={block.kind === 'citation' ? css.flush : css.para}>
                 {kw ? <><b className={css.keywords}>{kw[1]}</b>{rich(bLine.trimStart().slice(kw[0].length))}</> : rich(bLine)}
@@ -433,23 +605,30 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       const target = (onPage: boolean) => (onPage ? { 'data-xref-target': block.id, 'data-xref-label': label?.reference ?? '', 'data-xref-caption': caption } : {});
       if (block.kind === 'chart') {
         const illustration = !figure ? content.illustrations?.find(x => x.resultId === block.evidenceId) : undefined;
-        out.push({ ...exhibit, key: `f:${block.id}`, kind: 'figure', keepNext: true, render: ({ onPage }) => <div className={css.figure} {...target(onPage)}><Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title} /></div> });
-        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: noted || !!figure?.note, render: () => <p className={css.caption}>{rich(caption)}</p> });
-        if (figure?.note) out.push({ ...exhibit, key: `fn:${block.id}`, kind: 'small', keepNext: noted, render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
+        out.push({ ...exhibit, key: `f:${block.id}`, kind: 'figure', keepNext: true, xrefTargetId: block.id, hasHighlight: hasTextHighlight(result.title) || undefined, render: ({ onPage }) => <div className={css.figure} {...target(onPage)}><Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title} /></div> });
+        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: noted || !!figure?.note, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.caption}>{rich(caption)}</p> });
+        if (figure?.note) out.push({ ...exhibit, key: `fn:${block.id}`, kind: 'small', keepNext: noted, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
       } else {
         const rows = (figure ? figure.table.rows.length : result.rows.length) + 1;
-        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: true, before: 8, after: 2, render: () => <p className={css.tableCaption}>{rich(caption)}</p> });
-        out.push({ ...exhibit, key: `t:${block.id}`, kind: 'table', keepNext: rows <= 7 && (noted || !!figure?.note), split: rows > 7 ? 'rows' : undefined, render: ({ onPage }) => <div className={css.table} {...target(onPage)}><ResultTable result={result} figure={figure} wordColumns noteApart /></div> });
-        if (figure?.note) out.push({ ...exhibit, key: `tn:${block.id}`, kind: 'small', keepNext: noted, render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
+        const tableHasHighlight =
+          hasTextHighlight(result.title) ||
+          (figure
+            ? figure.table.headers.some(h => hasTextHighlight(h)) ||
+              figure.table.rows.some(r => r.some(c => c !== null && hasTextHighlight(String(c))))
+            : result.headers.some(h => hasTextHighlight(h)) ||
+              result.rows.some(r => r.some(c => c !== null && hasTextHighlight(String(c)))));
+        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: true, before: 8, after: 2, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.tableCaption}>{rich(caption)}</p> });
+        out.push({ ...exhibit, key: `t:${block.id}`, kind: 'table', keepNext: rows <= 7 && (noted || !!figure?.note), split: rows > 7 ? 'rows' : undefined, xrefTargetId: block.id, hasHighlight: tableHasHighlight || undefined, render: ({ onPage }) => <div className={css.table} {...target(onPage)}><ResultTable result={result} figure={figure} wordColumns noteApart /></div> });
+        if (figure?.note) out.push({ ...exhibit, key: `tn:${block.id}`, kind: 'small', keepNext: noted, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
       }
     });
     const notes = sectionNotes(used);
-    if (notes) out.push({ ...base, advisor: exhibitOwner, key: `sn:${s.id}`, kind: 'note', render: () => <p className={css.note}>{rich(notes)}</p> });
-    if (s.source) out.push({ ...base, key: `src:${s.id}`, kind: 'small', render: () => <p className={css.small}>来源 / 说明：{autospace(normalizeAcademicPunctuation(s.source))}</p> });
+    if (notes) out.push({ ...base, advisor: exhibitOwner, key: `sn:${s.id}`, kind: 'note', ...textMeta(notes), render: () => <p className={css.note}>{rich(notes)}</p> });
+    if (s.source) out.push({ ...base, key: `src:${s.id}`, kind: 'small', hasHighlight: hasTextHighlight(s.source) || undefined, render: () => <p className={css.small}>来源 / 说明：{autospace(normalizeAcademicPunctuation(s.source))}</p> });
     if (live.review?.sectionId === s.id) {
       const review = live.review;
       out.push({
-        ...base, key: `rv:${s.id}`, kind: 'review',
+        ...base, key: `rv:${s.id}`, kind: 'review', hasHighlight: true,
         render: ({ onPage }) => (
           <div className={css.review} data-step={review.step} role={onPage ? 'status' : undefined} aria-live={onPage ? 'polite' : undefined}>
             <b>{review.step === 'flag' ? '审阅批注' : review.step === 'rewrite' ? '正在修订' : '修订完成'}</b>
@@ -465,6 +644,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
           ...base,
           key: `df:${s.id}`,
           kind: 'review',
+          hasHighlight: true,
           render: ctx => renderDiffCard(sectionDiff, ctx, live, richReview),
         });
       }
@@ -610,24 +790,216 @@ const subscribeNever = () => () => undefined;
 /** The space between two pages on screen, in CSS pixels at full size. */
 const PAGE_GAP = 18;
 
-/**
- * The report on A4 pages in the competition layout, page-numbered as the Word export prints them. The pages scale to
- * the space they have; their content does not change with the scale. Advisors' shares are marked in the margin, on
- * screen only, and can be hidden to see the bare page.
- */
-export default function PaperPages({
-  content, label, docFormat, activeSectionId = null, writingActive = false, typingState = null, reviewState = null,
-  formatScanSectionId = null, activeCatalogKey = null, onPick, onCatalogHover, onCatalogClick,
-  workState = null,
-  sectionDiffs,
-  onToggleDiffLock,
-  onApplyRevisionDiff,
-  onKeepRevisionDiff,
-  highlightTerms,
-  annotations,
-  onSelectionAction,
-  watermarkText = null,
-}: {
+export type PageAdvisorSegment = {
+  advisor: string;
+  sectionId?: string;
+  y0: number;
+  y1: number;
+  head: boolean;
+  pending: boolean;
+};
+
+export type WorkTelemetry = {
+  lineRatio?: number;
+  strikeTick?: number;
+  returning?: boolean;
+  activePhrase: string;
+};
+
+const EMPTY_ADVISOR_SEGMENTS: readonly PageAdvisorSegment[] = Object.freeze([]);
+
+export type PaperFlowItem = Item;
+export { buildFlow as buildPaperFlow };
+
+export type PaperPageSheetProps = {
+  pageIndex: number;
+  sliceStart: number;
+  sliceEnd: number;
+  firstTop: number;
+  pageItems: readonly Item[];
+  pageStyle: PageStyle;
+  folioLabel: string;
+  isActivePage: boolean;
+  hasHighlight: boolean;
+  coverSrc: string;
+  coverAlt: string;
+  frameSrc: string;
+  watermarkText: string | null;
+  workState: ReportWorkState | null;
+  workTop: number | null;
+  workTelemetry?: WorkTelemetry;
+  pageActiveSectionId: string | null;
+  pageScanSectionId: string | null;
+  pageNoteSummary: string;
+  openNoteCounts: ReadonlyMap<string, number>;
+  segments: readonly PageAdvisorSegment[];
+  focus: string | null;
+  writingSection: string | null;
+  writingAdvisor: string | null;
+  writingActive: boolean;
+  pageCtx: RenderCtx;
+  hasOnPick: boolean;
+  onPickSection?: (sectionId: string) => void;
+};
+
+export function arePaperPageSheetPropsEqual(
+  prev: PaperPageSheetProps,
+  next: PaperPageSheetProps,
+): boolean {
+  if (
+    prev.pageIndex !== next.pageIndex ||
+    Math.abs(prev.sliceStart - next.sliceStart) >= 0.5 ||
+    Math.abs(prev.sliceEnd - next.sliceEnd) >= 0.5 ||
+    Math.abs(prev.firstTop - next.firstTop) >= 0.5 ||
+    prev.pageItems !== next.pageItems ||
+    prev.pageStyle !== next.pageStyle ||
+    prev.folioLabel !== next.folioLabel ||
+    prev.isActivePage !== next.isActivePage ||
+    prev.hasHighlight !== next.hasHighlight ||
+    prev.coverSrc !== next.coverSrc ||
+    prev.coverAlt !== next.coverAlt ||
+    prev.frameSrc !== next.frameSrc ||
+    prev.watermarkText !== next.watermarkText ||
+    prev.workState !== next.workState ||
+    prev.workTop !== next.workTop ||
+    prev.workTelemetry !== next.workTelemetry ||
+    prev.pageActiveSectionId !== next.pageActiveSectionId ||
+    prev.pageScanSectionId !== next.pageScanSectionId ||
+    prev.pageNoteSummary !== next.pageNoteSummary ||
+    prev.focus !== next.focus ||
+    prev.pageCtx !== next.pageCtx ||
+    prev.hasOnPick !== next.hasOnPick
+  ) {
+    return false;
+  }
+  if (prev.segments !== next.segments) return false;
+  if (next.segments.length > 0) {
+    if (prev.writingActive !== next.writingActive) return false;
+    const prevHasLiveSeg = next.segments.some(
+      seg => seg.sectionId === prev.writingSection && seg.advisor === prev.writingAdvisor,
+    );
+    const nextHasLiveSeg = next.segments.some(
+      seg => seg.sectionId === next.writingSection && seg.advisor === next.writingAdvisor,
+    );
+    if (prevHasLiveSeg || nextHasLiveSeg) {
+      if (prev.writingSection !== next.writingSection || prev.writingAdvisor !== next.writingAdvisor) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export const PaperPageSheet = memo(function PaperPageSheet({
+  pageIndex,
+  sliceStart,
+  sliceEnd,
+  firstTop,
+  pageItems,
+  pageStyle,
+  folioLabel,
+  isActivePage,
+  hasHighlight,
+  coverSrc,
+  coverAlt,
+  frameSrc,
+  watermarkText,
+  workState,
+  workTop,
+  workTelemetry,
+  pageActiveSectionId,
+  pageScanSectionId,
+  openNoteCounts,
+  segments,
+  focus,
+  writingSection,
+  writingAdvisor,
+  writingActive,
+  pageCtx,
+  hasOnPick,
+  onPickSection,
+}: PaperPageSheetProps) {
+  const shift = sliceStart - firstTop;
+  return (
+    <article
+      className={css.page}
+      data-page-style={pageStyle}
+      data-page-index={pageIndex + 1}
+      data-active-page={isActivePage ? 'true' : undefined}
+      data-has-highlight={hasHighlight ? 'true' : undefined}
+      aria-label={folioLabel ? `第 ${folioLabel} 页` : '封面'}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- the draft's own data URL; an image optimizer cannot serve it. */}
+      {coverSrc && <img className={css.pageArt} src={coverSrc} alt={coverAlt} draggable={false} />}
+      {/* eslint-disable-next-line @next/next/no-img-element -- the draft's own data URL; an image optimizer cannot serve it. */}
+      {frameSrc && <img className={css.pageArt} src={frameSrc} alt="" aria-hidden="true" draggable={false} />}
+      {watermarkText && (
+        <div className={css.watermark} data-screen-only="true" aria-hidden="true">
+          <span>{watermarkText}</span>
+          <span>{watermarkText}</span>
+        </div>
+      )}
+      {workState && workTop !== null && (
+        <aside
+          className={css.workOverlay}
+          data-screen-only="true"
+          aria-label="报告生成状态"
+          style={{ top: `calc(${PAGE.topMm}mm + ${workTop}px)` }}
+        >
+          <ReportWorkstation state={workState} telemetry={workTelemetry} compact />
+        </aside>
+      )}
+      <div className={`${css.flow} ${css.body}`} style={{ height: sliceEnd - sliceStart }}>
+        <div className={css.slice} style={{ transform: `translateY(${-shift}px)` }}>
+          {pageItems.map(item => {
+            const cls = `${css.box} ${item.sectionId && item.sectionId === pageActiveSectionId ? css.active : ''} ${item.sectionId && item.sectionId === pageScanSectionId ? css.scan : ''}`;
+            const noteCount = item.kind === 'heading' && item.sectionId ? (openNoteCounts.get(item.sectionId) ?? 0) : 0;
+            return (
+              <div
+                key={item.key}
+                className={cls}
+                style={item.gap ? { paddingTop: `${item.gap}pt` } : undefined}
+                data-report-section={item.sectionId ?? undefined}
+                data-advisor={item.advisor ?? undefined}
+                data-dim={focus && item.advisor !== focus ? 'true' : undefined}
+                onClick={hasOnPick && onPickSection && item.sectionId && item.kind !== 'entry' ? () => onPickSection(item.sectionId!) : undefined}
+              >
+                {item.render(pageCtx)}
+                {noteCount > 0 && (
+                  <span className={css.noteBadge} data-screen-only="true">{noteCount} 条批注</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {segments.map((seg, i) => {
+        const advisor = ADVISORS.find(a => a.id === seg.advisor)!;
+        const live = writingSection === seg.sectionId && seg.advisor === writingAdvisor;
+        return (
+          <div
+            key={i}
+            className={css.mark}
+            style={{ '--tone': ADVISOR_TONES[seg.advisor], top: `calc(${PAGE.topMm}mm + ${seg.y0}px)`, height: seg.y1 - seg.y0 } as CSSProperties}
+            data-live={live || undefined}
+            data-dim={focus && focus !== seg.advisor ? 'true' : undefined}
+            aria-hidden="true"
+          >
+            {seg.head && (
+              <span className={css.markTag} data-pending={seg.pending || undefined}>
+                <i>{advisor.glyph}</i>
+                {live ? '撰写中' : seg.pending ? (writingActive ? '排队撰写' : '待撰写') : advisor.name.replace(/顾问$/u, '')}
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {folioLabel && <div className={css.folio}>{folioLabel}</div>}
+    </article>
+  );
+}, arePaperPageSheetPropsEqual);
+
+export type PaperPagesProps = {
   content: EditorContent;
   label: string;
   docFormat: 'latex' | 'word';
@@ -649,12 +1021,72 @@ export default function PaperPages({
   annotations?: readonly PaperAnnotation[];
   onSelectionAction?: (selection: PaperSelectionAction) => void;
   watermarkText?: string | null;
-}) {
+};
+
+/**
+ * The report on A4 pages in the competition layout, page-numbered as the Word export prints them. The pages scale to
+ * the space they have; their content does not change with the scale. Advisors' shares are marked in the margin, on
+ * screen only, and can be hidden to see the bare page.
+ */
+const PaperPages = memo(function PaperPages({
+  content, label, docFormat, activeSectionId = null, writingActive = false, typingState = null, reviewState = null,
+  formatScanSectionId = null, activeCatalogKey = null, onPick, onCatalogHover, onCatalogClick,
+  workState = null,
+  sectionDiffs,
+  onToggleDiffLock,
+  onApplyRevisionDiff,
+  onKeepRevisionDiff,
+  highlightTerms,
+  annotations,
+  onSelectionAction,
+  watermarkText = null,
+}: PaperPagesProps) {
+  const handlersRef = useRef<{
+    onPick?: (sectionId: string) => void;
+    onCatalogHover?: (attr: 'xref' | 'cite', id: string) => void;
+    onCatalogClick?: (attr: 'xref' | 'cite', id: string) => void;
+    onToggleDiffLock?: (sectionId: string) => void;
+    onApplyRevisionDiff?: () => void;
+    onKeepRevisionDiff?: () => void;
+  }>({});
+  useLayoutEffect(() => {
+    handlersRef.current = {
+      onPick,
+      onCatalogHover,
+      onCatalogClick,
+      onToggleDiffLock,
+      onApplyRevisionDiff,
+      onKeepRevisionDiff,
+    };
+  });
+  const stableOnPick = useCallback((sectionId: string) => {
+    handlersRef.current.onPick?.(sectionId);
+  }, []);
+  const stableCatalogHover = useCallback((attr: 'xref' | 'cite', id: string) => {
+    handlersRef.current.onCatalogHover?.(attr, id);
+  }, []);
+  const stableCatalogClick = useCallback((attr: 'xref' | 'cite', id: string) => {
+    handlersRef.current.onCatalogClick?.(attr, id);
+  }, []);
+  const stableToggleDiffLock = useCallback((sectionId: string) => {
+    handlersRef.current.onToggleDiffLock?.(sectionId);
+  }, []);
+  const stableApplyRevisionDiff = useCallback(() => {
+    handlersRef.current.onApplyRevisionDiff?.();
+  }, []);
+  const stableKeepRevisionDiff = useCallback(() => {
+    handlersRef.current.onKeepRevisionDiff?.();
+  }, []);
+
   const diffMap = useMemo(() => {
     if (!sectionDiffs?.length) return undefined;
     return new Map(sectionDiffs.map(item => [item.sectionId, item]));
   }, [sectionDiffs]);
-  const combinedHighlights = useMemo(() => {
+  const diffSectionIds = useMemo(() => {
+    if (!diffMap?.size) return undefined;
+    return new Set(diffMap.keys());
+  }, [diffMap]);
+  const highlightSignature = useMemo(() => {
     const out: string[] = [];
     for (const term of highlightTerms ?? []) {
       const clean = term.trim();
@@ -665,8 +1097,13 @@ export default function PaperPages({
       const snippet = note.quote.trim().slice(0, 48);
       if (snippet.length >= 4 && !out.includes(snippet)) out.push(snippet);
     }
-    return out;
+    return out.join('\u0001');
   }, [highlightTerms, annotations]);
+  const combinedHighlights = useMemo(
+    () => (highlightSignature ? highlightSignature.split('\u0001') : []),
+    [highlightSignature],
+  );
+  const hasOnPick = !!onPick;
   const hasToggleDiffLock = !!onToggleDiffLock;
   const hasApplyRevisionDiff = !!onApplyRevisionDiff;
   const hasKeepRevisionDiff = !!onKeepRevisionDiff;
@@ -739,12 +1176,64 @@ export default function PaperPages({
     });
     return map;
   }, [layout, folios]);
-  const pageCtx: RenderCtx = {
-    onPage: true,
-    folioOf: anchor => anchorPages.get(anchor) ?? '',
-    catalog: { activeKey: activeCatalogKey, onHover: onCatalogHover, onClick: onCatalogClick, onPick },
-    diffActions: { onToggleDiffLock, onApplyRevisionDiff, onKeepRevisionDiff },
-  };
+
+  const sharedDiffActions = useMemo<DiffActions>(
+    () => ({
+      onToggleDiffLock: stableToggleDiffLock,
+      onApplyRevisionDiff: stableApplyRevisionDiff,
+      onKeepRevisionDiff: stableKeepRevisionDiff,
+    }),
+    [stableToggleDiffLock, stableApplyRevisionDiff, stableKeepRevisionDiff],
+  );
+  const bodyPageCtx = useMemo<RenderCtx>(
+    () => ({
+      onPage: true,
+      folioOf: anchor => anchorPages.get(anchor) ?? '',
+      catalog: { activeKey: null, onHover: stableCatalogHover, onClick: stableCatalogClick, onPick: stableOnPick },
+      diffActions: sharedDiffActions,
+    }),
+    [anchorPages, stableCatalogHover, stableCatalogClick, stableOnPick, sharedDiffActions],
+  );
+  const directoryPageCtx = useMemo<RenderCtx>(
+    () => ({
+      onPage: true,
+      folioOf: anchor => anchorPages.get(anchor) ?? '',
+      catalog: { activeKey: activeCatalogKey, onHover: stableCatalogHover, onClick: stableCatalogClick, onPick: stableOnPick },
+      diffActions: sharedDiffActions,
+    }),
+    [anchorPages, activeCatalogKey, stableCatalogHover, stableCatalogClick, stableOnPick, sharedDiffActions],
+  );
+
+  const pageDescriptors = useMemo(() => {
+    if (!layout) return [];
+    return layout.pages.map(p => {
+      const pageItems = layout.items.slice(p.first, p.last + 1);
+      const firstItem = pageItems[0];
+      const pageStyle: PageStyle = firstItem?.style ?? 'body';
+      const pageArea: 'body' | 'cover' | 'appendix' =
+        pageStyle === 'cover' ? 'cover' : firstItem?.doc === 'appendix' ? 'appendix' : 'body';
+      const sectionIds = new Set<string>();
+      const headingSectionIds: string[] = [];
+      let hasDirectoryEntry = false;
+      for (const it of pageItems) {
+        if (it.sectionId) sectionIds.add(it.sectionId);
+        if (it.kind === 'heading' && it.sectionId && !headingSectionIds.includes(it.sectionId)) {
+          headingSectionIds.push(it.sectionId);
+        }
+        if (it.kind === 'entry') hasDirectoryEntry = true;
+      }
+      return {
+        slice: p,
+        firstTop: layout.tops[p.first],
+        pageItems,
+        pageStyle,
+        pageArea,
+        sectionIds,
+        headingSectionIds,
+        hasDirectoryEntry,
+      };
+    });
+  }, [layout]);
 
   const viewerRef = useRef<HTMLDivElement | null>(null);
   const [zoomChoice, setZoomChoice] = useState<'fit' | number>('fit');
@@ -771,7 +1260,7 @@ export default function PaperPages({
     if (list.length) setZoomChoice(list[0]);
   };
 
-  const workTelemetry = useMemo(() => {
+  const workTelemetry = useMemo<WorkTelemetry | undefined>(() => {
     if (!typingState && !reviewState) return undefined;
     if (reviewState && reviewState.step !== 'done') {
       const typedLen = reviewState.typedGood.length;
@@ -827,6 +1316,38 @@ export default function PaperPages({
     }
     return counts;
   }, [annotations]);
+  const advisorSegmentsByPage = useMemo<readonly (readonly PageAdvisorSegment[])[]>(() => {
+    if (!layout) return [];
+    if (!marks) return layout.pages.map(() => EMPTY_ADVISOR_SEGMENTS);
+    return layout.pages.map(p => {
+      const segments: PageAdvisorSegment[] = [];
+      for (let k = p.first; k <= p.last; k++) {
+        const item = layout.items[k];
+        if (!item?.advisor) continue;
+        const y0 = Math.max(layout.tops[k], p.start) - p.start;
+        const y1 = Math.min(layout.tops[k] + layout.heights[k], p.end) - p.start;
+        if (y1 - y0 < 1) continue;
+        const prev = segments[segments.length - 1];
+        if (prev && prev.advisor === item.advisor && prev.sectionId === item.sectionId && y0 - prev.y1 < 30) {
+          prev.y1 = y1;
+        } else {
+          segments.push({
+            advisor: item.advisor,
+            sectionId: item.sectionId,
+            y0,
+            y1,
+            pending: !!item.pending,
+            head:
+              item.kind === 'heading' ||
+              item.kind === 'special' ||
+              item.kind === 'figure' ||
+              (item.kind === 'caption' && !segments.some(s => s.sectionId === item.sectionId && s.advisor === item.advisor)),
+          });
+        }
+      }
+      return segments.length > 0 ? segments : EMPTY_ADVISOR_SEGMENTS;
+    });
+  }, [layout, marks]);
   const writingSection = typingState?.sectionId ?? (writingActive ? activeSectionId : null);
   const writingAdvisor = writingSection ? items.find(i => i.sectionId === writingSection && i.kind !== 'figure' && i.kind !== 'table' && i.kind !== 'caption')?.advisor ?? null : null;
   const shares = useMemo(() => {
@@ -839,6 +1360,13 @@ export default function PaperPages({
   }, [items]);
 
   const coverSrc = useMemo(() => (content.coverImage ? pageArtDataUrl(content.coverImage) : ''), [content.coverImage]);
+  const coverAlt = useMemo(
+    () =>
+      content.subtitle
+        ? `${normalizeAcademicPunctuation(content.title)}（${normalizeAcademicPunctuation(content.subtitle)}）封面`
+        : `${normalizeAcademicPunctuation(content.title)}封面`,
+    [content.title, content.subtitle],
+  );
   const frameSrc = useMemo(() => {
     if (content.frameImage) return pageArtDataUrl(content.frameImage);
     const frame = content.reportFrame;
@@ -854,7 +1382,6 @@ export default function PaperPages({
   const appendixPages = layout ? layout.pages.length - mainPages : 0;
   const over = mainPages > MAIN_PAGE_LIMIT;
 
-  const boxClass = (item: Item) => `${css.box} ${item.sectionId && item.sectionId === activeSectionId ? css.active : ''} ${item.sectionId && item.sectionId === formatScanSectionId ? css.scan : ''}`;
   // The contents are measured with the page numbers they will print: a number one digit wider can wrap a line. The
   // numbers come from the body's pages, which the contents' own length never moves, so a second pass settles them.
   const measureCtx = useMemo<RenderCtx>(() => ({ ...MEASURE, folioOf: anchor => anchorPages.get(anchor) || '00' }), [anchorPages]);
@@ -934,66 +1461,65 @@ export default function PaperPages({
       )}
       <div className={css.pagesFrame} style={{ width: PAGE.width * zoom, height: framed * zoom }} onMouseUp={handlePaperMouseUp}>
       <div className={css.pages} data-manual-zoom={zoomChoice !== 'fit' ? 'true' : undefined} style={{ transform: `scale(${zoom})`, '--indent': indent } as CSSProperties} data-focus={focus ?? undefined}>
-        {layout?.pages.map((p, index) => {
-          const style = shown[p.first]?.style ?? 'body';
-          const shift = p.start - layout.tops[p.first];
-          const segments: { advisor: string; sectionId?: string; y0: number; y1: number; head: boolean; pending: boolean }[] = [];
-          if (marks) for (let k = p.first; k <= p.last; k++) {
-            const item = shown[k];
-            if (!item?.advisor) continue;
-            const y0 = Math.max(layout.tops[k], p.start) - p.start, y1 = Math.min(layout.tops[k] + layout.heights[k], p.end) - p.start;
-            if (y1 - y0 < 1) continue;
-            const prev = segments[segments.length - 1];
-            if (prev && prev.advisor === item.advisor && prev.sectionId === item.sectionId && y0 - prev.y1 < 30) prev.y1 = y1;
-            else segments.push({ advisor: item.advisor, sectionId: item.sectionId, y0, y1, pending: !!item.pending, head: item.kind === 'heading' || item.kind === 'special' || item.kind === 'figure' || (item.kind === 'caption' && !segments.some(s => s.sectionId === item.sectionId && s.advisor === item.advisor)) });
+        {pageDescriptors.map((desc, index) => {
+          const { slice: p, firstTop, pageItems, pageStyle, pageArea, sectionIds, headingSectionIds, hasDirectoryEntry } = desc;
+          const isCoverWithArt = pageStyle === 'cover' && !!coverSrc;
+          const showFrame = !!frameSrc && (content.reportFrame ? content.reportFrame.appliesTo.includes(pageArea) : pageStyle !== 'cover');
+          const { isActivePage, hasHighlight } = resolvePageVirtualizationFlags({
+            pageIndex: index,
+            pageItems,
+            activeSectionId,
+            typingSectionId: typingState?.sectionId ?? null,
+            reviewSectionId: reviewState?.sectionId ?? null,
+            formatScanSectionId,
+            selectionSectionId: selectionMenu?.sectionId ?? null,
+            workPlacementPage: workState && workPlacement ? workPlacement.page : null,
+            activeCatalogKey,
+            openNoteCounts,
+            diffSectionIds,
+          });
+          const hasWorkOverlay = !!workState && workPlacement?.page === index;
+          const pageActiveSectionId = activeSectionId && sectionIds.has(activeSectionId) ? activeSectionId : null;
+          const pageScanSectionId = formatScanSectionId && sectionIds.has(formatScanSectionId) ? formatScanSectionId : null;
+          let pageNoteSummary = '';
+          if (openNoteCounts.size > 0 && headingSectionIds.length > 0) {
+            for (const secId of headingSectionIds) {
+              const cnt = openNoteCounts.get(secId) ?? 0;
+              if (cnt > 0) pageNoteSummary += `${secId}:${cnt}|`;
+            }
           }
-          const pageArea: 'body' | 'cover' | 'appendix' =
-            style === 'cover' ? 'cover' : shown[p.first]?.doc === 'appendix' ? 'appendix' : 'body';
-          const isCoverWithArt = style === 'cover' && !!coverSrc;
-          const showFrame = !!frameSrc && (content.reportFrame ? content.reportFrame.appliesTo.includes(pageArea) : style !== 'cover');
           return (
-            <article key={index} className={css.page} data-page-style={style} aria-label={folios[index] ? `第 ${folios[index]} 页` : '封面'}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- the draft's own data URL; an image optimizer cannot serve it. */}
-              {isCoverWithArt && <img className={css.pageArt} src={coverSrc} alt={content.subtitle ? `${normalizeAcademicPunctuation(content.title)}（${normalizeAcademicPunctuation(content.subtitle)}）封面` : `${normalizeAcademicPunctuation(content.title)}封面`} draggable={false} />}
-              {/* eslint-disable-next-line @next/next/no-img-element -- the draft's own data URL; an image optimizer cannot serve it. */}
-              {showFrame && !isCoverWithArt && <img className={css.pageArt} src={frameSrc} alt="" aria-hidden="true" draggable={false} />}
-              {watermarkText && <div className={css.watermark} data-screen-only="true" aria-hidden="true"><span>{watermarkText}</span><span>{watermarkText}</span></div>}
-              {workState && workPlacement?.page === index && <aside
-                className={css.workOverlay} data-screen-only="true" aria-label="报告生成状态"
-                style={{ top: `calc(${PAGE.topMm}mm + ${workPlacement.top}px)` }}>
-                <ReportWorkstation state={workState} telemetry={workTelemetry} compact />
-              </aside>}
-              <div className={`${css.flow} ${css.body}`} style={{ height: p.end - p.start }}>
-                <div className={css.slice} style={{ transform: `translateY(${-shift}px)` }}>
-                  {shown.slice(p.first, p.last + 1).map(item => (
-                    <div
-                      key={item.key}
-                      className={boxClass(item)}
-                      style={item.gap ? { paddingTop: `${item.gap}pt` } : undefined}
-                      data-report-section={item.sectionId ?? undefined}
-                      data-advisor={item.advisor ?? undefined}
-                      data-dim={focus && item.advisor !== focus ? 'true' : undefined}
-                      onClick={onPick && item.sectionId && item.kind !== 'entry' ? () => onPick(item.sectionId!) : undefined}
-                    >
-                      {item.render(pageCtx)}
-                      {item.kind === 'heading' && item.sectionId && (openNoteCounts.get(item.sectionId) ?? 0) > 0 && (
-                        <span className={css.noteBadge} data-screen-only="true">{openNoteCounts.get(item.sectionId)} 条批注</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-              {segments.map((seg, i) => {
-                const advisor = ADVISORS.find(a => a.id === seg.advisor)!;
-                const live = writingSection === seg.sectionId && seg.advisor === writingAdvisor;
-                return (
-                  <div key={i} className={css.mark} style={{ '--tone': ADVISOR_TONES[seg.advisor], top: `calc(${PAGE.topMm}mm + ${seg.y0}px)`, height: seg.y1 - seg.y0 } as CSSProperties} data-live={live || undefined} data-dim={focus && focus !== seg.advisor ? 'true' : undefined} aria-hidden="true">
-                    {seg.head && <span className={css.markTag} data-pending={seg.pending || undefined}><i>{advisor.glyph}</i>{live ? '撰写中' : seg.pending ? (writingActive ? '排队撰写' : '待撰写') : advisor.name.replace(/顾问$/u, '')}</span>}
-                  </div>
-                );
-              })}
-              {folios[index] && <div className={css.folio}>{folios[index]}</div>}
-            </article>
+            <PaperPageSheet
+              key={index}
+              pageIndex={index}
+              sliceStart={p.start}
+              sliceEnd={p.end}
+              firstTop={firstTop}
+              pageItems={pageItems}
+              pageStyle={pageStyle}
+              folioLabel={folios[index] ?? ''}
+              isActivePage={isActivePage}
+              hasHighlight={hasHighlight}
+              coverSrc={isCoverWithArt ? coverSrc : ''}
+              coverAlt={isCoverWithArt ? coverAlt : ''}
+              frameSrc={showFrame && !isCoverWithArt ? frameSrc : ''}
+              watermarkText={watermarkText}
+              workState={hasWorkOverlay ? workState : null}
+              workTop={hasWorkOverlay && workPlacement ? workPlacement.top : null}
+              workTelemetry={hasWorkOverlay ? workTelemetry : undefined}
+              pageActiveSectionId={pageActiveSectionId}
+              pageScanSectionId={pageScanSectionId}
+              pageNoteSummary={pageNoteSummary}
+              openNoteCounts={openNoteCounts}
+              segments={advisorSegmentsByPage[index] ?? EMPTY_ADVISOR_SEGMENTS}
+              focus={focus}
+              writingSection={writingSection}
+              writingAdvisor={writingAdvisor}
+              writingActive={writingActive}
+              pageCtx={hasDirectoryEntry ? directoryPageCtx : bodyPageCtx}
+              hasOnPick={hasOnPick}
+              onPickSection={hasOnPick ? stableOnPick : undefined}
+            />
           );
         })}
         {!layout && <article className={css.page} aria-busy="true" />}
@@ -1003,4 +1529,6 @@ export default function PaperPages({
       {measurer}
     </div>
   );
-}
+});
+
+export default PaperPages;

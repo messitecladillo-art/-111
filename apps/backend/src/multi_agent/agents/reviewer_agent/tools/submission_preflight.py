@@ -11,6 +11,7 @@ import asyncio
 import base64
 import hashlib
 import importlib.util
+import io
 import json
 import math
 import os
@@ -29,10 +30,16 @@ from typing import Any, Callable
 
 if __package__:
     from infrastructure import scratch
+    from multi_agent import jury_rubric_rules
+    from multi_agent import pre_submission_rules as pre_submission_gate
+    from multi_agent import roadshow_defense_rules
 else:
     # Only the trusted application's source root is added, never the upload dir.
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
     from infrastructure import scratch
+    from multi_agent import jury_rubric_rules
+    from multi_agent import pre_submission_rules as pre_submission_gate
+    from multi_agent import roadshow_defense_rules
 
 AUDITOR_SHA256 = "c77acd91592f71933c668b3c57ba6cca82ebcfecc3994b5babf1607edee0ae05"
 MAX_BYTES = 20 * 1024 * 1024
@@ -324,6 +331,36 @@ def _office_bounds(path: Path, format: str) -> None:
         raise PreflightError("preflight_invalid") from None
 
 
+GATE_FINDING_MESSAGES = {
+    "stale_competition_title": "文件包含旧届赛事冠名字样，第十七届应统一使用“益普索杯”第十七届全国大学生市场调查与分析大赛。",
+    "simulation_or_ai_leak": "正文残留教学模拟标记、合成数据字样或生成痕迹词，提交前请彻底清理。",
+    "blind_school_leak": "正文出现未脱敏的具体高校或院系称谓，请替换为匿名代称。",
+    "blind_person_leak": "正文出现指导教师或赛队成员实名信息，请执行匿名脱敏处理。",
+    "blind_contact_leak": "正文包含学号、电话或个人邮箱等联系方式，请做脱敏处理。",
+    "page_budget_exceeded": "主报告超出第十七届标题页、摘要页、目录页与正文（含参考文献）合并 65 页上限，请将附录独立分卷提交。",
+    "appendix_split_recommended": "主报告内混入大篇幅问卷、访谈或代码附录，建议按第十七届规范拆分为独立附录分卷提交。",
+    "abstract_too_short": "摘要字数偏少、信息密度不足，建议补充抽样规模、核心模型发现与量化对策。",
+    "abstract_orphan_spill_zone": "摘要处于 1051–1450 字单页溢出悬空区间，建议精简至 900–1020 字单页锁死或扩充为完整双页摘要。",
+    "abstract_too_long": "摘要篇幅超出单页标准容量，存在跨页风险，建议精炼至单页容量内。",
+    "heywood_pathological_loading": "统计模型出现标准化载荷或路径系数绝对值超过 1 的病态解，请核查共线性与识别条件。",
+    "complete_separation_se": "分类回归出现异常高标准误或优势比，疑似完全分离，请合并稀疏组别或改用惩罚似然估计。",
+    "micro_sample_factor_model": "有效样本偏小时不宜强行开展因子分析或结构方程建模，建议改用稳健非参数检验。",
+    "sem_fit_overreach": "结构方程拟合指标未达通用标准却表述为拟合良好，请如实报告并修正模型。",
+    "srs_on_convenience_sample": "复杂抽样或非概率样本直接套用简单随机抽样公式且缺少设计效应修正，请核查精度口径。",
+    "circular_cluster_classifier": "检测到以无监督聚类标签作为监督分类目标的循环验证表述，请改用外部独立变量核验。",
+    "orphan_nlp_section": "词云或文本挖掘内容未与问卷构念题项建立定量呼应，建议补齐前后印证。",
+    "likert_mean_imputation": "定序李克特量表不宜采用邻近均值或算术均值填补缺失值，建议改用多重插补或保留有效观测。",
+    "raw_software_or_cluster_token": "正文或图表残留未汉化的软件原始变量名、默认簇标签或工具水印，请规范重命名并清理。",
+    "duplicate_word_typo": "正文检测到疑似双字连打重复笔误，请通读校对并清理错别字。",
+    "cliche_saturation": "正文高频堆砌空洞模板套话，建议替换为基于统计参数对比与业务机制的实证表述。",
+    "ai_as_primary_survey_method": "严禁将向大模型提问对话或视觉洞察冒充一手调查方法，请确保数据来自真实抽样调查。",
+    "nonsignificant_action_overreach": "对策部分将统计不显著变量直接列为核心改进靶点且无机制解释，请对齐显著实证发现。",
+    "causal_overreach": "非实验横截面调查出现强因果断言，建议改为统计显著关联或预测关系表述。",
+    "bracket_punctuation_residue": "正文残留方头括号或直角引号等非学术标点，建议统一替换为标准中文双引号或圆括号。",
+    "zero_p_value_notation": "极小显著性概率写作等于零，建议统一规范写作 p < 0.0001。",
+    "missing_numbered_exhibits": "多章节正文中未检测到标准编号图表题注，建议核对图表编号体例。",
+}
+
 FINDING_MESSAGES = {
     "identity_metadata": "文件属性中保留了身份信息，请清理对应字段。",
     "forbidden_identity_term": "发现匹配的身份检查词，请核对并移除。",
@@ -367,9 +404,349 @@ FINDING_MESSAGES = {
     "pdf_unreachable_objects_present": "PDF 含未引用对象，可能残留旧内容。",
     "pdf_structure_uninspectable": "PDF 结构未能完整检查。",
     "pdf_object_graph_uninspectable": "PDF 对象关系未能完整遍历。",
+    **GATE_FINDING_MESSAGES,
+    "rebuttal_causal_overreach": "问辩口径出现非实验横截面强因果断言，建议改为条件统计显著关联或正向预测表述。",
+    "rebuttal_or_as_probability_multiple": "问辩口径将优势比误读为发生概率倍数，建议改述为发生优势倍数或补充平均边际效应。",
+    "rebuttal_unweighted_convenience_extrapolation": "问辩口径将未加权或便利样本占比直接外推为总体市场份额，请限定在有效样本内或说明事后分层加权依据。",
+    "rebuttal_nonsignificant_variable_endorsement": "问辩口径将统计不显著变量强行背书为核心改进靶点，请对齐显著高弹性触点并严控无效预算。",
+}
+
+REBUTTAL_RISK_TO_FINDING_CODE = {
+    "causal_overreach": "rebuttal_causal_overreach",
+    "or_as_probability_multiple": "rebuttal_or_as_probability_multiple",
+    "unweighted_convenience_extrapolation": "rebuttal_unweighted_convenience_extrapolation",
+    "nonsignificant_variable_endorsement": "rebuttal_nonsignificant_variable_endorsement",
 }
 INCOMPLETE_CODES = {code for code in FINDING_MESSAGES
                     if "uninspectable" in code or "unparseable" in code} | {"encrypted_pdf_unreadable"}
+
+_DOC_SECTION_HEADING_RE = re.compile(
+    r"^(?:摘\s*要|参考文献|附\s*录[^\n]{0,36}|附\s*件[^\n]{0,36}|"
+    r"[一二三四五六七八九十]+、[^\n]{1,42}|第[一二三四五六七八九十0-9]+[章节部分][^\n]{0,42}|"
+    r"\d+(?:\.\d+){0,2}\s+[\u4e00-\u9fa5][^\n]{1,40})$"
+)
+_APPENDIX_FILENAME_RE = re.compile(r"(?:附\s*录|附\s*件|补充材料|appendix)", re.IGNORECASE)
+_SLIDE_SKIP_GATE_CODES = frozenset({
+    "page_budget_exceeded",
+    "appendix_split_recommended",
+    "abstract_too_short",
+    "abstract_orphan_spill_zone",
+    "abstract_too_long",
+    "missing_numbered_exhibits",
+})
+
+
+def _local_xml_tag(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _split_lines_into_sections(lines: list[str]) -> list[dict[str, Any]]:
+    sections: list[dict[str, Any]] = []
+    cur_title = "正文"
+    cur_lines: list[str] = []
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line:
+            continue
+        if len(line) <= 46 and _DOC_SECTION_HEADING_RE.match(line):
+            if cur_lines:
+                sections.append({
+                    "id": f"s-{len(sections) + 1}",
+                    "title": cur_title,
+                    "body": "\n".join(cur_lines),
+                })
+                cur_lines = []
+            cur_title = re.sub(r"\s+", " ", line)
+        else:
+            cur_lines.append(line)
+    if cur_lines:
+        sections.append({
+            "id": f"s-{len(sections) + 1}",
+            "title": cur_title,
+            "body": "\n".join(cur_lines),
+        })
+    return sections
+
+
+def gate_checks_to_findings(
+    checks: list[dict[str, Any]],
+    *,
+    default_location: str = "报告正文",
+    skip_codes: set[str] | frozenset[str] = frozenset(),
+) -> list[dict[str, str]]:
+    """Map `pre_submission_gate` checks to public preflight findings without echoing private source text."""
+    mapped: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for chk in checks:
+        if not isinstance(chk, dict):
+            continue
+        cid = str(chk.get("id") or "")
+        sev = str(chk.get("severity") or "")
+        if cid in skip_codes or cid not in FINDING_MESSAGES or sev not in {"error", "warn"}:
+            continue
+        level = "error" if sev == "error" else "warning"
+        loc = "页数预算" if cid == "page_budget_exceeded" and default_location == "PDF 正文" else default_location
+        dedup_key = (cid, loc)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        mapped.append({
+            "level": level,
+            "code": cid,
+            "message": FINDING_MESSAGES[cid],
+            "location": loc,
+        })
+    return mapped
+
+
+def rebuttal_risks_to_findings(
+    rebuttal_audit: dict[str, Any] | None,
+    *,
+    default_location: str = "问辩口径预案",
+) -> list[dict[str, str]]:
+    """Map `roadshow_defense_rules.audit_defense_rebuttal_risks` error risks to public preflight findings."""
+    if not isinstance(rebuttal_audit, dict):
+        return []
+    raw_risks = rebuttal_audit.get("risks")
+    if not isinstance(raw_risks, list):
+        return []
+    mapped: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in raw_risks:
+        if not isinstance(item, dict) or item.get("severity") != "error":
+            continue
+        raw_code = str(item.get("code") or "")
+        finding_code = REBUTTAL_RISK_TO_FINDING_CODE.get(raw_code)
+        if not finding_code or finding_code not in FINDING_MESSAGES:
+            continue
+        dedup_key = (finding_code, default_location)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        mapped.append({
+            "level": "error",
+            "code": finding_code,
+            "message": FINDING_MESSAGES[finding_code],
+            "location": default_location,
+        })
+    return mapped
+
+
+def build_roadshow_defense_preflight_summary(
+    report_payload: dict[str, Any] | None,
+    *,
+    draft_answers: Any = None,
+    id_prefix: str = "roadshow",
+    preserve_simulated_disclosure: bool = True,
+) -> dict[str, Any]:
+    """Build an optional preflight summary combining the 10-stage roadshow outline and Q&A rebuttal audit."""
+    outline = roadshow_defense_rules.synthesize_roadshow_defense_outline(
+        report_payload,
+        id_prefix=id_prefix,
+        preserve_simulated_disclosure=preserve_simulated_disclosure,
+    )
+    rebuttal_audit = roadshow_defense_rules.audit_defense_rebuttal_risks(draft_answers)
+    rebuttal_findings = rebuttal_risks_to_findings(rebuttal_audit) if draft_answers is not None else []
+    return {
+        "schema": "submission-roadshow-defense-summary/v1",
+        "slideCount": outline["slideCount"],
+        "stageIds": outline["stageIds"],
+        "defenseNoteSections": outline["defenseNoteSections"],
+        "outline": outline,
+        "rebuttalAudit": rebuttal_audit,
+        "rebuttalFindings": rebuttal_findings,
+        "readyForDefense": bool(rebuttal_audit["passed"]) if draft_answers is not None else True,
+    }
+
+
+def _extract_lightweight_payload_from_bytes(content: bytes, *, name: str, format: str) -> dict[str, Any]:
+    """Extract clean section text from verified Office/PDF bytes when caller opts into roadshow synthesis."""
+    stem_title = Path(name).stem or "专题市场调查与统计建模研究"
+    try:
+        if format == "docx":
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+            lines = [
+                "".join(t.text for t in elem.iter() if _local_xml_tag(t.tag) == "t" and t.text).strip()
+                for elem in root.iter()
+                if _local_xml_tag(elem.tag) == "p"
+            ]
+            clean_lines = [ln for ln in lines if ln]
+            return {"title": stem_title, "sections": _split_lines_into_sections(clean_lines)}
+        if format == "pptx":
+            slides: list[dict[str, Any]] = []
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                slide_names = sorted(
+                    n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)
+                )
+                for idx, sname in enumerate(slide_names, 1):
+                    sroot = ElementTree.fromstring(archive.read(sname))
+                    stext = " ".join(
+                        t.text.strip() for t in sroot.iter() if _local_xml_tag(t.tag) == "t" and t.text and t.text.strip()
+                    ).strip()
+                    if stext:
+                        slides.append({"id": f"slide-{idx}", "title": f"演示页 {idx}", "body": stext})
+            return {"title": stem_title, "sections": slides}
+    except Exception:
+        pass
+    return {"title": stem_title, "sections": []}
+
+
+def build_jury_rubric_preflight_summary(
+    report_payload: dict[str, Any] | None,
+    *,
+    questionnaire_payload: dict[str, Any] | list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build an optional 17th-Edition 100-point 5-dimension Jury Rubric scorecard & Top-5 prescription summary."""
+    return jury_rubric_rules.score_national_jury_rubric(
+        report_payload,
+        questionnaire_payload=questionnaire_payload,
+    )
+
+
+def audit_draft_compliance(
+    payload: dict[str, Any] | None,
+    *,
+    default_location: str = "报告正文",
+    include_roadshow_defense: bool = False,
+    draft_answers: Any = None,
+    roadshow_id_prefix: str = "roadshow",
+    preserve_simulated_disclosure: bool = True,
+    include_jury_rubric: bool = False,
+    questionnaire_payload: dict[str, Any] | list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Run unified 17th-edition red-team gate on a structured report draft and emit preflight-normalized findings.
+
+    Preserves 100% backward-compatible `{"gate", "findings"}` return shape by default; optionally attaches
+    `"roadshowDefense"` (`include_roadshow_defense=True` or `draft_answers` set) and/or `"juryRubric"`
+    (`include_jury_rubric=True`).
+    """
+    gate_res = pre_submission_gate.run_preflight_audit(payload)
+    findings = gate_checks_to_findings(gate_res.get("checks", []), default_location=default_location)
+    result: dict[str, Any] = {
+        "gate": gate_res,
+        "findings": findings,
+    }
+    if include_roadshow_defense or draft_answers is not None:
+        summary = build_roadshow_defense_preflight_summary(
+            payload,
+            draft_answers=draft_answers,
+            id_prefix=roadshow_id_prefix,
+            preserve_simulated_disclosure=preserve_simulated_disclosure,
+        )
+        if draft_answers is not None and summary["rebuttalFindings"]:
+            findings.extend(summary["rebuttalFindings"])
+        result["roadshowDefense"] = summary
+    if include_jury_rubric:
+        result["juryRubric"] = build_jury_rubric_preflight_summary(
+            payload,
+            questionnaire_payload=questionnaire_payload,
+        )
+    return result
+
+
+def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any]) -> list[dict[str, str]]:
+    raw_findings = raw.get("findings") if isinstance(raw.get("findings"), list) else []
+    if len(raw_findings) >= MAX_FINDINGS or any(
+        isinstance(f, dict) and f.get("code") in INCOMPLETE_CODES for f in raw_findings
+    ):
+        return []
+    is_appendix_file = bool(_APPENDIX_FILENAME_RE.search(Path(name).stem))
+    skip_codes: set[str] = set()
+    if is_appendix_file:
+        skip_codes.update({"page_budget_exceeded", "appendix_split_recommended", "missing_numbered_exhibits"})
+
+    try:
+        if format == "docx":
+            with zipfile.ZipFile(path) as archive:
+                root = ElementTree.fromstring(archive.read("word/document.xml"))
+            lines: list[str] = []
+            for elem in root.iter():
+                if _local_xml_tag(elem.tag) == "p":
+                    txt = "".join(t.text for t in elem.iter() if _local_xml_tag(t.tag) == "t" and t.text).strip()
+                    if txt:
+                        lines.append(txt)
+            if not lines:
+                return []
+            total_chars = sum(len(re.sub(r"\s+", "", ln)) for ln in lines)
+            if total_chars < 600:
+                skip_codes.update({"abstract_too_short", "missing_numbered_exhibits"})
+            sections = _split_lines_into_sections(lines)
+            gate_res = pre_submission_gate.run_preflight_audit({
+                "sections": sections,
+                "expectedEdition": 17,
+                "requireBlindReview": True,
+            })
+            return gate_checks_to_findings(
+                gate_res.get("checks", []),
+                default_location="word/document.xml",
+                skip_codes=skip_codes,
+            )
+
+        if format == "pptx":
+            slides: list[dict[str, Any]] = []
+            with zipfile.ZipFile(path) as archive:
+                slide_names = sorted(
+                    n for n in archive.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)
+                )
+                for idx, sname in enumerate(slide_names, 1):
+                    sroot = ElementTree.fromstring(archive.read(sname))
+                    stext = " ".join(
+                        t.text.strip() for t in sroot.iter() if _local_xml_tag(t.tag) == "t" and t.text and t.text.strip()
+                    ).strip()
+                    if stext:
+                        slides.append({"id": f"slide-{idx}", "title": f"演示页 {idx}", "body": stext})
+            if not slides:
+                return []
+            gate_res = pre_submission_gate.run_preflight_audit({
+                "sections": slides,
+                "expectedEdition": 17,
+                "requireBlindReview": True,
+            })
+            return gate_checks_to_findings(
+                gate_res.get("checks", []),
+                default_location="ppt/slides",
+                skip_codes=skip_codes | set(_SLIDE_SKIP_GATE_CODES),
+            )
+
+        if format == "pdf":
+            import pypdf
+
+            details = raw.get("details") if isinstance(raw.get("details"), dict) else {}
+            if details.get("encrypted"):
+                return []
+            page_count = details.get("page_count")
+            lines = []
+            char_budget = 500_000
+            reader = pypdf.PdfReader(str(path))
+            for page in reader.pages[:120]:
+                ptxt = (page.extract_text() or "").strip()
+                if ptxt:
+                    lines.extend(ln.strip() for ln in ptxt.splitlines() if ln.strip())
+                    char_budget -= len(ptxt)
+                    if char_budget <= 0:
+                        break
+            total_chars = sum(len(re.sub(r"\s+", "", ln)) for ln in lines)
+            if total_chars < 600:
+                skip_codes.update({"abstract_too_short", "missing_numbered_exhibits"})
+            sections = _split_lines_into_sections(lines)
+            est_pages = page_count if isinstance(page_count, int) and not is_appendix_file else None
+            if not sections and (est_pages is None or est_pages <= 65):
+                return []
+            gate_res = pre_submission_gate.run_preflight_audit({
+                "sections": sections,
+                "estimatedPages": est_pages,
+                "expectedEdition": 17,
+                "requireBlindReview": True,
+            })
+            return gate_checks_to_findings(
+                gate_res.get("checks", []),
+                default_location="PDF 正文",
+                skip_codes=skip_codes,
+            )
+    except Exception:
+        return []
+    return []
 
 
 def _safe_location(value: Any, path: Path) -> str:
@@ -426,7 +803,8 @@ def _report(path: Path, name: str, format: str, terms: list[str]) -> dict[str, A
     if (not isinstance(raw, dict) or raw.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()
             or raw.get("bytes") != path.stat().st_size or not isinstance(raw.get("findings"), list)):
         raise PreflightError("preflight_worker_failed")
-    items = [*raw["findings"], *auditor.forbidden_hits(terms, [("文件名", name)])]
+    gate_items = _document_gate_items(path, name, format, raw)
+    items = [*raw["findings"], *auditor.forbidden_hits(terms, [("文件名", name)]), *gate_items]
     findings = []
     for item in items[:MAX_FINDINGS]:
         if not isinstance(item, dict) or item.get("code") not in FINDING_MESSAGES or item.get("level") not in {"error", "warning"}:
@@ -447,12 +825,13 @@ def _report(path: Path, name: str, format: str, terms: list[str]) -> dict[str, A
         {"id": "physical_boundary", "label": "文件物理边界", "status": "checked", "detail": "检查文件边界及额外内容。"},
         {"id": "metadata", "label": "文件与图片元数据", "status": "not_checked" if codes & INCOMPLETE_CODES else "checked", "detail": "检查作者字段、元数据及可读取图片属性。"},
         {"id": "hidden_content", "label": "隐藏内容与活动对象", "status": "not_checked" if codes & INCOMPLETE_CODES else "checked", "detail": "检查隐藏页、批注、备注、嵌入对象及相关结构。"},
+        {"id": "red_team_rules", "label": "竞赛红队与分卷页数规范", "status": "not_checked" if codes & INCOMPLETE_CODES else "checked", "detail": "检查 65 页主文档上限、附录分卷及统计与行文红队硬伤。"},
         {"id": "identity_terms", "label": "指定身份检查词", "status": ("checked" if not incomplete else "not_checked") if terms else "manual", "detail": "检查用户指定词的可读取内容和文件名。" if terms else "请配置团队身份检查词或人工核对。"},
         {"id": "rendered_pixels", "label": "页面与图片外观", "status": "manual", "detail": "请人工查看页面、截图和图片中的身份信息。"},
         {"id": "applicable_rules", "label": "适用提交规则", "status": "manual", "detail": "请按本届、组别、赛区与阶段核对规则。"},
     ]
     if incomplete:
-        for row in coverage[:3]:
+        for row in coverage[:4]:
             row["status"] = "not_checked"
     return {"schema": "submission-preflight/v1", "name": name, "format": format,
             "bytes": raw["bytes"], "sha256": raw["sha256"], "scope": "server-deep",
@@ -615,7 +994,12 @@ async def _finish(root, job, process, spawning, waiting, cancellation):
 async def audit_bytes(content: bytes, *, name: str, format: str, terms: list[str],
                       temp_root: Path, timeout_seconds: float = 35,
                       cancel_event: asyncio.Event | None = None,
-                      on_event: Callable | None = None) -> dict[str, Any]:
+                      on_event: Callable | None = None,
+                      include_roadshow_defense: bool = False,
+                      report_payload: dict[str, Any] | None = None,
+                      draft_answers: Any = None,
+                      include_jury_rubric: bool = False,
+                      questionnaire_payload: dict[str, Any] | list[dict[str, Any]] | None = None) -> dict[str, Any]:
     name, format, terms = validate_input(name, format, terms)
     if not isinstance(content, bytes) or not content:
         raise PreflightError("preflight_empty")
@@ -692,6 +1076,22 @@ async def audit_bytes(content: bytes, *, name: str, format: str, terms: list[str
         value = response.get("result")
         validate_report(value, name=name, format=format, terms=terms, source_bytes=len(content),
                         source_hash=hashlib.sha256(content).hexdigest(), cleaned=False)
+        if include_roadshow_defense or draft_answers is not None or include_jury_rubric:
+            effective_payload = (
+                report_payload
+                if isinstance(report_payload, dict)
+                else _extract_lightweight_payload_from_bytes(content, name=name, format=format)
+            )
+            if include_roadshow_defense or draft_answers is not None:
+                value["roadshowDefense"] = build_roadshow_defense_preflight_summary(
+                    effective_payload,
+                    draft_answers=draft_answers,
+                )
+            if include_jury_rubric:
+                value["juryRubric"] = build_jury_rubric_preflight_summary(
+                    effective_payload,
+                    questionnaire_payload=questionnaire_payload,
+                )
         completed = True
         return value
     except asyncio.CancelledError:

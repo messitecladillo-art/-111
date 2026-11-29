@@ -1,8 +1,12 @@
 import {
+  COMPANION_IPC_CHANNEL,
   DEFAULT_LINES,
   PET_STATES,
   SLASH_COMMANDS,
+  isSafeFrameSpecifier,
   mapAgentEventToPetState,
+  sanitizeCompanionText,
+  validateHostIpcEnvelope,
 } from './pet-contract.js';
 import {
   petRigCss,
@@ -15,7 +19,7 @@ const STATE_LABELS = Object.freeze({
   thinking: '推演中',
   working: '撰写中',
   awaiting_approval: '待确认',
-  redteam_alert: '红队告警',
+  redteam_alert: '质控预警',
   error: '异常中断',
   done: '已完成',
   dragging: '拎起来了',
@@ -41,25 +45,47 @@ function escapeHtml(value) {
     .replaceAll("'", '&#39;');
 }
 
+function prefersReducedMotion() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  } catch {
+    return false;
+  }
+}
+
 export function resolveSpriteFrameUrl(framePath, { spriteBaseUrl = '', frameObjectUrls = null } = {}) {
-  const normalized = String(framePath || '').replaceAll('\\', '/').replace(/^\.\//, '');
+  const raw = String(framePath || '').trim();
+  if (!isSafeFrameSpecifier(raw)) return '';
+  const normalized = raw.replaceAll('\\', '/').replace(/^\.\//u, '');
   if (!normalized) return '';
   if (frameObjectUrls && typeof frameObjectUrls === 'object') {
-    if (frameObjectUrls[normalized]) return frameObjectUrls[normalized];
+    if (Object.prototype.hasOwnProperty.call(frameObjectUrls, normalized) && frameObjectUrls[normalized]) {
+      return frameObjectUrls[normalized];
+    }
     const baseName = normalized.split('/').pop();
-    if (baseName && frameObjectUrls[baseName]) return frameObjectUrls[baseName];
+    if (
+      baseName &&
+      Object.prototype.hasOwnProperty.call(frameObjectUrls, baseName) &&
+      frameObjectUrls[baseName]
+    ) {
+      return frameObjectUrls[baseName];
+    }
   }
-  if (/^(https?:|data:|blob:|asset:|tauri:)/i.test(normalized)) {
+  if (/^(?:https?:|data:image\/(?:png|webp|gif|jpeg);base64,|blob:|asset:|tauri:)/iu.test(normalized)) {
     return normalized;
   }
-  const prefix = String(spriteBaseUrl || '').replace(/\/+$/, '');
+  const prefix = String(spriteBaseUrl || '').replace(/\/+$/u, '');
+  if (prefix && /["'<>]/u.test(prefix)) return '';
   return prefix ? `${prefix}/${normalized}` : normalized;
 }
 
 export function filterSlashCommands(query) {
   const text = String(query || '').trimStart();
   if (!text.startsWith('/')) return [];
-  const token = text.split(/\s+/)[0].toLowerCase();
+  const token = text.split(/\s+/u)[0].toLowerCase();
   return SLASH_COMMANDS.filter((item) => item.cmd.toLowerCase().startsWith(token));
 }
 
@@ -391,7 +417,6 @@ ${rootSelector} .evix-pet-cmd-input {
   font-family: inherit;
   color: var(--pet-ink);
   background: #fafafa;
-  outline: none;
 }
 
 ${rootSelector} .evix-pet-cmd-input:focus {
@@ -448,6 +473,76 @@ ${rootSelector} .evix-pet-slash-hint {
   color: #71717a;
   font-size: 10.5px;
 }
+
+${rootSelector} .evix-pet-bubble-close:focus-visible,
+${rootSelector} .evix-pet-pill:focus-visible,
+${rootSelector} .evix-pet-cmd-toggle:focus-visible,
+${rootSelector} .evix-pet-cmd-input:focus-visible,
+${rootSelector} .evix-pet-cmd-submit:focus-visible,
+${rootSelector} .evix-pet-slash-item:focus-visible,
+${rootSelector} .evix-pet-file-chip button:focus-visible {
+  outline: 2px solid var(--pet-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ${rootSelector} .evix-pet-bubble,
+  ${rootSelector} .evix-pet-pill,
+  ${rootSelector} .evix-pet-stage,
+  ${rootSelector} .evix-pet-drop-hint {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  ${rootSelector} .evix-pet-bubble,
+  ${rootSelector} .evix-pet-hud,
+  ${rootSelector} .evix-pet-cmdbar {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+    box-shadow: none;
+  }
+  ${rootSelector} .evix-pet-bubble::after {
+    background: Canvas;
+    border-color: CanvasText;
+  }
+  ${rootSelector} .evix-pet-pill,
+  ${rootSelector} .evix-pet-cmd-toggle,
+  ${rootSelector} .evix-pet-cmd-submit,
+  ${rootSelector} .evix-pet-slash-item {
+    background: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+  ${rootSelector} .evix-pet-pill:hover,
+  ${rootSelector} .evix-pet-cmd-toggle:hover,
+  ${rootSelector} .evix-pet-cmd-submit:hover,
+  ${rootSelector} .evix-pet-slash-item.is-active {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+  ${rootSelector} .evix-pet-cmd-input {
+    background: Field;
+    color: FieldText;
+    border: 1px solid CanvasText;
+  }
+  ${rootSelector} .evix-pet-dot {
+    background: Highlight;
+  }
+  ${rootSelector} .evix-pet-bubble-close:focus-visible,
+  ${rootSelector} .evix-pet-pill:focus-visible,
+  ${rootSelector} .evix-pet-cmd-toggle:focus-visible,
+  ${rootSelector} .evix-pet-cmd-input:focus-visible,
+  ${rootSelector} .evix-pet-cmd-submit:focus-visible,
+  ${rootSelector} .evix-pet-slash-item:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
 `;
 }
 
@@ -478,10 +573,10 @@ export function createDesktopPetWidget(options = {}) {
   } = options;
 
   if (!container) {
-    throw new Error('createDesktopPetWidget requires a container element');
+    throw new Error('初始化桌面伴侣需要有效的挂载容器元素。');
   }
   if (!initialSkin) {
-    throw new Error('createDesktopPetWidget requires a resolved skin');
+    throw new Error('初始化桌面伴侣需要已校验的外观配置。');
   }
 
   if (autoInjectStyles) {
@@ -501,6 +596,7 @@ export function createDesktopPetWidget(options = {}) {
   let reactionTimer = null;
   let activeSlashIndex = 0;
   let currentOffset = { x: 0, y: 0 };
+  const ipcDetachers = [];
 
   const root = document.createElement('div');
   root.className = 'evix-pet-shell';
@@ -516,10 +612,10 @@ export function createDesktopPetWidget(options = {}) {
     </div>
     <div class="evix-pet-stage" title="点击互动 · 双击唤出指令栏 · 拖拽移动">
       <div class="evix-pet-avatar-slot"></div>
-      <div class="evix-pet-drop-hint">放开手，交给 EVI-X 处理</div>
+      <div class="evix-pet-drop-hint">放开手，交给证见预检</div>
     </div>
     <div class="evix-pet-hud">
-      <span class="evix-pet-dot" data-state="${escapeHtml(state)}"></span>
+      <span class="evix-pet-dot" data-state="${escapeHtml(state)}" aria-hidden="true"></span>
       <span class="evix-pet-hud-name"></span>
       <span class="evix-pet-hud-state">${escapeHtml(STATE_LABELS[state] || state)}</span>
       <button type="button" class="evix-pet-cmd-toggle" title="快捷键 Ctrl+Alt+B" aria-label="打开或收起快捷指令栏">/</button>
@@ -527,7 +623,7 @@ export function createDesktopPetWidget(options = {}) {
     <form class="evix-pet-cmdbar" hidden>
       <div class="evix-pet-cmd-files" hidden></div>
       <div class="evix-pet-cmd-row">
-        <input class="evix-pet-cmd-input" type="text" aria-label="快捷指令输入" placeholder="输入研究指令或键入 / 查看快捷命令…" autocomplete="off" />
+        <input class="evix-pet-cmd-input" type="text" maxlength="400" aria-label="快捷指令输入" placeholder="输入研究指令或键入 / 查看快捷命令…" autocomplete="off" />
         <button class="evix-pet-cmd-submit" type="submit">发送</button>
       </div>
       <div class="evix-pet-slash-list" hidden></div>
@@ -611,7 +707,7 @@ export function createDesktopPetWidget(options = {}) {
     };
     imgEl.src = resolvedFrames[0];
 
-    if (resolvedFrames.length > 1) {
+    if (resolvedFrames.length > 1 && !prefersReducedMotion()) {
       const fps = Math.max(1, Math.min(24, Number(spriteEl.dataset.fps || 4)));
       spriteTimer = setInterval(() => {
         frameIdx = (frameIdx + 1) % resolvedFrames.length;
@@ -625,7 +721,10 @@ export function createDesktopPetWidget(options = {}) {
     badgeEl.textContent = label;
     badgeEl.setAttribute('data-state', state);
     dotEl.setAttribute('data-state', state);
-    hudNameEl.textContent = skin.persona?.displayName || skin.name || skin.id;
+    hudNameEl.textContent = sanitizeCompanionText(
+      skin.persona?.displayName || skin.name || skin.id,
+      80,
+    );
     hudStateEl.textContent = label;
   }
 
@@ -678,7 +777,8 @@ export function createDesktopPetWidget(options = {}) {
 
   function say(text, { durationMs = 4500, actions = [], tone = 'neutral' } = {}) {
     clearBubbleTimer();
-    bubbleTextEl.textContent = text || pickLine(skin.persona?.lines, state);
+    const rawLine = text || pickLine(skin.persona?.lines, state);
+    bubbleTextEl.textContent = sanitizeCompanionText(rawLine, 260);
     bubbleEl.setAttribute('data-tone', tone);
     bubbleEl.classList.remove('is-hidden');
 
@@ -692,7 +792,7 @@ export function createDesktopPetWidget(options = {}) {
               class="evix-pet-pill"
               data-action-id="${escapeHtml(act.id || '')}"
               data-action-cmd="${escapeHtml(act.command || '')}"
-            >${escapeHtml(act.label || act.command || '执行')}</button>
+            >${escapeHtml(sanitizeCompanionText(act.label || act.command || '执行', 40))}</button>
           `,
         )
         .join('');
@@ -714,9 +814,9 @@ export function createDesktopPetWidget(options = {}) {
   }
 
   function triggerBounce() {
+    if (prefersReducedMotion()) return;
     if (reactionTimer) clearTimeout(reactionTimer);
     stageEl.classList.remove('is-happy-bounce');
-    // Force reflow so rapid clicks replay animation cleanly
     void stageEl.offsetWidth;
     stageEl.classList.add('is-happy-bounce');
     reactionTimer = setTimeout(() => {
@@ -819,7 +919,7 @@ export function createDesktopPetWidget(options = {}) {
   }
 
   async function submitCommand(rawInput) {
-    const text = String(rawInput || '').trim();
+    const text = sanitizeCompanionText(rawInput, 400);
     if (!text && attachedFiles.length === 0) return;
     const filesSnapshot = [...attachedFiles];
     attachedFiles = [];
@@ -827,7 +927,7 @@ export function createDesktopPetWidget(options = {}) {
     renderFilesBar();
     renderSlashSuggestions();
 
-    const parsedCommand = text.startsWith('/') ? text.split(/\s+/)[0] : '';
+    const parsedCommand = text.startsWith('/') ? text.split(/\s+/u)[0] : '';
     setState('thinking', {
       lineOverride: text
         ? `收到“${text}”，正在派发给证见执行…`
@@ -844,6 +944,60 @@ export function createDesktopPetWidget(options = {}) {
         state,
       });
     }
+  }
+
+  function attachHostIpcBridge({ hostWindow = null, allowedOrigins = [], targetOrigin = '' } = {}) {
+    const origins = Array.isArray(allowedOrigins) ? allowedOrigins.filter(Boolean) : [];
+    if (origins.length === 0 || origins.includes('*')) {
+      throw new Error('绑定桌面壳通信桥必须提供显式受信任来源白名单，禁止使用通配符。');
+    }
+    if (targetOrigin && (targetOrigin === '*' || !origins.includes(targetOrigin))) {
+      throw new Error('目标发送来源必须位于受信任白名单之内。');
+    }
+    const win = hostWindow || (typeof window !== 'undefined' ? window : null);
+    if (!win || typeof win.addEventListener !== 'function') {
+      throw new Error('当前环境缺少可用的窗口事件总线。');
+    }
+
+    const handleMessage = (event) => {
+      const checked = validateHostIpcEnvelope(event, { allowedOrigins: origins });
+      if (!checked.ok) return;
+      if (checked.type === 'agent_event') {
+        applyAgentEvent(checked.payload);
+      } else if (checked.type === 'set_state' && checked.payload.state) {
+        setState(checked.payload.state, {
+          summary: checked.payload.summary,
+          source: 'host_ipc',
+        });
+      } else if (checked.type === 'say' && checked.payload.text) {
+        say(checked.payload.text);
+      }
+    };
+
+    win.addEventListener('message', handleMessage);
+    const detach = () => win.removeEventListener('message', handleMessage);
+    ipcDetachers.push(detach);
+
+    return {
+      detach,
+      sendToHost(peerWindow, type, payload = {}) {
+        const resolvedOrigin = targetOrigin || origins[0];
+        if (!peerWindow || typeof peerWindow.postMessage !== 'function') {
+          throw new Error('缺少有效的宿主窗口句柄。');
+        }
+        peerWindow.postMessage(
+          {
+            channel: COMPANION_IPC_CHANNEL,
+            type: String(type || 'companion_command'),
+            payload: {
+              ...payload,
+              raw: payload.raw ? sanitizeCompanionText(payload.raw, 400) : '',
+            },
+          },
+          resolvedOrigin,
+        );
+      },
+    };
   }
 
   // Hit-zone + pointer dragging handling
@@ -913,7 +1067,6 @@ export function createDesktopPetWidget(options = {}) {
       return;
     }
 
-    // Normal click interaction
     triggerBounce();
     if (hitZone === 'head') {
       say(pickLine(skin.persona?.lines, 'headpat'), { durationMs: 3500 });
@@ -931,7 +1084,6 @@ export function createDesktopPetWidget(options = {}) {
     toggleCommandBar();
   };
 
-  // Drag & drop files onto pet stage
   const handleDragOver = (event) => {
     if (!event.dataTransfer?.types?.includes('Files')) return;
     event.preventDefault();
@@ -945,25 +1097,25 @@ export function createDesktopPetWidget(options = {}) {
   const handleDrop = (event) => {
     event.preventDefault();
     stageEl.classList.remove('is-file-over');
-    const files = Array.from(event.dataTransfer?.files || []);
+    const files = Array.from(event.dataTransfer?.files || []).slice(0, 12);
     if (files.length === 0) return;
 
     attachedFiles = [
       ...attachedFiles,
       ...files.map((file) => ({
-        name: file.name,
+        name: sanitizeCompanionText(file.name, 120) || '未命名文件',
         size: file.size,
         type: file.type,
         file,
       })),
-    ];
+    ].slice(0, 20);
 
     const dropLine = pickLine(skin.persona?.lines, 'fileDrop');
     say(`${dropLine}（已挂载 ${files.length} 份文件）`, {
       durationMs: 5500,
       actions: [
         { id: 'draft', label: '纳入写作上下文', command: '/draft' },
-        { id: 'audit', label: '做红队体检', command: '/audit' },
+        { id: 'audit', label: '做合规体检', command: '/audit' },
       ],
     });
     openCommandBar();
@@ -972,7 +1124,6 @@ export function createDesktopPetWidget(options = {}) {
     }
   };
 
-  // Bubble + HUD + Command bar events
   const handleBubbleClick = (event) => {
     if (event.target === bubbleCloseBtn) {
       hideBubble();
@@ -1100,6 +1251,7 @@ export function createDesktopPetWidget(options = {}) {
     closeCommandBar,
     toggleCommandBar,
     setDesktopMode,
+    attachHostIpcBridge,
     resetPosition() {
       currentOffset = { x: 0, y: 0 };
       root.style.transform = '';
@@ -1118,6 +1270,10 @@ export function createDesktopPetWidget(options = {}) {
       clearSpriteTicker();
       clearBubbleTimer();
       if (reactionTimer) clearTimeout(reactionTimer);
+      while (ipcDetachers.length > 0) {
+        const detach = ipcDetachers.pop();
+        detach();
+      }
       stageEl.removeEventListener('pointerdown', handlePointerDown);
       stageEl.removeEventListener('pointermove', handlePointerMove);
       stageEl.removeEventListener('pointerup', handlePointerUp);

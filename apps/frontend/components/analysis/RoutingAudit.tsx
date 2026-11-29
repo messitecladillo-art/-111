@@ -14,7 +14,7 @@ export default function RoutingAudit({mapping,table,missingCodes,current,invalid
   const counts=assessment?.questionCounts.find(q=>q.questionId===question?.id);
   if(!questions.length)return null;
   return <section className={styles.panel} aria-label="跳题与应答范围">
-    <header className={styles.header}><div><span className={styles.eyebrow}>RESPONSE UNIVERSE</span><h3>先确认应答范围，再检查跳题</h3><p>逐题检查父题与嵌套条件，再为每次分析确定共同应答范围。</p></div><span className={styles.state} data-ready={confirmed}>{confirmed?'本版策略已确认':'需要确认分析口径'}</span></header>
+    <header className={styles.header}><div><span className={styles.eyebrow}>应答资格范围</span><h3>先确认应答范围，再检查跳题</h3><p>逐题检查父题与嵌套条件，再为每次分析确定共同应答范围。</p></div><span className={styles.state} data-ready={confirmed}>{confirmed?'本版策略已确认':'需要确认分析口径'}</span></header>
     <div className={styles.body}>
       <div className={styles.inspect}><label>选择条件题检查<select value={question.id} onChange={e=>setChoice(e.target.value)}>{questions.map(q=><option key={q.id} value={q.id}>{q.variable} · {q.text||'未填写题干'}</option>)}</select></label><p>{question.text}</p></div>
       {!current||invalidMissing?<p className={styles.warning} role="status">请确认当前问卷与数据对应，并修复缺失代码后重新检查。</p>:assessment?.problems.length?<div className={styles.warning} role="status">{assessment.problems.join(' ')}</div>:counts&&<>

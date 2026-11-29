@@ -1,3 +1,4 @@
+import { canonical, hashValue } from './canonical-json.ts';
 import { parseQuestionnaire, questionnaireIssues, rejectDuplicateMembers, type Questionnaire, type DesignQuestion } from './questionnaire.ts';
 import { finiteNumber, type SurveyTable } from './survey-analysis.ts';
 import type { AnalysisMethod } from './analysis-recipes.ts';
@@ -15,14 +16,7 @@ export type Assignment = { questionId: string; column: string; representation: '
 export type Mapping = { design: Questionnaire; assignments: Assignment[]; confirmed: string | null; sourceSignature: string | null };
 export type DesignSnapshot = { design: Questionnaire; pending: boolean; topicBinding?:TopicQuestionnaireBinding|null; topicRestoreOrigin?:TopicBindingRestoreOrigin|null; editRevision?:number };
 export type DesignTransfer = { id: string; snapshot: DesignSnapshot };
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonical((value as Record<string,unknown>)[k])}`).join(',')}}`;
-  return JSON.stringify(value);
-}
-export async function hashValue(value: unknown): Promise<string> {
-  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical(value))))].map(b=>b.toString(16).padStart(2,'0')).join('');
-}
+export { canonical, hashValue };
 export function snapshotSignature(value: DesignSnapshot): string { return canonical(value); }
 export async function datasetIdentity(sourceHash: string, encoding: string, table: SurveyTable): Promise<DatasetIdentity> {
   const identity = { sourceHash, parser:PARSER_VERSION as typeof PARSER_VERSION, encoding, delimiter:table.delimiter, headers:table.headers, rows:table.rows.length };

@@ -1,11 +1,125 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { parseOfficeFilename, parseOfficeLabel } from "@/lib/office-model";
-import styles from "./OfficeFileLibrary.module.css";
+import type { AiBlindComplianceLedger } from "@/lib/blind-and-ai-compliance-ledger";
+import type { CitationProvenanceLedger } from "@/lib/citation-provenance-ledger";
+import type { CompetitionSubmissionManifest } from "@/lib/competition-submission-bundle";
+import type { CrossChapterConsistencyLedger } from "@/lib/cross-chapter-consistency-ledger";
+import type { DefenseRehearsalPack } from "@/lib/defense-rehearsal-simulator";
+import type { Draft, DraftSummary, EditorContent } from "@/lib/editor-model";
 import { EDITOR_RECOVERY_EVENT } from "@/lib/editor-recovery";
+import type { ExecutivePolicyBriefResult } from "@/lib/executive-policy-brief";
+import type { MixedMethodsTriangulationResult } from "@/lib/fdr-and-triangulation-weaver";
+import { parseOfficeFilename, parseOfficeLabel } from "@/lib/office-model";
+import type { PageBudgetAndDensityPlan } from "@/lib/page-budget-and-density-planner";
+import type { Questionnaire } from "@/lib/questionnaire";
+import { useKeyedListMotion } from "../motion/useWorkspaceMotion";
+import styles from "./OfficeFileLibrary.module.css";
 import OnlyOfficeEditor from "./OnlyOfficeEditor";
-import {useKeyedListMotion} from "../motion/useWorkspaceMotion";
+
+export const EDITION17_SUBMISSION_BUNDLE_PIECES = [
+  {
+    code: "01",
+    filename: "01_参赛调查报告正本卷.docx",
+    badge: "正本卷",
+    summary: "含封面、摘要、目录、正文与参考文献，总页数严控在 65 页以内",
+  },
+  {
+    code: "02",
+    filename: "02_独立附录与可复现材料卷.docx",
+    badge: "附录卷",
+    summary: "单独成册承载脱敏调查问卷、变量编码簿、四阶清洗台账与智能辅助透明声明",
+  },
+  {
+    code: "03",
+    filename: "03_总决赛10页路演答辩稿.pptx",
+    badge: "路演稿",
+    summary: "10 页结论先行宽屏幻灯片，逐页附四段式评委追问防守演讲备注",
+  },
+  {
+    code: "04",
+    filename: "04_评委追问防守手卡与合规自检清单.md",
+    badge: "手卡与清单",
+    summary: "含四大问辩口径红线核对表及 submission-manifest.json 逐文件指纹账本",
+  },
+] as const;
+
+export type OfficeFileLibraryProps = {
+  content?: EditorContent | null;
+  questionnaire?: Questionnaire | null;
+  onUpdateContent?: (next: EditorContent) => boolean;
+};
+
+type ExecutiveBriefModuleType = typeof import("@/lib/executive-policy-brief");
+type DefenseRehearsalModuleType = typeof import("@/lib/defense-rehearsal-simulator");
+type ComplianceLedgerModuleType = typeof import("@/lib/blind-and-ai-compliance-ledger");
+type FdrTriangulationModuleType = typeof import("@/lib/fdr-and-triangulation-weaver");
+type ConsistencyLedgerModuleType = typeof import("@/lib/cross-chapter-consistency-ledger");
+type PageBudgetModuleType = typeof import("@/lib/page-budget-and-density-planner");
+type CitationProvenanceModuleType = typeof import("@/lib/citation-provenance-ledger");
+
+type TriangulationAppendixBundle = {
+  section: EditorContent["report"][number];
+  appendixSection: EditorContent["report"][number];
+  triangulation: MixedMethodsTriangulationResult;
+  markdown: string;
+  booktabsMarkdown: string;
+};
+
+let rehearsalModulePromise: Promise<DefenseRehearsalModuleType> | null = null;
+function loadDefenseRehearsalModule(): Promise<DefenseRehearsalModuleType> {
+  if (!rehearsalModulePromise) {
+    rehearsalModulePromise = import("@/lib/defense-rehearsal-simulator");
+  }
+  return rehearsalModulePromise;
+}
+
+let complianceModulePromise: Promise<ComplianceLedgerModuleType> | null = null;
+function loadComplianceLedgerModule(): Promise<ComplianceLedgerModuleType> {
+  if (!complianceModulePromise) {
+    complianceModulePromise = import("@/lib/blind-and-ai-compliance-ledger");
+  }
+  return complianceModulePromise;
+}
+
+let triangulationModulePromise: Promise<FdrTriangulationModuleType> | null = null;
+function loadTriangulationModule(): Promise<FdrTriangulationModuleType> {
+  if (!triangulationModulePromise) {
+    triangulationModulePromise = import("@/lib/fdr-and-triangulation-weaver");
+  }
+  return triangulationModulePromise;
+}
+
+let consistencyModulePromise: Promise<ConsistencyLedgerModuleType> | null = null;
+function loadConsistencyLedgerModule(): Promise<ConsistencyLedgerModuleType> {
+  if (!consistencyModulePromise) {
+    consistencyModulePromise = import("@/lib/cross-chapter-consistency-ledger");
+  }
+  return consistencyModulePromise;
+}
+
+let pageBudgetModulePromise: Promise<PageBudgetModuleType> | null = null;
+function loadPageBudgetModule(): Promise<PageBudgetModuleType> {
+  if (!pageBudgetModulePromise) {
+    pageBudgetModulePromise = import("@/lib/page-budget-and-density-planner");
+  }
+  return pageBudgetModulePromise;
+}
+
+let citationModulePromise: Promise<CitationProvenanceModuleType> | null = null;
+function loadCitationProvenanceModule(): Promise<CitationProvenanceModuleType> {
+  if (!citationModulePromise) {
+    citationModulePromise = import("@/lib/citation-provenance-ledger");
+  }
+  return citationModulePromise;
+}
+
+type BundleReceipt = {
+  zipFilename: string;
+  zipBytes: number;
+  zipSha256: string;
+  manifest: CompetitionSubmissionManifest;
+};
 
 type OfficeKind = "docx" | "pptx";
 type OfficeFile = { id: string; filename: string; kind: OfficeKind; revision: number; sha256: string; size: number; updatedAt: string };
@@ -64,7 +178,7 @@ async function jsonRequest(url: string, signal: AbortSignal, init?: RequestInit)
 }
 async function ensureSession(signal: AbortSignal) {
   const establish = async () => { signal.throwIfAborted(); await jsonRequest("/api/drafts/session", signal, { method: "POST" }); };
-  if (navigator.locks) await navigator.locks.request("evix-editor-session-v1", { signal }, establish);
+  if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request("evix-editor-session-v1", { signal }, establish);
   else await establish();
 }
 function isScopeError(error: unknown) { return error instanceof FileServiceError && ([401, 403].includes(error.status) || /scope_changed|scope_mismatch/.test(error.code)); }
@@ -79,7 +193,7 @@ function recoveryDeadline(value: string | null, now: number) {
 function recoveryExpiredNow(value: string | null) { return value !== null && Date.parse(value) <= Date.now(); }
 async function digest(bytes: ArrayBuffer) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(n => n.toString(16).padStart(2, "0")).join(""); }
 
-export default function OfficeFileLibrary() {
+export default function OfficeFileLibrary({ content = null, questionnaire = null, onUpdateContent }: OfficeFileLibraryProps = {}) {
   const inputId = useId();
   const [files, setFiles] = useState<OfficeFile[]>([]);
   const [active, setActive] = useState<OfficeFile | null>(null);
@@ -88,6 +202,42 @@ export default function OfficeFileLibrary() {
   const [mode, setMode] = useState<"new" | "version">("new");
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState<Task["kind"] | null>(null);
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundleReceipt, setBundleReceipt] = useState<BundleReceipt | null>(null);
+  const [includeExecutivePolicyBrief, setIncludeExecutivePolicyBrief] = useState(false);
+  const [briefMod, setBriefMod] = useState<ExecutiveBriefModuleType | null>(null);
+  const [remoteBrief, setRemoteBrief] = useState<ExecutivePolicyBriefResult | null>(null);
+  const [briefBusy, setBriefBusy] = useState<"preview" | "append" | null>(null);
+  const [briefCopyStatus, setBriefCopyStatus] = useState("");
+  const [includeRehearsalGuide, setIncludeRehearsalGuide] = useState(false);
+  const [rehearsalMod, setRehearsalMod] = useState<DefenseRehearsalModuleType | null>(null);
+  const [remoteRehearsal, setRemoteRehearsal] = useState<DefenseRehearsalPack | null>(null);
+  const [rehearsalBusy, setRehearsalBusy] = useState(false);
+  const [rehearsalCopyStatus, setRehearsalCopyStatus] = useState("");
+  const [includeComplianceLedger, setIncludeComplianceLedger] = useState(false);
+  const [complianceMod, setComplianceMod] = useState<ComplianceLedgerModuleType | null>(null);
+  const [remoteCompliance, setRemoteCompliance] = useState<AiBlindComplianceLedger | null>(null);
+  const [complianceBusy, setComplianceBusy] = useState(false);
+  const [complianceCopyStatus, setComplianceCopyStatus] = useState("");
+  const [triangulationMod, setTriangulationMod] = useState<FdrTriangulationModuleType | null>(null);
+  const [remoteTriangulation, setRemoteTriangulation] = useState<TriangulationAppendixBundle | null>(null);
+  const [triangulationBusy, setTriangulationBusy] = useState<"preview" | "append" | null>(null);
+  const [triangulationCopyStatus, setTriangulationCopyStatus] = useState("");
+  const [includeConsistencyLedger, setIncludeConsistencyLedger] = useState(false);
+  const [consistencyMod, setConsistencyMod] = useState<ConsistencyLedgerModuleType | null>(null);
+  const [remoteConsistency, setRemoteConsistency] = useState<CrossChapterConsistencyLedger | null>(null);
+  const [consistencyBusy, setConsistencyBusy] = useState<"preview" | "append" | null>(null);
+  const [consistencyCopyStatus, setConsistencyCopyStatus] = useState("");
+  const [includePageBudgetPlanner, setIncludePageBudgetPlanner] = useState(false);
+  const [pageBudgetMod, setPageBudgetMod] = useState<PageBudgetModuleType | null>(null);
+  const [remotePageBudget, setRemotePageBudget] = useState<PageBudgetAndDensityPlan | null>(null);
+  const [pageBudgetBusy, setPageBudgetBusy] = useState<"preview" | "append" | null>(null);
+  const [pageBudgetCopyStatus, setPageBudgetCopyStatus] = useState("");
+  const [includeCitationProvenanceLedger, setIncludeCitationProvenanceLedger] = useState(false);
+  const [citationMod, setCitationMod] = useState<CitationProvenanceModuleType | null>(null);
+  const [remoteCitation, setRemoteCitation] = useState<CitationProvenanceLedger | null>(null);
+  const [citationBusy, setCitationBusy] = useState<"preview" | "append" | "reorder" | null>(null);
+  const [citationCopyStatus, setCitationCopyStatus] = useState("");
   const [connection, setConnection] = useState<"loading" | "ready" | "unavailable" | "error" | "scope-blocked">("loading");
   const [storage, setStorage] = useState<Library["storage"] | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
@@ -95,6 +245,14 @@ export default function OfficeFileLibrary() {
   const [error, setError] = useState("");
   const [conflictStep, setConflictStep] = useState<"none" | "refresh" | "reselect">("none");
   const alive = useRef(false), epoch = useRef(0), operation = useRef<Task | null>(null);
+  const bundleController = useRef<AbortController | null>(null);
+  const briefController = useRef<AbortController | null>(null);
+  const rehearsalController = useRef<AbortController | null>(null);
+  const complianceController = useRef<AbortController | null>(null);
+  const triangulationController = useRef<AbortController | null>(null);
+  const consistencyController = useRef<AbortController | null>(null);
+  const pageBudgetController = useRef<AbortController | null>(null);
+  const citationController = useRef<AbortController | null>(null);
   const scope = useRef(""), scopeBlocked = useRef(false), available = useRef(false);
   const identityTransition = useRef(false);
   const [identityFrozen, setIdentityFrozen] = useState(false);
@@ -183,7 +341,7 @@ export default function OfficeFileLibrary() {
     let cancelled = false; alive.current = true;
     Promise.resolve().then(() => { if (!cancelled) void loadLibrary(); });
     const urls = blobUrls.current;
-    return () => { cancelled = true; alive.current = false; operation.current?.controller.abort(); operation.current = null; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort(); urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+    return () => { cancelled = true; alive.current = false; operation.current?.controller.abort(); operation.current = null; bundleController.current?.abort(); bundleController.current = null; briefController.current?.abort(); briefController.current = null; rehearsalController.current?.abort(); rehearsalController.current = null; complianceController.current?.abort(); complianceController.current = null; triangulationController.current?.abort(); triangulationController.current = null; consistencyController.current?.abort(); consistencyController.current = null; pageBudgetController.current?.abort(); pageBudgetController.current = null; citationController.current?.abort(); citationController.current = null; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort(); urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
   }, [loadLibrary]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (pickedRef.current || operation.current?.kind === "upload") { event.preventDefault(); event.returnValue = ""; } };
@@ -193,8 +351,16 @@ export default function OfficeFileLibrary() {
     const freeze = () => {
       identityTransition.current = true; scopeBlocked.current = true; available.current = false;
       epoch.current += 1; operation.current?.controller.abort(); operation.current = null;
+      bundleController.current?.abort(); bundleController.current = null;
+      briefController.current?.abort(); briefController.current = null;
+      rehearsalController.current?.abort(); rehearsalController.current = null;
+      complianceController.current?.abort(); complianceController.current = null;
+      triangulationController.current?.abort(); triangulationController.current = null;
+      consistencyController.current?.abort(); consistencyController.current = null;
+      pageBudgetController.current?.abort(); pageBudgetController.current = null;
+      citationController.current?.abort(); citationController.current = null;
       recoveryEpoch.current += 1; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort();
-      setIdentityFrozen(true); setBusy(null); setConnection("scope-blocked");
+      setIdentityFrozen(true); setBusy(null); setBundleBusy(false); setBriefBusy(null); setRehearsalBusy(false); setComplianceBusy(false); setTriangulationBusy(null); setConsistencyBusy(null); setPageBudgetBusy(null); setCitationBusy(null); setConnection("scope-blocked");
       setRecoveryBusy(null);
       setError("身份恢复已启动，当前文件选择保留，所有文件请求已暂停。请先处理未保存内容，再手动刷新页面；不会自动切换文件归属。");
     };
@@ -335,21 +501,2099 @@ export default function OfficeFileLibrary() {
     } catch (failure) { if (currentRecovery()) showFailure(failure, "冲突副本下载失败，服务器记录未改变。"); }
     finally { if (recoveryDownloadController.current === controller) recoveryDownloadController.current = null; if (alive.current && recoveryEpoch.current === expectedEpoch) setRecoveryBusy(null); }
   }
+  async function resolveActiveDraft(
+    signal: AbortSignal,
+  ): Promise<{ content: EditorContent; draftId: string | null; draftTitle: string | null } | null> {
+    if (content) {
+      return { content, draftId: null, draftTitle: null };
+    }
+    const editorModel = await import("@/lib/editor-model");
+    if (signal.aborted) return null;
+    let resolvedContent: EditorContent | null = null;
+    let draftId: string | null = null;
+    let draftTitle: string | null = null;
+    try {
+      await ensureSession(signal);
+      const listRes = await jsonRequest("/api/drafts", signal, { headers: scopeHeaders() });
+      const drafts = (listRes.value as { drafts?: DraftSummary[]; scope?: string })?.drafts ?? [];
+      const listScope = (listRes.value as { scope?: string })?.scope;
+      if (scope.current && listScope && listScope !== scope.current) {
+        freezeScope();
+        return null;
+      }
+      if (drafts.length > 0) {
+        const detailRes = await jsonRequest(`/api/drafts/${drafts[0].id}`, signal, { headers: scopeHeaders() });
+        const rawDraft = (detailRes.value as { draft?: Draft })?.draft;
+        if (rawDraft?.content) {
+          resolvedContent = editorModel.parseEditorContent(rawDraft.content);
+          draftId = rawDraft.id ?? drafts[0].id;
+          draftTitle = typeof rawDraft.title === "string" ? rawDraft.title : null;
+        }
+      }
+    } catch (draftErr) {
+      if (isScopeError(draftErr)) {
+        freezeScope();
+        return null;
+      }
+    }
+    if (!resolvedContent) {
+      resolvedContent = editorModel.createEditorContent();
+    }
+    return { content: resolvedContent, draftId, draftTitle };
+  }
+  async function exportDualVolumeSubmissionBundle() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current) return;
+    const controller = new AbortController();
+    bundleController.current = controller;
+    setBundleBusy(true); setError(""); setNotice("");
+    try {
+      const resolved = await resolveActiveDraft(controller.signal);
+      if (!resolved) return;
+      const targetContent = resolved.content;
+
+      const bundleMod = await import("@/lib/competition-submission-bundle");
+      if (controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = await bundleMod.buildCompetitionSubmissionZip(targetContent, {
+        questionnaire,
+        includeExecutivePolicyBrief: includeExecutivePolicyBrief,
+        includeDefenseRehearsalGuide: includeRehearsalGuide,
+        includeComplianceLedger: includeComplianceLedger,
+        includeConsistencyLedger: includeConsistencyLedger,
+        includePageBudgetPlanner: includePageBudgetPlanner,
+        includeCitationProvenanceLedger: includeCitationProvenanceLedger,
+      });
+      if (controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+
+      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function" && typeof document !== "undefined") {
+        const url = URL.createObjectURL(built.zipBlob);
+        blobUrls.current.add(url);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = built.zipFilename;
+        link.click();
+        setTimeout(() => { URL.revokeObjectURL(url); blobUrls.current.delete(url); }, 60_000);
+      }
+
+      setBundleReceipt({
+        zipFilename: built.zipFilename,
+        zipBytes: built.zipBytes.byteLength,
+        zipSha256: built.zipSha256,
+        manifest: built.manifest,
+      });
+      setNotice(
+        `已生成第十七届国赛双卷交付压缩包：${built.zipFilename}（正本约 ${built.manifest.pageLedger.mainEstimatedPages} / ${built.manifest.pageLedger.mainPageLimit} 页，独立附录 ${built.manifest.pageLedger.appendixSectionCount} 节，路演 ${built.manifest.pageLedger.roadshowSlideCount} 页${includeExecutivePolicyBrief ? "，已附带致决策部门一页纸实证政策内参专报" : ""}${includeRehearsalGuide ? "，已附带 10 分钟陈述计时与二阶追问预案" : ""}${includeComplianceLedger ? "，已附带双盲核验与智能辅助工具规范披露台账" : ""}${includeConsistencyLedger ? "，已附带全卷跨章统计口径与图表数值一致性对账单" : ""}${includePageBudgetPlanner ? "，已附带正本 65 页篇幅配比与图表密度精算单" : ""}${includeCitationProvenanceLedger ? "，已附带参考文献 GB/T 7714 著录与引文溯源核验台账" : ""}）。`,
+      );
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "双卷四件套打包未完成，请核对当前报告草稿后重试。");
+      }
+    } finally {
+      if (bundleController.current === controller) bundleController.current = null;
+      if (alive.current) setBundleBusy(false);
+    }
+  }
+  async function previewExecutivePolicyBrief() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current) return;
+    const controller = new AbortController();
+    briefController.current = controller;
+    setBriefBusy("preview"); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        briefMod ?? import("@/lib/executive-policy-brief"),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildExecutivePolicyBrief(resolved.content, questionnaire);
+      if (alive.current) {
+        setBriefMod(loadedMod);
+        setRemoteBrief(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "政策内参专报预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (briefController.current === controller) briefController.current = null;
+      if (alive.current) setBriefBusy(null);
+    }
+  }
+  async function copyExecutivePolicyBriefMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentBrief = content && briefMod
+      ? briefMod.buildExecutivePolicyBrief(content, questionnaire)
+      : remoteBrief;
+    if (!currentBrief) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          briefMod ?? import("@/lib/executive-policy-brief"),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentBrief = loadedMod.buildExecutivePolicyBrief(resolved.content, questionnaire);
+        if (alive.current) {
+          setBriefMod(loadedMod);
+          setRemoteBrief(currentBrief);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取政策内参文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentBrief.markdown);
+        if (alive.current) {
+          setBriefCopyStatus(`已复制单页内参 Markdown（共 ${currentBrief.charCount} 字）。`);
+        }
+      } else if (alive.current) {
+        setBriefCopyStatus("当前环境不支持自动写入剪贴板，请展开下方单页内参全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setBriefCopyStatus("剪贴板写入未获授权，请展开下方单页内参全文手动复制。");
+      }
+    }
+  }
+  async function appendExecutivePolicyBriefToVolume() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current) return;
+    const controller = new AbortController();
+    briefController.current = controller;
+    setBriefBusy("append"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        briefMod ?? import("@/lib/executive-policy-brief"),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildExecutivePolicyBrief(resolved.content, questionnaire);
+      const nextContent = loadedMod.upsertExecutivePolicyBriefAppendix(resolved.content, questionnaire);
+      if (onUpdateContent) {
+        if (!onUpdateContent(nextContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || built.briefTitle,
+            content: nextContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setBriefMod(loadedMod);
+        setRemoteBrief(loadedMod.buildExecutivePolicyBrief(nextContent, questionnaire));
+        setNotice(`已将“${built.appendixSection.title}”写入独立附录章节，不挤占正本 65 页上限。`);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "政策内参专报写入独立附录未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (briefController.current === controller) briefController.current = null;
+      if (alive.current) setBriefBusy(null);
+    }
+  }
+  async function previewDefenseRehearsalPack() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current) return;
+    const controller = new AbortController();
+    rehearsalController.current = controller;
+    setRehearsalBusy(true); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        rehearsalMod ?? loadDefenseRehearsalModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildDefenseRehearsalPack(resolved.content, questionnaire);
+      if (alive.current) {
+        setRehearsalMod(loadedMod);
+        setRemoteRehearsal(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "陈述计时手卡与二阶追问预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (rehearsalController.current === controller) rehearsalController.current = null;
+      if (alive.current) setRehearsalBusy(false);
+    }
+  }
+  async function copyDefenseRehearsalMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentPack = content && rehearsalMod
+      ? rehearsalMod.buildDefenseRehearsalPack(content, questionnaire)
+      : remoteRehearsal;
+    if (!currentPack) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          rehearsalMod ?? loadDefenseRehearsalModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentPack = loadedMod.buildDefenseRehearsalPack(resolved.content, questionnaire);
+        if (alive.current) {
+          setRehearsalMod(loadedMod);
+          setRemoteRehearsal(currentPack);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取陈述计时手卡与二阶追问文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentPack.markdown);
+        if (alive.current) {
+          setRehearsalCopyStatus(
+            `已复制《${currentPack.handcardFileName}》全文（10 页共 ${currentPack.totalAllocatedSeconds} 秒 · ${currentPack.crossExamChains.length} 组二阶追问）。`,
+          );
+        }
+      } else if (alive.current) {
+        setRehearsalCopyStatus("当前环境不支持自动写入剪贴板，请展开下方手卡全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setRehearsalCopyStatus("剪贴板写入未获授权，请展开下方手卡全文手动复制。");
+      }
+    }
+  }
+  async function previewComplianceLedger() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current) return;
+    const controller = new AbortController();
+    complianceController.current = controller;
+    setComplianceBusy(true); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        complianceMod ?? loadComplianceLedgerModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildBlindAndAiComplianceLedger(resolved.content, questionnaire);
+      if (alive.current) {
+        setComplianceMod(loadedMod);
+        setRemoteCompliance(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "双盲核验与智能辅助工具规范披露台账生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (complianceController.current === controller) complianceController.current = null;
+      if (alive.current) setComplianceBusy(false);
+    }
+  }
+  async function copyComplianceLedgerMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentLedger = content && complianceMod
+      ? complianceMod.buildBlindAndAiComplianceLedger(content, questionnaire)
+      : remoteCompliance;
+    if (!currentLedger) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          complianceMod ?? loadComplianceLedgerModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentLedger = loadedMod.buildBlindAndAiComplianceLedger(resolved.content, questionnaire);
+        if (alive.current) {
+          setComplianceMod(loadedMod);
+          setRemoteCompliance(currentLedger);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取双盲核验与规范披露台账文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentLedger.markdown);
+        if (alive.current) {
+          setComplianceCopyStatus(
+            `已复制《${currentLedger.ledgerFileName}》全文（12 维通过 ${currentLedger.blindScanSummary.passedDimensions}/${currentLedger.blindScanSummary.totalDimensions} · 5 阶段权责核定）。`,
+          );
+        }
+      } else if (alive.current) {
+        setComplianceCopyStatus("当前环境不支持自动写入剪贴板，请展开下方披露台账全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setComplianceCopyStatus("剪贴板写入未获授权，请展开下方披露台账全文手动复制。");
+      }
+    }
+  }
+  async function previewMixedTriangulationAppendix() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current) return;
+    const controller = new AbortController();
+    triangulationController.current = controller;
+    setTriangulationBusy("preview"); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        triangulationMod ?? loadTriangulationModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildMixedTriangulationAppendixFromContent(resolved.content, questionnaire);
+      if (alive.current) {
+        setTriangulationMod(loadedMod);
+        setRemoteTriangulation(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "质性定量三角互证对照表预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (triangulationController.current === controller) triangulationController.current = null;
+      if (alive.current) setTriangulationBusy(null);
+    }
+  }
+  async function copyMixedTriangulationMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentBundle = content && triangulationMod
+      ? triangulationMod.buildMixedTriangulationAppendixFromContent(content, questionnaire)
+      : remoteTriangulation;
+    if (!currentBundle) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          triangulationMod ?? loadTriangulationModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentBundle = loadedMod.buildMixedTriangulationAppendixFromContent(resolved.content, questionnaire);
+        if (alive.current) {
+          setTriangulationMod(loadedMod);
+          setRemoteTriangulation(currentBundle);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取质性定量三角互证对照表文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentBundle.markdown);
+        if (alive.current) {
+          setTriangulationCopyStatus(
+            `已复制《${currentBundle.appendixSection.title}》标准三线表与方法学说明（Cohen's κ = ${currentBundle.triangulation.cohensKappa.toFixed(3)} · 互证完整率 ${(currentBundle.triangulation.concordanceRate * 100).toFixed(1)}%）。`,
+          );
+        }
+      } else if (alive.current) {
+        setTriangulationCopyStatus("当前环境不支持自动写入剪贴板，请展开下方三角互证说明全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setTriangulationCopyStatus("剪贴板写入未获授权，请展开下方三角互证说明全文手动复制。");
+      }
+    }
+  }
+  async function upsertMixedTriangulationToVolume() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current) return;
+    const controller = new AbortController();
+    triangulationController.current = controller;
+    setTriangulationBusy("append"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        triangulationMod ?? loadTriangulationModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildMixedTriangulationAppendixFromContent(resolved.content, questionnaire);
+      const nextContent = loadedMod.upsertMixedTriangulationAppendix(resolved.content, questionnaire);
+      if (onUpdateContent) {
+        if (!onUpdateContent(nextContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || nextContent.title,
+            content: nextContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setTriangulationMod(loadedMod);
+        setRemoteTriangulation(loadedMod.buildMixedTriangulationAppendixFromContent(nextContent, questionnaire));
+        setNotice(`已将“${built.appendixSection.title}”（${built.appendixSection.id}）生成/更新至独立附录卷，不挤占正本 65 页上限。`);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "质性定量三角互证附录写入未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (triangulationController.current === controller) triangulationController.current = null;
+      if (alive.current) setTriangulationBusy(null);
+    }
+  }
+  async function previewCrossChapterConsistencyLedger() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current) return;
+    const controller = new AbortController();
+    consistencyController.current = controller;
+    setConsistencyBusy("preview"); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        consistencyMod ?? loadConsistencyLedgerModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildCrossChapterConsistencyLedger(resolved.content, questionnaire);
+      if (alive.current) {
+        setConsistencyMod(loadedMod);
+        setRemoteConsistency(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "全卷跨章统计口径一致性对账表预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (consistencyController.current === controller) consistencyController.current = null;
+      if (alive.current) setConsistencyBusy(null);
+    }
+  }
+  async function copyCrossChapterConsistencyMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentLedger = content && consistencyMod
+      ? consistencyMod.buildCrossChapterConsistencyLedger(content, questionnaire)
+      : remoteConsistency;
+    if (!currentLedger) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          consistencyMod ?? loadConsistencyLedgerModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentLedger = loadedMod.buildCrossChapterConsistencyLedger(resolved.content, questionnaire);
+        if (alive.current) {
+          setConsistencyMod(loadedMod);
+          setRemoteConsistency(currentLedger);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取全卷跨章统计口径一致性对账单文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentLedger.markdown);
+        if (alive.current) {
+          setConsistencyCopyStatus(
+            `已复制《${currentLedger.ledgerFileName}》全文（5 类载体 · ${currentLedger.checkedMetricCount} 项指标 · ${currentLedger.statusLabel}）。`,
+          );
+        }
+      } else if (alive.current) {
+        setConsistencyCopyStatus("当前环境不支持自动写入剪贴板，请展开下方对账单全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setConsistencyCopyStatus("剪贴板写入未获授权，请展开下方对账单全文手动复制。");
+      }
+    }
+  }
+  async function upsertCrossChapterConsistencyToVolume() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current) return;
+    const controller = new AbortController();
+    consistencyController.current = controller;
+    setConsistencyBusy("append"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        consistencyMod ?? loadConsistencyLedgerModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildCrossChapterConsistencyLedger(resolved.content, questionnaire);
+      const nextContent = loadedMod.upsertCrossChapterConsistencyAppendix(resolved.content, questionnaire);
+      if (onUpdateContent) {
+        if (!onUpdateContent(nextContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || nextContent.title,
+            content: nextContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setConsistencyMod(loadedMod);
+        setRemoteConsistency(loadedMod.buildCrossChapterConsistencyLedger(nextContent, questionnaire));
+        setNotice(`已将“${built.appendixSection.title}”（${built.appendixSection.id}）生成/更新至独立附录卷，不挤占正本 65 页上限。`);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "全卷跨章统计口径对账附录写入未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (consistencyController.current === controller) consistencyController.current = null;
+      if (alive.current) setConsistencyBusy(null);
+    }
+  }
+  async function previewPageBudgetPlanner() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current) return;
+    const controller = new AbortController();
+    pageBudgetController.current = controller;
+    setPageBudgetBusy("preview"); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        pageBudgetMod ?? loadPageBudgetModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildPageBudgetAndDensityPlan(resolved.content, questionnaire);
+      if (alive.current) {
+        setPageBudgetMod(loadedMod);
+        setRemotePageBudget(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "正本 65 页篇幅配比与图表密度精算预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (pageBudgetController.current === controller) pageBudgetController.current = null;
+      if (alive.current) setPageBudgetBusy(null);
+    }
+  }
+  async function copyPageBudgetPlannerMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentPlan = content && pageBudgetMod
+      ? pageBudgetMod.buildPageBudgetAndDensityPlan(content, questionnaire)
+      : remotePageBudget;
+    if (!currentPlan) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          pageBudgetMod ?? loadPageBudgetModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentPlan = loadedMod.buildPageBudgetAndDensityPlan(resolved.content, questionnaire);
+        if (alive.current) {
+          setPageBudgetMod(loadedMod);
+          setRemotePageBudget(currentPlan);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取正本 65 页篇幅配比与图表密度精算单文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentPlan.markdown);
+        if (alive.current) {
+          setPageBudgetCopyStatus(
+            `已复制《${currentPlan.plannerFileName}》全文（${currentPlan.statusLabel} · 核心实证 ${currentPlan.empiricalCoreSharePct.toFixed(1)}%）。`,
+          );
+        }
+      } else if (alive.current) {
+        setPageBudgetCopyStatus("当前环境不支持自动写入剪贴板，请展开下方精算单全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setPageBudgetCopyStatus("剪贴板写入未获授权，请展开下方精算单全文手动复制。");
+      }
+    }
+  }
+  async function upsertPageBudgetAppendixToVolume() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current) return;
+    const controller = new AbortController();
+    pageBudgetController.current = controller;
+    setPageBudgetBusy("append"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        pageBudgetMod ?? loadPageBudgetModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildPageBudgetAndDensityPlan(resolved.content, questionnaire);
+      const nextContent = loadedMod.upsertPageBudgetDensityAppendix(resolved.content, questionnaire);
+      if (onUpdateContent) {
+        if (!onUpdateContent(nextContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || nextContent.title,
+            content: nextContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setPageBudgetMod(loadedMod);
+        setRemotePageBudget(loadedMod.buildPageBudgetAndDensityPlan(nextContent, questionnaire));
+        setNotice(`已将“${built.appendixSection.title}”（${built.appendixSection.id}）生成/更新至独立附录卷，不挤占正本 65 页上限。`);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "正本篇幅配比与图表密度附录写入未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (pageBudgetController.current === controller) pageBudgetController.current = null;
+      if (alive.current) setPageBudgetBusy(null);
+    }
+  }
+  async function previewCitationProvenanceLedger() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current) return;
+    const controller = new AbortController();
+    citationController.current = controller;
+    setCitationBusy("preview"); setError("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        citationMod ?? loadCitationProvenanceModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildCitationProvenanceLedger(resolved.content, questionnaire);
+      if (alive.current) {
+        setCitationMod(loadedMod);
+        setRemoteCitation(built);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "参考文献著录规范与引文溯源核验台账预览生成未完成，请稍后重试。");
+      }
+    } finally {
+      if (citationController.current === controller) citationController.current = null;
+      if (alive.current) setCitationBusy(null);
+    }
+  }
+  async function copyCitationProvenanceMarkdown() {
+    if (identityTransition.current || scopeBlocked.current) return;
+    let currentLedger = content && citationMod
+      ? citationMod.buildCitationProvenanceLedger(content, questionnaire)
+      : remoteCitation;
+    if (!currentLedger) {
+      const controller = new AbortController();
+      try {
+        const [resolved, loadedMod] = await Promise.all([
+          resolveActiveDraft(controller.signal),
+          citationMod ?? loadCitationProvenanceModule(),
+        ]);
+        if (!resolved || controller.signal.aborted) return;
+        currentLedger = loadedMod.buildCitationProvenanceLedger(resolved.content, questionnaire);
+        if (alive.current) {
+          setCitationMod(loadedMod);
+          setRemoteCitation(currentLedger);
+        }
+      } catch (failure) {
+        showFailure(failure, "读取参考文献引文溯源核验台账文本失败，请稍后重试。");
+        return;
+      }
+    }
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentLedger.markdown);
+        if (alive.current) {
+          setCitationCopyStatus(
+            `已复制《${currentLedger.ledgerFileName}》全文（1:1 覆盖 ${currentLedger.citedCount}/${currentLedger.referenceCount} · GB/T 7714 齐备 ${currentLedger.gbtCompletenessPct.toFixed(1)}%）。`,
+          );
+        }
+      } else if (alive.current) {
+        setCitationCopyStatus("当前环境不支持自动写入剪贴板，请展开下方引文溯源台账全文手动复制。");
+      }
+    } catch {
+      if (alive.current) {
+        setCitationCopyStatus("剪贴板写入未获授权，请展开下方引文溯源台账全文手动复制。");
+      }
+    }
+  }
+  async function reorderDraftReferencesByAppearance() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current) return;
+    const controller = new AbortController();
+    citationController.current = controller;
+    setCitationBusy("reorder"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        citationMod ?? loadCitationProvenanceModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const reorderedContent = loadedMod.reorderReferencesByFirstAppearance(resolved.content);
+      if (onUpdateContent) {
+        if (!onUpdateContent(reorderedContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可重排写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || reorderedContent.title,
+            content: reorderedContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setCitationMod(loadedMod);
+        setRemoteCitation(loadedMod.buildCitationProvenanceLedger(reorderedContent, questionnaire));
+        setNotice("已按正文首次引用顺序同步重排参考文献著录表，成稿标号与存储顺序 100% 单调对齐。");
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "参考文献顺序重排未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (citationController.current === controller) citationController.current = null;
+      if (alive.current) setCitationBusy(null);
+    }
+  }
+  async function upsertCitationProvenanceToVolume() {
+    if (identityTransition.current || scopeBlocked.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current) return;
+    const controller = new AbortController();
+    citationController.current = controller;
+    setCitationBusy("append"); setError(""); setNotice("");
+    try {
+      const [resolved, loadedMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        citationMod ?? loadCitationProvenanceModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) return;
+      const built = loadedMod.buildCitationProvenanceLedger(resolved.content, questionnaire);
+      const nextContent = loadedMod.upsertCitationProvenanceAppendix(resolved.content, questionnaire);
+      if (onUpdateContent) {
+        if (!onUpdateContent(nextContent)) {
+          if (alive.current) {
+            setError("当前报告草稿正在变更或暂不可写入，请核对保存状态后重试。");
+          }
+          return;
+        }
+      } else if (resolved.draftId) {
+        await jsonRequest(`/api/drafts/${resolved.draftId}`, controller.signal, {
+          method: "PUT",
+          headers: { ...scopeHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: resolved.draftTitle || nextContent.title,
+            content: nextContent,
+          }),
+        });
+      }
+      if (alive.current) {
+        setCitationMod(loadedMod);
+        setRemoteCitation(loadedMod.buildCitationProvenanceLedger(nextContent, questionnaire));
+        setNotice(`已将“${built.appendixSection.title}”（${built.appendixSection.id}）生成/更新至独立附录卷，不挤占正本 65 页上限。`);
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        showFailure(failure, "参考文献引文溯源附录写入未完成，请核对保存状态后重试。");
+      }
+    } finally {
+      if (citationController.current === controller) citationController.current = null;
+      if (alive.current) setCitationBusy(null);
+    }
+  }
   function reconnectIdentity() {
-    if (identityTransition.current || operation.current || !window.confirm("清空本页的文件选择，并重新连接当前身份？不会删除本地原件或已保存版本。请勿将未确认归属的材料上传到新身份。")) return;
+    if (identityTransition.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current || !window.confirm("清空本页的文件选择，并重新连接当前身份？不会删除本地原件或已保存版本。请勿将未确认归属的材料上传到新身份。")) return;
     recoveryEpoch.current += 1; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort();
     scope.current = ""; scopeBlocked.current = false; available.current = false; pending.current = null; activeRef.current = null; pickedRef.current = null; conflict.current = "none"; modeRef.current = "new";
-    setFiles([]); setActive(null); setVersions([]); setRecoveries([]); setRecoveryStatus("loading"); setRecoveryBusy(null); setPicked(null); setMode("new"); setLabel(""); setConflictStep("none"); setStorage(null); setConnection("loading");
+    setFiles([]); setActive(null); setVersions([]); setRecoveries([]); setRecoveryStatus("loading"); setRecoveryBusy(null); setPicked(null); setMode("new"); setLabel(""); setConflictStep("none"); setStorage(null); setConnection("loading"); setBundleReceipt(null); setRemoteBrief(null); setBriefCopyStatus(""); setRemoteRehearsal(null); setRehearsalCopyStatus(""); setRemoteCompliance(null); setComplianceCopyStatus(""); setRemoteTriangulation(null); setTriangulationCopyStatus(""); setRemoteConsistency(null); setConsistencyCopyStatus(""); setRemotePageBudget(null); setPageBudgetCopyStatus(""); setRemoteCitation(null); setCitationCopyStatus("");
     void loadLibrary();
   }
 
   const unavailable = connection !== "ready", blocked = connection === "scope-blocked";
-  const canUpload = !!picked && !!label.trim() && !busy && !unavailable && !blocked && conflictStep === "none" && (mode === "new" || !!active);
+  const activePolicyBrief = content && briefMod
+    ? briefMod.buildExecutivePolicyBrief(content, questionnaire)
+    : remoteBrief;
+  const activeRehearsalPack = content && rehearsalMod
+    ? rehearsalMod.buildDefenseRehearsalPack(content, questionnaire)
+    : remoteRehearsal;
+  const activeComplianceLedger = content && complianceMod
+    ? complianceMod.buildBlindAndAiComplianceLedger(content, questionnaire)
+    : remoteCompliance;
+  const activeTriangulationBundle = content && triangulationMod
+    ? triangulationMod.buildMixedTriangulationAppendixFromContent(content, questionnaire)
+    : remoteTriangulation;
+  const activeConsistencyLedger = content && consistencyMod
+    ? consistencyMod.buildCrossChapterConsistencyLedger(content, questionnaire)
+    : remoteConsistency;
+  const activePageBudgetPlan = content && pageBudgetMod
+    ? pageBudgetMod.buildPageBudgetAndDensityPlan(content, questionnaire)
+    : remotePageBudget;
+  const activeCitationLedger = content && citationMod
+    ? citationMod.buildCitationProvenanceLedger(content, questionnaire)
+    : remoteCitation;
+  const canUpload = !!picked && !!label.trim() && !busy && !bundleBusy && briefBusy === null && !rehearsalBusy && !complianceBusy && triangulationBusy === null && consistencyBusy === null && pageBudgetBusy === null && citationBusy === null && !unavailable && !blocked && conflictStep === "none" && (mode === "new" || !!active);
   const fileMotion=useKeyedListMotion<HTMLUListElement>({ids:files.map(file=>file.id),activeId:active?.id??null});
   const versionMotion=useKeyedListMotion<HTMLOListElement>({ids:[...versions].sort((a,b)=>b.revision-a.revision).map(version=>version.id)});
   return <section className={styles.library} aria-label="Office 原文件库">
     <header className={styles.heading}><div><span className={styles.kicker}>原始文稿 · 版本留存</span><h2>原文件，按版本保留。</h2><p>独立保存完整报告或演示文稿文件，与文本草稿分开管理。</p></div><span className={styles.storage} role="status" aria-live="polite" data-ready={connection === "ready"}>{connection === "loading" ? "正在连接存储" : connection === "ready" ? storage === "local-r2" ? "本机文档存储" : "云端文件库已连接" : "存储连接待恢复"}</span></header>
     <div className={styles.engineNote} data-configured={nativeConfigured}><strong>{nativeStatus === "ready" ? "在线协同编辑服务已就绪" : "浏览器在线协同编辑尚未连接"}</strong><p>{nativeStatus === "ready" ? "选择报告或演示文稿文件即可开始编辑。文档服务需保持运行；关闭编辑器后，服务器同步确认保存结果才会生成新版本。" : nativeStatus === "checking" ? "正在检查在线协同编辑接入状态；原文件上传和下载不受影响。" : "可先上传、下载和保存版本。浏览器内协同编辑需部署并连接在线文档服务。"}</p></div>
+    <section className={styles.uploadPanel} style={{ marginTop: 0, marginBottom: "20px" }} aria-label="第十七届国赛双卷四件套交付包">
+      <div className={styles.uploadIntro}>
+        <span className={styles.kicker}>第十七届参赛交付 · 正附分卷</span>
+        <h3>第十七届国赛双卷四件套交付包</h3>
+        <p>遵循正本不超过 65 页与附录单独成册硬规，按需拆分导出正本卷 .docx、独立附录卷 .docx、10 页路演 .pptx 与问辩手卡 .zip。</p>
+      </div>
+      <div className={styles.uploadControls}>
+        <div style={{ display: "grid", gap: "8px" }}>
+          {EDITION17_SUBMISSION_BUNDLE_PIECES.map(piece => (
+            <div
+              key={piece.code}
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px 12px",
+                padding: "8px 10px",
+                border: "1px solid var(--wb-line)",
+                borderRadius: "7px",
+                background: "var(--wb-well)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span className={styles.format}>{piece.badge}</span>
+                <strong style={{ fontSize: "13px" }}>{piece.filename}</strong>
+              </div>
+              <span style={{ fontSize: "12px", color: "var(--wb-muted)" }}>{piece.summary}</span>
+            </div>
+          ))}
+        </div>
+        {bundleReceipt && (
+          <div className={styles.selection} role="status">
+            <div>
+              <strong>{bundleReceipt.zipFilename}</strong>
+              <span>
+                {sizeLabel(bundleReceipt.zipBytes)} · 正本约 {bundleReceipt.manifest.pageLedger.mainEstimatedPages} /{" "}
+                {bundleReceipt.manifest.pageLedger.mainPageLimit} 页 · 独立附录{" "}
+                {bundleReceipt.manifest.pageLedger.appendixSectionCount} 节（约{" "}
+                {bundleReceipt.manifest.pageLedger.appendixEstimatedPages} 页） ·{" "}
+                {bundleReceipt.manifest.blindReview.passed ? "双盲匿名核验通过" : "含待人工复核身份线索"}
+              </span>
+              <details>
+                <summary>查看压缩包 SHA-256</summary>
+                <code>{bundleReceipt.zipSha256}</code>
+              </details>
+            </div>
+          </div>
+        )}
+        <details
+          aria-label="致决策部门一页纸实证政策内参专报"
+          data-testid="office-policy-brief-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>致决策部门一页纸实证政策内参专报（政企采纳备查件）</strong>
+            <span style={{ fontSize: "12px", color: "var(--wb-accent)" }}>
+              {activePolicyBrief
+                ? `${activePolicyBrief.documentNumber} · 共 ${activePolicyBrief.charCount} 字 · ${activePolicyBrief.blindSafety.passed ? "双盲匿名通过" : "待复核脱敏"}`
+                : "按需提炼主送部门 · 三条定量发现 · 30 天对照试点 · 止损红线"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 07_致决策部门一页纸实证政策内参专报.md"
+                checked={includeExecutivePolicyBrief}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludeExecutivePolicyBrief(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《07_致决策部门一页纸实证政策内参专报.md》（主送部门、三条定量发现与 30 天对照止损红线）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activePolicyBrief && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || blocked || identityFrozen}
+                  onClick={() => void previewExecutivePolicyBrief()}
+                >
+                  {briefBusy === "preview" ? "正在提炼政策内参…" : "生成一页纸政策内参预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyExecutivePolicyBriefMarkdown()}
+              >
+                复制单页内参 Markdown
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!!busy || bundleBusy || briefBusy !== null || blocked || identityFrozen}
+                onClick={() => void appendExecutivePolicyBriefToVolume()}
+              >
+                {briefBusy === "append" ? "正在写入独立附录…" : "一键写入独立附录章节"}
+              </button>
+            </div>
+            {briefCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {briefCopyStatus}
+              </p>
+            )}
+            {activePolicyBrief && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>专报标题：</strong>
+                    {activePolicyBrief.briefTitle}（{activePolicyBrief.documentNumber}）
+                  </div>
+                  <div>
+                    <strong>主送部门：</strong>
+                    {activePolicyBrief.recipientDepartment}
+                  </div>
+                  <div>
+                    <strong>核心母洞察：</strong>
+                    {activePolicyBrief.motherInsight}
+                  </div>
+                  <div>
+                    <strong>30 天对照试点与止损红线：</strong>
+                    {activePolicyBrief.budgetAndStopLoss.stopLossRedline}
+                  </div>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看单页内参 Markdown 全文（{activePolicyBrief.charCount} 字）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activePolicyBrief.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="总决赛10分钟陈述计时手卡与二阶追问预案"
+          data-testid="office-defense-rehearsal-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>总决赛 10 分钟陈述计时手卡与二阶追问预案（现场演练件）</strong>
+            <span style={{ fontSize: "12px", color: "var(--wb-accent)" }}>
+              {activeRehearsalPack
+                ? `总计 ${activeRehearsalPack.totalAllocatedSeconds} 秒 · 均速 ${activeRehearsalPack.pacingSummary.overallCpm} 字/分 · ${activeRehearsalPack.pacingSummary.pacingReady ? "10 页配速合规" : "含配速预警页"} · ${activeRehearsalPack.crossExamChains.length} 组二阶追问`
+                : "按需核算 10 页 600 秒黄金配速 · 210–240 字/分舒适带 · 6 组二阶连环追问"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 05_总决赛10分钟陈述计时手卡与二阶追问预案.md"
+                checked={includeRehearsalGuide}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludeRehearsalGuide(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《05_总决赛10分钟陈述计时手卡与二阶追问预案.md》（含 10 页 600 秒配速表与 6 组二阶追问预案）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activeRehearsalPack && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || blocked || identityFrozen}
+                  onClick={() => void previewDefenseRehearsalPack()}
+                >
+                  {rehearsalBusy ? "正在生成演练手卡…" : "生成 10 分钟计时手卡与追问预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyDefenseRehearsalMarkdown()}
+              >
+                复制计时与二阶追问手卡（.md）
+              </button>
+            </div>
+            {rehearsalCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {rehearsalCopyStatus}
+              </p>
+            )}
+            {activeRehearsalPack && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>配速核验汇总：</strong>
+                    {activeRehearsalPack.pacingSummary.headline}
+                  </div>
+                  <div>
+                    <strong>二阶连环追问防线：</strong>
+                    已生成 {activeRehearsalPack.crossExamChains.length} 组一阶质询与二阶深挖应答口径（
+                    {activeRehearsalPack.crossExamChains.map(c => c.dimensionLabel).join("、")}）
+                  </div>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看手卡 Markdown 全文（{activeRehearsalPack.handcardFileName}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activeRehearsalPack.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="双盲匿名核验与智能辅助工具规范披露台账"
+          data-testid="office-compliance-ledger-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>双盲匿名核验与智能辅助工具规范披露台账（第 06 件合规备查件）</strong>
+            <span style={{ fontSize: "12px", color: activeComplianceLedger && !activeComplianceLedger.compliancePassed ? "var(--wb-risk)" : "var(--wb-accent)" }}>
+              {activeComplianceLedger
+                ? `12 维通过 ${activeComplianceLedger.blindScanSummary.passedDimensions}/${activeComplianceLedger.blindScanSummary.totalDimensions} · 5 阶段权责核定 · ${activeComplianceLedger.compliancePassed ? "双盲与责任合规" : "含待整改线索"}`
+                : "按需执行 12 维双盲深扫 · 五阶段智能辅助工具权责边界核定"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 06_双盲匿名核验与智能辅助工具规范披露台账.md"
+                checked={includeComplianceLedger}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludeComplianceLedger(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《06_双盲匿名核验与智能辅助工具规范披露台账.md》（含 12 维双盲核验记录与五阶段人机权责标准三线表）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activeComplianceLedger && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || blocked || identityFrozen}
+                  onClick={() => void previewComplianceLedger()}
+                >
+                  {complianceBusy ? "正在扫描双盲与责任边界…" : "生成双盲与规范披露台账预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyComplianceLedgerMarkdown()}
+              >
+                复制规范披露台账（.md）
+              </button>
+            </div>
+            {complianceCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {complianceCopyStatus}
+              </p>
+            )}
+            {activeComplianceLedger && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>12 维双盲核验摘要：</strong>
+                    {activeComplianceLedger.headline}
+                  </div>
+                  <div>
+                    <strong>五阶段权责承诺：</strong>
+                    {activeComplianceLedger.dataIntegrityPledge.pledgeStatement}
+                  </div>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看披露台账 Markdown 全文（{activeComplianceLedger.ledgerFileName}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activeComplianceLedger.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="附录 质性深访三级编码与定量实证路径三角互证对照表"
+          data-testid="office-mixed-triangulation-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>附录 质性深访三级编码与定量实证路径三角互证对照表（混合互证附录件）</strong>
+            <span style={{ fontSize: "12px", color: activeTriangulationBundle && !activeTriangulationBundle.triangulation.triangulationPassed ? "var(--wb-risk)" : "var(--wb-accent)" }}>
+              {activeTriangulationBundle
+                ? `Cohen's κ = ${activeTriangulationBundle.triangulation.cohensKappa.toFixed(3)} · 互证完整率 ${(activeTriangulationBundle.triangulation.concordanceRate * 100).toFixed(1)}% · ${activeTriangulationBundle.triangulation.triangulationPassed ? "定性定量闭环互证" : "含待追踪分歧"}`
+                : "按需编织三级扎根编码 · Cohen's κ 信度与 BH-FDR 定量路径 1:1 互证三线表"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activeTriangulationBundle && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || blocked || identityFrozen}
+                  onClick={() => void previewMixedTriangulationAppendix()}
+                >
+                  {triangulationBusy === "preview" ? "正在编织三角互证矩阵…" : "生成质性定量三角互证三线表预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyMixedTriangulationMarkdown()}
+              >
+                复制三角互证三线表与方法说明（.md）
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || blocked || identityFrozen}
+                onClick={() => void upsertMixedTriangulationToVolume()}
+              >
+                {triangulationBusy === "append" ? "正在更新独立附录…" : "一键生成/更新三角互证附录节"}
+              </button>
+            </div>
+            {triangulationCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {triangulationCopyStatus}
+              </p>
+            )}
+            {activeTriangulationBundle && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>核心选择性范畴：</strong>
+                    {activeTriangulationBundle.triangulation.selectiveCoreTheme}（章节标识：{activeTriangulationBundle.appendixSection.id}）
+                  </div>
+                  <div>
+                    <strong>方法学互证说明：</strong>
+                    {activeTriangulationBundle.triangulation.nonCausalInterpretation}
+                  </div>
+                </div>
+                <div
+                  style={{
+                    overflowX: "auto",
+                    padding: "8px 10px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <table
+                    aria-label="质性三级编码与定量路径三角互证标准三线表"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      borderTop: "2px solid var(--wb-text)",
+                      borderBottom: "2px solid var(--wb-text)",
+                      fontSize: "11px",
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--wb-text)", textAlign: "left" }}>
+                        {activeTriangulationBundle.triangulation.headers.map((headerText, colIdx) => (
+                          <th key={colIdx} style={{ padding: "6px 8px", fontWeight: 600 }}>
+                            {headerText}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeTriangulationBundle.triangulation.rows.map((rowCells, rowIdx) => (
+                        <tr
+                          key={rowIdx}
+                          style={
+                            rowIdx === activeTriangulationBundle.triangulation.rows.length - 1
+                              ? { borderTop: "1px solid var(--wb-line)", fontWeight: 600 }
+                              : undefined
+                          }
+                        >
+                          {rowCells.map((cellText, cellIdx) => (
+                            <td key={cellIdx} style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                              {cellText}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看完整附录 Markdown 原文（{activeTriangulationBundle.appendixSection.title}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activeTriangulationBundle.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="附录 全卷跨章统计口径与图表数值一致性对账表"
+          data-testid="office-consistency-ledger-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>附录 全卷跨章统计口径与图表数值一致性对账表（第 08 件与独立附录件）</strong>
+            <span style={{ fontSize: "12px", color: activeConsistencyLedger && !activeConsistencyLedger.passed ? "var(--wb-risk)" : "var(--wb-accent)" }}>
+              {activeConsistencyLedger
+                ? `5 类载体 · ${activeConsistencyLedger.checkedMetricCount} 项指标 · ${activeConsistencyLedger.statusLabel}`
+                : "按需交叉比对摘要、正本、附录、10 页路演与政策内参的样本分母链及 Cronbach's α / KMO / R²"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 08_全卷跨章统计口径与图表数值一致性对账单.md"
+                checked={includeConsistencyLedger}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludeConsistencyLedger(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《08_全卷跨章统计口径与图表数值一致性对账单.md》（含五载体样本分母链与核心参数交叉对账标准三线表）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activeConsistencyLedger && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || blocked || identityFrozen}
+                  onClick={() => void previewCrossChapterConsistencyLedger()}
+                >
+                  {consistencyBusy === "preview" ? "正在交叉对账五类载体…" : "生成全卷跨章一致性对账表预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyCrossChapterConsistencyMarkdown()}
+              >
+                复制跨章一致性对账单（.md）
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || blocked || identityFrozen}
+                onClick={() => void upsertCrossChapterConsistencyToVolume()}
+              >
+                {consistencyBusy === "append" ? "正在更新独立附录…" : "一键生成/更新跨章对账附录节"}
+              </button>
+            </div>
+            {consistencyCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {consistencyCopyStatus}
+              </p>
+            )}
+            {activeConsistencyLedger && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>五载体核验结论：</strong>
+                    {activeConsistencyLedger.statusLabel}（章节标识：{activeConsistencyLedger.appendixSection.id}）
+                  </div>
+                  <div>
+                    <strong>跨章口径说明：</strong>
+                    {activeConsistencyLedger.summaryText}
+                  </div>
+                </div>
+                {activeConsistencyLedger.conflicts.length > 0 && (
+                  <div
+                    role="alert"
+                    aria-label="跨载体数值冲突清单"
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      padding: "8px 10px",
+                      border: "1px solid var(--wb-risk)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      color: "var(--wb-risk)",
+                    }}
+                  >
+                    {activeConsistencyLedger.conflicts.map((item, idx) => (
+                      <div key={`${item.metricId}-${idx}`}>
+                        <strong>{item.metricLabel}（{item.conflictingLocation}）：</strong>
+                        {item.detail} 建议修复：{item.suggestedFix}。
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div
+                  style={{
+                    overflowX: "auto",
+                    padding: "8px 10px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <table
+                    aria-label="全卷跨章统计口径与图表数值一致性标准三线表"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      borderTop: "2px solid var(--wb-text)",
+                      borderBottom: "2px solid var(--wb-text)",
+                      fontSize: "11px",
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--wb-text)", textAlign: "left" }}>
+                        {activeConsistencyLedger.tableHeaders.map((headerText, colIdx) => (
+                          <th key={colIdx} style={{ padding: "6px 8px", fontWeight: 600 }}>
+                            {headerText}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeConsistencyLedger.metricRows.map(row => (
+                        <tr key={row.id} style={{ borderTop: "1px solid var(--wb-line)" }}>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {String(row.index).padStart(2, "0")} {row.label}
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top", fontWeight: 600 }}>
+                            {row.canonicalValue}
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {[row.observedByCarrier.abstract, row.observedByCarrier.main_body]
+                              .filter(Boolean)
+                              .join(" / ") || "同基准一致"}
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {[
+                              row.observedByCarrier.standalone_appendix,
+                              row.observedByCarrier.roadshow_slides,
+                              row.observedByCarrier.executive_brief,
+                            ]
+                              .filter(Boolean)
+                              .join(" / ") || "同基准一致"}
+                          </td>
+                          <td
+                            style={{
+                              padding: "6px 8px",
+                              verticalAlign: "top",
+                              fontWeight: 600,
+                              color: row.passed ? "var(--wb-accent)" : "var(--wb-risk)",
+                            }}
+                          >
+                            {row.passed ? "一致通过" : "存在冲突"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看对账单 Markdown 原文（{activeConsistencyLedger.ledgerFileName}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activeConsistencyLedger.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="附录 正本篇幅配比与图表密度核验台账"
+          data-testid="office-page-budget-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>附录 正本篇幅配比与图表密度核验台账（第 09 件精算单与独立附录件）</strong>
+            <span
+              style={{
+                fontSize: "12px",
+                color: activePageBudgetPlan && !activePageBudgetPlan.passed ? "var(--wb-risk)" : "var(--wb-accent)",
+              }}
+            >
+              {activePageBudgetPlan
+                ? `${activePageBudgetPlan.statusLabel} · 核心实证 ${activePageBudgetPlan.empiricalCoreSharePct.toFixed(1)}% · 绪论 ${activePageBudgetPlan.introSharePct.toFixed(1)}%`
+                : "按需精算正本 65 页版心折算、六大板块黄金占比与连表无述/纯文密度"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 09_正本65页篇幅配比与图表密度精算单.md"
+                checked={includePageBudgetPlanner}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludePageBudgetPlanner(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《09_正本65页篇幅配比与图表密度精算单.md》（含正本 65 页折算水位、六大板块黄金配比三线表与图文呼吸密度诊断）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activePageBudgetPlan && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || blocked || identityFrozen}
+                  onClick={() => void previewPageBudgetPlanner()}
+                >
+                  {pageBudgetBusy === "preview" ? "正在精算版心与密度…" : "生成正本 65 页篇幅与密度精算预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyPageBudgetPlannerMarkdown()}
+              >
+                复制篇幅与密度精算单（.md）
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || blocked || identityFrozen}
+                onClick={() => void upsertPageBudgetAppendixToVolume()}
+              >
+                {pageBudgetBusy === "append" ? "正在更新独立附录…" : "一键生成/更新篇幅密度附录节"}
+              </button>
+            </div>
+            {pageBudgetCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {pageBudgetCopyStatus}
+              </p>
+            )}
+            {activePageBudgetPlan && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>正本 65 页精算结论：</strong>
+                    {activePageBudgetPlan.statusLabel}（安全余量{" "}
+                    {activePageBudgetPlan.safetyMarginPages >= 0
+                      ? `+${activePageBudgetPlan.safetyMarginPages}`
+                      : activePageBudgetPlan.safetyMarginPages}{" "}
+                    页 · 独立附录约 {activePageBudgetPlan.appendixEstimatedPages} 页 · 章节标识：
+                    {activePageBudgetPlan.appendixSection.id}）
+                  </div>
+                  <div>
+                    <strong>版心与密度说明：</strong>
+                    {activePageBudgetPlan.summaryText}
+                  </div>
+                </div>
+                {activePageBudgetPlan.warnings.length > 0 && (
+                  <div
+                    role="alert"
+                    aria-label="篇幅配比与密度预警清单"
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      padding: "8px 10px",
+                      border: "1px solid var(--wb-risk)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      color: "var(--wb-risk)",
+                    }}
+                  >
+                    {activePageBudgetPlan.warnings.map((item, idx) => (
+                      <div key={`${item.code}-${idx}`}>
+                        <strong>{item.location}：</strong>
+                        {item.detail}（调优建议：{item.remediation}）
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div
+                  style={{
+                    overflowX: "auto",
+                    padding: "8px 10px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <table
+                    aria-label="正本六大板块篇幅配比与图表密度标准三线表"
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      borderTop: "2px solid var(--wb-text)",
+                      borderBottom: "2px solid var(--wb-text)",
+                      fontSize: "11px",
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--wb-text)", textAlign: "left" }}>
+                        {activePageBudgetPlan.tableHeaders.map((headerText, colIdx) => (
+                          <th key={colIdx} style={{ padding: "6px 8px", fontWeight: 600 }}>
+                            {headerText}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activePageBudgetPlan.pillars.map(pillar => (
+                        <tr key={pillar.id} style={{ borderTop: "1px solid var(--wb-line)" }}>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {String(pillar.index).padStart(2, "0")} {pillar.label}
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {pillar.sectionCount} 节
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top", fontWeight: 600 }}>
+                            {pillar.estimatedPages.toFixed(1)} 页
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {pillar.sharePct.toFixed(1)}%
+                          </td>
+                          <td style={{ padding: "6px 8px", verticalAlign: "top" }}>
+                            {pillar.goldenRangeText}
+                          </td>
+                          <td
+                            style={{
+                              padding: "6px 8px",
+                              verticalAlign: "top",
+                              fontWeight: 600,
+                              color:
+                                pillar.status === "optimal"
+                                  ? "var(--wb-accent)"
+                                  : pillar.status === "not_applicable"
+                                    ? "var(--wb-muted)"
+                                    : "var(--wb-risk)",
+                            }}
+                          >
+                            {pillar.statusLabel}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看精算单 Markdown 原文（{activePageBudgetPlan.plannerFileName}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activePageBudgetPlan.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="附录 参考文献著录规范与引文溯源核验台账"
+          data-testid="office-citation-provenance-panel"
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>附录 参考文献著录规范与引文溯源核验台账（第 10 件整十收官件与独立附录件）</strong>
+            <span
+              style={{
+                fontSize: "12px",
+                color: activeCitationLedger && !activeCitationLedger.passed ? "var(--wb-risk)" : "var(--wb-accent)",
+              }}
+            >
+              {activeCitationLedger
+                ? `1:1 引用 ${activeCitationLedger.citedCount}/${activeCitationLedger.referenceCount}（${activeCitationLedger.coveragePct.toFixed(1)}%） · GB/T 7714 齐备 ${activeCitationLedger.gbtCompletenessPct.toFixed(1)}% · ${activeCitationLedger.statusLabel}`
+                : "按需核验 GB/T 7714—2015 文献要素、1:1 引用闭环、顺序编码单调递增与防伪造占位引文"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                aria-label="打包时附带 10_参考文献GB7714著录与引文溯源核验台账.md"
+                checked={includeCitationProvenanceLedger}
+                disabled={!!busy || bundleBusy || blocked || identityFrozen}
+                onChange={event => setIncludeCitationProvenanceLedger(event.target.checked)}
+              />
+              <span>
+                打包交付压缩包时同步附带《10_参考文献GB7714著录与引文溯源核验台账.md》（集齐 01..10 整十件旗舰竞赛交付包）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+              {!activeCitationLedger && (
+                <button
+                  type="button"
+                  disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || citationBusy !== null || blocked || identityFrozen}
+                  onClick={() => void previewCitationProvenanceLedger()}
+                >
+                  {citationBusy === "preview" ? "正在核验引文溯源…" : "生成参考文献引文溯源预览"}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={blocked || identityFrozen}
+                onClick={() => void copyCitationProvenanceMarkdown()}
+              >
+                复制引文溯源核验台账（.md）
+              </button>
+              <button
+                type="button"
+                disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || citationBusy !== null || blocked || identityFrozen}
+                onClick={() => void reorderDraftReferencesByAppearance()}
+              >
+                {citationBusy === "reorder" ? "正在按首次引用重排…" : "按首次引用顺序重排文献"}
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || citationBusy !== null || blocked || identityFrozen}
+                onClick={() => void upsertCitationProvenanceToVolume()}
+              >
+                {citationBusy === "append" ? "正在更新独立附录…" : "一键生成/更新引文溯源附录节"}
+              </button>
+            </div>
+            {citationCopyStatus && (
+              <p className={styles.notice} role="status" style={{ margin: 0 }}>
+                {citationCopyStatus}
+              </p>
+            )}
+            {activeCitationLedger && (
+              <div style={{ display: "grid", gap: "8px", fontSize: "12px", lineHeight: 1.7 }}>
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--wb-line)",
+                    borderRadius: "7px",
+                    background: "var(--wb-solid)",
+                  }}
+                >
+                  <div>
+                    <strong>GB/T 7714—2015 核验结论：</strong>
+                    {activeCitationLedger.statusLabel}（底层存储顺序：
+                    {activeCitationLedger.storedOrderAligned ? "已与正文首引对齐" : "可一键按首引重排"} · 章节标识：
+                    {activeCitationLedger.appendixSection.id}）
+                  </div>
+                  <div>
+                    <strong>引文溯源与闭环说明：</strong>
+                    {activeCitationLedger.summaryText}
+                  </div>
+                </div>
+                {activeCitationLedger.warnings.length > 0 && (
+                  <div
+                    role="alert"
+                    aria-label="参考文献溯源与著录预警清单"
+                    style={{
+                      display: "grid",
+                      gap: "4px",
+                      padding: "8px 10px",
+                      border: "1px solid var(--wb-risk)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      color: "var(--wb-risk)",
+                    }}
+                  >
+                    {activeCitationLedger.warnings.map((item, idx) => (
+                      <div key={`${item.code}-${idx}`}>
+                        <strong>{item.location}：</strong>
+                        {item.message}（整改建议：{item.suggestion}）
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {activeCitationLedger.rows.length > 0 && (
+                  <div
+                    style={{
+                      overflowX: "auto",
+                      padding: "8px 10px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                    }}
+                  >
+                    <table
+                      aria-label="参考文献GB7714著录与引文溯源标准三线表"
+                      style={{
+                        width: "100%",
+                        borderCollapse: "collapse",
+                        borderTop: "2px solid var(--wb-text)",
+                        borderBottom: "2px solid var(--wb-text)",
+                        fontSize: "11px",
+                      }}
+                    >
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid var(--wb-text)", textAlign: "left" }}>
+                          {activeCitationLedger.tableHeaders.map((headerText, colIdx) => (
+                            <th key={colIdx} style={{ padding: "6px 8px", fontWeight: 600 }}>
+                              {headerText}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeCitationLedger.rows.map((rowCells, rowIdx) => (
+                          <tr key={rowIdx} style={{ borderTop: "1px solid var(--wb-line)" }}>
+                            {rowCells.map((cellText, cellIdx) => (
+                              <td
+                                key={cellIdx}
+                                style={{
+                                  padding: "6px 8px",
+                                  verticalAlign: "top",
+                                  fontWeight: cellIdx === 0 || cellIdx === 6 ? 600 : 400,
+                                  color:
+                                    cellIdx === 6
+                                      ? cellText === "合规闭环"
+                                        ? "var(--wb-accent)"
+                                        : "var(--wb-risk)"
+                                      : undefined,
+                                }}
+                              >
+                                {cellText}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <details>
+                  <summary style={{ cursor: "pointer", color: "var(--wb-accent)" }}>
+                    展开查看核验台账 Markdown 原文（{activeCitationLedger.ledgerFileName}）
+                  </summary>
+                  <pre
+                    style={{
+                      margin: "8px 0 0",
+                      padding: "10px 12px",
+                      border: "1px solid var(--wb-line)",
+                      borderRadius: "7px",
+                      background: "var(--wb-solid)",
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                      fontFamily: "inherit",
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {activeCitationLedger.markdown}
+                  </pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <div className={styles.submitRow}>
+          <button
+            type="button"
+            className={styles.primary}
+            disabled={!!busy || bundleBusy || briefBusy !== null || rehearsalBusy || complianceBusy || triangulationBusy !== null || consistencyBusy !== null || pageBudgetBusy !== null || citationBusy !== null || blocked || identityFrozen}
+            onClick={() => void exportDualVolumeSubmissionBundle()}
+          >
+            {bundleBusy ? "正在拆分双卷并打包四件套…" : "一键打包双卷四件套（.zip）"}
+          </button>
+          <span>
+            {content
+              ? `已绑定当前报告草稿（共 ${content.report.length} 节），点击即可按双卷规范拆分打包下载。`
+              : "按需动态加载双卷打包组件，不占用首屏资源；自动读取当前保存草稿并生成逐文件指纹清单。"}
+          </span>
+        </div>
+      </div>
+    </section>
     {storage === "local-r2" && <p className={styles.localNote}>当前使用本机文档存储。请提前在上方“身份与恢复”保存恢复密钥，才能在 Cookie 丢失后恢复同一草稿与文件库。密钥不是文件备份；请同时保留本地原件和下载备份。未提前设置密钥且会话丢失时，无法凭文件名找回身份。</p>}
     {error && <div className={styles.error} role="alert"><p>{error}</p>{blocked && !identityFrozen && <button type="button" disabled={!!busy} onClick={reconnectIdentity}>清空选择并连接当前身份</button>}</div>}
     {notice && <p className={styles.notice} role="status" aria-live="polite">{notice}</p>}

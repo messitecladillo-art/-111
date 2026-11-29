@@ -1,14 +1,59 @@
 'use client';
 
 import { Fragment, useEffect, useState } from 'react';
-import { TexSpanLazy } from '@/components/math/TexLazy';
 import { lightBar } from '@/lib/agent/glyphs';
 import type { Line } from '@/lib/agent/router';
-import { normalizeAcademicPunctuation } from '@/lib/typography';
 import styles from './AgentShell.module.css';
 
+type TexLazyModule = typeof import('@/components/math/TexLazy');
+
+let cachedTexLazy: TexLazyModule | null = null;
+let texLazyPromise: Promise<TexLazyModule> | null = null;
+
+function DeferredTexSpan({ tex, display, className }: { tex: string; display: boolean; className: string }) {
+  const [mod, setMod] = useState<TexLazyModule | null>(() => cachedTexLazy);
+  useEffect(() => {
+    if (cachedTexLazy) return;
+    let cancelled = false;
+    texLazyPromise ??= import('@/components/math/TexLazy')
+      .then((loaded) => {
+        cachedTexLazy = loaded;
+        return loaded;
+      })
+      .catch((err) => {
+        texLazyPromise = null;
+        throw err;
+      });
+    void texLazyPromise.then((loaded) => {
+      if (!cancelled) setMod(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const resolved = mod ?? cachedTexLazy;
+  if (resolved) {
+    return <resolved.TexSpanLazy tex={tex} display={display} className={className} />;
+  }
+  return <span className={className} data-tex-loading="">{tex}</span>;
+}
+
+const LENTICULAR_OR_CORNER_RE = /[\u300c\u300e]/gu;
+const R_CORNER_RE = /[\u300d\u300f]/gu;
+const LENTICULAR_RE = /[\u3010\u3011{}]/gu;
+
 function cleanGlyphText(raw: string): string {
-  return normalizeAcademicPunctuation(raw).replace(/[{}]/gu, '');
+  return raw
+    .replace(LENTICULAR_OR_CORNER_RE, '“')
+    .replace(R_CORNER_RE, '”')
+    .replace(LENTICULAR_RE, '')
+    .replace(/\brho\s*=/giu, 'ρ=')
+    .replace(/\bp\s*=\s*0(?:\.0+)?(?![0-9.])/giu, 'p < 0.0001')
+    .replace(/(?<![A-Za-z])Mann[-–—]Whitney\s*U(?![A-Za-z])/giu, 'Mann-Whitney U')
+    .replace(/(?<![A-Za-z])Cliff['’]s\s*(?:δ(?![A-Za-z\u0370-\u03ff])|Delta(?![A-Za-z]))/giu, "Cliff's δ")
+    .replace(/(?<![A-Za-z])Kruskal[-–—]Wallis\s*H(?![A-Za-z])/giu, 'Kruskal-Wallis H')
+    .replace(/(?<![A-Za-z])Cronbach['’]s\s*α(?![A-Za-z\u0370-\u03ff])/giu, "Cronbach's α")
+    .replace(/(?<![A-Za-z])Spearman\s*ρ(?![A-Za-z\u0370-\u03ff])/giu, 'Spearman ρ');
 }
 
 /** An illumination bar. It is drawn for sighted readers; callers state the percentage in text beside it, or pass an explicit accessible label. */
@@ -64,7 +109,7 @@ export function Spans({ line, at }: { line: Line; at: number }) {
       return <span key={i} className={styles.bar4} aria-hidden="true">{[...span.text].map((cell, ci) => <span key={ci} data-cell={cell === '·' ? 'dark' : 'lit'}>{cell}</span>)}</span>;
     }
     if (span.mark === 'tex' || span.mark === 'math') {
-      return <TexSpanLazy key={i} tex={span.text} display={span.mark === 'math'} className={span.mark === 'math' ? styles.mathBlock : styles.mathInline} />;
+      return <DeferredTexSpan key={i} tex={span.text} display={span.mark === 'math'} className={span.mark === 'math' ? styles.mathBlock : styles.mathInline} />;
     }
     const cleanText = cleanGlyphText(span.text);
     if (span.mark === 'gold') return <Develop key={i} text={cleanText} at={at} />;

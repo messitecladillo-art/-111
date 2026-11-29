@@ -1,13 +1,14 @@
 'use client';
 
 import { figureInk, type FigureInk } from '@/lib/figure-palette';
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useState, type ReactNode } from 'react';
 import type { EditorContent, ReportSection } from '@/lib/editor-model';
 import {figureFor,reportFigureSVG,defaultProjectVisualStyle,type ReportFigure,type ProjectVisualStyle} from '@/lib/report-figure';
 import { resultFor, type ResultSnapshot } from '@/lib/research-quality';
 import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, type BlockLabel } from '@/lib/report-numbering';
 import { columnWeights, isExhibitNote, isLongProseColumn, isShortNumericColumn, presentResult, sectionNotes, tableSpans } from '@/lib/report-tables';
 import { sectionIllustrationDataUrl, type SectionIllustration } from '@/lib/page-art';
+import { splitInlineBold } from '@/lib/inline-emphasis';
 import { splitInlineMath } from '@/lib/inline-math';
 import { autospace } from '@/lib/paper-layout';
 import { normalizeAcademicPunctuation, normalizePaperProse } from '@/lib/typography';
@@ -49,15 +50,12 @@ function highlightPlainText(
   );
 }
 
-function renderRichPlainRun(
-  source: string,
+function renderPlainInlineTokens(
+  text: string,
   keyPrefix: string,
   labelToBlockId: ReadonlyMap<string, string>,
   highlightTerms?: readonly string[],
-) {
-  // Spaced before it is cut into references, so "图 4-3可知" gets Word's space after the reference too; a reference
-  // still matches with a space inside it ("图4-1" becomes "图 4-1").
-  const text = autospace(normalizePaperProse(source));
+): ReactNode[] {
   const parts: ReactNode[] = [];
   let last = 0;
   let idx = 0;
@@ -104,18 +102,74 @@ function renderRichPlainRun(
   return parts;
 }
 
-/** Running text as the export prints it: references resolved, citations as superscripts, `$…$` typeset, broken references marked. */
-export function PaperText({
-  text,
-  labels,
-  citations,
-  highlightTerms,
-}: {
+function renderRichPlainRun(
+  source: string,
+  keyPrefix: string,
+  labelToBlockId: ReadonlyMap<string, string>,
+  highlightTerms?: readonly string[],
+) {
+  // Normalize prose first, then split balanced `**...**` scan anchors while preserving statistical stars,
+  // CJK-Latin autospacing across bold boundaries, cross-reference pills, and QA highlights.
+  const normalized = normalizePaperProse(source);
+  const emphasisSpans = splitInlineBold(normalized);
+  const out: ReactNode[] = [];
+  for (let sIdx = 0; sIdx < emphasisSpans.length; sIdx++) {
+    const span = emphasisSpans[sIdx];
+    const prevLast = sIdx > 0 ? emphasisSpans[sIdx - 1].text.slice(-1) : '';
+    const currFirst = span.text.charAt(0);
+    if (prevLast && currFirst && autospace(prevLast + currFirst).length > 2) {
+      out.push(' ');
+    }
+    const spaced = autospace(span.text);
+    const children = renderPlainInlineTokens(spaced, `${keyPrefix}-s${sIdx}`, labelToBlockId, highlightTerms);
+    if (span.bold) {
+      out.push(
+        <strong key={`${keyPrefix}-b-${sIdx}`} data-scan-anchor="true">
+          {children}
+        </strong>,
+      );
+    } else {
+      out.push(...children);
+    }
+  }
+  return out;
+}
+
+export type PaperTextProps = {
   text: string;
   labels: Labels;
   citations?: Citations;
   highlightTerms?: readonly string[];
-}) {
+};
+
+function sameHighlightTerms(a?: readonly string[], b?: readonly string[]): boolean {
+  if (a === b) return true;
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA === 0 && lenB === 0) return true;
+  if (!a || !b || lenA !== lenB) return false;
+  for (let i = 0; i < lenA; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function arePaperTextPropsEqual(prev: PaperTextProps, next: PaperTextProps): boolean {
+  return (
+    prev.text === next.text &&
+    prev.labels === next.labels &&
+    prev.citations === next.citations &&
+    sameHighlightTerms(prev.highlightTerms, next.highlightTerms)
+  );
+}
+
+/** Running text as the export prints it: references resolved, citations as superscripts, `$…$` typeset, broken references marked. */
+export const PaperText = memo(function PaperText({
+  text,
+  labels,
+  citations,
+  highlightTerms,
+}: PaperTextProps) {
   const labelToBlockId = new Map<string, string>();
   for (const [k, v] of labels.entries()) {
     if (!k.includes('\u0000')) {
@@ -156,20 +210,30 @@ export function PaperText({
       part.math ? <Tex key={`${i}-${j}`} tex={part.text}/> : renderRichPlainRun(part.text, `${i}-${j}`, labelToBlockId, highlightTerms),
     );
   })}</>;
-}
+}, arePaperTextPropsEqual);
+
+export type FigureProps = {
+  result: ResultSnapshot;
+  column: number;
+  accent: FigureInk;
+  figure?: ReportFigure;
+  visualStyle?: ProjectVisualStyle;
+  illustration?: SectionIllustration;
+  alt?: string;
+};
 
 /** The same server-style SVG figure (or bound Track-2 SectionIllustration) the Word export embeds. */
-export function Figure({ result, column, accent,figure,visualStyle,illustration,alt }: { result: ResultSnapshot; column: number; accent: FigureInk;figure?:ReportFigure;visualStyle?:ProjectVisualStyle;illustration?:SectionIllustration;alt?:string }) {
+export const Figure = memo(function Figure({ result, column, accent, figure, visualStyle, illustration, alt }: FigureProps) {
   const [state, setState] = useState<{ key: string; svg?: string; error?: string }>({ key: '' });
   const key = `${result.resultHash}:${column}:${JSON.stringify(accent)}:${JSON.stringify(figure)}:${JSON.stringify(visualStyle)}:${illustration?.id ?? ''}`;
   useEffect(() => {
     if (illustration && !figure) return;
     let alive = true;
     import('@/lib/report-figures')
-      .then(({ figureSVG }) => figure ? reportFigureSVG(figure,visualStyle??defaultProjectVisualStyle()) : figureSVG(result, column, accent))
+      .then(({ figureSVG }) => figure ? reportFigureSVG(figure, visualStyle ?? defaultProjectVisualStyle()) : figureSVG(result, column, accent))
       .then(svg => { if (alive) setState({ key, svg }); }, (error: Error) => { if (alive) setState({ key, error: error.message }); });
     return () => { alive = false; };
-  }, [key, result, column, accent,figure,visualStyle,illustration]);
+  }, [key, result, column, accent, figure, visualStyle, illustration]);
   if (illustration && !figure) {
     return (
       <div className={styles.figure}>
@@ -188,13 +252,18 @@ export function Figure({ result, column, accent,figure,visualStyle,illustration,
   if (state.key !== key) return <div className={styles.figure} aria-busy="true"/>;
   // The SVG is generated locally and has passed the vector-asset check (no scripts, styles or references).
   return state.error ? <p className={styles.error}>{state.error}</p> : <div className={styles.figure} role="img" aria-label={result.title} dangerouslySetInnerHTML={{ __html: state.svg! }}/>;
-}
+});
 
-export function ResultTable({ result,figure,wordColumns=false,noteApart=false }: { result: ResultSnapshot;figure?:ReportFigure;
+export type ResultTableProps = {
+  result: ResultSnapshot;
+  figure?: ReportFigure;
   /** Columns as wide as the Word export sets them, so cells wrap where they wrap in Word. */
   wordColumns?: boolean;
   /** The caller sets the table's note as a paragraph of its own, as the Word export does. */
-  noteApart?: boolean }) {
+  noteApart?: boolean;
+};
+
+export const ResultTable = memo(function ResultTable({ result, figure, wordColumns = false, noteApart = false }: ResultTableProps) {
   const table = figure ? {headers:figure.table.headers,rows:figure.table.rows.map(row=>row.map(cell=>typeof cell==='number'?String(Number(cell.toFixed(figure.style.decimals))):cell??'—')),note:figure.note} : presentResult(result), spans = figure ? null : tableSpans(result, table);
   // Merged cells (a sampling frame's parent units) span their children's rows, as in Word.
   const span = (r: number, c: number) => spans ? spans[r][c] : 1;
@@ -218,10 +287,32 @@ export function ResultTable({ result,figure,wordColumns=false,noteApart=false }:
     </div>
     {table.note && !noteApart && <p className={styles.small}>{autospace(normalizeAcademicPunctuation(table.note))}</p>}
   </>;
+});
+
+export type PaperBlocksProps = {
+  section: ReportSection;
+  content: EditorContent;
+  labels: Labels;
+  citations?: Citations;
+};
+
+export function arePaperBlocksPropsEqual(prev: PaperBlocksProps, next: PaperBlocksProps): boolean {
+  return (
+    prev.section === next.section &&
+    prev.labels === next.labels &&
+    prev.citations === next.citations &&
+    prev.content.quality === next.content.quality &&
+    prev.content.figures === next.content.figures &&
+    prev.content.illustrations === next.content.illustrations &&
+    prev.content.visualStyle === next.content.visualStyle &&
+    prev.content.accent === next.content.accent &&
+    prev.content.figurePalette === next.content.figurePalette &&
+    prev.content.reportFrame === next.content.reportFrame
+  );
 }
 
 /** A section's content blocks laid out like the Word export: numbered captions, one source per result, one note per section. */
-export default function PaperBlocks({ section, content, labels, citations }: { section: ReportSection; content: EditorContent; labels: Labels; citations?: Citations }) {
+const PaperBlocks = memo(function PaperBlocks({ section, content, labels, citations }: PaperBlocksProps) {
   const blocks = section.blocks ?? [];
   if (!blocks.length) return null;
   const used: ResultSnapshot[] = [];
@@ -246,4 +337,6 @@ export default function PaperBlocks({ section, content, labels, citations }: { s
   });
   const notes = sectionNotes(used);
   return <>{items}{notes && <p className={styles.small}><PaperText text={notes} labels={labels} citations={citations}/></p>}</>;
-}
+}, arePaperBlocksPropsEqual);
+
+export default PaperBlocks;

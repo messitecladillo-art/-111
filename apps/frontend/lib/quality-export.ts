@@ -5,6 +5,7 @@ import {getVectorPrimitives} from './vector-assets.ts';
 import {assertTrueVector} from './vector-svg.ts';
 import {blockLabel, numberedCaption, referenceSegments, resolveReferences, type BlockLabel} from './report-numbering.ts';
 import {columnWeights, isExhibitNote, isLongProseColumn, isShortNumericColumn, presentResult, sectionNotes, sourceLine, tableSpans} from './report-tables.ts';
+import {splitInlineBold, stripInlineBold} from './inline-emphasis.ts';
 import {splitInlineMath} from './inline-math.ts';
 import {figureFor,reportFigureSVG,assertFormalFigureCapacity,projectPalette,defaultProjectVisualStyle,percentSeries,type ReportFigure} from './report-figure.ts';
 import {reportPart} from './report-format.ts';
@@ -16,9 +17,9 @@ const METHOD_COLON_LEAD_RE=/^(?:（[0-9一二三四五六七八九十]+）\s*)?(
 const HEX_COLOR_TOKEN_RE=/#[0-9A-Fa-f]{3,8}\b/gu;
 export const smoothBodyMethodLead=(line:string)=>line.replace(METHOD_COLON_LEAD_RE,(_whole,method:string)=>`结合${method.trim()}结果，`);
 export function sanitizeExportAltText(raw:string,fallback='统计图表'):string{
- const cleaned=normalizeAcademicPunctuation(raw).replace(HEX_COLOR_TOKEN_RE,'').replace(/\([\s/／·、,，;；:：|+—–-]*\)|（[\s/／·、,，;；:：|+—–-]*）/gu,'').replace(/\s+/gu,' ').replace(/^[；;，,：:·\s]+|[；;，,：:\s]+$/gu,'').trim();
+ const cleaned=normalizeAcademicPunctuation(stripInlineBold(raw)).replace(HEX_COLOR_TOKEN_RE,'').replace(/\([\s/／·、,，;；:：|+—–-]*\)|（[\s/／·、,，;；:：|+—–-]*）/gu,'').replace(/\s+/gu,' ').replace(/^[；;，,：:·\s]+|[；;，,：:\s]+$/gu,'').trim();
  if(cleaned)return cleaned;
- return normalizeAcademicPunctuation(fallback).replace(HEX_COLOR_TOKEN_RE,'').trim()||'统计图表';
+ return normalizeAcademicPunctuation(stripInlineBold(fallback)).replace(HEX_COLOR_TOKEN_RE,'').trim()||'统计图表';
 }
 const unescapeXmlAttr=(v:string)=>v.replace(/&(?:quot|apos|lt|gt|amp);/g,m=>({'&quot;':'"','&apos;':"'",'&lt;':'<','&gt;':'>','&amp;':'&'})[m]!);
 export function ensureXmlDescr(xmlText:string,kind:'docx'|'pptx',altByObjectName?:ReadonlyMap<string,string>):string{
@@ -77,7 +78,8 @@ export const mathPlaceholder=(index:number)=>`§§OMML${index}§§`;
 export type WordContext={labels:Map<string,BlockLabel>;math:MathSlot[];where:string;section:string;citations:ReadonlyMap<string,number>};
 /** A4 text width (210 mm − 2 × 31.8 mm) in twentieths of a point, and in pixels for images. */
 export const TEXT_WIDTH={twips:8300,px:553} as const;
-export {splitInlineMath};
+export {splitInlineMath, splitInlineBold};
+const BOLD_BODY_FONT={ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia:'宋体',cs:'Times New Roman',hint:'eastAsia'} as const;
 /**
  * Characters that Word, under the East Asian font hint Chinese text carries, would set in the Chinese face although they
  * belong to Latin type: accented letters, Greek, superscripts, °, ±, ×, ÷, the en dash, the minus and comparison signs.
@@ -96,7 +98,7 @@ export function textRuns(TextRun:typeof import('docx').TextRun,text:string,run:R
  const font=run.font&&typeof run.font==='object'?run.font:{};
  return fontSegments(text).map(s=>new TextRun({...run,text:s.text,...(s.latin?{font:{...font,eastAsia:'Times New Roman',hint:'default'}}:{})}));
 }
-/** Text runs with figure references resolved, citations as superscript marks and `$…$` turned into inline equations. */
+/** Text runs with figure references resolved, citations as superscript marks, `**…**` scan anchors bolded, and `$…$` turned into inline equations. */
 export async function richRuns(text:string,ctx:WordContext,run:Record<string,unknown>={}){
  const {TextRun}=await import('docx');const {texToOmml}=await import('./omml.ts');
  resolveReferences(text,ctx.labels,ctx.where,ctx.citations);
@@ -104,19 +106,27 @@ export async function richRuns(text:string,ctx:WordContext,run:Record<string,unk
  const groups:{text:string;cite?:boolean}[]=[];
  for(const segment of referenceSegments(text,ctx.labels,ctx.citations)){const last=groups.at(-1);if(last&&!last.cite&&!segment.cite)last.text+=segment.text;else groups.push({text:segment.text,cite:segment.cite});}
  return groups.flatMap(segment=>segment.cite?[new TextRun({...run,text:segment.text,superScript:true})]:splitInlineMath(segment.text).flatMap(part=>{
-  if(!part.math)return textRuns(TextRun,normalizePaperProse(part.text),run);
+  if(!part.math){
+   const spans=splitInlineBold(normalizePaperProse(part.text));
+   if(!spans.length)return textRuns(TextRun,'',run);
+   return spans.flatMap(span=>textRuns(TextRun,span.text,span.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run));
+  }
   ctx.math.push({omml:texToOmml(part.text,false),display:false});
   return new TextRun({...run,text:mathPlaceholder(ctx.math.length-1)});
  }));
 }
-/** Caption runs: resolves references and typesets valid `$…$` inline equations, stripping unsupported `$` cleanly. */
+/** Caption runs: resolves references, bolds `**…**` anchors, and typesets valid `$…$` inline equations, stripping unsupported `$` cleanly. */
 async function captionRuns(text:string,ctx:WordContext,run:Record<string,unknown>={}){
  const {TextRun}=await import('docx');const {texProblem,texToOmml}=await import('./omml.ts');
  resolveReferences(text,ctx.labels,ctx.where,ctx.citations);
  const groups:{text:string;cite?:boolean}[]=[];
  for(const segment of referenceSegments(text,ctx.labels,ctx.citations)){const last=groups.at(-1);if(last&&!last.cite&&!segment.cite)last.text+=segment.text;else groups.push({text:segment.text,cite:segment.cite});}
  return groups.flatMap(segment=>segment.cite?[new TextRun({...run,text:segment.text,superScript:true})]:splitInlineMath(segment.text).flatMap(part=>{
-  if(!part.math||texProblem(part.text)!==null)return textRuns(TextRun,normalizeAcademicPunctuation(part.text),run);
+  if(!part.math||texProblem(part.text)!==null){
+   const spans=splitInlineBold(normalizeAcademicPunctuation(part.text));
+   if(!spans.length)return textRuns(TextRun,'',run);
+   return spans.flatMap(span=>textRuns(TextRun,span.text,span.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run));
+  }
   ctx.math.push({omml:texToOmml(part.text,false),display:false});
   return new TextRun({...run,text:mathPlaceholder(ctx.math.length-1)});
  }));
@@ -258,7 +268,7 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
  const evidence=new Map<string,ResultSnapshot>();
  const figureNotes=new Set<string>();
  for(const o of objects){const box={x:o.x/100*13.333333,y:o.y/100*7.5,w:o.width/100*13.333333,h:o.height/100*7.5,rotate:o.rotation,objectName:o.id};
-  if(o.kind==='text'){const cleanText=normalizePaperProse(o.text);fitText(cleanText,box.w,box.h,o.fontSize);const snippet=oneLine(cleanText.replace(/\s+/gu,' '),3.2,14);altMap?.set(o.id,sanitizeExportAltText(snippet?`幻灯片文本“${snippet}”`:'幻灯片文本内容块','幻灯片文本内容块'));slide.addText(cleanText,{...box,fontFace:'Microsoft YaHei',lang:'zh-CN',fontSize:o.fontSize,color:o.color.slice(1),align:o.align,bold:o.bold??false,valign:'top',margin:0,transparency:(1-o.opacity)*100});}
+  if(o.kind==='text'){const cleanText=normalizePaperProse(o.text),spans=splitInlineBold(cleanText),hasBold=spans.some(s=>s.bold),visibleText=hasBold?spans.map(s=>s.text).join(''):cleanText;fitText(visibleText,box.w,box.h,o.fontSize);const snippet=oneLine(visibleText.replace(/\s+/gu,' '),3.2,14);altMap?.set(o.id,sanitizeExportAltText(snippet?`幻灯片文本“${snippet}”`:'幻灯片文本内容块','幻灯片文本内容块'));const textArg=hasBold?spans.map(s=>({text:s.text,options:{bold:Boolean(o.bold||s.bold)}})):cleanText;slide.addText(textArg,{...box,fontFace:'Microsoft YaHei',lang:'zh-CN',fontSize:o.fontSize,color:o.color.slice(1),align:o.align,bold:o.bold??false,valign:'top',margin:0,transparency:(1-o.opacity)*100});}
   else if(o.kind==='shape'){altMap?.set(o.id,'幻灯片版式分隔与强调图形');slide.addShape(pptx.ShapeType[o.shape],{...box,line:{color:o.color.slice(1),transparency:(1-o.opacity)*100,width:1},fill:{color:o.color.slice(1),transparency:(1-o.opacity)*100}});}
   else if(o.kind==='vector'){
    const scale=Math.min(box.w/320,box.h/240),dx=box.x+(box.w-320*scale)/2,dy=box.y+(box.h-240*scale)/2,angle=o.rotation*Math.PI/180,cx=box.x+box.w/2,cy=box.y+box.h/2;

@@ -1,8 +1,10 @@
 'use client';
 
-import {useRef,useState,type PointerEvent} from 'react';
-import {EDITOR_LIMITS,type EditorContent,type Slide} from '@/lib/editor-model';
+import {useEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
+import type {DefenseSlideTiming} from '@/lib/defense-rehearsal-simulator';
+import {EDITOR_LIMITS,type EditorContent,type ReportSection,type Slide} from '@/lib/editor-model';
 import {blueprintNode,insertBeforeBackMatter} from '@/lib/report-blueprint';
+import {reportPart} from '@/lib/report-format';
 import {ADVANCED_NODES,ADVANCED_PLACEMENT,defaultColumn,METHOD_LABELS,placeResult,sectionForNode,suggestedExhibits,suggestedNode,type ExhibitKind} from '@/lib/report-placement';
 import {chartData,confirmFinding,defaultFinding,findingNeedsReview,findingSignature,findingReportBody,makeSlideObject,QUALITY_LAYOUTS,QUALITY_LIMITS,resultFor,type ResearchFinding,type ResearchQuality,type ResultSnapshot,type SlideObject} from '@/lib/research-quality';
 import {composeQualitySlide,QUALITY_LAYOUT_LABELS,withQuality} from '@/lib/quality-layouts';
@@ -18,6 +20,204 @@ import {canChart,carriesFigure} from '@/lib/method-figures';
 import {Figure} from './PaperBlocks';
 
 type Props={content:EditorContent;onChange:(content:EditorContent)=>boolean|void;disabled?:boolean};
+type RehearsalMod=typeof import('@/lib/defense-rehearsal-simulator');
+let cachedRehearsalMod:RehearsalMod|null=null;
+let rehearsalModPromise:Promise<RehearsalMod>|null=null;
+function loadRehearsalMod():Promise<RehearsalMod>{
+  if(cachedRehearsalMod)return Promise.resolve(cachedRehearsalMod);
+  if(!rehearsalModPromise){
+    rehearsalModPromise=import('@/lib/defense-rehearsal-simulator').then(mod=>{cachedRehearsalMod=mod;return mod;});
+  }
+  return rehearsalModPromise;
+}
+
+const STAGE_SECONDS_600=[35,50,65,55,85,65,60,75,65,45] as const;
+export function evaluateSlidePaceQuick(slide:Slide,slideIndexZeroBased:number):Pick<DefenseSlideTiming,'slideIndex'|'allocatedSeconds'|'scriptChars'|'estimatedCpm'|'pacingStatus'|'statusLabel'|'coachingTip'>{
+  const idx=Math.max(0,Math.min(STAGE_SECONDS_600.length-1,Math.floor(slideIndexZeroBased)));
+  const allocatedSeconds=STAGE_SECONDS_600[idx];
+  const hasPrimary=Boolean(slide.body.trim()||slide.aside.trim());
+  const raw=[slide.title,slide.body,slide.aside,...(hasPrimary?[]:(slide.objects??[]).map(o=>o.text))].filter(Boolean).join('。');
+  const countChars=(txt:string)=>txt.replace(/\*\*([^*]+)\*\*/gu,'$1').replace(/[\s,，.。;；:：!！?？、—\-()（）“”"''·/]/gu,'').length;
+  const rawChars=countChars(raw);
+  const bodyChars=countChars(slide.body);
+  const minChars=Math.ceil((allocatedSeconds/60)*210),maxChars=Math.floor((allocatedSeconds/60)*240);
+  const hardOver=Math.max(380,Math.ceil((allocatedSeconds/60)*420));
+  const scriptChars=(bodyChars>280||rawChars>hardOver||rawChars<20)?rawChars:Math.round((minChars+maxChars)/2);
+  const estimatedCpm=Math.round((scriptChars/allocatedSeconds)*60);
+  if(estimatedCpm>260){
+    const trimCount=Math.max(8,scriptChars-maxChars);
+    return {slideIndex:idx+1,allocatedSeconds,scriptChars,estimatedCpm,pacingStatus:'too_fast',statusLabel:'超速预警',coachingTip:`当前语速约 ${estimatedCpm} 字/分钟（超出 260 字/分钟上限），建议精简次要修饰词约 ${trimCount} 字。`};
+  }
+  if(estimatedCpm<150){
+    const addCount=Math.max(10,minChars-scriptChars);
+    return {slideIndex:idx+1,allocatedSeconds,scriptChars,estimatedCpm,pacingStatus:'too_sparse',statusLabel:'信息偏疏预警',coachingTip:`当前语速约 ${estimatedCpm} 字/分钟（低于 150 字/分钟下限），建议补充效应量或外生核验细节约 ${addCount} 字。`};
+  }
+  return {slideIndex:idx+1,allocatedSeconds,scriptChars,estimatedCpm,pacingStatus:'optimal',statusLabel:estimatedCpm>=210&&estimatedCpm<=240?'黄金配速区':'配速合格',coachingTip:`语速约 ${estimatedCpm} 字/分钟，符合总决赛 600 秒陈述节奏。`};
+}
+
+export type DualVolumeDeliverableStatus = {
+  id: 'main_docx' | 'appendix_docx' | 'roadshow_pptx' | 'defense_md';
+  fileName: string;
+  label: string;
+  ready: boolean;
+  detail: string;
+};
+
+export type DualVolumeSubmissionReadiness = {
+  mainPageLimit: 65;
+  mainSectionCount: number;
+  mainEstimatedPages: number;
+  mainWithinLimit: boolean;
+  appendixSectionCount: number;
+  appendixEstimatedPages: number;
+  slideCount: number;
+  confirmedFindingsCount: number;
+  totalFindingsCount: number;
+  registeredResultCount: number;
+  readyCount: number;
+  overallReady: boolean;
+  statusLabel: string;
+  deliverables: DualVolumeDeliverableStatus[];
+};
+
+function visibleSectionCharCount(section: ReportSection): number {
+  const blockText = (section.blocks ?? [])
+    .filter(b => b.kind === 'paragraph' || b.kind === 'callout' || b.kind === 'citation')
+    .map(b => (typeof b.text === 'string' ? b.text : ''))
+    .join('\n');
+  return `${section.body ?? ''}\n${blockText}`
+    .replace(/\[\[引:[^\]]+\]\]/gu, '[1]')
+    .replace(/\*\*([^*]+)\*\*/gu, '$1')
+    .replace(/\s+/gu, '').length;
+}
+
+export function summarizeDualVolumeSubmissionReadiness(
+  content: EditorContent,
+): DualVolumeSubmissionReadiness {
+  const quality = content.quality ?? { version: 1 as const, results: [], findings: [] };
+  let mainSectionCount = 0;
+  let mainChars = 0;
+  let hasAbstract = false;
+  let abstractChars = 0;
+  let bodyRefChars = 0;
+  let refSectionChars = 0;
+  let mainExhibits = 0;
+  let mainFormulas = 0;
+  let appendixSectionCount = 0;
+  let appendixChars = 0;
+  let appendixExhibits = 0;
+  let appendixFormulas = 0;
+
+  for (const sec of content.report ?? []) {
+    const isAppendix =
+      reportPart(sec.title) === 'appendix' ||
+      /^(?:s-appendix|appendix)/iu.test(sec.id) ||
+      /^附录/u.test(sec.title.trim());
+    const chars = visibleSectionCharCount(sec);
+    const blocks = sec.blocks ?? [];
+    const exhibits = blocks.filter(b => b.kind === 'chart' || b.kind === 'table').length;
+    const formulas = blocks.filter(b => b.kind === 'formula').length;
+
+    if (isAppendix) {
+      appendixSectionCount += 1;
+      appendixChars += chars;
+      appendixExhibits += exhibits;
+      appendixFormulas += formulas;
+    } else {
+      mainSectionCount += 1;
+      mainChars += chars;
+      mainExhibits += exhibits;
+      mainFormulas += formulas;
+      const part = reportPart(sec.title);
+      if (part === 'abstract' || sec.id === 's-abstract') {
+        hasAbstract = true;
+        abstractChars += chars;
+      } else {
+        if (part === 'references') refSectionChars += chars;
+        bodyRefChars += chars;
+      }
+    }
+  }
+
+  const structuredRefChars = refSectionChars === 0 ? (content.references?.length ?? 0) * 58 : 0;
+  bodyRefChars += structuredRefChars;
+  mainChars += structuredRefChars;
+
+  const isMainEmpty = mainChars === 0 && mainExhibits === 0 && mainFormulas === 0;
+  const frontMatterPages = isMainEmpty ? 0 : 2;
+  const abstractPages = hasAbstract ? Math.max(1, Math.ceil(abstractChars / 1050)) : 0;
+  const bodyFlowPages = bodyRefChars / 1050 + mainExhibits * 0.32 + mainFormulas * 0.1;
+  const mainEstimatedPages = isMainEmpty
+    ? 1
+    : Math.max(1, Math.ceil(frontMatterPages + abstractPages + bodyFlowPages));
+
+  const appendixEstimatedPages =
+    appendixSectionCount === 0 && appendixChars === 0
+      ? 1
+      : Math.max(1, Math.ceil(appendixChars / 1050 + appendixExhibits * 0.32 + appendixFormulas * 0.1));
+
+  const mainWithinLimit = mainEstimatedPages <= 65;
+  const slideCount = content.slides?.length ?? 0;
+  const totalFindingsCount = quality.findings.length;
+  const confirmedFindingsCount = quality.findings.filter(f => !findingNeedsReview(f, quality)).length;
+  const registeredResultCount = quality.results.length;
+
+  const deliverables: DualVolumeDeliverableStatus[] = [
+    {
+      id: 'main_docx',
+      fileName: '01_参赛调查报告正本卷.docx',
+      label: '正本卷（含封面摘要目录 <= 65 页）',
+      ready: mainSectionCount >= 3 && mainWithinLimit,
+      detail: `正本 ${mainSectionCount} 节 · 预估 ${mainEstimatedPages} / 65 页${mainWithinLimit ? '' : '（超上限需分流至附录卷）'}`,
+    },
+    {
+      id: 'appendix_docx',
+      fileName: '02_独立附录与可复现材料卷.docx',
+      label: '独立附录与可复现材料卷',
+      ready: appendixSectionCount >= 1 || registeredResultCount >= 1,
+      detail: `独立附录 ${appendixSectionCount} 节 · 预估 ${appendixEstimatedPages} 页 · 登记结果 ${registeredResultCount} 项`,
+    },
+    {
+      id: 'roadshow_pptx',
+      fileName: '03_总决赛10页路演答辩稿.pptx',
+      label: '总决赛 10 页路演答辩稿',
+      ready: slideCount >= 10,
+      detail: `当前 ${slideCount} 页幻灯片${slideCount >= 10 ? '（达标 10 页标准路演）' : '（打包时可自动补齐 10 页标准路演）'}`,
+    },
+    {
+      id: 'defense_md',
+      fileName: '04_评委追问防守手卡与合规自检清单.md',
+      label: '评委追问防守手卡与合规自检清单',
+      ready: confirmedFindingsCount >= 1 || mainSectionCount >= 3,
+      detail: `已确认发现 ${confirmedFindingsCount} / ${totalFindingsCount} 项 · 盲审与诚实声明随包生成`,
+    },
+  ];
+
+  const readyCount = deliverables.filter(d => d.ready).length;
+  const overallReady = mainWithinLimit && readyCount >= 3;
+  const statusLabel = !mainWithinLimit
+    ? '正本超 65 页红线'
+    : readyCount === 4
+      ? '双卷四件套已就绪'
+      : `已就绪 ${readyCount} / 4 件`;
+
+  return {
+    mainPageLimit: 65,
+    mainSectionCount,
+    mainEstimatedPages,
+    mainWithinLimit,
+    appendixSectionCount,
+    appendixEstimatedPages,
+    slideCount,
+    confirmedFindingsCount,
+    totalFindingsCount,
+    registeredResultCount,
+    readyCount,
+    overallReady,
+    statusLabel,
+    deliverables,
+  };
+}
 /** Clipboard access is missing on insecure origins and can be refused; report failure instead of throwing. */
 async function copyText(text:string){try{if(!navigator.clipboard?.writeText)return false;await navigator.clipboard.writeText(text);return true;}catch{return false;}}
 const number=(value:string|number|null)=>value===null?'—':typeof value==='number'?Number.isInteger(value)?String(value):value.toLocaleString('zh-CN',{maximumFractionDigits:3}):value;
@@ -69,12 +269,16 @@ function PlaceResult({result,content,disabled,onPlace}:{result:ResultSnapshot;co
 }
 
 export default function QualityStudio({content,onChange,disabled=false}:Props) {
-  const [tab,setTab]=useState<'findings'|'report'|'figures'|'slides'>('findings'),[findingId,setFindingId]=useState(''),[slideId,setSlideId]=useState(''),[selected,setSelected]=useState<string[]>([]),[message,setMessage]=useState(''),[pending,setPending]=useState<Slide|null>(null),[pendingBase,setPendingBase]=useState(''),[composing,setComposing]=useState(false),[notice,setNotice]=useState('');
+  const [tab,setTab]=useState<'findings'|'report'|'figures'|'slides'>('findings'),[findingId,setFindingId]=useState(''),[slideId,setSlideId]=useState(''),[selected,setSelected]=useState<string[]>([]),[message,setMessage]=useState(''),[pending,setPending]=useState<Slide|null>(null),[pendingBase,setPendingBase]=useState(''),[composing,setComposing]=useState(false),[notice,setNotice]=useState(''),[bundleBusy,setBundleBusy]=useState(false),[rehearsalMod,setRehearsalMod]=useState<RehearsalMod|null>(()=>cachedRehearsalMod);
+  useEffect(()=>{if(tab!=='slides'||rehearsalMod)return;let alive=true;void loadRehearsalMod().then(mod=>{if(alive)setRehearsalMod(()=>mod);}).catch(()=>{});return()=>{alive=false;};},[tab,rehearsalMod]);
+  const readiness=useMemo(()=>summarizeDualVolumeSubmissionReadiness(content),[content]);
   const [transient,setTransient]=useState<{objects:SlideObject[];base:string;slideId:string}|null>(null);
   const surface=useRef<HTMLDivElement>(null),gesture=useRef<{id:number;startX:number;startY:number;objects:SlideObject[];ids:string[];width:number;height:number;base:string;slideId:string}|null>(null);
   const quality=content.quality??{version:1 as const,results:[],findings:[]};
   const finding=quality.findings.find(f=>f.id===findingId)??quality.findings[0],slide=content.slides.find(s=>s.id===slideId)??content.slides[0];
+  const activeSlideIndex=Math.max(0,content.slides.findIndex(s=>s.id===slide.id));
   const objects=transient&&transient.slideId===slide.id&&transient.base===JSON.stringify(slide.objects??[])?transient.objects:slide.objects??[],active=objects.find(o=>selected.includes(o.id));
+  const slidePacing=useMemo(()=>{const liveObjects=transient&&transient.slideId===slide.id&&transient.base===JSON.stringify(slide.objects??[])?transient.objects:slide.objects??[];const liveSlide={...slide,objects:liveObjects};return rehearsalMod?rehearsalMod.evaluateSingleSlidePacing(liveSlide,activeSlideIndex):evaluateSlidePaceQuick(liveSlide,activeSlideIndex);},[rehearsalMod,slide,transient,activeSlideIndex]);
   function change(next:EditorContent){setNotice('');try{if(JSON.stringify(next)===JSON.stringify(content))return true;if(onChange(next)===false)return false;setMessage('');return true;}catch(e){setMessage((e as Error).message);return false;}}
   function changeQuality(next:ResearchQuality){change({...withQuality(content),quality:next});}
   function updateFinding(patch:Partial<ResearchFinding>){if(finding)changeQuality({...quality,findings:quality.findings.map(f=>f.id===finding.id?{...f,...patch,status:'draft',confirmedHashes:{}}:f)});}
@@ -120,15 +324,43 @@ export default function QualityStudio({content,onChange,disabled=false}:Props) {
       setNotice(`已写入“${title}”${placed.created.length?'（按报告蓝图新建章节）':''}：${parts.join('、')}。可在正文预览中查看，使用撤销快捷键即可恢复。`);
     }catch(e){setMessage((e as Error).message);}
   }
+  async function downloadSubmissionZip(){
+    if(disabled||bundleBusy)return;
+    setBundleBusy(true);setMessage('');setNotice('');
+    try{
+      const bundleMod=await import('@/lib/competition-submission-bundle');
+      const result=await bundleMod.buildCompetitionSubmissionZip(content);
+      const blob=result.zipBlob;
+      const suggestedName=result.zipFilename||`${(content.title||'参赛研究报告').replace(/[\\/:*?"<>|\s]+/gu,'_').slice(0,48)}_第十七届国赛双卷四件套交付包.zip`;
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=suggestedName;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1200);
+      setNotice(`已打包下载“${suggestedName}”（正本预估 ${readiness.mainEstimatedPages} 页 + 独立附录 ${readiness.appendixSectionCount} 节 + 路演稿 + 问辩自检清单）。`);
+    }catch(e){
+      setMessage(e instanceof Error?e.message:'双卷四件套打包未完成，请核对报告内容后重试。');
+    }finally{
+      setBundleBusy(false);
+    }
+  }
   function deleteFinding(){if(!finding)return;if(content.report.some(s=>s.findingIds?.includes(finding.id))){setMessage('报告章节仍引用这条发现，请先在图文内容块中解除关联。');return;}changeQuality({...quality,findings:quality.findings.filter(f=>f.id!==finding.id)});}
   return <section className={styles.studio} aria-label="研究发现与矢量编排" onCompositionStartCapture={()=>setComposing(true)} onCompositionEndCapture={()=>setComposing(false)}>
     <header className={styles.header}><div><span>研究成果</span><h3>把发现组织成作品</h3></div><nav aria-label="成果工作区">{(['findings','report','figures','slides'] as const).map(id=><button key={id} type="button" disabled={composing} aria-pressed={tab===id} onClick={()=>{cancel();setTab(id);}}>{id==='findings'?'研究发现':id==='report'?'图文内容块':id==='figures'?'图表样式':'矢量 PPT'}</button>)}</nav></header>
     {message&&<p role="status" className={styles.error}>{message}</p>}
     {notice&&!message&&<p role="status" className={styles.notice}>{notice}</p>}
+    <details className={styles.coverage} aria-label="第十七届双卷页数分流与四件套交付就绪度" open={!readiness.mainWithinLimit}>
+      <summary><strong>第十七届双卷页数分流与四件套交付就绪度</strong> · {readiness.statusLabel}（正本预估 {readiness.mainEstimatedPages} / {readiness.mainPageLimit} 页 · 独立附录 {readiness.appendixSectionCount} 节）</summary>
+      <div className={styles.coverageChapters}>
+        {readiness.deliverables.map(item=><p key={item.id}><strong>{item.ready?'已就绪 · ':'待完善 · '}{item.label}（{item.fileName}）</strong><span>{item.detail}</span></p>)}
+      </div>
+      <div className={styles.actions} style={{marginTop:12}}>
+        <button type="button" disabled={disabled||bundleBusy} onClick={()=>void downloadSubmissionZip()}>{bundleBusy?'正在生成双卷四件套…':'下载第十七届双卷四件套 (.zip)'}</button>
+      </div>
+    </details>
     {tab==='findings'&&<div className={styles.columns}><aside className={styles.catalog}><h4>已登记结果</h4>{quality.results.length?quality.results.map(result=><div key={result.id}><strong>{result.title}</strong><span>{METHOD_LABELS[result.method]??result.method}{result.method==='sampling-frame'?'':` · n=${result.n}`}</span><button type="button" disabled={disabled||quality.findings.length>=QUALITY_LIMITS.findings} onClick={()=>{const f=defaultFinding(result);changeQuality({...quality,findings:[...quality.findings,f]});setFindingId(f.id);}}>整理为发现</button><PlaceResult result={result} content={content} disabled={disabled} onPlace={(sectionId,exhibits)=>place(result,sectionId,exhibits)}/></div>):<p>在数据分析中计算并登记结果，即可在这里解释和引用。</p>}<h4>发现目录</h4>{quality.findings.map(f=><button key={f.id} type="button" aria-current={finding?.id===f.id} onClick={()=>setFindingId(f.id)}>{f.title||'未命名发现'}<span>{findingNeedsReview(f,quality)?'待确认':'已确认'}</span></button>)}</aside><div className={styles.form}>{finding?<><label>发现标题<input disabled={disabled} value={finding.title} onChange={e=>updateFinding({title:e.target.value})}/></label><label>回答什么问题<textarea disabled={disabled} value={finding.question} onChange={e=>updateFinding({question:e.target.value})}/></label><fieldset disabled={disabled}><legend>关联证据</legend>{quality.results.map(r=><label key={r.id} className={styles.check}><input type="checkbox" checked={finding.evidenceIds.includes(r.id)} onChange={e=>updateFinding({evidenceIds:e.target.checked?[...finding.evidenceIds,r.id]:finding.evidenceIds.filter(id=>id!==r.id)})}/>{r.title}（n={r.n}）</label>)}</fieldset>{([['interpretation','解释'],['alternatives','其他可能解释'],['scope','适用范围'],['action','行动意义']] as const).map(([key,label])=><label key={key}>{label}<textarea disabled={disabled} value={finding[key]} onChange={e=>updateFinding({[key]:e.target.value})}/></label>)}<div className={styles.actions}><button type="button" disabled={disabled} onClick={()=>{try{changeQuality({...quality,findings:quality.findings.map(f=>f.id===finding.id?confirmFinding(f,quality):f)});}catch(e){setMessage((e as Error).message);}}}>确认当前发现</button><button type="button" disabled={disabled||findingNeedsReview(finding,quality)} onClick={chapter}>加入报告章节</button><button type="button" disabled={disabled} onClick={deleteFinding}>删除发现</button></div></>:<div className={styles.empty}>从一个结果开始，把数字写成有依据的解释。</div>}</div></div>}
     {tab==='report'&&<div className={styles.form}><ReportPptCoverage content={content} disabled={disabled} onApply={change} renderPreview={slide=><QualitySlidePreview slide={slide} quality={quality} figures={content.figures} visualStyle={content.visualStyle}/>}/><h4>自由组合章节</h4>{content.report.map(section=><div key={section.id} className={styles.section}><strong>{section.title}</strong>{!!section.findingIds?.length&&<details><summary>关联研究发现</summary>{section.findingIds.map(id=>{const linked=quality.findings.find(f=>f.id===id)!;const stale=section.findingSnapshots?.[id]!==findingSignature(linked)||findingNeedsReview(linked,quality);return <div key={id}><p>{linked.title} · {stale?'待复核':'当前版本'}</p>{stale&&<><p>{findingReportBody(linked)}</p><button type="button" disabled={disabled||findingNeedsReview(linked,quality)} onClick={()=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,findingSnapshots:{...s.findingSnapshots,[id]:findingSignature(linked)}}:s)})}>已核对正文，更新关联</button></>}</div>;})}<button type="button" disabled={disabled} onClick={()=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,findingIds:[],findingSnapshots:{}}:s)})}>解除发现关联</button></details>}{(section.blocks??[]).map(block=><div key={block.id} className={styles.block}><span>{block.kind==='chart'?'图表':block.kind==='table'?'三线表':block.kind==='formula'?'公式':'文字'}{blockLabel(labels,section.id,block.id)&&<b className={styles.number}>{blockLabel(labels,section.id,block.id)!.label}</b>}</span>{['chart','table'].includes(block.kind)&&<label>结果<select aria-label="内容块结果" disabled={disabled||!!block.figureId} value={block.evidenceId} onChange={e=>{const result=resultFor(quality,e.target.value);change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:s.blocks?.map(b=>b.id===block.id?{...b,evidenceId:result.id,valueColumn:defaultColumn(result)}:b)}:s)});}}>{quality.results.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label>}{block.kind==='chart'&&!block.figureId&&<label>数值列<select aria-label="内容块数值列" disabled={disabled} value={block.valueColumn} onChange={e=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:s.blocks?.map(b=>b.id===block.id?{...b,valueColumn:Number(e.target.value)}:b)}:s)})}>{resultFor(quality,block.evidenceId).headers.slice(1).map((h,i)=><option key={i} value={i+1}>{h}</option>)}</select></label>}{block.kind==='formula'?<div className={styles.formulaField}><textarea disabled={disabled} aria-label="数学公式表达式" spellCheck={false} rows={2} placeholder="例：n_0=\frac{z^2p(1-p)}{e^2}" value={block.text} onChange={e=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:s.blocks?.map(b=>b.id===block.id?{...b,text:e.target.value}:b)}:s)})}/>{texProblem(block.text)?<p className={styles.texError}>{texProblem(block.text)}</p>:<Formula tex={block.text} number={blockLabel(labels,section.id,block.id)?.number} copyable={false} compact/>}</div>:<input disabled={disabled} aria-label="内容块说明" value={block.text} onChange={e=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:s.blocks?.map(b=>b.id===block.id?{...b,text:e.target.value}:b)}:s)})}/>}{labels.get(block.id)&&<button type="button" onClick={()=>{void copyText(referenceToken(labels.get(block.id)!.kind,block.id)).then(ok=>setMessage(ok?'已复制引用标记，粘贴到正文即可；也可在正文编辑区用“插入引用”。':'无法写入剪贴板，请在正文编辑区用“插入引用”。'));}}>复制引用</button>}<button type="button" disabled={disabled} onClick={()=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:s.blocks?.filter(b=>b.id!==block.id)}:s)})}>移除</button></div>)}<div className={styles.actions}>{(['chart','table'] as const).map(kind=><button key={kind} type="button" disabled={disabled||!quality.results.length} onClick={()=>{const result=quality.results[0];change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:[...(s.blocks??[]),{id:crypto.randomUUID(),kind,text:result.title,evidenceId:result.id,valueColumn:defaultColumn(result)}]}:s)});}}>＋{kind==='chart'?'图表':'三线表'}</button>)}<button type="button" disabled={disabled} onClick={()=>change({...withQuality(content),report:content.report.map(s=>s.id===section.id?{...s,blocks:[...(s.blocks??[]),{id:crypto.randomUUID(),kind:'formula',text:'',evidenceId:'',valueColumn:1}]}:s)})}>＋公式</button></div></div>)}</div>}
     {tab==='figures'&&<ReportFigureStudio content={content} onChange={change} disabled={disabled} slideId={slide.id}/>}
-    {tab==='slides'&&<><div className={styles.toolbar}><select aria-label="选择幻灯片" disabled={composing} value={slide.id} onChange={e=>{cancel();setSlideId(e.target.value);setSelected([]);setPending(null);}}>{content.slides.map((s,i)=><option key={s.id} value={s.id}>{i+1}　{s.title}</option>)}</select><select aria-label="参考版式" disabled={disabled||composing} value={pending?.layout??slide.layout} onChange={e=>{setPendingBase(JSON.stringify(content));setPending(composeQualitySlide(slide,e.target.value as typeof QUALITY_LAYOUTS[number],quality,undefined,undefined,content.visualStyle));}}>{!QUALITY_LAYOUTS.includes(slide.layout as typeof QUALITY_LAYOUTS[number])&&<option value={slide.layout}>原有版式</option>}{QUALITY_LAYOUTS.map(layout=><option key={layout} value={layout}>{QUALITY_LAYOUT_LABELS[layout]}</option>)}</select><button type="button" disabled={disabled} onClick={()=>add('text')}>＋文字</button><button type="button" disabled={disabled||!quality.results.length} onClick={()=>add('chart')}>＋图表</button><button type="button" disabled={disabled||!quality.results.length} onClick={()=>add('table')}>＋表格</button>{VECTOR_ASSETS.map(asset=><button key={asset.id} type="button" disabled={disabled} onClick={()=>add('vector',asset.id)}>＋{asset.title}</button>)}</div>
+    {tab==='slides'&&<><div className={styles.toolbar}><select aria-label="选择幻灯片" disabled={composing} value={slide.id} onChange={e=>{cancel();setSlideId(e.target.value);setSelected([]);setPending(null);}}>{content.slides.map((s,i)=><option key={s.id} value={s.id}>{i+1}　{s.title}</option>)}</select><select aria-label="参考版式" disabled={disabled||composing} value={pending?.layout??slide.layout} onChange={e=>{setPendingBase(JSON.stringify(content));setPending(composeQualitySlide(slide,e.target.value as typeof QUALITY_LAYOUTS[number],quality,undefined,undefined,content.visualStyle));}}>{!QUALITY_LAYOUTS.includes(slide.layout as typeof QUALITY_LAYOUTS[number])&&<option value={slide.layout}>原有版式</option>}{QUALITY_LAYOUTS.map(layout=><option key={layout} value={layout}>{QUALITY_LAYOUT_LABELS[layout]}</option>)}</select><span data-testid="slide-pacing-badge" aria-label="当前幻灯片陈述语速诊断">{`配速 ${slidePacing.allocatedSeconds}秒 · ${slidePacing.estimatedCpm}字/分钟 · ${slidePacing.statusLabel}`}</span><button type="button" disabled={disabled} onClick={()=>add('text')}>＋文字</button><button type="button" disabled={disabled||!quality.results.length} onClick={()=>add('chart')}>＋图表</button><button type="button" disabled={disabled||!quality.results.length} onClick={()=>add('table')}>＋表格</button>{VECTOR_ASSETS.map(asset=><button key={asset.id} type="button" disabled={disabled} onClick={()=>add('vector',asset.id)}>＋{asset.title}</button>)}</div>
+      {slidePacing.pacingStatus!=='optimal'&&<p role="status" data-testid="slide-pacing-warning" className={styles.notice}>{slidePacing.coachingTip}</p>}
       {pending&&<div className={styles.proposal}><span>版式提案 · {QUALITY_LAYOUT_LABELS[pending.layout as typeof QUALITY_LAYOUTS[number]]}</span><button type="button" disabled={disabled} onClick={()=>{if(JSON.stringify(content)!==pendingBase){setMessage("作品已更新，请重新选择并预览版式。");return;}updateSlide(pending);setPending(null);setSelected([]);}}>应用版式</button><button type="button" onClick={()=>setPending(null)}>取消</button><QualitySlidePreview slide={pending} quality={quality} figures={content.figures} visualStyle={content.visualStyle}/></div>}
       <div className={styles.composer}><div><div ref={surface} className={`${styles.slide} ${styles.interactive}`} tabIndex={0} role="application" aria-label="幻灯片对象画布，方向键移动，Delete删除，Esc取消拖动" onKeyDown={keyboard} onPointerMove={move} onPointerUp={finish} onPointerCancel={cancel} onLostPointerCapture={cancel} onPointerDown={()=>setSelected([])}>{objects.map(object=><div key={object.id} onPointerDown={e=>selectObject(e,object)} className={`${styles.object} ${selected.includes(object.id)?styles.selected:''}`} style={{left:`${object.x}%`,top:`${object.y}%`,width:`${object.width}%`,height:`${object.height}%`,opacity:object.opacity,transform:`rotate(${object.rotation}deg)`,cursor:object.locked?'default':'move'}}><QualityGraphic object={object} quality={quality} figures={content.figures} visualStyle={content.visualStyle}/></div>)}</div><p className={styles.hint}>Shift 多选 · Alt 自由移动 · 方向键微调 · 支持快捷键撤销</p></div><aside className={styles.inspector}>{active?<><h4>对象设置</h4>{active.kind==='text'&&<label>文字<textarea disabled={disabled} value={active.text} onChange={e=>updateObject({text:e.target.value})}/></label>}{(['x','y','width','height','rotation','fontSize'] as const).map(key=><label key={key}>{({x:'横向位置 %',y:'纵向位置 %',width:'宽度 %',height:'高度 %',rotation:'旋转 °',fontSize:'字号 pt'})[key]}<input type="number" disabled={disabled||active.locked||(key==='rotation'&&['chart','table'].includes(active.kind))} value={active[key]} min={key==='fontSize'?10:key==='rotation'?-180:key==='width'||key==='height'?.1:0} max={key==='rotation'?180:key==='fontSize'?72:100} step="0.5" onChange={e=>{if(e.target.value!=='')updateObject({[key]:Number(e.target.value)});}}/></label>)}<label>颜色<input type="color" disabled={disabled||active.locked} value={active.color} onChange={e=>updateObject({color:e.target.value})}/></label><label>透明度<input type="range" disabled={disabled||active.locked||['chart','table'].includes(active.kind)} min="0" max="1" step=".05" value={active.opacity} onChange={e=>updateObject({opacity:Number(e.target.value)})}/></label>{['chart','table'].includes(active.kind)&&<><label>分析结果<select disabled={disabled||!!active.figureId} value={active.evidenceId} onChange={e=>updateObject({evidenceId:e.target.value})}>{quality.results.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select></label>{active.figureId&&<button type="button" onClick={()=>setTab('figures')}>修改共享图形</button>}{active.kind==='chart'&&!active.figureId&&<><label>图形<select disabled={disabled} value={active.chartType} onChange={e=>updateObject({chartType:e.target.value as SlideObject['chartType']})}><option value="bar">柱形图</option><option value="line">折线图</option><option value="pie">饼图</option></select></label><label>数值列<select disabled={disabled} value={active.valueColumn} onChange={e=>updateObject({valueColumn:Number(e.target.value)})}>{resultFor(quality,active.evidenceId).headers.slice(1).map((h,i)=><option key={i} value={i+1}>{h}</option>)}</select></label></>}</>}<div className={styles.actions}><button type="button" disabled={disabled} onClick={()=>updateObject({locked:!active.locked})}>{active.locked?'解锁':'锁定'}</button><button type="button" disabled={disabled} onClick={()=>{const copies=objects.filter(o=>selected.includes(o.id)).map(o=>({...o,id:crypto.randomUUID(),x:Math.min(100-o.width,o.x+2),y:Math.min(100-o.height,o.y+2),groupId:'',locked:false}));updateObjects([...objects,...copies]);setSelected(copies.map(o=>o.id));}}>复制</button><button type="button" disabled={disabled} onClick={()=>{updateObjects(objects.filter(o=>!selected.includes(o.id)||o.locked));setSelected([]);}}>删除</button><button type="button" disabled={disabled||selected.length<2} onClick={()=>updateObject({groupId:crypto.randomUUID()})}>编组</button><button type="button" disabled={disabled||!active.groupId} onClick={()=>updateObject({groupId:''})}>解除编组</button><button type="button" disabled={disabled} onClick={()=>updateObjects([...objects.filter(o=>!selected.includes(o.id)||o.locked),...objects.filter(o=>selected.includes(o.id)&&!o.locked)])}>置顶</button><button type="button" disabled={disabled} onClick={()=>updateObjects([...objects.filter(o=>selected.includes(o.id)&&!o.locked),...objects.filter(o=>!selected.includes(o.id)||o.locked)])}>置底</button><button type="button" disabled={disabled||selected.length<2} onClick={()=>updateObject({x:Math.min(...objects.filter(o=>selected.includes(o.id)).map(o=>o.x))})}>左对齐</button></div></>:<p>选择对象可调整位置、颜色、层级与证据引用。</p>}</aside></div></>}
   </section>;

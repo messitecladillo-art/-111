@@ -15,11 +15,25 @@ import { blueprintNode, matchBlueprintNode, type BlueprintNode } from '../report
 import type { CountyGazetteerProfile } from '../resource-library/china-county-gazetteer.ts';
 import type { SmartRecommendationBundle } from '../resource-library/smart-recommender.ts';
 import type { PlanSection, ReportPlan } from './report-plan.ts';
-import { METHOD_LABELS, suggestedNode } from '../report-placement.ts';
-import { findingNeedsReview, type ResearchFinding, type ResultSnapshot } from '../research-quality.ts';
+import { suggestedNode } from './report-eval-lite.ts';
+import type { ResearchFinding, ResultSnapshot } from '../research-quality.ts';
+import {
+  CHART_KIND_LABEL_ZH,
+  figure,
+  isFrame,
+  methodName,
+  standingFindings,
+  type ResultsView,
+} from './router-exec.ts';
+export { CHART_KIND_LABEL_ZH, figure, isFrame, methodName, standingFindings, type ResultsView };
 import type { QuestionnaireGenerationRequest } from '../questionnaire-proposals.ts';
 import type { ModelConsentBinding } from './model-routing.ts';
-import { computeSealDigest } from '../provenance-seal.ts';
+import { computeSealDigest } from '../provenance-seal-digest.ts';
+import {
+  inferSiliconTemplate,
+  type SiliconTemplateKey,
+  type SiliconTheaterCardData,
+} from './studios-lite.ts';
 import {
   buildChartStudioTurn,
   buildCoachTurn,
@@ -27,11 +41,8 @@ import {
   buildDemoTurn,
   buildSiliconTheaterTurn,
   buildWritingStudioTurn,
-  inferSiliconTemplate,
   type ChartStudioCardData,
   type CodeStudioCardData,
-  type SiliconTheaterCardData,
-  type SiliconTemplateKey,
   type WritingStudioCardData,
 } from './studios.ts';
 
@@ -114,10 +125,6 @@ export type AgentCard =
 export type AgentTurn = { lines: Line[]; cards?: AgentCard[]; chips?: AgentLink[]; chipsLabel?: string; act?: AgentAction };
 /** `traces` are the report's exhibits with their paths back (provenance.ts); the shell computes them with the light. */
 /** `room` is the module open in the side panel, or null while only the conversation shows. */
-/** What the report holds of registered work, or null before the report has been seen in this visit. */
-export type ResultsView = { results: readonly ResultSnapshot[]; findings: readonly ResearchFinding[]; pending: boolean;
-  /** The results the report already shows. */
-  placed: readonly string[] } | null;
 export type RouterContext = { room: RoomId | null; light: Illumination; theme?: 'light' | 'dark'; traces?: readonly Trace[]; results?: ResultsView;
   /** The report as a plan of work; null before the report has been seen in this visit. */
   plan?: ReportPlan | null;
@@ -315,15 +322,6 @@ function trace(ctx: RouterContext, arg = ''): AgentTurn {
   };
 }
 
-/** A statistic as the record shows it: whole numbers as they are, others to four significant digits. */
-export const figure = (value: number) => Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(Math.abs(value) >= 1000 ? 7 : 4)));
-
-/** A sampling frame inserted from 抽样设计 is registered like a result, but it is a plan, not an analysis. */
-export const isFrame = (result: ResultSnapshot) => result.method === 'sampling-frame';
-export const methodName = (r: ResultSnapshot) => Object.hasOwn(METHOD_LABELS, r.method) ? METHOD_LABELS[r.method] : r.method;
-/** Findings that still stand: confirmed, and every result they rest on unchanged since. */
-export const standingFindings = (held: NonNullable<ResultsView>) =>
-  held.findings.filter(f => !findingNeedsReview(f, { version: 1, results: [...held.results], findings: [...held.findings] }));
 // Each warning is its own sentence; joined, they keep one stop between them.
 const warned = (r: ResultSnapshot) => `　提醒：${r.warnings.slice(0, 2).map(w => w.trim().replace(/[。；;.\s]+$/u, '')).join('；')}。`;
 const known = (r: ResultSnapshot) => r.metrics.filter((m): m is { label: string; value: number } => m.value !== null && Number.isFinite(m.value));
@@ -634,14 +632,6 @@ function buildVerifyCitationToolTurn(query?: string, doi?: string): AgentTurn {
     chips: [paperChip],
   };
 }
-
-export const CHART_KIND_LABEL_ZH: Readonly<Record<'auto' | 'bar' | 'line' | 'forest' | 'dumbbell', string>> = {
-  auto: '自动适配',
-  bar: '柱状对比图',
-  line: '折线趋势图',
-  forest: '效应对比图',
-  dumbbell: '差异对比图',
-};
 
 function buildRenderSandboxPlotToolTurn(
   ctx: RouterContext,

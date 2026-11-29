@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { RESEARCH_STAGES, type ResearchStageId } from '@/lib/agent/research-stages';
 import { Icon } from './icons';
-import { useKeyedListMotion } from './useEvixMotion';
 import styles from './ResearchRouteBar.module.css';
 
 const ROUTE_GROUPS: ReadonlyArray<{ id: string; label: string; steps: readonly ResearchStageId[] }> = [
@@ -27,14 +26,7 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  const currentStep = RESEARCH_STAGES.find(step => step.id === current);
-  const activeGroup = ROUTE_GROUPS.find(group => !!currentStep && group.steps.includes(currentStep.id));
-  const routeMotionIds = useMemo(() => ['overview', ...ROUTE_GROUPS.map(g => g.id)], []);
-  const routeIndexRef = useKeyedListMotion<HTMLDivElement>({
-    ids: routeMotionIds,
-    activeId: overviewActive ? 'overview' : (activeGroup?.id ?? null),
-    markerAxis: 'horizontal',
-  });
+  const currentStep = current ? RESEARCH_STAGES.find(step => step.id === current) : undefined;
 
   useEffect(() => {
     if (!openGroup) return;
@@ -61,11 +53,9 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
         setOpenGroup(null);
       }}
     >
-      <div ref={routeIndexRef} className={styles.index}>
-        <span data-motion-marker className={styles.routeMarker} aria-hidden="true" />
+      <div className={styles.index}>
         <button
           type="button"
-          data-motion-id="overview"
           className={styles.overview}
           aria-current={overviewActive ? 'page' : undefined}
           onClick={() => {
@@ -77,7 +67,6 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
           概览
         </button>
         {ROUTE_GROUPS.map(group => {
-          const steps = RESEARCH_STAGES.filter(step => group.steps.includes(step.id));
           const active = !!currentStep && group.steps.includes(currentStep.id);
           const expanded = openGroup === group.id;
           const panelId = `${routeId}-${group.id}`;
@@ -85,13 +74,12 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
             <div key={group.id} className={styles.group}>
               <button
                 type="button"
-                data-motion-id={group.id}
                 className={styles.groupButton}
                 data-active={active}
                 aria-label={group.label}
                 aria-describedby={active ? `${panelId}-current` : undefined}
                 aria-expanded={expanded}
-                aria-controls={panelId}
+                aria-controls={expanded ? panelId : undefined}
                 onClick={event => {
                   trigger.current = event.currentTarget;
                   setOpenGroup(expanded ? null : group.id);
@@ -103,24 +91,26 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
                 </span>
                 <Icon name="down" />
               </button>
-              <ul className={styles.steps} id={panelId} hidden={!expanded}>
-                {steps.map(step => (
-                  <li key={step.id}>
-                    <button
-                      type="button"
-                      className={styles.step}
-                      aria-current={current === step.id ? 'step' : undefined}
-                      onClick={() => {
-                        trigger.current?.focus();
-                        setOpenGroup(null);
-                        onSelect(step.id);
-                      }}
-                    >
-                      {step.label}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {expanded && (
+                <ul className={styles.steps} id={panelId}>
+                  {RESEARCH_STAGES.filter(step => group.steps.includes(step.id)).map(step => (
+                    <li key={step.id}>
+                      <button
+                        type="button"
+                        className={styles.step}
+                        aria-current={current === step.id ? 'step' : undefined}
+                        onClick={() => {
+                          trigger.current?.focus();
+                          setOpenGroup(null);
+                          onSelect(step.id);
+                        }}
+                      >
+                        {step.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           );
         })}

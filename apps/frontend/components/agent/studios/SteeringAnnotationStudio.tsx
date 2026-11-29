@@ -2,7 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PaperAnnotation } from '@/components/editors/PaperPages';
+import type { AiBlindComplianceLedger } from '@/lib/blind-and-ai-compliance-ledger';
+import type { CitationProvenanceLedger } from '@/lib/citation-provenance-ledger';
+import type { PageBudgetAndDensityPlan } from '@/lib/page-budget-and-density-planner';
 import { parseEditorContent, sectionProseText, type EditorContent } from '@/lib/editor-model';
+import { auditProseAndMotherInsight } from '@/lib/prose-mother-insight-auditor';
 import { matchBlueprintNode } from '@/lib/report-blueprint';
 import { SECTION_RHETORICAL_BLUEPRINTS } from '@/data/zhengda-empirical-anatomy';
 import {
@@ -12,6 +16,140 @@ import {
   TOP10_DEAI_SKILLS,
 } from '@/lib/agent/interview-corpus-deai';
 import styles from './Studio.module.css';
+
+type BlindComplianceLedgerModule = typeof import('@/lib/blind-and-ai-compliance-ledger');
+type PageBudgetPlannerModule = typeof import('@/lib/page-budget-and-density-planner');
+type CitationProvenanceModule = typeof import('@/lib/citation-provenance-ledger');
+
+let cachedSteeringLedgerPromise: Promise<BlindComplianceLedgerModule | null> | null = null;
+function loadSteeringComplianceLedger(): Promise<BlindComplianceLedgerModule | null> {
+  if (!cachedSteeringLedgerPromise) {
+    cachedSteeringLedgerPromise = import('@/lib/blind-and-ai-compliance-ledger').catch(() => null);
+  }
+  return cachedSteeringLedgerPromise;
+}
+
+let cachedSteeringPageBudgetPromise: Promise<PageBudgetPlannerModule | null> | null = null;
+function loadSteeringPageBudgetPlanner(): Promise<PageBudgetPlannerModule | null> {
+  if (!cachedSteeringPageBudgetPromise) {
+    cachedSteeringPageBudgetPromise = import('@/lib/page-budget-and-density-planner').catch(
+      () => null,
+    );
+  }
+  return cachedSteeringPageBudgetPromise;
+}
+
+let cachedSteeringCitationPromise: Promise<CitationProvenanceModule | null> | null = null;
+function loadSteeringCitationProvenance(): Promise<CitationProvenanceModule | null> {
+  if (!cachedSteeringCitationPromise) {
+    cachedSteeringCitationPromise = import('@/lib/citation-provenance-ledger').catch(
+      () => null,
+    );
+  }
+  return cachedSteeringCitationPromise;
+}
+
+const STEERING_STATIC_SIX_PILLAR_PREVIEW: ReadonlyArray<{
+  id: string;
+  label: string;
+  estimatedPagesText: string;
+  sharePctText: string;
+  goldenRangeText: string;
+  statusLabel: string;
+}> = [
+  {
+    id: 'front_and_abstract',
+    label: '01 前置封面目录、摘要与参考文献',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '4%–18%',
+    statusLabel: '待载入核验',
+  },
+  {
+    id: 'intro_and_literature',
+    label: '02 绪论背景与文献综述',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '<= 16%',
+    statusLabel: '待载入核验',
+  },
+  {
+    id: 'design_and_sampling',
+    label: '03 调查方案设计与抽样实施',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '5%–18%',
+    statusLabel: '待载入核验',
+  },
+  {
+    id: 'qc_and_measurement',
+    label: '04 数据清洗质控与信效度检验',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '6%–22%',
+    statusLabel: '待载入核验',
+  },
+  {
+    id: 'empirical_and_diagnosis',
+    label: '05 实证建模、异质性分群与问题诊断',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '>= 42%',
+    statusLabel: '待载入核验',
+  },
+  {
+    id: 'action_and_conclusion',
+    label: '06 四要素对策矩阵、试点评估与研究结论',
+    estimatedPagesText: '—',
+    sharePctText: '—',
+    goldenRangeText: '6%–24%',
+    statusLabel: '待载入核验',
+  },
+];
+
+const STEERING_STATIC_FIVE_STAGE_PREVIEW: ReadonlyArray<{
+  id: string;
+  stageLabel: string;
+  toolBoundary: string;
+  humanVerificationDuty: string;
+  complianceStatus: string;
+}> = [
+  {
+    id: 'topic_and_literature',
+    stageLabel: '（1）选题界定与文献脉络梳理',
+    toolBoundary: '仅限公开学术文献检索线索汇总与结构化笔记归纳，不直接生成未核实引文',
+    humanVerificationDuty: '团队逐篇核对原始期刊与统计公报出处，确认顺序编码序号与正文引用一一对应',
+    complianceStatus: '合规受控',
+  },
+  {
+    id: 'instrument_and_operationalization',
+    stageLabel: '（2）问卷设计与量表构念操作化',
+    toolBoundary: '辅助检查题干双管提问、引导性措辞及跳答条件完备性，量表构念由研究团队独立定义',
+    humanVerificationDuty: "开展小样本预调查实测 Cronbach's α 与题项区分度，人工审定 9 列变量编码簿",
+    complianceStatus: '合规受控',
+  },
+  {
+    id: 'sampling_and_field_collection',
+    stageLabel: '（3）实地抽样与原始数据采集',
+    toolBoundary: '智能辅助工具零介入答卷填报；仅用于整理抽样框分配表格式与清洗规则脚本结构',
+    humanVerificationDuty: '强制声明 100% 由真实受访者独立作答回收，执行时长、注意力题、直线作答与游程四阶清洗',
+    complianceStatus: '合规受控',
+  },
+  {
+    id: 'statistical_modeling_and_verification',
+    stageLabel: '（4）统计建模与参数自由度核验',
+    toolBoundary: '辅助检查分析脚本语法与前提检验清单，全部参数估计由确定性统计计算引擎独立输出',
+    humanVerificationDuty: '双人交叉复核全部样本分母、检验统计量、自由度、p 值与 95% 置信区间',
+    complianceStatus: '合规受控',
+  },
+  {
+    id: 'prose_polishing_and_exhibit_typesetting',
+    stageLabel: '（5）正文学术润色与三线表排版',
+    toolBoundary: '辅助排查语病错字、规范化三线表边框格式及压缩路演口播字数配速',
+    humanVerificationDuty: '人工审校横截面非强因果措辞、清零 12 维双盲身份线索并确认正本控制在 65 页内',
+    complianceStatus: '合规受控',
+  },
+];
 
 const QUICK_OPERATORS: Array<{ label: string; directive: string }> = [
   {
@@ -40,8 +178,115 @@ function cleanRhetoricBlueprintCopy(raw: string): string {
     .replace(/\{G\d+\}/gu, '对应图表')
     .replace(/\{R\d+\}/gu, '')
     .replace(/\{F\d+\}/gu, '实证指标')
-    .replace(/[【「]/gu, '“')
-    .replace(/[】」]/gu, '”');
+    .replace(/[\u3010\u300c]/gu, '“')
+    .replace(/[\u3011\u300d]/gu, '”');
+}
+
+export type ExaggeratedRoiFinding = {
+  id: string;
+  code: 'zero_cost_miracle' | 'unbounded_hundred_percent_or_doubling';
+  sectionId: string;
+  sectionTitle: string;
+  excerpt: string;
+  message: string;
+  remediation: string;
+};
+
+export type ExaggeratedRoiAuditResult = {
+  clean: boolean;
+  inspectedCount: number;
+  findingCount: number;
+  statusLabel: string;
+  findings: ExaggeratedRoiFinding[];
+};
+
+const ACTION_SECTION_TITLE_RE =
+  /对策|建议|方案|行动|落地|转化|优化|改进|闭环|试点|处方|治理|策略|路径|结论/u;
+const SKIP_NON_BODY_TITLE_RE = /^(?:封面|目录|参考文献|附录)/u;
+const ROI_NEGATION_GUARD_RE =
+  /(?:严禁|切勿|避免|杜绝|不追求|不能指望|不可轻信|不承诺|而非|并非|不切实际|拍脑袋|警惕|防止|脱离实际)[^。；！？!?\n]{0,28}/gu;
+const ZERO_COST_CUE_RE =
+  /(?:零成本|零预算|零投入|零资金|零费用|无需(?:任何|额外)?(?:成本|预算|投入|资金)|不花一分钱|零边际成本)(?:投入|改造|运营|推广|落地)?/u;
+const MIRACLE_OUTCOME_CUE_RE =
+  /(?:100\s*%|百分之百)\s*(?:的)?[\u4e00-\u9fa5]{0,4}(?:转化率?|满意度|复购率?|复购转化|留存率?|采纳率?|好评率?|解决)|(?:销量|业绩|营收|利润|客流|复购率?|单量|收益)\s*(?:直接|立即|迅速|短期内|全面)?(?:翻[倍番]|倍增|暴增|激增|暴涨)|立竿见影|彻底消除(?:全部|一切)?(?:痛点|流失|不满)/u;
+const UNBOUNDED_MIRACLE_DIRECT_RE =
+  /(?:实现|达成|确保|保证|带来|承诺)\s*[^。；！？!?\n]{0,12}(?:100\s*%|百分之百)\s*(?:的)?[\u4e00-\u9fa5]{0,4}(?:转化率?|满意度|复购率?|复购转化|留存率?|净推荐值)|(?:转化率?|满意度|复购率?|留存率?)\s*(?:直接|迅速|必将|即可)?(?:达到|升至|提升至|突破)\s*100\s*%|(?:短期内|一周内|当月即?可?|零风险)[^。；！？!?\n]{0,14}(?:实现|确保|保证)?(?:销量|业绩|营收|利润|客流|复购)(?:直接)?(?:翻[倍番]|暴涨|增长\s*[2-9]\d{2}\s*%)|(?:投资回报率|回报率|\bROI\b)[^。；！？!?\n]{0,10}(?:高达|超过|突破|达到)\s*(?:[5-9]\d{2}|\d{4,})\s*%/iu;
+
+export function auditActionExaggeratedRoi(content: EditorContent): ExaggeratedRoiAuditResult {
+  const sections = content.report ?? [];
+  const candidateSections = sections.filter(sec => {
+    const title = sec.title.trim();
+    if (SKIP_NON_BODY_TITLE_RE.test(title) || /^(?:s-appendix|appendix)/iu.test(sec.id)) {
+      return false;
+    }
+    const bpNode = matchBlueprintNode(title)?.id ?? '';
+    return (
+      ACTION_SECTION_TITLE_RE.test(title) ||
+      bpNode.startsWith('plan.') ||
+      bpNode.startsWith('conclusion.')
+    );
+  });
+
+  const findings: ExaggeratedRoiFinding[] = [];
+  for (const sec of candidateSections) {
+    const rawProse = sectionProseText(sec);
+    if (!rawProse.trim()) continue;
+    const sentences = rawProse
+      .split(/[。！？!?\n]+/u)
+      .map(s => s.trim())
+      .filter(Boolean);
+
+    for (const sentence of sentences) {
+      const scrubbed = sentence.replace(ROI_NEGATION_GUARD_RE, '');
+      if (!scrubbed.trim()) continue;
+
+      const hasZeroCostMiracle =
+        ZERO_COST_CUE_RE.test(scrubbed) && MIRACLE_OUTCOME_CUE_RE.test(scrubbed);
+      const hasUnboundedMiracle =
+        !hasZeroCostMiracle && UNBOUNDED_MIRACLE_DIRECT_RE.test(scrubbed);
+
+      if (!hasZeroCostMiracle && !hasUnboundedMiracle) continue;
+
+      const excerpt = sentence.length > 76 ? `${sentence.slice(0, 76)}…` : sentence;
+      if (hasZeroCostMiracle) {
+        findings.push({
+          id: `roi-zero-cost-${sec.id}-${findings.length + 1}`,
+          code: 'zero_cost_miracle',
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          excerpt,
+          message:
+            '对策表述同时出现“零成本/零预算”与“100% 转化或业绩翻倍”等理想化承诺，国赛评委易质疑缺乏管理常识与边际成本核算。',
+          remediation:
+            '请交代人力协同或存量资源调配成本，并将预期效果改写为基于回归边际效应的审慎区间（如“在 30 天小范围平行对照试点内预计带动核心指标温和改善 5–8 个百分点，未达阈值即启动止损复盘”）。',
+        });
+      } else {
+        findings.push({
+          id: `roi-unbounded-${sec.id}-${findings.length + 1}`,
+          code: 'unbounded_hundred_percent_or_doubling',
+          sectionId: sec.id,
+          sectionTitle: sec.title,
+          excerpt,
+          message:
+            '对策章出现“100% 转化/满意度”或短期业绩翻倍等拍脑袋收益承诺，横截面调查难以支撑绝对化商业回报断言。',
+          remediation:
+            '建议结合前文显著变量效应量与置信区间，改为分阶段可考核的目标区间（如“试点周期内复访意愿提升 6%–10%”）并补充预算上限与止损红线。',
+        });
+      }
+      break;
+    }
+  }
+
+  return {
+    clean: findings.length === 0,
+    inspectedCount: candidateSections.length,
+    findingCount: findings.length,
+    statusLabel:
+      findings.length === 0
+        ? '未见拍脑袋夸张承诺'
+        : `温和预警 ${findings.length} 处待审慎校准`,
+    findings,
+  };
 }
 
 export default function SteeringAnnotationStudio({
@@ -157,6 +402,329 @@ export default function SteeringAnnotationStudio({
   const targetSection = content.report.find(s => s.id === targetSectionId) ?? content.report[0];
   const targetProse = useMemo(() => (targetSection ? sectionProseText(targetSection) : ''), [targetSection]);
   const aiAudit = useMemo(() => detectAiFlavor(targetProse), [targetProse]);
+  const motherAudit = useMemo(() => auditProseAndMotherInsight(content), [content]);
+  const roiAudit = useMemo(() => auditActionExaggeratedRoi(content), [content]);
+  const [ledgerMod, setLedgerMod] = useState<BlindComplianceLedgerModule | null>(null);
+  const [pageBudgetMod, setPageBudgetMod] = useState<PageBudgetPlannerModule | null>(null);
+  const [citationMod, setCitationMod] = useState<CitationProvenanceModule | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadSteeringComplianceLedger().then(mod => {
+      if (!cancelled && mod) {
+        setLedgerMod(() => mod);
+      }
+    });
+    void loadSteeringPageBudgetPlanner().then(mod => {
+      if (!cancelled && mod) {
+        setPageBudgetMod(() => mod);
+      }
+    });
+    void loadSteeringCitationProvenance().then(mod => {
+      if (!cancelled && mod) {
+        setCitationMod(() => mod);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const complianceLedger = useMemo<AiBlindComplianceLedger | null>(
+    () => (ledgerMod ? ledgerMod.buildBlindAndAiComplianceLedger(content) : null),
+    [ledgerMod, content],
+  );
+
+  const pageBudgetPlan = useMemo<PageBudgetAndDensityPlan | null>(
+    () => (pageBudgetMod ? pageBudgetMod.buildPageBudgetAndDensityPlan(content) : null),
+    [pageBudgetMod, content],
+  );
+
+  const citationLedger = useMemo<CitationProvenanceLedger | null>(
+    () => (citationMod ? citationMod.buildCitationProvenanceLedger(content) : null),
+    [citationMod, content],
+  );
+
+  const pillarRows = pageBudgetPlan
+    ? pageBudgetPlan.pillars.map(pillar => ({
+        id: pillar.id,
+        label: `${String(pillar.index).padStart(2, '0')} ${pillar.label}`,
+        estimatedPagesText: `${pillar.estimatedPages.toFixed(1)} 页`,
+        sharePctText: `${pillar.sharePct.toFixed(1)}%`,
+        goldenRangeText: pillar.goldenRangeText,
+        statusLabel: pillar.statusLabel,
+      }))
+    : STEERING_STATIC_SIX_PILLAR_PREVIEW;
+
+  const boundaryRows = complianceLedger
+    ? complianceLedger.fiveStageBoundaryRows.map(stage => ({
+        id: stage.id,
+        stageLabel: `（${stage.stageNumber}）${stage.stageLabel}`,
+        toolBoundary: stage.toolBoundary,
+        humanVerificationDuty: stage.humanVerificationDuty,
+        complianceStatus: stage.complianceStatus,
+      }))
+    : STEERING_STATIC_FIVE_STAGE_PREVIEW;
+
+  const findSectionIdForLeakLocation = (location: string): string | null => {
+    for (const sec of content.report) {
+      const trimmedTitle = sec.title.trim();
+      if (trimmedTitle && location.includes(trimmedTitle)) {
+        return sec.id;
+      }
+    }
+    return null;
+  };
+
+  const resolveSteeringLedgerNow = async (): Promise<AiBlindComplianceLedger | null> => {
+    if (complianceLedger) return complianceLedger;
+    const mod = await loadSteeringComplianceLedger();
+    if (!mod) return null;
+    setLedgerMod(() => mod);
+    return mod.buildBlindAndAiComplianceLedger(content);
+  };
+
+  const handleSanitizeAllBlindLeaks = async () => {
+    const mod = ledgerMod ?? (await loadSteeringComplianceLedger());
+    if (!mod) {
+      setDeAiStatus('双盲深扫模块暂未就绪，请稍后重试。');
+      return;
+    }
+    if (!ledgerMod) setLedgerMod(() => mod);
+    let totalRedacted = 0;
+    const scrub = (raw: string) => {
+      const res = mod.sanitizeTwelveDimensionBlindText(raw);
+      totalRedacted += res.redactedCount;
+      return res.text;
+    };
+    const nextTitle = scrub(content.title);
+    const nextSubtitle = scrub(content.subtitle);
+    const nextReport = content.report.map(sec => ({
+      ...sec,
+      title: scrub(sec.title),
+      body: scrub(sec.body),
+      source: scrub(sec.source),
+      ...(content.version !== 1 && sec.blocks
+        ? {
+            blocks: sec.blocks.map(block =>
+              block.text ? { ...block, text: scrub(block.text) } : block,
+            ),
+          }
+        : {}),
+    }));
+    const nextSlides = content.slides.map(slide => {
+      const { objects: rawObjects, ...restSlide } = slide;
+      return {
+        ...restSlide,
+        title: scrub(slide.title),
+        body: scrub(slide.body),
+        aside: scrub(slide.aside),
+        notes: scrub(slide.notes),
+        ...(content.version !== 1 && rawObjects
+          ? {
+              objects: rawObjects.map(obj => ({
+                ...obj,
+                text: scrub(obj.text),
+              })),
+            }
+          : {}),
+      };
+    });
+    if (totalRedacted === 0) {
+      setDeAiStatus('当前全稿 12 维双盲深扫已全部通过，未见需脱敏的身份残留。');
+      return;
+    }
+    if (onUpdateReport) {
+      const nextContent = parseEditorContent({
+        ...content,
+        title: nextTitle,
+        subtitle: nextSubtitle,
+        report: nextReport,
+        slides: nextSlides,
+      });
+      onUpdateReport(
+        nextContent,
+        `已执行全稿 12 维双盲匿名脱敏，共清理 ${totalRedacted} 处身份线索。`,
+      );
+    }
+    setDeAiStatus(`✓ 已完成全稿 12 维双盲匿名脱敏，共清理 ${totalRedacted} 处敏感身份线索。`);
+  };
+
+  const copyComplianceLedgerMarkdown = async () => {
+    const current = await resolveSteeringLedgerNow();
+    if (!current) {
+      setDeAiStatus('披露台账模块暂未就绪，请稍后重试。');
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(current.markdown);
+        setDeAiStatus(`✓ 已复制《${current.ledgerFileName}》全文。`);
+      } else {
+        setDeAiStatus(
+          `当前环境暂不支持直接写入剪贴板，请点击“下载披露台账 .md”保存《${current.ledgerFileName}》。`,
+        );
+      }
+    } catch {
+      setDeAiStatus(
+        `当前环境暂不支持直接写入剪贴板，请点击“下载披露台账 .md”保存《${current.ledgerFileName}》。`,
+      );
+    }
+  };
+
+  const downloadComplianceLedgerMarkdown = async () => {
+    const current = await resolveSteeringLedgerNow();
+    if (!current) {
+      setDeAiStatus('披露台账模块暂未就绪，请稍后重试。');
+      return;
+    }
+    if (
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function' ||
+      typeof document === 'undefined' ||
+      typeof document.createElement !== 'function'
+    ) {
+      setDeAiStatus('当前环境不支持直接下载文件，请点击“复制披露台账 .md”复制全文。');
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([current.markdown], { type: 'text/markdown;charset=utf-8' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = current.ledgerFileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDeAiStatus(`✓ 已下载《${current.ledgerFileName}》，可随独立附录卷一并归档。`);
+  };
+
+  const resolveSteeringPageBudgetNow = async (): Promise<PageBudgetAndDensityPlan | null> => {
+    if (pageBudgetPlan) return pageBudgetPlan;
+    const mod = await loadSteeringPageBudgetPlanner();
+    if (!mod) return null;
+    setPageBudgetMod(() => mod);
+    return mod.buildPageBudgetAndDensityPlan(content);
+  };
+
+  const copyPageBudgetMarkdown = async () => {
+    const current = await resolveSteeringPageBudgetNow();
+    if (!current) {
+      setDeAiStatus('篇幅精算模块暂未就绪，请稍后重试。');
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(current.markdown);
+        setDeAiStatus(`✓ 已复制《${current.plannerFileName}》全文。`);
+      } else {
+        setDeAiStatus(
+          `当前环境暂不支持直接写入剪贴板，请点击“下载篇幅精算单 .md”保存《${current.plannerFileName}》。`,
+        );
+      }
+    } catch {
+      setDeAiStatus(
+        `当前环境暂不支持直接写入剪贴板，请点击“下载篇幅精算单 .md”保存《${current.plannerFileName}》。`,
+      );
+    }
+  };
+
+  const downloadPageBudgetMarkdown = async () => {
+    const current = await resolveSteeringPageBudgetNow();
+    if (!current) {
+      setDeAiStatus('篇幅精算模块暂未就绪，请稍后重试。');
+      return;
+    }
+    if (
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function' ||
+      typeof document === 'undefined' ||
+      typeof document.createElement !== 'function'
+    ) {
+      setDeAiStatus('当前环境不支持直接下载文件，请点击“复制篇幅精算单 .md”复制全文。');
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([current.markdown], { type: 'text/markdown;charset=utf-8' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = current.plannerFileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDeAiStatus(`✓ 已下载《${current.plannerFileName}》，可随独立附录卷一并归档。`);
+  };
+
+  const resolveSteeringCitationNow = async (): Promise<CitationProvenanceLedger | null> => {
+    if (citationLedger) return citationLedger;
+    const mod = await loadSteeringCitationProvenance();
+    if (!mod) return null;
+    setCitationMod(() => mod);
+    return mod.buildCitationProvenanceLedger(content);
+  };
+
+  const handleSteeringReorderReferences = async () => {
+    if (!onUpdateReport) {
+      setDeAiStatus('当前视图为只读预览，绑定报告更新回调后可一键重排参考文献著录表。');
+      return;
+    }
+    const mod = citationMod ?? (await loadSteeringCitationProvenance());
+    if (!mod) {
+      setDeAiStatus('引文溯源核验模块暂未就绪，请稍后重试。');
+      return;
+    }
+    if (!citationMod) setCitationMod(() => mod);
+    const nextContent = mod.reorderReferencesByFirstAppearance(content);
+    onUpdateReport(nextContent, '已按正文首次引用顺序一键重排参考文献著录表。');
+    setDeAiStatus('✓ 已按正文首次引用顺序一键重排参考文献著录表。');
+  };
+
+  const copyCitationLedgerMarkdown = async () => {
+    const current = await resolveSteeringCitationNow();
+    if (!current) {
+      setDeAiStatus('引文溯源核验模块暂未就绪，请稍后重试。');
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(current.markdown);
+        setDeAiStatus(`✓ 已复制《${current.ledgerFileName}》全文。`);
+      } else {
+        setDeAiStatus(
+          `当前环境暂不支持直接写入剪贴板，请点击“下载引文溯源台账 .md”保存《${current.ledgerFileName}》。`,
+        );
+      }
+    } catch {
+      setDeAiStatus(
+        `当前环境暂不支持直接写入剪贴板，请点击“下载引文溯源台账 .md”保存《${current.ledgerFileName}》。`,
+      );
+    }
+  };
+
+  const downloadCitationLedgerMarkdown = async () => {
+    const current = await resolveSteeringCitationNow();
+    if (!current) {
+      setDeAiStatus('引文溯源核验模块暂未就绪，请稍后重试。');
+      return;
+    }
+    if (
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function' ||
+      typeof document === 'undefined' ||
+      typeof document.createElement !== 'function'
+    ) {
+      setDeAiStatus('当前环境不支持直接下载文件，请点击“复制引文溯源台账 .md”复制全文。');
+      return;
+    }
+    const url = URL.createObjectURL(
+      new Blob([current.markdown], { type: 'text/markdown;charset=utf-8' }),
+    );
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = current.ledgerFileName;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDeAiStatus(`✓ 已下载《${current.ledgerFileName}》，可随独立附录卷一并归档。`);
+  };
 
   const submitSteering = () => {
     const clean = noteInput.trim();
@@ -298,6 +866,702 @@ export default function SteeringAnnotationStudio({
           </ul>
         </details>
       </div>
+
+      {/* 1B. 单页黄金摘要 · 母洞察主线 · 章末过渡桥实时体检 */}
+      <details
+        className={styles.panel}
+        aria-label="单页黄金摘要 · 母洞察主线 · 章末过渡桥实时体检"
+        open={motherAudit.status !== 'pass'}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          单页黄金摘要 · 母洞察主线 · 章末过渡桥实时体检（{motherAudit.overallScore}/100）
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <span className={styles.badge}>
+              摘要 {motherAudit.abstractMeter.readableChars} 字 ·{' '}
+              {motherAudit.abstractMeter.inGoldZone
+                ? '单页黄金带'
+                : motherAudit.abstractMeter.inOverflowDeadZone
+                  ? '跨页悬空死区预警'
+                  : motherAudit.abstractMeter.zone === 'under_length'
+                    ? '待充实至 900–1,020 字'
+                    : motherAudit.abstractMeter.zone === 'missing'
+                      ? '缺少摘要'
+                      : '字数待调优'}
+            </span>
+            <span className={styles.badge}>
+              扫视锚点 {motherAudit.abstractMeter.boldAnchorCount} 处（目标 10–14）
+            </span>
+            <span className={styles.badge}>
+              关键词 {motherAudit.abstractMeter.keywords.length} 个（目标 3–5）
+            </span>
+            <span className={styles.badge}>
+              报幕过渡 {motherAudit.chapterBridges.roboticBridgeCount} 处 · 悬念衔接{' '}
+              {motherAudit.chapterBridges.suspenseBridgeCount} 处
+            </span>
+          </div>
+
+          <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+            母洞察实证复现率 {Math.round(motherAudit.motherInsight.empiricalCoverageRatio * 100)}% ·
+            对策呼应率 {Math.round(motherAudit.motherInsight.actionCoverageRatio * 100)}% ·{' '}
+            {motherAudit.chapterBridges.summaryMessage}
+          </p>
+
+          {motherAudit.jumpItems.length === 0 ? (
+            <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+              当前全稿摘要已锁定 900–1,020 字单页黄金带，母洞察跨章主线与章末统计悬念桥全部贯通无脱节。
+            </p>
+          ) : (
+            <ul className={styles.list}>
+              {motherAudit.jumpItems.map(item => (
+                <li key={item.id} className={styles.itemCard} style={{ fontSize: 11.5 }}>
+                  <div className={styles.heroHead}>
+                    <strong>
+                      {item.level === 'blocker' ? '红线阻断' : '精修提示'} · {item.category} ·{' '}
+                      {item.sectionTitle}
+                    </strong>
+                    <div className={styles.row} style={{ gap: 4 }}>
+                      {item.sectionId && (
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnPrimary}`}
+                          aria-label={`定位至问题章节“${item.sectionTitle}”`}
+                          onClick={() => {
+                            if (!item.sectionId) return;
+                            syncTargetSection(item.sectionId);
+                            onJumpToSection(item.sectionId);
+                          }}
+                        >
+                          定位章节
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        aria-label={`将“${item.sectionTitle}”修改建议加入写作要求`}
+                        onClick={() => onAddSteering(`${item.sectionTitle}：${item.suggestion}`)}
+                      >
+                        + 加入要求
+                      </button>
+                    </div>
+                  </div>
+                  <p style={{ margin: '2px 0' }}>{item.message}</p>
+                  <p className={styles.muted} style={{ margin: 0 }}>
+                    示范与建议：{item.suggestion}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
+
+      {/* 1C. 对策章成本收益与目标合理性温和预警 */}
+      <details
+        className={styles.panel}
+        aria-label="对策章成本收益与目标合理性温和预警"
+        open={!roiAudit.clean}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          对策章成本收益与目标合理性温和预警 · {roiAudit.statusLabel}
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          {roiAudit.clean ? (
+            <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+              已核查 {roiAudit.inspectedCount} 节对策与结论文本，未见“零成本实现 100% 转化”或“短期业绩翻倍”等违背管理常识的拍脑袋收益承诺。
+            </p>
+          ) : (
+            <ul className={styles.list}>
+              {roiAudit.findings.map(item => (
+                <li key={item.id} className={styles.itemCard} style={{ fontSize: 11.5 }}>
+                  <div className={styles.heroHead}>
+                    <strong>温和预警 · {item.sectionTitle}</strong>
+                    <div className={styles.row} style={{ gap: 4 }}>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnPrimary}`}
+                        aria-label={`定位至对策预警章节“${item.sectionTitle}”`}
+                        onClick={() => {
+                          syncTargetSection(item.sectionId);
+                          onJumpToSection(item.sectionId);
+                        }}
+                      >
+                        定位章节
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        aria-label={`将“${item.sectionTitle}”成本收益审慎改写要求加入列表`}
+                        onClick={() => onAddSteering(`${item.sectionTitle}：${item.remediation}`)}
+                      >
+                        + 加入要求
+                      </button>
+                    </div>
+                  </div>
+                  <p className={styles.hitMark} style={{ margin: '2px 0' }}>
+                    “{item.excerpt}”
+                  </p>
+                  <p style={{ margin: '2px 0' }}>{item.message}</p>
+                  <p className={styles.muted} style={{ margin: 0 }}>
+                    建议改写：{item.remediation}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </details>
+
+      {/* 1D. 双盲零泄露 12 维深扫与智能辅助责任边界核定卡 */}
+      <details
+        className={styles.panel}
+        data-testid="blind-ai-compliance-card"
+        aria-label="双盲零泄露 12 维深扫与智能辅助责任边界核定卡"
+        open={Boolean(complianceLedger && !complianceLedger.overallCompliant)}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          双盲零泄露 12 维深扫与智能辅助责任边界核定卡（
+          {complianceLedger
+            ? `${complianceLedger.blindScanSummary.passedDimensionCount}/${complianceLedger.blindScanSummary.totalDimensions} 维通过`
+            : '12 维核验就绪'}
+          ）
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <span className={styles.badge} data-testid="blind-scan-pass-badge">
+              12 维盲审{' '}
+              {complianceLedger
+                ? `${complianceLedger.blindScanSummary.passedDimensionCount}/${complianceLedger.blindScanSummary.totalDimensions} 维通过`
+                : '12/12 维核验就绪'}
+            </span>
+            <span className={styles.badge}>
+              敏感线索 {complianceLedger ? complianceLedger.blindScanSummary.totalHitCount : 0} 处
+            </span>
+            <span className={styles.badge}>
+              五阶段权责{' '}
+              {complianceLedger
+                ? complianceLedger.integrityDeclaration.compliancePassed
+                  ? '5/5 合规受控'
+                  : `待复核 ${complianceLedger.integrityDeclaration.violationFlags.length} 项`
+                : '5/5 规范就绪'}
+            </span>
+          </div>
+
+          <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+            {complianceLedger
+              ? complianceLedger.headline
+              : '正在按需载入第十七届 12 维双盲匿名深扫规则与五阶段智能辅助工具使用权责边界核定表…'}
+          </p>
+
+          {complianceLedger && complianceLedger.blindScanSummary.hits.length > 0 && (
+            <>
+              <ul className={styles.list} data-testid="blind-leak-hit-list">
+                {complianceLedger.blindScanSummary.hits.slice(0, 8).map((hit, idx) => {
+                  const matchedSecId = findSectionIdForLeakLocation(hit.location);
+                  return (
+                    <li
+                      key={`${hit.dimensionId}-${hit.location}-${idx}`}
+                      className={styles.itemCard}
+                      style={{ fontSize: 11.5 }}
+                    >
+                      <div className={styles.heroHead}>
+                        <strong>
+                          待脱敏 · {hit.dimensionLabel} · {hit.location}
+                        </strong>
+                        <div className={styles.row} style={{ gap: 4 }}>
+                          {matchedSecId && (
+                            <button
+                              type="button"
+                              className={`${styles.btn} ${styles.btnPrimary}`}
+                              aria-label={`定位至盲审线索所在位置“${hit.location}”`}
+                              onClick={() => {
+                                syncTargetSection(matchedSecId);
+                                onJumpToSection(matchedSecId);
+                              }}
+                            >
+                              定位章节
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.btn}
+                            aria-label={`将“${hit.dimensionLabel}”脱敏要求加入写作列表`}
+                            onClick={() =>
+                              onAddSteering(
+                                `${hit.location}：将敏感线索脱敏替换为“${hit.replacementSuggestion}”。`,
+                              )
+                            }
+                          >
+                            + 加入要求
+                          </button>
+                        </div>
+                      </div>
+                      <p className={styles.hitMark} style={{ margin: '2px 0' }}>
+                        “{hit.matchedSnippet}”
+                      </p>
+                      <p className={styles.muted} style={{ margin: 0 }}>
+                        建议替换为：“{hit.replacementSuggestion}”
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+              {onUpdateReport && (
+                <div className={styles.row}>
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={() => void handleSanitizeAllBlindLeaks()}
+                  >
+                    🛡️ 一键全稿 12 维匿名脱敏
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {complianceLedger && complianceLedger.integrityDeclaration.violationFlags.length > 0 && (
+            <ul className={styles.list} data-testid="ai-boundary-violation-list">
+              {complianceLedger.integrityDeclaration.violationFlags.map(flag => (
+                <li key={flag.code} className={styles.itemCard} style={{ fontSize: 11.5 }}>
+                  <div className={styles.heroHead}>
+                    <strong>红线复核 · {flag.title}</strong>
+                    <button
+                      type="button"
+                      className={styles.btn}
+                      aria-label={`将“${flag.title}”整改要求加入列表`}
+                      onClick={() => onAddSteering(flag.remediation)}
+                    >
+                      + 加入要求
+                    </button>
+                  </div>
+                  <p style={{ margin: '2px 0' }}>{flag.detail}</p>
+                  <p className={styles.muted} style={{ margin: 0 }}>
+                    整改要求：{flag.remediation}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className={styles.itemCard} style={{ fontSize: 11, overflowX: 'auto' }}>
+            <strong style={{ display: 'block', marginBottom: 4 }}>
+              五阶段人机权责边界核定表
+            </strong>
+            <table
+              aria-label="五阶段人机权责边界核定表"
+              style={{ width: '100%', borderCollapse: 'collapse' }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    研究阶段
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    智能辅助工具参与边界
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    研究团队主导职责与人工核验动作
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    红线合规状态
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {boundaryRows.map(stage => (
+                  <tr key={stage.id}>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>{stage.stageLabel}</td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>{stage.toolBoundary}</td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {stage.humanVerificationDuty}
+                    </td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {stage.complianceStatus}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className={styles.row}>
+            <button
+              type="button"
+              className={styles.btn}
+              onClick={() => void copyComplianceLedgerMarkdown()}
+            >
+              复制披露台账 .md
+            </button>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={() => void downloadComplianceLedgerMarkdown()}
+            >
+              下载披露台账 .md
+            </button>
+          </div>
+        </div>
+      </details>
+
+      {/* 1E. 正本 65 页篇幅配比与图表呼吸密度精算卡 */}
+      <details
+        className={styles.panel}
+        data-testid="page-budget-density-card"
+        aria-label="正本 65 页篇幅配比与图表呼吸密度精算卡"
+        open={Boolean(pageBudgetPlan && !pageBudgetPlan.passed)}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          正本 65 页篇幅配比与图表呼吸密度精算卡（
+          {pageBudgetPlan ? pageBudgetPlan.statusLabel : '65 页精算就绪'}）
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <span className={styles.badge} data-testid="page-budget-status-badge">
+              {pageBudgetPlan
+                ? `正本水位 ${pageBudgetPlan.mainEstimatedPages} / ${pageBudgetPlan.mainPageLimit} 页`
+                : '正本水位 <= 65 页核验就绪'}
+            </span>
+            <span className={styles.badge}>
+              {pageBudgetPlan
+                ? `安全余量 ${pageBudgetPlan.safetyMarginPages >= 0 ? `+${pageBudgetPlan.safetyMarginPages}` : pageBudgetPlan.safetyMarginPages} 页`
+                : '安全余量 >= 2 页'}
+            </span>
+            <span className={styles.badge}>
+              {pageBudgetPlan
+                ? `核心实证 ${pageBudgetPlan.empiricalCoreSharePct.toFixed(1)}% · 绪论 ${pageBudgetPlan.introSharePct.toFixed(1)}%`
+                : '实证 >= 42% · 绪论 <= 16%'}
+            </span>
+          </div>
+
+          <progress
+            data-testid="page-budget-water-bar"
+            aria-label="正本 65 页容量水位条"
+            max={pageBudgetPlan ? pageBudgetPlan.mainPageLimit : 65}
+            value={
+              pageBudgetPlan
+                ? Math.min(pageBudgetPlan.mainEstimatedPages, pageBudgetPlan.mainPageLimit)
+                : 0
+            }
+            style={{ width: '100%' }}
+          />
+
+          <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+            {pageBudgetPlan
+              ? pageBudgetPlan.summaryText
+              : '正在按需载入第十七届正本 65 页版心折算与六大板块图文密度精算引擎…'}
+          </p>
+
+          {pageBudgetPlan && pageBudgetPlan.warnings.length > 0 && (
+            <ul className={styles.list} data-testid="page-budget-warning-list">
+              {pageBudgetPlan.warnings.slice(0, 8).map((warn, idx) => {
+                const matchedSecId = findSectionIdForLeakLocation(warn.location);
+                return (
+                  <li
+                    key={`${warn.code}-${warn.location}-${idx}`}
+                    className={styles.itemCard}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    <div className={styles.heroHead}>
+                      <strong>
+                        {warn.code === 'consecutive_bare_tables'
+                          ? '连表无述预警'
+                          : warn.code === 'pure_text_wall'
+                            ? '纯文过长预警'
+                            : '篇幅配比预警'}{' '}
+                        · {warn.location}
+                      </strong>
+                      <div className={styles.row} style={{ gap: 4 }}>
+                        {matchedSecId && (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnPrimary}`}
+                            aria-label={`定位至篇幅或密度预警章节“${warn.location}”`}
+                            onClick={() => {
+                              syncTargetSection(matchedSecId);
+                              onJumpToSection(matchedSecId);
+                            }}
+                          >
+                            定位章节
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          aria-label={`将“${warn.location}”篇幅或图表密度调优建议加入写作列表`}
+                          onClick={() => onAddSteering(`${warn.location}：${warn.remediation}`)}
+                        >
+                          + 加入要求
+                        </button>
+                      </div>
+                    </div>
+                    <p style={{ margin: '2px 0' }}>{warn.detail}</p>
+                    <p className={styles.muted} style={{ margin: 0 }}>
+                      整改建议：{warn.remediation}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className={styles.itemCard} style={{ fontSize: 11, overflowX: 'auto' }}>
+            <strong style={{ display: 'block', marginBottom: 4 }}>
+              正本六大板块篇幅黄金配比对照表
+            </strong>
+            <table
+              aria-label="正本六大板块篇幅黄金配比对照表"
+              style={{ width: '100%', borderCollapse: 'collapse' }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    正本六大结构板块
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    折算页数
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    实际占比
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    国一黄金配比基准
+                  </th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                    配比状态
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {pillarRows.map(pillar => (
+                  <tr key={pillar.id}>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>{pillar.label}</td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {pillar.estimatedPagesText}
+                    </td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {pillar.sharePctText}
+                    </td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {pillar.goldenRangeText}
+                    </td>
+                    <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                      {pillar.statusLabel}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className={styles.row}>
+            <button
+              type="button"
+              className={styles.btn}
+              onClick={() => void copyPageBudgetMarkdown()}
+            >
+              复制篇幅精算单 .md
+            </button>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={() => void downloadPageBudgetMarkdown()}
+            >
+              下载篇幅精算单 .md
+            </button>
+          </div>
+        </div>
+      </details>
+
+      {/* 1F. 参考文献 GB/T 7714—2015 著录与引文溯源核验卡 */}
+      <details
+        className={styles.panel}
+        data-testid="citation-provenance-card"
+        aria-label="参考文献 GB/T 7714—2015 著录与引文溯源核验卡"
+        open={Boolean(citationLedger && !citationLedger.passed)}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          参考文献 GB/T 7714—2015 著录与引文溯源核验卡（
+          {citationLedger ? citationLedger.statusLabel : 'GB/T 7714 核验就绪'}）
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <span className={styles.badge} data-testid="citation-coverage-pill">
+              {citationLedger
+                ? citationLedger.bibliographyEvaluated
+                  ? `引文 1:1 覆盖 ${citationLedger.citedCount}/${citationLedger.referenceCount} 篇（${citationLedger.coveragePct.toFixed(1)}%）`
+                  : '暂未录入参考文献条目'
+                : '引文 1:1 闭环核验就绪'}
+            </span>
+            <span className={styles.badge} data-testid="citation-order-pill">
+              {citationLedger
+                ? citationLedger.orderCompliant
+                  ? citationLedger.storedOrderAligned
+                    ? '首次引用顺序编码单调对齐'
+                    : '成稿顺次合规（底层顺序可一键对齐）'
+                  : `顺序编码乱序 ${citationLedger.orderViolations.length} 处`
+                : '顺序编码单调核验就绪'}
+            </span>
+            <span className={styles.badge} data-testid="citation-gbt-pill">
+              {citationLedger
+                ? `GB/T 7714 要素齐备 ${citationLedger.gbtCompletenessPct.toFixed(1)}% · 伪引文 ${citationLedger.fabricatedCount} 处`
+                : 'GB/T 7714—2015 要素核验就绪'}
+            </span>
+          </div>
+
+          <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+            {citationLedger
+              ? citationLedger.summaryText
+              : '正在按需载入第十七届 GB/T 7714—2015 顺序编码零孤儿闭环与防伪造占位引文核验引擎…'}
+          </p>
+
+          {citationLedger && citationLedger.warnings.length > 0 && (
+            <ul className={styles.list} data-testid="citation-warning-list">
+              {citationLedger.warnings.slice(0, 8).map((warn, idx) => {
+                const matchedSecId =
+                  (warn.sectionId &&
+                  content.report.some(
+                    s => s.id === warn.sectionId && !/^(?:封面|目录)/u.test(s.title),
+                  )
+                    ? warn.sectionId
+                    : null) ?? findSectionIdForLeakLocation(warn.location);
+                return (
+                  <li
+                    key={`${warn.code}-${warn.location}-${idx}`}
+                    className={styles.itemCard}
+                    style={{ fontSize: 11.5 }}
+                  >
+                    <div className={styles.heroHead}>
+                      <strong>
+                        {warn.code === 'orphan_uncited_reference'
+                          ? '孤儿文献预警'
+                          : warn.code === 'dangling_missing_citation'
+                            ? '悬空引文预警'
+                            : warn.code === 'numeric_order_violation'
+                              ? '顺序乱序预警'
+                              : warn.code === 'fabricated_placeholder_citation'
+                                ? '占位伪引文阻断'
+                                : '著录缺项预警'}{' '}
+                        · {warn.location}
+                      </strong>
+                      <div className={styles.row} style={{ gap: 4 }}>
+                        {matchedSecId && (
+                          <button
+                            type="button"
+                            className={`${styles.btn} ${styles.btnPrimary}`}
+                            aria-label={`定位至引文预警位置“${warn.location}”`}
+                            onClick={() => {
+                              syncTargetSection(matchedSecId);
+                              onJumpToSection(matchedSecId);
+                            }}
+                          >
+                            定位章节
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          aria-label={`将“${warn.location}”引文整改建议加入写作列表`}
+                          onClick={() => onAddSteering(`${warn.location}：${warn.remediation}`)}
+                        >
+                          + 加入要求
+                        </button>
+                      </div>
+                    </div>
+                    <p style={{ margin: '2px 0' }}>{warn.detail}</p>
+                    <p className={styles.muted} style={{ margin: 0 }}>
+                      整改建议：{warn.remediation}
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {citationLedger && citationLedger.entryRows.length > 0 && (
+            <div className={styles.itemCard} style={{ fontSize: 11, overflowX: 'auto' }}>
+              <strong style={{ display: 'block', marginBottom: 4 }}>
+                参考文献 GB/T 7714—2015 溯源核验明细表
+              </strong>
+              <table
+                aria-label="参考文献 GB/T 7714—2015 溯源核验明细表"
+                style={{ width: '100%', borderCollapse: 'collapse' }}
+              >
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      顺序编码
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      文献标识与类型
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      责任者与题名摘录
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      首次引用章节
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      GB/T 7714 要素核验
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '4px 6px' }}>
+                      溯源状态
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {citationLedger.entryRows.slice(0, 10).map(entry => (
+                    <tr key={`${entry.id}-${entry.number}`}>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                        {entry.numberLabel}
+                      </td>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>{entry.typeTag}</td>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                        {entry.authorTitleExcerpt}
+                      </td>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                        {entry.firstSectionTitle}
+                      </td>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                        {entry.gbtStatusText}
+                      </td>
+                      <td style={{ padding: '4px 6px', verticalAlign: 'top' }}>
+                        {entry.statusLabel}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className={styles.row} style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={styles.btn}
+              data-testid="reorder-references-btn"
+              onClick={() => void handleSteeringReorderReferences()}
+            >
+              按首次引用顺序重排文献
+            </button>
+            <button
+              type="button"
+              className={styles.btn}
+              onClick={() => void copyCitationLedgerMarkdown()}
+            >
+              复制引文溯源台账 .md
+            </button>
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              onClick={() => void downloadCitationLedgerMarkdown()}
+            >
+              下载引文溯源台账 .md
+            </button>
+          </div>
+        </div>
+      </details>
 
       {/* 2. 本章写作补充要求 + 国奖修辞模板 */}
       <div className={styles.panel}>

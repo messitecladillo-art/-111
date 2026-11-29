@@ -742,3 +742,193 @@ test('100% of benchmarkReport checks, dimension labels, and fix prompts across b
     }
   }
 });
+
+test('National-Award Red-Team #1 (abstractPageLock -> writing): flags 1,051–1,450-char orphan-spill zone while exempting <=1,050 single-page (including **bold** anchors) and >1,450 full-two-page abstracts', () => {
+  const writingAdvisor = ADVISORS.find(a => a.id === 'writing');
+  assert.ok(writingAdvisor?.checks.includes('abstractPageLock'));
+
+  const buildDocWithAbstract = (abstractBody) => ({
+    ...createEditorContent(),
+    report: [
+      makeSection('abs', '摘要', `${abstractBody}\n关键词：分层抽样；社区助餐；结构方程；满意度`),
+      makeSection('s1', '一、研究背景', '本研究围绕社区养老助餐可持续运营展开实证调查。'),
+    ],
+  });
+
+  // 1. Clean 960-char single-page abstract -> status 'na' (zero score penalty)
+  const singlePage = benchmarkReport(buildDocWithAbstract('本研究采用三阶段分层抽样方法。'.repeat(64)));
+  assert.equal(findCheck(singlePage, 'abstractPageLock').status, 'na');
+
+  // 2. 1,014 visible chars + 12 **bold** scan anchors (+48 raw asterisks = 1,062 raw chars, 1,014 layout chars <= 1,050) -> status 'na'
+  const anchoredAbstract =
+    Array.from({ length: 12 }, (_, i) => `本研究结合**关键锚点${String(i + 1).padStart(2, '0')}**检验服务可及性与复购意愿关联。`).join('')
+    + '实证样本覆盖六个城区街道。'.repeat(54);
+  const visibleLen = anchoredAbstract.replace(/\*\*([^*\r\n]{1,60}?)\*\*/gu, '$1').length;
+  assert.ok(visibleLen > 900 && visibleLen <= 1050, `Expected visibleLen in (900, 1050], got ${visibleLen}`);
+  assert.ok(anchoredAbstract.length > 1050, 'Raw length with ** markers exceeds 1050');
+  const anchoredRes = benchmarkReport(buildDocWithAbstract(anchoredAbstract));
+  assert.equal(findCheck(anchoredRes, 'abstractPageLock').status, 'na');
+
+  // 3. 1,200-char abstract inside 1,051–1,450 orphan-spill dead zone -> status 'fail' routed to writing advisor
+  const spillRes = benchmarkReport(buildDocWithAbstract('本研究面向城市社区常住老年群体开展问卷调查。'.repeat(60)));
+  const spillCheck = findCheck(spillRes, 'abstractPageLock');
+  assert.equal(spillCheck.status, 'fail');
+  assert.match(spillCheck.detail, /900–1,020/u);
+  assert.match(spillCheck.detail, /1,500–1,850/u);
+  assertUserVisibleHygiene(spillCheck.detail, 'abstractPageLock:fail');
+  assert.ok(advisorReading(writingAdvisor, spillRes).issues.some(c => c.id === 'abstractPageLock'));
+
+  // 4. 1,620-char dense two-page abstract (> 1,450) -> status 'na'
+  const twoPageRes = benchmarkReport(buildDocWithAbstract('本研究面向城市社区常住老年群体开展多阶段分层抽样调查。'.repeat(65)));
+  assert.equal(findCheck(twoPageRes, 'abstractPageLock').status, 'na');
+});
+
+test('National-Award Red-Team #2 (heywoodAndSemFit -> modeling & SECTION_CHECKS): catches Heywood |β|>1.0 pathological loadings and RMSEA>0.08 / CFI<0.90 / TLI<0.90 good-fit spin', () => {
+  const modelingAdvisor = ADVISORS.find(a => a.id === 'modeling');
+  assert.ok(modelingAdvisor?.checks.includes('heywoodAndSemFit'));
+  assert.ok(SECTION_CHECKS.includes('heywoodAndSemFit'));
+
+  for (const badBody of [
+    '结构方程模型估计显示，服务感知到持续意愿的标准化路径系数 = 1.14（p < 0.001），影响较强。',
+    '验证性因子分析中，题项三的标准化因子载荷为 1.06，测量误差方差为 -0.05。',
+    '结构方程模型整体拟合良好（RMSEA = 0.112，SRMR = 0.065），能够较好解释潜变量关系。',
+    '模型适配指标显示 CFI = 0.842、TLI = 0.831，各项指标拟合达标。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('sem-bad', '四、结构方程分析', badBody)] };
+    const bench = benchmarkReport(doc);
+    const chk = findCheck(bench, 'heywoodAndSemFit');
+    assert.equal(chk.status, 'fail', `Expected fail for: ${badBody}`);
+    assertUserVisibleHygiene(chk.detail, 'heywoodAndSemFit:fail');
+    assert.ok(advisorReading(modelingAdvisor, bench).issues.some(c => c.id === 'heywoodAndSemFit'));
+    const secIssues = sectionIssues(doc, 'sem-bad', benchmarkReport);
+    assert.ok(secIssues.some(x => x.check.id === 'heywoodAndSemFit' && x.advisor.id === 'modeling'));
+  }
+
+  for (const goodBody of [
+    '结构方程模型整体拟合良好（χ²/df = 2.18，RMSEA = 0.046，CFI = 0.964，TLI = 0.955，SRMR = 0.038），各题项标准化因子载荷均在 0.68–0.86 之间，未出现大于 1 的越界情形。',
+    '初始模型 RMSEA = 0.105、CFI = 0.872，尚未达到拟合良好标准，故结合理论删除高共线题项后重新估计。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('sem-ok', '四、结构方程分析', goodBody)] };
+    assert.equal(findCheck(benchmarkReport(doc), 'heywoodAndSemFit').status, 'na', `Expected na for: ${goodBody}`);
+  }
+});
+
+test('National-Award Red-Team #3 (completeSeparation -> modeling & SECTION_CHECKS): catches unmitigated Logit/Probit SE>15 or OR>500 explosions while exempting Firth/L2/merged-cell remedies', () => {
+  const modelingAdvisor = ADVISORS.find(a => a.id === 'modeling');
+  assert.ok(modelingAdvisor?.checks.includes('completeSeparation'));
+  assert.ok(SECTION_CHECKS.includes('completeSeparation'));
+
+  for (const badLogit of [
+    '二元 Logistic 回归结果显示，高补贴知晓组的回归系数 B = 19.42，标准误 = 482.6，p = 0.968。',
+    '在多因素 Logit 模型中，高频触达变量的 OR = 845.2（SE = 24.3），作用极为突出。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('logit-bad', '五、回归模型分析', badLogit)] };
+    const bench = benchmarkReport(doc);
+    const chk = findCheck(bench, 'completeSeparation');
+    assert.equal(chk.status, 'fail', `Expected fail for: ${badLogit}`);
+    assert.match(chk.detail, /Firth/u);
+    assertUserVisibleHygiene(chk.detail, 'completeSeparation:fail');
+    assert.ok(advisorReading(modelingAdvisor, bench).issues.some(c => c.id === 'completeSeparation'));
+    assert.ok(sectionIssues(doc, 'logit-bad', benchmarkReport).some(x => x.check.id === 'completeSeparation'));
+  }
+
+  for (const cleanLogit of [
+    '二元 Logistic 回归显示，服务便利性的优势比 OR = 2.46（标准误 = 0.31，95% CI 1.34–4.52，p = 0.004）。',
+    '初始非惩罚 Logit 因稀疏格出现 OR = 620.0 与标准误膨胀，故合并稀疏类别并改用 Firth 惩罚似然重新估计，修正后 OR = 3.18（标准误 = 0.42）。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('logit-ok', '五、回归模型分析', cleanLogit)] };
+    assert.equal(findCheck(benchmarkReport(doc), 'completeSeparation').status, 'na', `Expected na for: ${cleanLogit}`);
+  }
+});
+
+test('National-Award Red-Team #4 (likertMeanImpute -> modeling & SECTION_CHECKS): flags adjacent/arithmetic mean imputation on ordinal Likert scales while exempting sound handling', () => {
+  const modelingAdvisor = ADVISORS.find(a => a.id === 'modeling');
+  assert.ok(modelingAdvisor?.checks.includes('likertMeanImpute'));
+  assert.ok(SECTION_CHECKS.includes('likertMeanImpute'));
+
+  for (const badImpute of [
+    '针对五级李克特量表题的少量缺失值，本研究采用序列均值插补补齐后进入因子分析。',
+    '对于满意度量表题缺失观测，使用邻近点均值填补以保持样本量完整。',
+    '对于问卷中的有序态度题缺失值，本研究采用算术均值法填补后再纳入统计模型。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('clean-bad', '三、数据清洗', badImpute)] };
+    const bench = benchmarkReport(doc);
+    const chk = findCheck(bench, 'likertMeanImpute');
+    assert.equal(chk.status, 'fail', `Expected fail for: ${badImpute}`);
+    assertUserVisibleHygiene(chk.detail, 'likertMeanImpute:fail');
+    assert.ok(advisorReading(modelingAdvisor, bench).issues.some(c => c.id === 'likertMeanImpute'));
+    assert.ok(sectionIssues(doc, 'clean-bad', benchmarkReport).some(x => x.check.id === 'likertMeanImpute'));
+  }
+
+  for (const goodImpute of [
+    '有序李克特量表题严格避免使用算术均值插补，对缺失率低于 2% 的个案采用有效成对观测并辅以多重插补敏感性核验。',
+    '连续型月均支出变量在中位数稳健对比下保持一致，定序量表题不采用邻近均值填补。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('clean-ok', '三、数据清洗', goodImpute)] };
+    assert.equal(findCheck(benchmarkReport(doc), 'likertMeanImpute').status, 'na', `Expected na for: ${goodImpute}`);
+  }
+});
+
+test('National-Award Red-Team #5 (sampleExtrapolation -> writing & SECTION_CHECKS): catches convenience-sample market-share extrapolation, duplicate-word typos, and hollow slogan endings without compound false positives', () => {
+  const writingAdvisor = ADVISORS.find(a => a.id === 'writing');
+  assert.ok(writingAdvisor?.checks.includes('sampleExtrapolation'));
+  assert.ok(SECTION_CHECKS.includes('sampleExtrapolation'));
+
+  for (const badWriting of [
+    '本次线上便利抽样中愿意付费者占 64.2%，据此直接推算全市市场规模达 320 万人。',
+    '第三章针对乡村旅游旅游消费频次与服务痛点展开交叉检验。',
+    '课题组围绕受访者受访者的用餐时段偏好与调查调查结果进行了复核。',
+    '面向银发经济新阶段，让我们携手共进，共创美好未来！',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('write-bad', '六、结论与建议', badWriting)] };
+    const bench = benchmarkReport(doc);
+    const chk = findCheck(bench, 'sampleExtrapolation');
+    assert.equal(chk.status, 'fail', `Expected fail for: ${badWriting}`);
+    assertUserVisibleHygiene(chk.detail, 'sampleExtrapolation:fail');
+    assert.ok(advisorReading(writingAdvisor, bench).issues.some(c => c.id === 'sampleExtrapolation'));
+    assert.ok(sectionIssues(doc, 'write-bad', benchmarkReport).some(x => x.check.id === 'sampleExtrapolation'));
+  }
+
+  for (const cleanWriting of [
+    '本研究研究生与本科生受访群体占比较高，本次调查调查员均经统一培训，旨在引导理性消费消费者权益保护。',
+    '鉴于线上便利样本存在年龄结构偏倚，样本占比不能直接外推为全市总体市场份额。',
+    '基于 PPS 抽样权重与第七次全国人口普查年龄性别边际开展 Raking 加权校准后，估计城区助餐潜在需求率区间为 28.4%–33.6%。',
+  ]) {
+    const doc = { ...createEditorContent(), report: [makeSection('write-ok', '六、结论与建议', cleanWriting)] };
+    assert.equal(findCheck(benchmarkReport(doc), 'sampleExtrapolation').status, 'na', `Expected na for: ${cleanWriting}`);
+  }
+});
+
+test('National-Award Red-Team #6 (rawSoftwareToken -> figures & SECTION_CHECKS): catches Cluster_1, 聚类类别_1, VOSviewer & VAR00001 across body prose, captions, and exhibit titles', () => {
+  const figuresAdvisor = ADVISORS.find(a => a.id === 'figures');
+  assert.ok(figuresAdvisor?.checks.includes('rawSoftwareToken'));
+  assert.ok(SECTION_CHECKS.includes('rawSoftwareToken'));
+
+  const badProseCases = [
+    makeSection('fig-bad-1', '五、受众分群', '表 5-1 显示聚类类别_1 与 Cluster_2 在复购频率上差异显著。'),
+    makeSection('fig-bad-2', '一、文献综述', '图 1-2 基于 VOSviewer 导出的研究热点共现图'),
+    makeSection('fig-bad-3', '四、描述统计', '如图 4-1 所示，不同特征受访者评分存在分层。', {
+      blocks: [{ id: 'b1', kind: 'table', text: '表 4-1 VAR00001 与 VAR00002 交叉汇总', evidenceId: '', valueColumn: 0 }],
+    }),
+  ];
+
+  for (const badSec of badProseCases) {
+    const doc = { ...createEditorContent(), report: [badSec] };
+    const bench = benchmarkReport(doc);
+    const chk = findCheck(bench, 'rawSoftwareToken');
+    assert.equal(chk.status, 'fail', `Expected fail for section ${badSec.id}`);
+    assertUserVisibleHygiene(chk.detail, 'rawSoftwareToken:fail');
+    assert.ok(advisorReading(figuresAdvisor, bench).issues.some(c => c.id === 'rawSoftwareToken'));
+    assert.ok(sectionIssues(doc, badSec.id, benchmarkReport).some(x => x.check.id === 'rawSoftwareToken' && x.advisor.id === 'figures'));
+  }
+
+  const cleanDoc = {
+    ...createEditorContent(),
+    report: [
+      makeSection('fig-clean', '五、受众分群', '将三类受访群体分别命名为高频刚需型、价格敏感型与观望体验型（严禁保留软件原始标签 Cluster_1 或 聚类类别_1）。', {
+        blocks: [{ id: 'b-ok', kind: 'table', text: '表 5-1 三类老年受访群体特征对比', evidenceId: '', valueColumn: 0 }],
+      }),
+    ],
+  };
+  assert.equal(findCheck(benchmarkReport(cleanDoc), 'rawSoftwareToken').status, 'na');
+});

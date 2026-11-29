@@ -1,4 +1,4 @@
-import {projectPalette,type ProjectVisualStyle} from './report-figure.ts';
+import {projectPalette,type ProjectVisualStyle} from './report-figure-schema.ts';
 
 export type FrameArea={id:string;kind:'header'|'footer'|'page_number'|'caption'|'footnote'|'other';xMm:number;yMm:number;widthMm:number;heightMm:number};
 export type ReportFrameStyle={

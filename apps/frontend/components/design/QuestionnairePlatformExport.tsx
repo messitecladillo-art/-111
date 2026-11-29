@@ -38,7 +38,7 @@ export default function QuestionnairePlatformExport({design,revision,blocked}:{d
   }
   return <><button type="button" ref={trigger} disabled={blocked} onClick={()=>{setOpen(true);setError('');setNotice('');}}>问卷星导出</button>
     <dialog ref={dialog} className={styles.dialog} onCancel={e=>{e.preventDefault();close();}} aria-label="问卷星文本导出">
-      <header><div><span>QUESTIONNAIRE → PLATFORM</span><h3>带着题目与编码，继续调查</h3></div><button type="button" onClick={close} aria-label="关闭问卷星导出">×</button></header>
+      <header><div><span>问卷设计 → 施测平台</span><h3>带着题目与编码，继续调查</h3></div><button type="button" onClick={close} aria-label="关闭问卷星导出">×</button></header>
       <p>保留原草稿导出。这个导入包包含专用文本、版本往返清单和平台待设置项。</p>
       <div className={styles.columns}><section><h4>导入题目 · {review.questions.length} 题</h4><ol>{review.questions.map(q=><li key={q.questionId}><b>{q.platformNumber}. {q.stem}</b><small>{{single:'单选',multi:'多选',likert:'量表',number:'数值',text:'开放题'}[q.originalType]} → {{single:'单选',multi:'多选',text:'填空'}[q.platformType]}</small></li>)}</ol></section>
       <section><h4>导入后核对</h4><ul>{review.manualSettings.map((s,i)=><li key={i}>{s.message}</li>)}</ul><a href="https://www.wjx.cn/help/help.aspx?h=1&helpid=138" target="_blank" rel="noreferrer">问卷星文本导入说明 ↗</a></section></div>

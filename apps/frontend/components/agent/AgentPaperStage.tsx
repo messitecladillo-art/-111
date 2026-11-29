@@ -1,0 +1,246 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import type { ComponentProps, RefObject } from 'react';
+import type { DocFormatMode, PaperAnnotation, PaperSelectionAction } from '@/components/editors/ReportPaper';
+import type { EditorContent } from '@/lib/editor-model';
+import type { InsertItem } from '@/lib/report-insert';
+import { blueprintNode } from '@/lib/report-blueprint';
+import { reportWorkState, type LiveWritingStatus, type ReportWorkState } from '@/lib/agent/report-work';
+import type { PaperSectionDiff } from '@/lib/agent/paper-diff';
+import type { FullReportGenerationResult, FullReportPack, ProjectResearchMode } from '@/lib/agent/full-report-pipeline';
+import type { reportChanges } from '@/lib/agent/report-run';
+import type { useLiveReportChoreography } from './useLiveReportChoreography';
+import styles from './AgentShell.module.css';
+
+const AgentRunReview = dynamic(() => import('./AgentRunReview'), {
+  ssr: false,
+  loading: () => <p role="status">正在载入候选稿审阅台</p>,
+});
+const ReportPaper = dynamic(() => import('@/components/editors/ReportPaper'), {
+  ssr: false,
+  loading: () => <p role="status">正在展开报告成稿纸面</p>,
+});
+const ReportLiveTheater = dynamic(
+  () => import('./ReportLiveTheater').then(m => m.ReportLiveTheater),
+  { ssr: false },
+);
+const PaperToolbar = dynamic(
+  () => import('./ReportWorkspace').then(m => m.PaperToolbar),
+  { ssr: false, loading: () => <p role="status">正在准备成稿工具栏</p> },
+);
+
+type PaperToolbarProps = ComponentProps<typeof import('./ReportWorkspace').PaperToolbar>;
+type ChoreoController = ReturnType<typeof useLiveReportChoreography>;
+
+export type VisibleReportCandidateView = {
+  runId: string;
+  mode: ProjectResearchMode;
+  before: EditorContent;
+  preview: EditorContent;
+  pack?: FullReportPack;
+  result?: FullReportGenerationResult;
+  pending: boolean;
+  failed?: string;
+  receipts: { id: string; nodeId: string; status: string }[];
+};
+
+const RECEIPT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  dispatched: '已发出 · 待核对',
+  ready: '已返回',
+  failed: '失败',
+  unknown: '结果待核对',
+  running: '处理中',
+};
+
+export type AgentPaperStageProps = {
+  paperRef: RefObject<HTMLDivElement | null>;
+  onPauseAutoFollow: () => void;
+  paperContent: EditorContent;
+  pickedSection: string | null;
+  onPickSection: (sectionId: string) => void;
+  onInsertIntoSection: (items: InsertItem[]) => void;
+  onEditPaper: () => void;
+  onStartFullReport: (topic?: string) => void;
+  onInstantForge: (topic?: string) => void;
+  visibleCandidate: VisibleReportCandidateView | null;
+  candidateConflict: boolean;
+  candidateChanges: ReturnType<typeof reportChanges>;
+  lockedSectionIds: string[];
+  onToggleSectionLock: (sectionId: string) => void;
+  onCancelCandidate: () => void;
+  onDiscardCandidate: () => void;
+  onApplyCandidate: () => void;
+  fullReportSummary: PaperToolbarProps['fullReportSummary'];
+  onWriteAiAppendix: (lines: string[]) => void;
+  onOpenPreflightPanel: () => void;
+  versions: PaperToolbarProps['versions'];
+  versionsDisabled: boolean;
+  steeringControls: PaperToolbarProps['steeringControls'];
+  reviewNotice: string;
+  choreo: ChoreoController;
+  liveWriting: LiveWritingStatus | null;
+  onToggleAutoFollow: () => void;
+  docFormat: DocFormatMode;
+  onChangeDocFormat: (mode: DocFormatMode) => void;
+  projectId: string | null;
+  signedIn: boolean;
+  workflowWorkState: ReportWorkState | null;
+  paperSectionDiffs: PaperSectionDiff[];
+  onApplyRevisionDiff: () => void;
+  onKeepRevisionDiff: () => void;
+  qaHighlightTerms: string[];
+  annotations: PaperAnnotation[];
+  onSelectionAction: (sel: PaperSelectionAction) => void;
+  watermarkText: string | null;
+};
+
+export default function AgentPaperStage({
+  paperRef,
+  onPauseAutoFollow,
+  paperContent,
+  pickedSection,
+  onPickSection,
+  onInsertIntoSection,
+  onEditPaper,
+  onStartFullReport,
+  onInstantForge,
+  visibleCandidate,
+  candidateConflict,
+  candidateChanges,
+  lockedSectionIds,
+  onToggleSectionLock,
+  onCancelCandidate,
+  onDiscardCandidate,
+  onApplyCandidate,
+  fullReportSummary,
+  onWriteAiAppendix,
+  onOpenPreflightPanel,
+  versions,
+  versionsDisabled,
+  steeringControls,
+  reviewNotice,
+  choreo,
+  liveWriting,
+  onToggleAutoFollow,
+  docFormat,
+  onChangeDocFormat,
+  projectId,
+  signedIn,
+  workflowWorkState,
+  paperSectionDiffs,
+  onApplyRevisionDiff,
+  onKeepRevisionDiff,
+  qaHighlightTerms,
+  annotations,
+  onSelectionAction,
+  watermarkText,
+}: AgentPaperStageProps) {
+  return (
+    <div
+      ref={paperRef}
+      className={styles.paperStage}
+      role="region"
+      aria-label="报告实时排版"
+      onWheel={onPauseAutoFollow}
+      onTouchMove={onPauseAutoFollow}
+    >
+      <PaperToolbar
+        content={paperContent}
+        section={paperContent.report.find(s => s.id === pickedSection) ?? null}
+        results={paperContent.quality?.results ?? []}
+        onInsert={onInsertIntoSection}
+        onEdit={onEditPaper}
+        onStartFullReport={onStartFullReport}
+        onInstantForge={onInstantForge}
+        previewOnly={!!visibleCandidate}
+        candidateReady={!!visibleCandidate && !visibleCandidate.pending && !visibleCandidate.failed}
+        onReviewCandidate={() => paperRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+        canWriteCandidateAppendix={!!visibleCandidate && !visibleCandidate.pending && !visibleCandidate.failed}
+        onPlayChoreography={() => choreo.playFullTheaterShowcase(paperContent, visibleCandidate?.result?.revisions ?? [])}
+        liveWriting={liveWriting}
+        onToggleAutoFollow={onToggleAutoFollow}
+        onJumpToSection={onPickSection}
+        docFormat={docFormat}
+        onChangeDocFormat={onChangeDocFormat}
+        projectId={projectId}
+        signedIn={signedIn}
+        fullReportSummary={fullReportSummary}
+        onWriteAiAppendix={onWriteAiAppendix}
+        onOpenPreflightPanel={onOpenPreflightPanel}
+        versions={versions}
+        versionsDisabled={versionsDisabled}
+        steeringControls={steeringControls}
+      />
+      {reviewNotice && <p className={styles.reviewNotice} role="status">{reviewNotice}</p>}
+      {visibleCandidate && (
+        <>
+          <AgentRunReview
+            quality={visibleCandidate.result?.quality}
+            revisions={visibleCandidate.result?.revisions}
+            summary={visibleCandidate.result?.summary}
+            mode={visibleCandidate.mode}
+            conflict={candidateConflict}
+            pending={visibleCandidate.pending}
+            failed={visibleCandidate.failed}
+            changes={candidateChanges}
+            lockedSectionIds={lockedSectionIds}
+            before={visibleCandidate.before}
+            preview={visibleCandidate.preview}
+            onCancel={onCancelCandidate}
+            onDiscard={onDiscardCandidate}
+            onSelectSection={onPickSection}
+            onToggleSectionLock={onToggleSectionLock}
+            onApply={onApplyCandidate}
+          />
+          <details className={styles.receipts}>
+            <summary>本轮调用记录 · {visibleCandidate.receipts.length} 条</summary>
+            <a href={`/api/agent/report-runs/${visibleCandidate.runId}`} target="_blank" rel="noreferrer">核对运行回执 ↗</a>
+            <p>“已发出”表示等待回执核对。取消或断流不会自动撤销已发出的服务商调用。</p>
+            <ul>
+              {visibleCandidate.receipts.map(receipt => (
+                <li key={receipt.id}>
+                  <a href={`/api/agent/report-sections/${encodeURIComponent(receipt.id)}`} target="_blank" rel="noreferrer">
+                    {blueprintNode(receipt.nodeId)?.title ?? receipt.nodeId} ↗
+                  </a>
+                  <span>{RECEIPT_STATUS_LABELS[receipt.status] ?? '待核对'}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        </>
+      )}
+      <ReportLiveTheater
+        paperRef={paperRef}
+        robotRole={choreo.robotRole}
+        robotStatusText={choreo.robotStatusText}
+        robotVisible={choreo.robotVisible}
+        forgePod={choreo.forgePod}
+        beams={choreo.beams}
+      />
+      <ReportPaper
+        content={paperContent}
+        activeSectionId={pickedSection}
+        onPick={onPickSection}
+        label="报告实时排版"
+        writingActive={!!liveWriting?.active || !!choreo.typingState || !!choreo.reviewState || !!workflowWorkState}
+        workState={reportWorkState(liveWriting) ?? workflowWorkState ?? choreo.workState ?? null}
+        typingState={choreo.typingState}
+        reviewState={choreo.reviewState}
+        formatScanSectionId={choreo.formatScanSectionId}
+        activeCatalogKey={choreo.activeTargetKey}
+        onCatalogHover={(attr, id) => choreo.triggerXrefSynapse(attr, id, false)}
+        onCatalogClick={(attr, id) => choreo.triggerXrefSynapse(attr, id, true)}
+        docFormat={docFormat}
+        sectionDiffs={paperSectionDiffs}
+        onToggleDiffLock={visibleCandidate ? onToggleSectionLock : undefined}
+        onApplyRevisionDiff={onApplyRevisionDiff}
+        onKeepRevisionDiff={onKeepRevisionDiff}
+        highlightTerms={qaHighlightTerms}
+        annotations={annotations}
+        onSelectionAction={onSelectionAction}
+        watermarkText={watermarkText}
+      />
+    </div>
+  );
+}

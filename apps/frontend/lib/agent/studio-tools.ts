@@ -1,13 +1,14 @@
 /**
  * Pure domain logic shared across Agent left-sidebar studios:
  * 1. Smart Cross-Reference matcher & injector (`CrossRefStudio`)
- * 2. Q/A report index, crimson hit extractor & Defense script `.md`/`.docx` exporter (`QaDefenseStudio`)
- * 3. Streamlined Questionnaire generator (`QuickSurveyStudio`)
+ * 2. Report index, crimson hit extractor & Defense script `.md`/`.docx` exporter (`QaDefenseStudio`)
+ * 3. Streamlined National-Award Questionnaire generator (`QuickSurveyStudio`)
  * 4. Image Workshop procedural SVG generator & SaaS metering specs (`ImageWorkshopStudio`)
  * 5. IP Strategy & 6-member Team Liaison roster constants (`TeamLiaisonStudio`)
  */
 import MiniSearch from 'minisearch';
-import { parseEditorContent, sectionProseText, type EditorContent, type ReportSection } from '../editor-model.ts';
+import { parseEditorContent, sectionProseText, type EditorContent, type ReportSection, type Slide } from '../editor-model.ts';
+import { stripInlineBold } from '../inline-emphasis.ts';
 import { newQuestion, newQuestionnaire, parseQuestionnaire, type DesignQuestion, type Questionnaire } from '../questionnaire.ts';
 import { emptyReference, referenceNumbers, type ReferenceEntry } from '../references.ts';
 import { referenceSegments, reportLabels } from '../report-numbering.ts';
@@ -17,18 +18,20 @@ type EditableProseSlot =
   | { kind: 'body'; lineIndex: number; text: string }
   | { kind: 'block'; blockId: string; lineIndex: number; text: string };
 
+const SIMULATED_LINE_PREFIX_RE = /^\u3010教学模拟数据/u;
+
 function listSectionProseSlots(sec: ReportSection): EditableProseSlot[] {
   const slots: EditableProseSlot[] = [];
   sec.body.split('\n').forEach((line, lineIndex) => {
     const trimmed = line.trim();
-    if (!trimmed || /^【教学模拟数据/u.test(trimmed) || /^注[：:]/u.test(trimmed)) return;
+    if (!trimmed || SIMULATED_LINE_PREFIX_RE.test(trimmed) || /^注[：:]/u.test(trimmed)) return;
     slots.push({ kind: 'body', lineIndex, text: trimmed });
   });
   for (const block of sec.blocks ?? []) {
     if (!['paragraph', 'callout', 'citation'].includes(block.kind)) continue;
     block.text.split('\n').forEach((line, lineIndex) => {
       const trimmed = line.trim();
-      if (!trimmed || /^【教学模拟数据/u.test(trimmed) || /^注[：:]/u.test(trimmed)) return;
+      if (!trimmed || SIMULATED_LINE_PREFIX_RE.test(trimmed) || /^注[：:]/u.test(trimmed)) return;
       slots.push({ kind: 'block', blockId: block.id, lineIndex, text: trimmed });
     });
   }
@@ -223,7 +226,7 @@ export function applyCrossReferenceToContent(
   return { content: parsed, citeNumber, refId };
 }
 
-/* ───────── 2. Q/A & Defense Engine (MiniSearch + Ask + .md/.docx) ───────── */
+/* ───────── 2. Defense Retrieval & Handcard Exporter (MiniSearch + .md/.docx) ───────── */
 
 export interface QaSearchHit {
   id: string;
@@ -326,32 +329,85 @@ export function searchReportForQa(content: EditorContent, question: string, limi
   return { hits: finalHits, highlightTerms };
 }
 
+function stripForbiddenBrackets(text: string): string {
+  return text.replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '');
+}
+
 export function buildDefenseScriptMarkdown(
   reportTitle: string,
   items: readonly QaDefenseItem[],
 ): string {
+  const cleanTitle = stripForbiddenBrackets(reportTitle || '调研报告').trim() || '调研报告';
   const lines = [
-    `# ${reportTitle || '调研报告'} · 竞赛答辩问答（Q/A）问辩稿`,
+    `# ${cleanTitle} · 竞赛答辩问辩手卡与应答口径稿（问辩稿）`,
     '',
     `> 生成时间：${new Date().toLocaleString('zh-CN')} · 共整理 ${items.length} 道答辩预案题`,
     '',
   ];
   items.forEach((item, index) => {
-    lines.push(`## Q${index + 1}. ${item.question}`);
-    lines.push(`- **依据来源**：${item.sourceMode === 'report_hit' ? `已定位当前报告原文（${item.hits.map(h => h.sectionTitle).slice(0, 3).join('、')}）` : '报告未直接覆盖 · 已结合外部学术知识框架补充回应'}`);
+    lines.push(`## 问题 ${index + 1} · ${stripForbiddenBrackets(item.question)}`);
+    lines.push(`- **依据来源**：${item.sourceMode === 'report_hit' ? `已定位当前报告原文（${item.hits.map(h => stripForbiddenBrackets(h.sectionTitle)).slice(0, 3).join('、')}）` : '报告未直接覆盖 · 已结合外部学术知识框架补充回应'}`);
     if (item.hits.length) {
       lines.push(`- **报告原文高亮摘录**`);
       item.hits.slice(0, 2).forEach(h => {
-        lines.push(`  - （${h.sectionTitle}）“${h.text.slice(0, 140)}${h.text.length > 140 ? '…' : ''}”`);
+        const cleanHitText = stripForbiddenBrackets(h.text);
+        lines.push(`  - （${stripForbiddenBrackets(h.sectionTitle)}）“${cleanHitText.slice(0, 140)}${cleanHitText.length > 140 ? '…' : ''}”`);
       });
     }
     lines.push('');
     lines.push('**推荐现场回答口径**');
-    lines.push(item.answerDraft);
+    lines.push(stripForbiddenBrackets(item.answerDraft));
     lines.push('');
     lines.push('**评委二次追问预判与防线**');
-    lines.push(item.followUpTip);
+    lines.push(stripForbiddenBrackets(item.followUpTip));
     lines.push('');
+  });
+  return lines.join('\n');
+}
+
+export function buildRoadshowDefenseOutlineMarkdown(
+  reportTitle: string,
+  slides: readonly Slide[],
+  stageLabels: readonly string[] = [],
+): string {
+  const cleanTitle = stripForbiddenBrackets(reportTitle || '调研报告').trim() || '调研报告';
+  const lines = [
+    `# ${cleanTitle} · 国赛总决赛 10 页路演结论先行与评委追问防守大纲`,
+    '',
+    `> 共汇总 ${slides.length} 页标准路演结构 · 结论先行标题 + 双栏核心论据 + 四段式评委追问防守备注`,
+    '',
+  ];
+  slides.forEach((slide, idx) => {
+    const stageName = stripForbiddenBrackets(stageLabels[idx] || `路演第 ${idx + 1} 阶段`);
+    const actionTitle = stripForbiddenBrackets(stripInlineBold(slide.title)).trim();
+    lines.push(`## 第 ${idx + 1} 页（${stageName}）｜${actionTitle}`);
+    lines.push('');
+    const bodyText = stripForbiddenBrackets(slide.body).trim();
+    if (bodyText) {
+      lines.push('### 核心汇报要点');
+      for (const row of bodyText.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)) {
+        lines.push(row.startsWith('-') || row.startsWith('•') || /^\d+\./u.test(row) ? row : `- ${row}`);
+      }
+      lines.push('');
+    }
+    const asideText = stripForbiddenBrackets(slide.aside).trim();
+    if (asideText) {
+      lines.push('### 双栏方法与指标对照');
+      for (const row of asideText.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)) {
+        lines.push(row.startsWith('-') || row.startsWith('•') ? row : `- ${row}`);
+      }
+      lines.push('');
+    }
+    const notesText = stripForbiddenBrackets(slide.notes)
+      .replace(/p\s*=\s*0?\.000\b/giu, 'p < 0.0001')
+      .trim();
+    if (notesText) {
+      lines.push('### 四段式评委追问防守备注');
+      for (const row of notesText.split(/\r?\n/u).map(s => s.trim()).filter(Boolean)) {
+        lines.push(`- ${row}`);
+      }
+      lines.push('');
+    }
   });
   return lines.join('\n');
 }
@@ -361,9 +417,11 @@ export async function buildDefenseScriptDocx(
   items: readonly QaDefenseItem[],
 ): Promise<Blob> {
   const { Document, HeadingLevel, Packer, Paragraph, TextRun } = await import('docx');
+  const cleanTitle = stripForbiddenBrackets(reportTitle || '调研报告').trim() || '调研报告';
+  const docHeadingText = `${cleanTitle} · 竞赛答辩问辩手卡与应答口径稿`;
   const children: InstanceType<typeof Paragraph>[] = [
     new Paragraph({
-      text: `${reportTitle || '调研报告'} · 竞赛答辩问答（Q/A）问辩稿`,
+      text: docHeadingText,
       heading: HeadingLevel.TITLE,
     }),
     new Paragraph({
@@ -375,13 +433,13 @@ export async function buildDefenseScriptDocx(
 
   items.forEach((item, idx) => {
     children.push(
-      new Paragraph({ text: `Q${idx + 1}. ${item.question}`, heading: HeadingLevel.HEADING_1 }),
+      new Paragraph({ text: `问题 ${idx + 1} · ${stripForbiddenBrackets(item.question)}`, heading: HeadingLevel.HEADING_1 }),
       new Paragraph({
         children: [
           new TextRun({ text: '依据来源：', bold: true }),
           new TextRun({
             text: item.sourceMode === 'report_hit'
-              ? `已关联报告原文（${item.hits.map(h => h.sectionTitle).join('、')}）`
+              ? `已关联报告原文（${item.hits.map(h => stripForbiddenBrackets(h.sectionTitle)).join('、')}）`
               : '报告暂未详述（采用通用科研方法与外部资料补充应答）',
           }),
         ],
@@ -392,8 +450,8 @@ export async function buildDefenseScriptDocx(
         children.push(
           new Paragraph({
             children: [
-              new TextRun({ text: `原文定位（${hit.sectionTitle}）：`, bold: true, color: 'B91C1C' }),
-              new TextRun({ text: hit.text }),
+              new TextRun({ text: `原文定位（${stripForbiddenBrackets(hit.sectionTitle)}）：`, bold: true, color: 'B91C1C' }),
+              new TextRun({ text: stripForbiddenBrackets(hit.text) }),
             ],
           }),
         );
@@ -401,20 +459,65 @@ export async function buildDefenseScriptDocx(
     }
     children.push(
       new Paragraph({
-        children: [new TextRun({ text: '推荐现场回答口径：', bold: true }), new TextRun({ text: item.answerDraft })],
+        children: [new TextRun({ text: '推荐现场回答口径：', bold: true }), new TextRun({ text: stripForbiddenBrackets(item.answerDraft) })],
       }),
       new Paragraph({
-        children: [new TextRun({ text: '追问防线提示：', bold: true }), new TextRun({ text: item.followUpTip })],
+        children: [new TextRun({ text: '追问防线提示：', bold: true }), new TextRun({ text: stripForbiddenBrackets(item.followUpTip) })],
       }),
     );
   });
 
-  const doc = new Document({ sections: [{ children }] });
+  const doc = new Document({
+    creator: '',
+    lastModifiedBy: '',
+    title: docHeadingText,
+    description: '竞赛答辩问辩手卡与应答口径稿（匿名脱敏版）',
+    sections: [{ children }],
+  });
   const buf = await Packer.toArrayBuffer(doc);
   return new Blob([new Uint8Array(buf)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
 }
 
-/* ───────── 3. Simplified Quick Questionnaire Workshop ───────── */
+/* ───────── 3. National-Award Quick Questionnaire Workshop ───────── */
+
+const DOUBLE_BARREL_SPLIT_RE = /\s*(?:与|和|及|、|\/|并且|以及|同时|兼顾)\s*/u;
+const STEM_JARGON_CLEAN_MAP: ReadonlyArray<[RegExp, string]> = [
+  [/\b(?:UTAUT2?|TAM2?|TPB|SERVQUAL|SERVPERF|fsQCA|PSM|DID|SEM|CFA|EFA|SHAP|KMO|AVE|CR|VIF|OLS|Logit)\b/giu, ''],
+  [/\bNPC\b/giu, '角色互动'],
+  [/\bAI\b/gu, '智能工具'],
+  [/\bWTP\b/giu, '支付意愿'],
+];
+
+function sanitizeRespondentPhrase(raw: string): string {
+  let text = stripForbiddenBrackets(raw)
+    .replace(/[（(][^）)]*[）)]/gu, '')
+    .replace(/“|”|"/gu, '')
+    .trim();
+  for (const [pattern, replacement] of STEM_JARGON_CLEAN_MAP) {
+    text = text.replace(pattern, replacement);
+  }
+  return text.replace(/\s+/gu, '').trim();
+}
+
+function decomposeConstructFacets(rawDim: string, targetCount: number): string[] {
+  const parts = rawDim
+    .replace(/[（(][^）)]*[）)]/gu, '')
+    .split(DOUBLE_BARREL_SPLIT_RE)
+    .map(sanitizeRespondentPhrase)
+    .filter(p => p.length >= 2);
+  const primary = parts[0] || sanitizeRespondentPhrase(rawDim) || '服务体验表现';
+  if (targetCount <= 1) return [primary];
+
+  const templates = [
+    parts[0] ? `${parts[0]}日常实际表现` : `${primary}实际表现`,
+    parts[1] ? `${parts[1]}稳定可靠程度` : `${primary}流程顺畅程度`,
+    parts[2] ? `${parts[2]}清晰合理程度` : `${primary}符合预期程度`,
+  ];
+  return templates.slice(0, targetCount);
+}
+
+export const NATIONAL_AWARD_ANONYMOUS_PREAMBLE =
+  '您好！我们是开展本次专题调研的市场调查课题组，旨在客观了解受访群体的真实体验感受与改进建议。本问卷面向符合目标范围的受访者开展，预计占用您约 3 至 5 分钟时间。依据《中华人民共和国统计法》相关规定，本次调查严格实行匿名制，无需填写姓名、学号、手机号或具体住址等个人身份信息；全部题目无对错之分，数据仅用于总体聚合统计分析，请您依据真实情况自愿作答。感谢您的支持！';
 
 export function buildQuickQuestionnaire(params: {
   title: string;
@@ -424,35 +527,87 @@ export function buildQuickQuestionnaire(params: {
   groupChoices: string[];
   dimensions: string[];
   includeAttentionCheck?: boolean;
+  includeScreening?: boolean;
+  itemsPerDimension?: 1 | 2 | 3;
 }): Questionnaire {
   const base = newQuestionnaire();
   const questions: DesignQuestion[] = [];
+  const dims = (params.dimensions.length ? params.dimensions : ['服务响应效率', '场景环境体验', '价格规则透明度']).slice(0, 8);
+  const perDim = params.itemsPerDimension && params.itemsPerDimension >= 2 ? Math.min(3, Math.floor(params.itemsPerDimension)) : 1;
+  const insertDedicatedScreening =
+    params.includeScreening === true || (params.includeScreening !== false && (dims.length * perDim >= 4));
+
+  if (insertDedicatedScreening) {
+    questions.push({
+      ...newQuestion('quick-screen', `Q${questions.length + 1}`),
+      text: '请问您在过去六个月内对本次调查关注的相关产品或服务是否有过实际接触经历？',
+      type: 'single',
+      required: true,
+      source: '极简问卷工坊生成',
+      choices: [
+        { code: '1', label: '经常接触或实际使用过' },
+        { code: '2', label: '偶尔接触或有所了解' },
+        { code: '3', label: '从未听说或完全不了解（结束作答）' },
+      ],
+      min: null,
+      max: null,
+      purpose: 'screening',
+      analysis: 'routing',
+      researchQuestion: '识别符合目标总体纳入边界的合格受访个体并过滤零认知样本',
+      construct: '目标经历前置甄别',
+      decisionUse: '卷首筛选适格受访者，对选择编码 3 的非目标样本礼貌终止作答',
+    });
+  }
 
   questions.push({
-    ...newQuestion('quick-q1', 'Q1'),
-    text: params.groupQuestion.trim() || '您目前所属的主要群体类别是？',
+    ...newQuestion('quick-q1', `Q${questions.length + 1}`),
+    text: params.groupQuestion.trim() || '您目前所属的主要受访群体类别是？',
     type: 'single',
     required: true,
     source: '极简问卷工坊生成',
-    choices: (params.groupChoices.length >= 2 ? params.groupChoices : ['高频体验者', '低频/潜在体验者']).map((label, idx) => ({
+    choices: (params.groupChoices.length >= 2 ? params.groupChoices : ['高频体验群体', '低频体验群体']).map((label, idx) => ({
       code: String(idx + 1),
-      label: label.trim() || `选项${idx + 1}`,
+      label: label.trim() || `分组选项${idx + 1}`,
     })),
     min: null,
     max: null,
-    purpose: 'background',
+    purpose: insertDedicatedScreening ? 'background' : 'screening',
     analysis: 'comparison',
-    researchQuestion: '不同受访群体在核心态度与行为特征上是否存在显著差异？',
+    researchQuestion: '不同特征受访群体在核心感知评价与持续意向上是否存在显著差异？',
     construct: '受访者分组特征',
-    decisionUse: '用于分层抽样配额控制与异质性对照分析',
+    decisionUse: '用于分层配额结构核对与多组异质性差异比较分析',
   });
 
-  const dims = (params.dimensions.length ? params.dimensions : ['服务效率', '环境体验', '价格透明度']).slice(0, 8);
   dims.forEach((dim, i) => {
-    const cleanDim = dim.trim() || `核心维度 ${i + 1}`;
+    const cleanDim = stripForbiddenBrackets(dim.trim()) || `核心评价维度${i + 1}`;
+    const facets = decomposeConstructFacets(cleanDim, perDim);
+    facets.forEach((facet, fIdx) => {
+      const qNum = questions.length + 1;
+      const itemId = perDim === 1 ? `quick-q${i + 2}` : `quick-q${i + 2}-${fIdx + 1}`;
+      questions.push({
+        ...newQuestion(itemId, `Q${qNum}`),
+        text: `请评价您在实际接触过程中对“${facet}”的满意程度：`,
+        type: 'likert',
+        required: true,
+        source: '极简问卷工坊生成',
+        choices: [],
+        min: 1,
+        max: 5,
+        minLabel: '非常不满意',
+        maxLabel: '非常满意',
+        purpose: 'research',
+        analysis: 'measurement',
+        researchQuestion: `${cleanDim}与整体满意度及持续意愿的边际净关联强度如何？`,
+        construct: cleanDim,
+        decisionUse: '进入潜变量信效度检验、多元回归与重要性表现象限优先序分析',
+      });
+    });
+  });
+
+  if (params.includeAttentionCheck !== false) {
     questions.push({
-      ...newQuestion(`quick-q${i + 2}`, `Q${i + 2}`),
-      text: `请评价您对“${cleanDim}”的实际体验满意度（1=非常不满意，5=非常满意）：`,
+      ...newQuestion('quick-attn', `Q${questions.length + 1}`),
+      text: '为确认页面显示完整，本题请直接选择“比较满意”（4 分）。',
       type: 'likert',
       required: true,
       source: '极简问卷工坊生成',
@@ -461,38 +616,18 @@ export function buildQuickQuestionnaire(params: {
       max: 5,
       minLabel: '非常不满意',
       maxLabel: '非常满意',
-      purpose: 'research',
-      analysis: 'measurement',
-      researchQuestion: `${cleanDim}对整体满意度与持续意愿的边际驱动强度如何？`,
-      construct: cleanDim,
-      decisionUse: '进入信效度检验、回归与 IPA 优先改进矩阵',
-    });
-  });
-
-  if (params.includeAttentionCheck !== false) {
-    questions.push({
-      ...newQuestion('quick-attn', `Q${questions.length + 1}`),
-      text: '为确认认真作答，本题请固定选择一般中立选项（3 分）。',
-      type: 'likert',
-      required: true,
-      source: '极简问卷工坊生成',
-      choices: [],
-      min: 1,
-      max: 5,
-      minLabel: '非常不同意',
-      maxLabel: '非常同意',
-      purpose: 'screening',
-      analysis: 'routing',
-      researchQuestion: '识别机械作答或随意勾选的低质量问卷',
+      purpose: 'background',
+      analysis: 'description',
+      researchQuestion: '识别未认真阅读题干的规律作答或直线勾选低质量答卷',
       construct: '作答注意力质控',
-      decisionUse: '剔除未通过注意力检验的无效答卷',
+      decisionUse: '数据清洗阶段剔除未按指定分值作答的无效问卷',
     });
   }
 
   const nextVarIdx = questions.length + 1;
   questions.push({
     ...newQuestion('quick-overall', `Q${nextVarIdx}`),
-    text: '总体而言，您对本次调研对象的整体满意度评价如何？',
+    text: '总体而言，您对本次调查对象的整体满意度评价如何？',
     type: 'likert',
     required: true,
     source: '极简问卷工坊生成',
@@ -503,21 +638,26 @@ export function buildQuickQuestionnaire(params: {
     maxLabel: '非常满意',
     purpose: 'research',
     analysis: 'association',
-    researchQuestion: '受访者总体满意水平现状如何？',
+    researchQuestion: '受访者整体满意度分布与关键感知维度的条件关联程度如何？',
     construct: '总体满意度',
-    decisionUse: '作为回归模型与路径检验的核心因变量',
+    decisionUse: '作为回归分析与路径关联检验的核心结果变量',
   });
+
+  const cleanTitle = stripForbiddenBrackets(params.title.trim()) || '专题实证调查问卷';
+  const cleanObjective =
+    stripForbiddenBrackets(params.objective.trim()).replace(/驱动效应|直接驱动|边际.{0,2}驱动强度/gu, '条件关联强度') ||
+    '探究各核心感知维度与受访者整体满意度及持续意向的条件关联关系';
 
   return parseQuestionnaire(JSON.stringify({
     ...base,
-    title: params.title.trim() || '专题实证调查问卷',
-    objective: params.objective.trim() || '探究各影响维度与受访者满意度及意愿的关系',
-    population: params.population.trim() || '目标区域常住成年受访者',
-    geography: '重点调研覆盖区县',
-    period: '近六个月实际体验周期',
-    recruitment: '分层配额抽样结合线上/线下问卷调查',
-    introduction: '您好！本问卷仅用于学术调研统计分析，所有作答严格匿名保密。',
-    pilotNotes: '建议先发放 30 份预试样本检验 Cronbach α 与题干清晰度。',
+    title: cleanTitle,
+    objective: cleanObjective,
+    population: stripForbiddenBrackets(params.population.trim()) || '目标区域适格常住受访群体',
+    geography: '重点抽样覆盖目标街道与社区样本点',
+    period: '近六个月实际接触与使用周期',
+    recruitment: '多阶段分层配额抽样结合线下拦截与线上匿名核验采集',
+    introduction: NATIONAL_AWARD_ANONYMOUS_PREAMBLE,
+    pilotNotes: '正式施测前先行发放 35 至 50 份小样本预试答卷，核验前置甄别跳题、CITC 净化阈值与量表内部一致性。',
     questions,
   }));
 }
@@ -573,6 +713,15 @@ export const IP_STRATEGY_BLUEPRINT = {
   ],
 } as const;
 
+function sanitizeSvgDisplayLabel(raw: string, maxLen: number): string {
+  return stripForbiddenBrackets(raw)
+    .replace(/[<>&"']/gu, '')
+    .replace(/\bon[a-z]+\s*=/giu, '')
+    .replace(/\b(?:script|javascript|foreignObject)\b/giu, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
 export function generateProceduralStudioSvg(params: {
   preset: StudioImagePreset;
   prompt: string;
@@ -580,8 +729,8 @@ export function generateProceduralStudioSvg(params: {
   seedLabel?: string;
 }): string {
   const accent = /^#[0-9A-Fa-f]{6}$/.test(params.accentHex ?? '') ? params.accentHex!.toUpperCase() : '#0F766E';
-  const title = (params.prompt.trim() || '证见 EVI-X 科研视觉资产').slice(0, 26).replace(/[<>&"]/g, '');
-  const sub = (params.seedLabel || 'EVI-X STUDIO · VECTOR ASSET').slice(0, 32).replace(/[<>&"]/g, '');
+  const title = sanitizeSvgDisplayLabel(params.prompt.trim() || '证见科研视觉矢量资产', 26) || '证见科研视觉矢量资产';
+  const sub = sanitizeSvgDisplayLabel(params.seedLabel || '证见科研视觉矢量底稿', 32) || '证见科研视觉矢量底稿';
 
   if (params.preset === 'avatar') {
     const hash = [...title].reduce((a, c) => (a * 33 + c.charCodeAt(0)) % 360, 17);
@@ -621,7 +770,7 @@ export function generateProceduralStudioSvg(params: {
     <circle cx="150" cy="255" r="6" fill="${accent}"/>
     <circle cx="325" cy="285" r="6" fill="#B88A44"/>
     <circle cx="495" cy="240" r="6" fill="${accent}"/>
-    <text x="44" y="346" fill="#64748B" style="font-size:11.5px;font-family:'Microsoft YaHei',sans-serif">EVI-X 生图工坊 · 支持一键转存资产库或绑定正式商业生图网关</text>
+    <text x="44" y="346" fill="#64748B" style="font-size:11.5px;font-family:'Microsoft YaHei',sans-serif">证见生图工坊 · 支持一键转存素材库或接入高清生图服务</text>
   </svg>`;
 }
 

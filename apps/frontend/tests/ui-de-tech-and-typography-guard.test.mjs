@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { buildRichDemoPack } from '../lib/agent/rich-study.ts';
 import { createLatexReport } from '../lib/latex-report.ts';
@@ -26,7 +28,46 @@ import {
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
+const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FORBIDDEN_BRACKETS_RE = /[【】「」『』]/u;
+const WAVE34_BANNED_EYEBROW_PATTERNS = [
+  { name: 'VERSION-BOUND CHECK', re: /\bVERSION-BOUND\s+CHECK\b/iu },
+  { name: 'ANALYSIS PLAN', re: /\bANALYSIS\s+PLAN\b/iu },
+  { name: 'FIGURE STUDIO', re: /\bFIGURE\s+STUDIO\b/iu },
+  { name: 'PLATFORM INTERPRETATION', re: /\bPLATFORM\s+INTERPRETATION\b/iu },
+  { name: 'QUALITY CONTROL', re: /\bQUALITY\s+CONTROL\b/iu },
+  { name: 'RESPONSE UNIVERSE', re: /\bRESPONSE\s+UNIVERSE\b/iu },
+  { name: 'DESIGN HISTORY', re: /\bDESIGN\s+HISTORY\b/iu },
+  { name: 'READ BEFORE RESTORE', re: /\bREAD\s+BEFORE\s+RESTORE\b/iu },
+  { name: 'PROJECT FIGURES', re: /\bPROJECT\s+FIGURES\b/iu },
+  { name: 'KNOWLEDGE PRACTICE', re: /\bKNOWLEDGE\s+PRACTICE\b/iu },
+  { name: 'SAMPLING DESIGN', re: /\bSAMPLING\s+DESIGN\b/iu },
+  { name: 'RESEARCH DIRECTION', re: /\bRESEARCH\s+DIRECTION\b/iu },
+  { name: '01 / RESEARCH BRIEF', re: /01\s*\/\s*RESEARCH\s+BRIEF/iu },
+  { name: 'A CLEAR NEXT STEP', re: /\bA\s+CLEAR\s+NEXT\s+STEP\b/iu },
+  { name: '03 / FIELD VALIDATION', re: /03\s*\/\s*FIELD\s+VALIDATION/iu },
+  { name: 'Evidence playground', re: /\bEvidence\s+playground\b/iu },
+];
+
+const WAVE35_BANNED_ARROW_EYEBROW_PATTERNS = [
+  {
+    name: 'QUESTION → VARIABLE → EVIDENCE',
+    re: /\bQUESTION\s*(?:→|->)\s*VARIABLE\s*(?:→|->)\s*EVIDENCE\b/iu,
+  },
+  {
+    name: 'QUESTIONNAIRE → PLATFORM',
+    re: /\bQUESTIONNAIRE\s*(?:→|->)\s*PLATFORM\b/iu,
+  },
+  {
+    name: 'DESIGN → FIELDWORK',
+    re: /\bDESIGN\s*(?:→|->)\s*FIELDWORK\b/iu,
+  },
+  {
+    name: 'EVI-X STUDIO · VECTOR ASSET',
+    re: /EVI-X\s+STUDIO\s*[·•]\s*VECTOR\s+ASSET/iu,
+  },
+];
+
 const CORE_PRIVATE_JARGON_PATTERNS = [
   { name: 'ReAct', re: /\bReAct\b/u },
   { name: 'EpistemicGraph', re: /\bEpistemicGraph\b/u },
@@ -47,6 +88,40 @@ const CORE_PRIVATE_JARGON_PATTERNS = [
   { name: '矢量卡片兜底', re: /矢量卡片兜底/u },
   { name: '保存回调', re: /保存回调/u },
   { name: '并使用我的 API 额度', re: /并使用我的\s*API\s*额度/iu },
+  ...WAVE34_BANNED_EYEBROW_PATTERNS,
+  ...WAVE35_BANNED_ARROW_EYEBROW_PATTERNS,
+];
+
+const REPO_WIDE_TSX_DE_TECH_PATTERNS = [
+  { name: 'Q/A', re: /\bQ\/A\b/u },
+  { name: '提示词', re: /提示词/u },
+  { name: '大模型', re: /大模型/u },
+  { name: '节点拓扑', re: /节点拓扑/u },
+  { name: 'DAG', re: /\bDAG\b/u },
+  ...CORE_PRIVATE_JARGON_PATTERNS,
+];
+
+const NON_USER_FACING_JSX_ATTRS = new Set([
+  'className',
+  'd',
+  'viewBox',
+  'stroke',
+  'fill',
+  'points',
+  'transform',
+  'clipPath',
+  'mask',
+  'filter',
+  'id',
+  'htmlFor',
+  'name',
+  'href',
+  'src',
+]);
+
+const INTENTIONAL_SENTINEL_STRING_PATTERNS = [
+  /^【教学模拟数据[^】]*】?$/u,
+  /^写作提示】$/u,
 ];
 
 const CORE_UI_FILES = [
@@ -65,45 +140,106 @@ const CORE_UI_FILES = [
   'components/agent/studios/CrossRefStudio.tsx',
   'components/editors/OnlyOfficeEditor.tsx',
   'components/editors/OfficeFileLibrary.tsx',
+  'components/editors/AppendixHelper.tsx',
+  'components/figures/report-workstation/ReportWorkstation.tsx',
   'components/hosted/HostedProject.tsx',
+  'components/knowledge/KnowledgeProvider.tsx',
+  'components/knowledge/KnowledgeDrawerPortal.tsx',
   'components/preflight/SubmissionPreflight.tsx',
   'components/landing/CaseEvidence.tsx',
   'components/landing/LandingDemo.tsx',
+  'components/landing/LandingPage.tsx',
   'components/landing/CorpusObservatory.tsx',
   'components/silicon/SiliconLab.tsx',
   'components/silicon/RunConsole.tsx',
+  'components/design/QuestionnaireReview.tsx',
+  'components/design/QuestionnaireLibrary.tsx',
+  'components/analysis/AnalysisRecipeBoard.tsx',
+  'components/analysis/ChartStudio.tsx',
+  'components/analysis/PlatformMappingPanel.tsx',
+  'components/analysis/QualityPanel.tsx',
+  'components/analysis/RoutingAudit.tsx',
+  'components/editors/ReportFigureStudio.tsx',
+  'components/exam/NetExamStudio.tsx',
+  'components/sampling/SamplingDesigner.tsx',
+  'components/hosted/HostedTopic.tsx',
+  'components/analysis/QuestionnaireMapping.tsx',
+  'components/design/QuestionnairePlatformExport.tsx',
+  'components/survey/SurveyCollection.tsx',
+  'components/silicon/SurveySetup.tsx',
 ];
 
-function isModuleSpecifierString(node) {
+function discoverAllRepoTsxFiles() {
+  const found = [];
+  function walk(absDir) {
+    const entries = fs.readdirSync(absDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(absDir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith('.tsx')) {
+        found.push(path.relative(FRONTEND_ROOT, fullPath).replace(/\\/gu, '/'));
+      }
+    }
+  }
+  walk(path.join(FRONTEND_ROOT, 'app'));
+  walk(path.join(FRONTEND_ROOT, 'components'));
+  return found.sort();
+}
+
+function isNonUserFacingTsxStringNode(node) {
   const parent = node.parent;
   if (!parent) return false;
   if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) {
     return parent.moduleSpecifier === node;
   }
-  if (
-    ts.isCallExpression(parent) &&
-    parent.arguments[0] === node &&
-    (parent.expression.kind === ts.SyntaxKind.ImportKeyword ||
-      (ts.isIdentifier(parent.expression) && parent.expression.text === 'require'))
-  ) {
+  if (ts.isLiteralTypeNode(parent)) {
+    return true;
+  }
+  if (ts.isCallExpression(parent)) {
+    if (
+      parent.arguments[0] === node &&
+      (parent.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(parent.expression) &&
+          (parent.expression.text === 'require' || parent.expression.text === 'RegExp')))
+    ) {
+      return true;
+    }
+    if (
+      ts.isPropertyAccessExpression(parent.expression) &&
+      (parent.expression.name.text === 'replace' || parent.expression.name.text === 'replaceAll') &&
+      parent.arguments[0] === node
+    ) {
+      return true;
+    }
+  }
+  if (ts.isNewExpression(parent) && ts.isIdentifier(parent.expression) && parent.expression.text === 'RegExp') {
+    return true;
+  }
+  if (ts.isJsxAttribute(parent) && NON_USER_FACING_JSX_ATTRS.has(parent.name.getText())) {
     return true;
   }
   return false;
 }
 
-function scanTsxSourceForUiLeaks(filename, sourceText) {
+function scanTsxSourceForUiLeaks(filename, sourceText, patterns = REPO_WIDE_TSX_DE_TECH_PATTERNS) {
   const sf = ts.createSourceFile(filename, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const bracketHits = [];
   const jargonHits = [];
+  let textNodesChecked = 0;
 
   function inspectText(node, rawText) {
     if (!rawText) return;
+    textNodesChecked += 1;
+    if (INTENTIONAL_SENTINEL_STRING_PATTERNS.some((re) => re.test(rawText.trim()))) {
+      return;
+    }
     const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
     const snippet = rawText.replace(/\s+/gu, ' ').trim().slice(0, 80);
     if (FORBIDDEN_BRACKETS_RE.test(rawText)) {
       bracketHits.push(`${filename}:${line} -> ${snippet}`);
     }
-    for (const { name, re } of CORE_PRIVATE_JARGON_PATTERNS) {
+    for (const { name, re } of patterns) {
       if (re.test(rawText)) {
         jargonHits.push(`${filename}:${line} [${name}] -> ${snippet}`);
       }
@@ -111,12 +247,13 @@ function scanTsxSourceForUiLeaks(filename, sourceText) {
   }
 
   function visit(node) {
+    // Skip regex literals (including the 2 intentional simulation/writing-hint sentinel regexes and sanitizer patterns).
     if (ts.isRegularExpressionLiteral(node)) return;
     if (ts.isJsxText(node)) {
       inspectText(node, node.text);
     } else if (
       (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
-      !isModuleSpecifierString(node)
+      !isNonUserFacingTsxStringNode(node)
     ) {
       inspectText(node, node.text);
     } else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
@@ -126,7 +263,7 @@ function scanTsxSourceForUiLeaks(filename, sourceText) {
   }
 
   visit(sf);
-  return { bracketHits, jargonHits };
+  return { bracketHits, jargonHits, textNodesChecked };
 }
 
 function stripMathSegments(text) {
@@ -209,6 +346,98 @@ test('core UI AST guard: zero visible forbidden brackets and zero private engine
     assert.deepEqual(bracketHits, [], `Forbidden brackets found in ${relPath}`);
     assert.deepEqual(jargonHits, [], `Private tech jargon found in ${relPath}`);
   }
+});
+
+test('repo-wide 100% .tsx AST auto-discovery guard: zero Q/A, zero 提示词/大模型, zero English engineering eyebrows, zero private jargon, and zero forbidden brackets across all 215+ app/ and components/ TSX files', () => {
+  // 1. Verify safe technical contexts (imports, RegExp constructors, .replace search args, SVG attrs, and the 2 sentinel regexes) produce zero false positives.
+  const allowedSynthetic = scanTsxSourceForUiLeaks(
+    'allowed-synthetic.tsx',
+    [
+      "import { BentoHelper } from '@/components/silicon/AtypicaLiveTheater';",
+      "export { BentoHelper } from '@/components/silicon/AtypicaLiveTheater';",
+      "type InternalKind = 'BYOK' | 'Q/A';",
+      "const stripRe = new RegExp('[【】「」『』]', 'gu');",
+      "const stripRe2 = RegExp('提示词|大模型', 'u');",
+      "const sanitize = (raw: string) => raw.replace('【旧标签】', '“新标签”').replaceAll('大模型', '文本生成工具');",
+      "const isSimSentinel = (line: string) => /^【教学模拟数据[^】]*】$/u.test(line) || /写作提示】/u.test(line);",
+      'export function SafeIcon() {',
+      '  return <svg className="bento-Atypica" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 6 18 18" /></svg>;',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(allowedSynthetic.bracketHits, [], 'Safe technical AST positions must not trigger bracket false positives');
+  assert.deepEqual(allowedSynthetic.jargonHits, [], 'Safe technical AST positions must not trigger jargon false positives');
+
+  // 2. Verify Q/A, 提示词, 大模型, English engineering eyebrows, private jargon, and forbidden brackets are caught across JsxText, props, constants, templates, and .replace output args.
+  const dirtySynthetic = scanTsxSourceForUiLeaks(
+    'dirty-synthetic.tsx',
+    [
+      "const BAD_TAG = `ANATOMY · Q/A`;",
+      "const badReplace = (s: string) => s.replace('plain', '「替换泄漏」');",
+      'export function DirtyView({ step }: { step: number }) {',
+      '  const msg = `第 ${step} 步解析视觉提示词与有向图`;',
+      '  return <section aria-label={msg}><span className="eyebrow">VERSION-BOUND CHECK</span><p>ANALYSIS PLAN · PROJECT FIGURES</p><input placeholder="如：某大模型 4.0" /><span>【待办】Q/A 问答待命</span></section>;',
+      '}',
+    ].join('\n'),
+  );
+  assert.equal(dirtySynthetic.bracketHits.length, 2, 'AST scanner must catch brackets in .replace replacement and JsxText');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[Q/A]')), 'AST scanner must catch Q/A');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[提示词]')), 'AST scanner must catch 提示词');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[大模型]')), 'AST scanner must catch 大模型');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[有向图]')), 'AST scanner must catch 有向图');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[VERSION-BOUND CHECK]')), 'AST scanner must catch VERSION-BOUND CHECK');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[ANALYSIS PLAN]')), 'AST scanner must catch ANALYSIS PLAN');
+  assert.ok(dirtySynthetic.jargonHits.some((hit) => hit.includes('[PROJECT FIGURES]')), 'AST scanner must catch PROJECT FIGURES');
+
+  // 3. Auto-discover 100% of .tsx files under apps/frontend/app/ and apps/frontend/components/ (>= 215 files).
+  const allTsxFiles = discoverAllRepoTsxFiles();
+  assert.ok(
+    allTsxFiles.length >= 215,
+    `Expected >= 215 auto-discovered .tsx files across app/ and components/, got ${allTsxFiles.length}`,
+  );
+  assert.ok(allTsxFiles.includes('app/layout.tsx'));
+  assert.ok(allTsxFiles.includes('app/global-error.tsx'));
+  assert.ok(allTsxFiles.includes('components/knowledge/KnowledgeDrawerPortal.tsx'));
+  assert.ok(allTsxFiles.includes('components/figures/report-workstation/ReportWorkstation.tsx'));
+  assert.ok(allTsxFiles.includes('components/editors/AppendixHelper.tsx'));
+  assert.ok(allTsxFiles.includes('components/design/QuestionnaireReview.tsx'));
+  assert.ok(allTsxFiles.includes('components/design/QuestionnaireLibrary.tsx'));
+  assert.ok(allTsxFiles.includes('components/analysis/AnalysisRecipeBoard.tsx'));
+  assert.ok(allTsxFiles.includes('components/editors/ReportFigureStudio.tsx'));
+  assert.ok(allTsxFiles.includes('components/sampling/SamplingDesigner.tsx'));
+  assert.ok(allTsxFiles.includes('components/hosted/HostedTopic.tsx'));
+
+  const repoBracketViolations = [];
+  const repoJargonViolations = [];
+  let totalAstTextNodes = 0;
+
+  for (const relPath of allTsxFiles) {
+    const absPath = path.join(FRONTEND_ROOT, relPath);
+    const sourceText = fs.readFileSync(absPath, 'utf8');
+    const { bracketHits, jargonHits, textNodesChecked } = scanTsxSourceForUiLeaks(
+      relPath,
+      sourceText,
+      REPO_WIDE_TSX_DE_TECH_PATTERNS,
+    );
+    totalAstTextNodes += textNodesChecked;
+    repoBracketViolations.push(...bracketHits);
+    repoJargonViolations.push(...jargonHits);
+  }
+
+  assert.ok(
+    totalAstTextNodes >= 10000,
+    `Expected >= 10000 AST text/literal nodes audited across ${allTsxFiles.length} .tsx files, got ${totalAstTextNodes}`,
+  );
+  assert.deepEqual(
+    repoBracketViolations,
+    [],
+    `Forbidden brackets [【】「」『』] found in .tsx components:\n${repoBracketViolations.join('\n')}`,
+  );
+  assert.deepEqual(
+    repoJargonViolations,
+    [],
+    `Technical jargon / Q/A / 提示词 / 大模型 found in .tsx components:\n${repoJargonViolations.join('\n')}`,
+  );
 });
 
 test('rich-study report guard: cross-domain generated reports have zero forbidden brackets, zero non-math braces, zero p=0.000/rho=, and zero dictionary-colon paragraph leads', async () => {
@@ -359,4 +588,117 @@ test('resource-library 503-item catalog guard: all text fields and preview SVGs 
   }
   assert.deepEqual(svgIssues, []);
 });
+
+test('Wave 34 English engineering eyebrow AST lock: all 16 banned eyebrow patterns trigger AST detection and all 12 localized TSX components preserve Chinese academic headings', () => {
+  assert.equal(WAVE34_BANNED_EYEBROW_PATTERNS.length, 16);
+
+  // 1. Every single banned eyebrow pattern must be caught across JSX text, attribute props, and template literals.
+  for (const { name } of WAVE34_BANNED_EYEBROW_PATTERNS) {
+    const jsxScan = scanTsxSourceForUiLeaks(
+      'eyebrow-jsx-probe.tsx',
+      `export function Probe() { return <header><span className="eyebrow">${name}</span></header>; }`,
+    );
+    assert.ok(
+      jsxScan.jargonHits.some((hit) => hit.includes(`[${name}]`)),
+      `AST JSX scan failed to catch banned English eyebrow: ${name}`,
+    );
+
+    const attrScan = scanTsxSourceForUiLeaks(
+      'eyebrow-attr-probe.tsx',
+      `export function ProbeAttr() { const label = \`Section · ${name}\`; return <section aria-label={label} />; }`,
+    );
+    assert.ok(
+      attrScan.jargonHits.some((hit) => hit.includes(`[${name}]`)),
+      `AST template/attribute scan failed to catch banned English eyebrow: ${name}`,
+    );
+  }
+
+  // 2. Verify all 12 localized Wave 34 component files retain pure Chinese academic headings and zero banned eyebrows.
+  const localizedComponentContracts = [
+    ['components/design/QuestionnaireReview.tsx', ['版本绑定核验', '国奖问卷源头防偏红队诊断']],
+    ['components/design/QuestionnaireLibrary.tsx', ['版本演进记录', '恢复前请核对']],
+    ['components/analysis/AnalysisRecipeBoard.tsx', ['统计分析方案']],
+    ['components/analysis/ChartStudio.tsx', ['科研图表工坊']],
+    ['components/analysis/PlatformMappingPanel.tsx', ['平台编码映射']],
+    ['components/analysis/QualityPanel.tsx', ['数据质量核查']],
+    ['components/analysis/RoutingAudit.tsx', ['应答资格范围']],
+    ['components/editors/ReportFigureStudio.tsx', ['项目图表库']],
+    ['components/exam/NetExamStudio.tsx', ['方法实训题库']],
+    ['components/sampling/SamplingDesigner.tsx', ['抽样方案设计']],
+    ['components/hosted/HostedTopic.tsx', ['研究选题方向', '下一步推进建议']],
+    ['components/landing/LandingPage.tsx', ['发问', '观测', '研判', '施策', '样本预演']],
+  ];
+
+  for (const [relPath, expectedChineseHeadings] of localizedComponentContracts) {
+    const absPath = path.join(FRONTEND_ROOT, relPath);
+    const sourceText = fs.readFileSync(absPath, 'utf8');
+    const { bracketHits, jargonHits } = scanTsxSourceForUiLeaks(relPath, sourceText);
+    assert.deepEqual(bracketHits, [], `Unexpected forbidden brackets in ${relPath}`);
+    assert.deepEqual(jargonHits, [], `Unexpected English eyebrow or private jargon in ${relPath}`);
+    for (const heading of expectedChineseHeadings) {
+      assert.ok(
+        sourceText.includes(heading),
+        `Expected localized Chinese heading "${heading}" in ${relPath}`,
+      );
+    }
+  }
+});
+
+test('Wave 35 arrow-eyebrow AST lock: bans QUESTION → VARIABLE → EVIDENCE, QUESTIONNAIRE → PLATFORM, DESIGN → FIELDWORK & EVI-X STUDIO · VECTOR ASSET while preserving Q → D → I → A', () => {
+  assert.equal(WAVE35_BANNED_ARROW_EYEBROW_PATTERNS.length, 4);
+
+  // 1. Positive AST interception across JSX text and template/attribute positions (both Unicode → and ASCII ->)
+  for (const { name } of WAVE35_BANNED_ARROW_EYEBROW_PATTERNS) {
+    const jsxScan = scanTsxSourceForUiLeaks(
+      'wave35-eyebrow-jsx.tsx',
+      `export function BadArrow() { return <span className="eyebrow">${name}</span>; }`,
+    );
+    assert.ok(
+      jsxScan.jargonHits.some((hit) => hit.includes(`[${name}]`)),
+      `AST JSX scan must catch Wave 35 banned arrow eyebrow: ${name}`,
+    );
+
+    const asciiVariant = name.replace(/→/gu, '->');
+    const attrScan = scanTsxSourceForUiLeaks(
+      'wave35-eyebrow-attr.tsx',
+      `export function BadArrowAttr() { const tag = \`${asciiVariant}\`; return <div aria-label={tag} />; }`,
+    );
+    assert.ok(
+      attrScan.jargonHits.some((hit) => hit.includes(`[${name}]`)),
+      `AST attribute scan must catch ASCII arrow variant for: ${name}`,
+    );
+  }
+
+  // 2. Preserve landing-chronicle.test.mjs locked emblem "Q → D → I → A" with zero false positives
+  const chronicleSafe = scanTsxSourceForUiLeaks(
+    'chronicle-safe.tsx',
+    'export function ChronicleBadge() { return <span>Q → D → I → A</span>; }',
+  );
+  assert.deepEqual(chronicleSafe.bracketHits, []);
+  assert.deepEqual(chronicleSafe.jargonHits, [], 'Q → D → I → A must remain exempted for landing-chronicle contract');
+
+  // 3. Verify all 4 Wave 35 localized TSX components carry pure Chinese replacements and zero banned eyebrows
+  const wave35LocalizedContracts = [
+    ['components/analysis/QuestionnaireMapping.tsx', ['题项 → 变量 → 实证']],
+    ['components/design/QuestionnairePlatformExport.tsx', ['问卷设计 → 施测平台']],
+    ['components/survey/SurveyCollection.tsx', ['方案设计 → 田野回收']],
+    ['components/silicon/SurveySetup.tsx', ['频数']],
+  ];
+
+  for (const [relPath, expectedChineseTerms] of wave35LocalizedContracts) {
+    const absPath = path.join(FRONTEND_ROOT, relPath);
+    const sourceText = fs.readFileSync(absPath, 'utf8');
+    const { bracketHits, jargonHits } = scanTsxSourceForUiLeaks(relPath, sourceText);
+    assert.deepEqual(bracketHits, [], `Unexpected forbidden brackets in ${relPath}`);
+    assert.deepEqual(jargonHits, [], `Unexpected banned arrow eyebrow or jargon in ${relPath}`);
+    for (const term of expectedChineseTerms) {
+      assert.ok(
+        sourceText.includes(term),
+        `Expected localized Chinese label "${term}" in ${relPath}`,
+      );
+    }
+  }
+});
+
+
 

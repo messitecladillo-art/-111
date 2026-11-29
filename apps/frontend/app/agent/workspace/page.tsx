@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import AgentWorkspace from '@/components/agent/AgentWorkspace';
+import AgentWorkspaceLazy from '@/components/agent/AgentWorkspaceLazy';
 
 export const metadata: Metadata = {
   title: '对话工作区｜证见 EVI-X',
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function AgentWorkspacePage() {
-  return <AgentWorkspace />;
+  return <AgentWorkspaceLazy />;
 }

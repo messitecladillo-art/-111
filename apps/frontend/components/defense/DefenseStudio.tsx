@@ -1,6 +1,8 @@
 "use client";
 
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
+import type {DefenseRehearsalPack} from '@/lib/defense-rehearsal-simulator';
+import type {EditorContent} from '@/lib/editor-model';
 import corpus from '@/data/defense-corpus.json';
 import {allocatePitch,defenseExport,DEFENSE_FIELDS,DEFENSE_SCAFFOLDS,EMPTY_DEFENSE_DRAFT,formatDuration,hasDefenseDraftChanges,PITCH_BLOCKS,reviewDefenseDraft,type DefenseDraft,type EvidenceState} from '@/lib/defense-training';
 import {MAX_DEFENSE_IMPORT_BYTES,mergeDefenseImport,parseDefenseImport} from '@/lib/defense-import';
@@ -10,7 +12,70 @@ import ResearchMaterialLibrary from '../research/ResearchMaterialLibrary';
 import ActionEvidence from './ActionEvidence';
 import {useContentReveal,useKeyedListMotion} from '../motion/useWorkspaceMotion';
 
-export default function DefenseStudio(){
+type DefenseRehearsalSimulatorMod = typeof import('@/lib/defense-rehearsal-simulator');
+type EditorModelMod = typeof import('@/lib/editor-model');
+
+let cachedRehearsalSimulatorMod: DefenseRehearsalSimulatorMod | null = null;
+let rehearsalSimulatorPromise: Promise<DefenseRehearsalSimulatorMod | null> | null = null;
+let cachedEditorModelMod: EditorModelMod | null = null;
+let editorModelPromise: Promise<EditorModelMod | null> | null = null;
+
+function loadRehearsalSimulatorMod(): Promise<DefenseRehearsalSimulatorMod | null> {
+  if (cachedRehearsalSimulatorMod) return Promise.resolve(cachedRehearsalSimulatorMod);
+  if (!rehearsalSimulatorPromise) {
+    rehearsalSimulatorPromise = import('@/lib/defense-rehearsal-simulator')
+      .then(mod => {
+        cachedRehearsalSimulatorMod = mod;
+        return mod;
+      })
+      .catch(() => null);
+  }
+  return rehearsalSimulatorPromise;
+}
+
+function loadEditorModelFallbackMod(): Promise<EditorModelMod | null> {
+  if (cachedEditorModelMod) return Promise.resolve(cachedEditorModelMod);
+  if (!editorModelPromise) {
+    editorModelPromise = import('@/lib/editor-model')
+      .then(mod => {
+        cachedEditorModelMod = mod;
+        return mod;
+      })
+      .catch(() => null);
+  }
+  return editorModelPromise;
+}
+
+function resolveStoredOrStarterReport(editorMod: EditorModelMod): EditorContent {
+  try {
+    if (typeof window !== 'undefined') {
+      for (const store of [window.sessionStorage, window.localStorage]) {
+        if (!store) continue;
+        for (let i = 0; i < store.length; i += 1) {
+          const key = store.key(i);
+          if (!key || !key.startsWith('evix.agent.report-draft.')) continue;
+          const raw = store.getItem(key);
+          if (!raw) continue;
+          return editorMod.parseEditorContent(JSON.parse(raw));
+        }
+      }
+    }
+  } catch {
+    // Ignore restricted storage or unparsed draft and fall back to clean starter content
+  }
+  return editorMod.createEditorContent();
+}
+
+export default function DefenseStudio({
+  content = null,
+  customSlideScripts,
+  testId,
+}: {
+  content?: EditorContent | null;
+  customSlideScripts?: readonly string[];
+  testId?: string;
+} = {}){
+  const normalizedTestId = testId && testId.trim() ? testId.trim() : undefined;
   const [category,setCategory]=useState('全部主题');
   const [selected,setSelected]=useState(corpus.cards[0].id);
   const [drafts,setDrafts]=useState<Record<string,DefenseDraft>>({});
@@ -22,11 +87,23 @@ export default function DefenseStudio(){
   const [pending,setPending]=useState<{name:string;revision:number;data:ReturnType<typeof parseDefenseImport>}|null>(null);
   const [includeTiming,setIncludeTiming]=useState(true);
   const [versionAcknowledged,setVersionAcknowledged]=useState(false);
+  const [rehearsalMod,setRehearsalMod]=useState<DefenseRehearsalSimulatorMod|null>(()=>cachedRehearsalSimulatorMod);
+  const [fallbackContent,setFallbackContent]=useState<EditorContent|null>(()=>cachedEditorModelMod?resolveStoredOrStarterReport(cachedEditorModelMod):null);
   const fileInput=useRef<HTMLInputElement>(null),importButton=useRef<HTMLButtonElement>(null),preview=useRef<HTMLElement>(null);
   const readToken=useRef(0),contentRevision=useRef(0);
-  const workspaceRef=useRef<HTMLDivElement>(null),timingRef=useRef<HTMLElement>(null),actionRef=useRef<HTMLDivElement>(null),rehearsalRef=useRef<HTMLDivElement>(null);
+  const workspaceRef=useRef<HTMLDivElement>(null),timingRef=useRef<HTMLElement>(null),actionRef=useRef<HTMLDivElement>(null),rehearsalRef=useRef<HTMLDivElement>(null),simulatorRef=useRef<HTMLElement>(null);
   const restoreImportFocus=useRef(false);
   useEffect(()=>()=>{readToken.current++;},[]);
+  useEffect(()=>{
+    let alive=true;
+    if(!rehearsalMod){
+      void loadRehearsalSimulatorMod().then(mod=>{if(alive&&mod)setRehearsalMod(()=>mod);});
+    }
+    if(!content&&!fallbackContent){
+      void loadEditorModelFallbackMod().then(mod=>{if(alive&&mod)setFallbackContent(()=>resolveStoredOrStarterReport(mod));});
+    }
+    return ()=>{alive=false;};
+  },[rehearsalMod,content,fallbackContent]);
   useEffect(()=>{if(pending)preview.current?.focus();},[pending]);
   useEffect(()=>{if(!reading&&!pending&&restoreImportFocus.current){restoreImportFocus.current=false;importButton.current?.focus();}},[reading,pending]);
   const cards=corpus.cards.filter(card=>category==='全部主题'||card.category===category);
@@ -78,14 +155,50 @@ export default function DefenseStudio(){
   const scaffoldReveal=useContentReveal<HTMLDivElement>({token:draft.evidenceState});
   const importReveal=useContentReveal<HTMLUListElement>({token:pending?`${pending.name}:${pending.revision}`:null});
   const reviewReveal=useContentReveal<HTMLDivElement>({token:JSON.stringify([check.status,check.missing,check.warnings])});
-  return <section className={styles.studio} id="defense" aria-labelledby="defense-title">
+  const effectiveReportContent=content??fallbackContent;
+  const rehearsalPack=useMemo<DefenseRehearsalPack|null>(()=>{
+    if(!rehearsalMod||!effectiveReportContent)return null;
+    return rehearsalMod.buildDefenseRehearsalPack(
+      effectiveReportContent,
+      null,
+      customSlideScripts?{customSlideScripts}:undefined,
+    );
+  },[rehearsalMod,effectiveReportContent,customSlideScripts]);
+  const copyRehearsalHandcard=async()=>{
+    if(!rehearsalPack)return;
+    try{
+      if(typeof navigator!=='undefined'&&navigator.clipboard?.writeText){
+        await navigator.clipboard.writeText(rehearsalPack.markdown);
+        setFeedback(`已复制《${rehearsalPack.handcardFileName}》全套 Markdown。`);
+      }else{
+        setFeedback(`当前环境暂不支持直接写入剪贴板，请点击“下载计时与追问手卡 .md”保存《${rehearsalPack.handcardFileName}》。`);
+      }
+    }catch{
+      setFeedback(`当前环境暂不支持直接写入剪贴板，请点击“下载计时与追问手卡 .md”保存《${rehearsalPack.handcardFileName}》。`);
+    }
+  };
+  const downloadRehearsalHandcard=()=>{
+    if(!rehearsalPack)return;
+    try{
+      const url=URL.createObjectURL(new Blob([rehearsalPack.markdown],{type:'text/markdown;charset=utf-8'}));
+      const link=document.createElement('a');
+      link.href=url;
+      link.download=rehearsalPack.handcardFileName;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      setFeedback(`已下载《${rehearsalPack.handcardFileName}》。`);
+    }catch{
+      setFeedback('演练手卡导出失败，请稍后重试或复制 Markdown 全文。');
+    }
+  };
+  return <section className={styles.studio} id="defense" aria-labelledby="defense-title" data-testid={normalizedTestId}>
     <header className={styles.heading}>
       <div><h2 id="defense-title">答辩练习</h2></div>
       <div className={styles.export}><span>{filled} / {corpus.cards.length} 题已记笔记</span><button ref={importButton} className={styles.secondary} type="button" onClick={()=>fileInput.current?.click()} disabled={reading}>导入练习笔记</button><button type="button" onClick={exportNotes} disabled={!filled||!!planError}>导出练习笔记</button></div>
     </header>
     <div className={styles.workspaceTools}>
       <nav className={styles.jumpNav} aria-label="答辩工作区导航">
-        {[{label:'问题练习',target:workspaceRef},{label:'时间编排',target:timingRef},{label:'计时彩排',target:rehearsalRef},{label:'行动证据',target:actionRef}].map(({label,target})=><button key={label} type="button" onClick={()=>{const element=target.current;element?.scrollIntoView({block:'start'});element?.focus({preventScroll:true});}}>{label}</button>)}
+        {[{label:'问题练习',target:workspaceRef},{label:'演练与追问',target:simulatorRef},{label:'时间编排',target:timingRef},{label:'计时彩排',target:rehearsalRef},{label:'行动证据',target:actionRef}].map(({label,target})=><button key={label} type="button" onClick={()=>{const element=target.current;element?.scrollIntoView({block:'start'});element?.focus({preventScroll:true});}}>{label}</button>)}
       </nav>
       <span className={styles.localNotice}>本页草稿 · 下载后保留</span>
     </div>
@@ -125,6 +238,179 @@ export default function DefenseStudio(){
         <details className={styles.sources}><summary>参考资料</summary>{card.sourceRefs.map(ref=>{const source=corpus.sources.find(s=>s.id===ref.id)!;return <p key={ref.id}>{source.label} · 第 {ref.pages.join('、')} 页</p>;})}</details>
       </article>
     </div>
+    <section
+      ref={simulatorRef}
+      tabIndex={-1}
+      className={styles.timing}
+      data-testid="defense-rehearsal-simulator-card"
+      aria-label="总决赛 600 秒陈述配速与二阶追问压力演练舱"
+    >
+      <div className={styles.timingHeading}>
+        <div>
+          <span className={styles.eyebrow}>总决赛实战演练</span>
+          <h3>总决赛 600 秒陈述配速与二阶追问压力演练舱</h3>
+          <p>
+            自动核验 10 页路演 600 秒黄金语速带（210–240 字/分钟）、口播整句零截断零重复与 6 组评委一阶及二阶连环追问防守口径。
+          </p>
+        </div>
+        <div className={styles.export}>
+          <button
+            type="button"
+            className={styles.secondary}
+            disabled={!rehearsalPack}
+            onClick={() => void copyRehearsalHandcard()}
+          >
+            复制全套演练手卡 .md
+          </button>
+          <button
+            type="button"
+            disabled={!rehearsalPack}
+            onClick={downloadRehearsalHandcard}
+          >
+            下载计时与追问手卡 .md
+          </button>
+        </div>
+      </div>
+
+      {!rehearsalPack ? (
+        <div style={{ display: 'grid', gap: 8, marginTop: 14 }}>
+          <div>
+            <span className={styles.badge} data-testid="oral-script-integrity-badge">
+              讲稿整句与括号质检待载入…
+            </span>
+          </div>
+          <p role="status">
+            正在按需载入总决赛 10 页 600 秒陈述配速与 6 组二阶连环追问演练引擎…
+          </p>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gap: 14, marginTop: 16 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <span className={styles.badge}>
+              总配速 {rehearsalPack.totalAllocatedSeconds} 秒 · 全程 {rehearsalPack.pacingSummary.overallCpm} 字/分钟
+            </span>
+            <span className={styles.badge}>
+              舒适带 {rehearsalPack.pacingSummary.comfortSlideCount}/{rehearsalPack.pacingSummary.slideCount} 页（
+              {rehearsalPack.comfortCpmRange[0]}–{rehearsalPack.comfortCpmRange[1]} 字/分钟）
+            </span>
+            <span className={styles.badge}>
+              {rehearsalPack.pacingSummary.pacingReady
+                ? '配速达标可上场'
+                : `超速 ${rehearsalPack.pacingSummary.overSpeedSlideCount} 页 · 偏疏 ${rehearsalPack.pacingSummary.underSpeedSlideCount} 页`}
+            </span>
+            <span
+              className={styles.badge}
+              data-testid="oral-script-integrity-badge"
+              title={rehearsalPack.scriptIntegrity.summaryText}
+            >
+              {rehearsalPack.scriptIntegrity.badgeLabel}
+            </span>
+            <span className={styles.badge}>
+              {rehearsalPack.blindSafety.passed ? '演练手卡匿名合规' : '待复核匿名项'}
+            </span>
+          </div>
+
+          <p>{rehearsalPack.pacingSummary.headline}</p>
+
+          {!rehearsalPack.scriptIntegrity.passed && (
+            <ul className={styles.importList} data-testid="oral-script-integrity-issues">
+              {rehearsalPack.scriptIntegrity.issues.map((issue, idx) => (
+                <li key={`defense-oral-issue-${idx}`}>
+                  <span>{issue}</span>
+                  <strong>待修整断句</strong>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <details className={styles.answerHelp} open>
+            <summary>
+              10 页 600 秒黄金语速配速表（共 {rehearsalPack.slideTimings.length} 页）
+            </summary>
+            <div style={{ overflowX: 'auto', marginTop: 12 }}>
+              <table
+                aria-label="10 页 600 秒黄金语速配速表"
+                style={{ width: '100%', borderCollapse: 'collapse' }}
+              >
+                <thead>
+                  <tr>
+                    <th scope="col" style={{ textAlign: 'left', padding: '6px 8px' }}>
+                      页序与汇报阶段
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '6px 8px' }}>
+                      分配时长
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '6px 8px' }}>
+                      口播字数
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '6px 8px' }}>
+                      折算语速
+                    </th>
+                    <th scope="col" style={{ textAlign: 'left', padding: '6px 8px' }}>
+                      配速诊断与指导建议
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rehearsalPack.slideTimings.map(st => (
+                    <tr key={`defense-pace-${st.slideIndex}`}>
+                      <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                        第 {st.slideIndex} 页 · {st.stageLabel}
+                      </td>
+                      <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                        {st.allocatedSeconds} 秒
+                      </td>
+                      <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                        {st.scriptChars} 字
+                      </td>
+                      <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                        {st.estimatedCpm} 字/分钟（{st.statusLabel}）
+                      </td>
+                      <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
+                        {st.coachingTip}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+
+          <div aria-label="6 组评委一阶与二阶连环追问折叠卡" style={{ display: 'grid', gap: 8 }}>
+            {rehearsalPack.crossExamChains.map(chain => (
+              <details
+                key={chain.id}
+                className={styles.answerHelp}
+                data-testid={`crossexam-chain-${chain.id}`}
+                style={{ margin: 0 }}
+              >
+                <summary>
+                  追问组 #{chain.index} · {chain.dimensionLabel}（对应第 {chain.targetSlideIndex} 页）
+                </summary>
+                <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                  <p>
+                    <strong>一阶质询：</strong>
+                    {chain.firstOrderPrompt}
+                  </p>
+                  <p>
+                    <strong>二阶深挖追问：</strong>
+                    {chain.secondOrderFollowup}
+                  </p>
+                  <p>
+                    <strong>证据锚点正面应答：</strong>
+                    {chain.evidenceAnchoredRebuttal}
+                  </p>
+                  <p>
+                    <strong>退守边界话术：</strong>
+                    {chain.fallbackRetreatScript}
+                  </p>
+                </div>
+              </details>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
     <div ref={actionRef} tabIndex={-1} className={styles.sectionTarget} aria-label="行动证据区"><ActionEvidence/></div>
     <section ref={timingRef} tabIndex={-1} className={styles.timing} aria-labelledby="pitch-timing-title">
       <div className={styles.timingHeading}><div><span className={styles.eyebrow}>自由编排</span><h3 id="pitch-timing-title">分配讲述时间</h3><p>练习时长可调整；赛事时限请核对适用通知。</p></div><a href="#rules">核对赛事规则</a></div>

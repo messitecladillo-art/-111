@@ -48,7 +48,7 @@ export default function SamplingDesigner({ embedded = false, onReportInsert }: {
   function updateStratum(index: number, patch: Partial<Stratum>) { set('strata', state.strata.map((s, i) => i === index ? { ...s, ...patch } : s)); }
 
   return <section className={styles.designer} data-self-styled aria-label="抽样设计">
-    {!embedded && <p className={styles.lede}><span className={styles.eyebrow}>SAMPLING DESIGN</span>先说清目标总体和抽样框，再按精度要求算样本量、分配各层样本。抽样误差只在概率抽样下成立。</p>}
+    {!embedded && <p className={styles.lede}><span className={styles.eyebrow}>抽样方案设计</span>先说清目标总体和抽样框，再按精度要求算样本量、分配各层样本。抽样误差只在概率抽样下成立。</p>}
 
     <div className={styles.kinds} role="radiogroup" aria-label="抽样方式">
       {(Object.keys(SAMPLING_KINDS) as SamplingKind[]).map(kind => <button type="button" role="radio" aria-checked={state.kind === kind} key={kind} onClick={() => set('kind', kind)} data-probability={SAMPLING_KINDS[kind].probability}>

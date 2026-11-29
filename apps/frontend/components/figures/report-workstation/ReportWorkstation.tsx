@@ -21,7 +21,7 @@ const HEADINGS: Record<WorkKind, Record<ReportWorkState['phase'], string>> = {
     waiting: '等待检索条件', error: '检索暂未完成', complete: '本次检索已完成',
   },
   diagram: {
-    preparing: '解析节点拓扑', writing: '正在布局研究框架', reviewing: '同步矢量化绘图',
+    preparing: '整理框架结构', writing: '正在布局研究框架', reviewing: '同步矢量化绘图',
     waiting: '画布就绪', error: '画布校验异常', complete: '架构图已入库',
   },
   crossref: {
@@ -29,12 +29,12 @@ const HEADINGS: Record<WorkKind, Record<ReportWorkState['phase'], string>> = {
     waiting: '等待选中文献', error: '匹配暂未完成', complete: '交叉引用已注入',
   },
   imaging: {
-    preparing: '解析视觉提示词', writing: '生成视觉素材中', reviewing: '矢量封装与计量记录',
-    waiting: '生图工坊就绪', error: '生成未通过', complete: '素材已产出',
+    preparing: '整理视觉设计说明', writing: '生成视觉素材中', reviewing: '矢量封装与计量记录',
+    waiting: '配图工坊就绪', error: '生成未通过', complete: '素材已产出',
   },
   defense: {
     preparing: '索引报告全文语义', writing: '定位原文章节与标红', reviewing: '生成问辩答复草稿',
-    waiting: 'Q/A 问答待命', error: '检索未命中', complete: '问辩稿已备妥',
+    waiting: '问辩模拟待命', error: '检索未命中', complete: '问辩稿已备妥',
   },
   survey: {
     preparing: '同步问卷结构树', writing: '生成极简测评题组', reviewing: '打包问卷星与附录导出',
@@ -43,7 +43,7 @@ const HEADINGS: Record<WorkKind, Record<ReportWorkState['phase'], string>> = {
 };
 const LABELS: Record<WorkKind, string> = {
   report: '报告写作', analysis: '数据分析', research: '资料检索',
-  diagram: '流程图排版', crossref: '交叉引用匹配', imaging: '生图工作坊', defense: 'Q/A 标红与答辩', survey: '极简问卷工坊',
+  diagram: '流程图排版', crossref: '交叉引用匹配', imaging: '视觉配图工坊', defense: '问辩标红与演练', survey: '极简问卷工坊',
 };
 const UNITS: Record<WorkKind, string> = {
   report: '节', analysis: '项', research: '条',
@@ -60,7 +60,7 @@ const SKIN_TAGS: Record<WorkKind, string> = {
   diagram: 'ANATOMY · DRAW',
   crossref: 'ANATOMY · XREF',
   imaging: 'ANATOMY · IMAGE',
-  defense: 'ANATOMY · Q/A',
+  defense: 'ANATOMY · DEFENSE',
   survey: 'ANATOMY · FORM',
 };
 const subscribePage = (notify: () => void) => {

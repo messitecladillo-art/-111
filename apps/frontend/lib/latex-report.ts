@@ -1,6 +1,7 @@
 import {assertFindingReferences, assertTableRows, valueText} from './quality-export.ts';
 import { chartData, resultFor, verifyResearchQuality, type ReportBlock, type ResultSnapshot } from './research-quality.ts';
 import { sectionNotes } from './report-tables.ts';
+import { splitInlineBold } from './inline-emphasis.ts';
 import { splitInlineMath } from './inline-math.ts';
 import {parseEditorContent,type EditorContent,type LatexReport} from './editor-model.ts';
 import { DEFAULT_REPORT_SETTINGS, parseReportFormatOptions, parseReportFormatSettings, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
@@ -79,7 +80,9 @@ const latexInlineMath = (value: string, prose = false): string => splitInlineMat
   if (part.math) {
     return mathCommandsAllowed(part.text) ? `\\(${part.text}\\)` : escapeLatexParagraphText(`$${part.text}$`);
   }
-  return escapeLatexParagraphText(cleanLatexPlain(part.text, prose));
+  return splitInlineBold(cleanLatexPlain(part.text, prose))
+    .map(span => span.bold ? `\\textbf{${escapeLatexParagraphText(span.text)}}` : escapeLatexParagraphText(span.text))
+    .join('');
 }).join('');
 /**
  * A line of report text for LaTeX: figure, table and equation references as their numbers, citations as superscript

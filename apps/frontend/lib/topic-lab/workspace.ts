@@ -5,6 +5,9 @@ import { buildTermMap } from './network.ts';
 import { paperGraph } from './papers.ts';
 import { keywordBursts } from './burst.ts';
 import { parseCloudAppearance, type CloudAppearance } from './cloud-appearance-schema.ts';
+import { literatureEvidenceReference } from './evidence-reference.ts';
+
+export { literatureEvidenceReference, type LiteratureEvidenceReference } from './evidence-reference.ts';
 
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
@@ -23,7 +26,6 @@ export type LiteratureCorpus = { kind: 'import' | 'library'; lists: LitRecord[][
 export type LiteratureView = 'cloud' | 'map' | 'burst' | 'papers' | 'timeline' | 'studio';
 export type LiteratureSettings = { source: TermSource | null; minDf: number; maxTerms: number; resolution: number; colorBy: 'cluster' | 'year'; thesaurus: string; gamma: number; view: LiteratureView; basket: string[]; cloud?: CloudAppearance };
 export type LiteratureWorkspaceSnapshot = { schema: 'literature-workspace/v1'; corpus: LiteratureCorpus | null; settings: LiteratureSettings; corpusHash: string; parameterHash: string; snapshotHash: string };
-export type LiteratureEvidenceReference = { schema: 'literature-evidence/v1'; classification: 'metadata_analysis'; corpusHash: string; parameterHash: string; snapshotHash: string; sourceIds: string[]; selectedTerms: string[] };
 export const DEFAULT_LITERATURE_SETTINGS: LiteratureSettings = { source: null, minDf: 2, maxTerms: 100, resolution: 1, colorBy: 'cluster', thesaurus: '', gamma: 1, view: 'cloud', basket: [] };
 const FORMATS = ['wos', 'ris', 'bibtex', 'refworks', 'endnote', 'library'];
 const SOURCES = ['keywords', 'keywords+plus', 'title', 'title+abstract'];
@@ -98,10 +100,6 @@ export async function verifyLiteratureWorkspaceSnapshot(value: unknown): Promise
   const parsed = parseLiteratureWorkspaceSnapshot(value), actual = await createLiteratureWorkspaceSnapshot(parsed.corpus, parsed.settings);
   if (actual.corpusHash !== parsed.corpusHash || actual.parameterHash !== parsed.parameterHash || actual.snapshotHash !== parsed.snapshotHash) return fail('内容与指纹不一致，未恢复。');
   return actual;
-}
-export function literatureEvidenceReference(snapshot: LiteratureWorkspaceSnapshot): LiteratureEvidenceReference {
-  const records = snapshot.corpus ? mergeRecords(snapshot.corpus.lists).records : [];
-  return { schema: 'literature-evidence/v1', classification: 'metadata_analysis', corpusHash: snapshot.corpusHash, parameterHash: snapshot.parameterHash, snapshotHash: snapshot.snapshotHash, sourceIds: records.map(r => r.id), selectedTerms: [...snapshot.settings.basket] };
 }
 export async function literatureWorkspaceReceipt(value: unknown) {
   const snapshot = await verifyLiteratureWorkspaceSnapshot(value), { records, duplicates } = snapshot.corpus ? mergeRecords(snapshot.corpus.lists) : { records: [], duplicates: 0 };

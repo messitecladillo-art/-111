@@ -21,11 +21,12 @@ export type ArtifactRecord = ArtifactSeed & { schema:'Artifact/v1';id:string;ver
 export type ArtifactLibrary = { schema:'ArtifactLibrary/v1'; revision:number; records:ArtifactRecord[] };
 export const ARTIFACT_LIMITS = { records:240, bytes:45_000_000, fileBytes:6_000_000 } as const;
 export const emptyArtifactLibrary = ():ArtifactLibrary => ({schema:'ArtifactLibrary/v1',revision:0,records:[]});
-let guestId:string|null=null;
+const GUEST_SCOPE_SYMBOL = Symbol.for('evix.artifact-guest.v1');
 function libraryOwner(owner:string):string {
   if(owner!=='guest'||typeof window==='undefined')return owner;
-  if(!guestId){try{guestId=window.sessionStorage.getItem('evix.artifact-guest.v1');if(!guestId){guestId=crypto.randomUUID();window.sessionStorage.setItem('evix.artifact-guest.v1',guestId);}}catch{guestId=crypto.randomUUID();}}
-  return `guest:${guestId}`;
+  const holder=globalThis as Record<symbol,string|undefined>;
+  if(!holder[GUEST_SCOPE_SYMBOL]){try{holder[GUEST_SCOPE_SYMBOL]=window.sessionStorage.getItem('evix.artifact-guest.v1')??undefined;if(!holder[GUEST_SCOPE_SYMBOL]){holder[GUEST_SCOPE_SYMBOL]=crypto.randomUUID();window.sessionStorage.setItem('evix.artifact-guest.v1',holder[GUEST_SCOPE_SYMBOL]);}}catch{holder[GUEST_SCOPE_SYMBOL]=crypto.randomUUID();}}
+  return `guest:${holder[GUEST_SCOPE_SYMBOL]}`;
 }
 export const artifactScope = (owner:string,project:string|null) => JSON.stringify(['artifact-library/v1',libraryOwner(owner),project]);
 const clone = <T>(x:T):T => structuredClone(x);

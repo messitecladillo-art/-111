@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as shared from '../../../packages/evi-x-shared/src/index.ts';
+import * as questionnaireMod from '../lib/questionnaire.ts';
 import * as questionnaireLibrary from '../lib/questionnaire-library.ts';
 import * as resultRegistration from '../lib/result-registration.ts';
 import * as mapping from '../lib/questionnaire-mapping.ts';
@@ -31,7 +32,7 @@ const timestamp = '2026-10-20T08:00:00Z';
  * store. Child editors and network I/O are bounded at their public interfaces.
  * React DOM reconciliation, focus, and undo retention need browser acceptance.
  */
-function mount(relative, { mocks = {}, props = {}, internal, globals = {}, fallback = false } = {}) {
+function mount(relative, { mocks = {}, props = {}, internal, globals = {}, windowExtras = {}, fallback = false } = {}) {
   let cells = [], cursor = 0, queued = [], dirty = true, tree, alive = true;
   const hooks = {
     useState(initial) {
@@ -86,7 +87,7 @@ function mount(relative, { mocks = {}, props = {}, internal, globals = {}, fallb
     ...mocks,
   };
   if (relative.endsWith('/HostedProject.tsx')) { imports['./questionnaire-repository'] = questionnaireRepositoryModule({ contract: imports['@/lib/topic-questionnaire-api'] }); imports['@/lib/questionnaire-persistence'] = questionnairePersistence; imports['./questionnaire-proposal-repository'] = questionnaireProposalRepositoryModule(); imports['@/lib/questionnaire-proposals'] = questionnaireProposalContract; }
-  const window = { location: { pathname: props.projectId ? '/projects/' + props.projectId : '/workspace', hash: '' }, confirm: () => true, addEventListener() {}, removeEventListener() {}, scrollTo() {} };
+  const window = { location: { pathname: props.projectId ? '/projects/' + props.projectId : '/workspace', hash: '' }, confirm: () => true, addEventListener() {}, removeEventListener() {}, scrollTo() {}, ...windowExtras };
   const code = ts.transpileModule(fs.readFileSync(new URL(relative, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
@@ -370,6 +371,7 @@ function agentModules(){
   const key=(owner,project)=>JSON.stringify([owner,project]);
   const screen=mount('../components/EviXPlatform.tsx',{fallback:true,internal:'({projectId})=>useWorkbenchModules(true,projectId)',props:{projectId:projectA},mocks:{
     '@/lib/diagnosis-actions':{parseDiagnosisBriefSource},
+    '@/lib/diagnosis-brief-source':{parseDiagnosisBriefSource},
     '@/components/hosted/HostedSession':{useHostedSession:()=>auth},
     '@/data/control-plane-contract.generated':{PROJECT_STAGES:[],GATE_NAMES:[]},
     '@/lib/agent/report-draft':{
@@ -441,4 +443,608 @@ test('queued report inserts and figure edits block candidate adoption until the 
   screen.tree.tweakFigure({id:'queued-figure'});await screen.settle();
   assert.equal(screen.tree.reportSource.inputPending,true);assert.equal(screen.tree.applyCandidate(pack,before),'conflict');
   screen.tree.panels.editor.props.onFigureTweakHandled();await screen.settle();assert.equal(screen.tree.reportSource.inputPending,false);screen.unmount();
+});
+
+// ============================================================================
+// Wave 44: Cross-Reload Questionnaire Persistence, Scope Isolation & 3-Panel Content Bridge
+// ============================================================================
+
+function createWebStorage({ allowWrite = true } = {}) {
+  const store = new Map();
+  return {
+    store,
+    get length() { return store.size; },
+    key(index) { return [...store.keys()][index] ?? null; },
+    getItem(k) { return store.has(String(k)) ? store.get(String(k)) : null; },
+    setItem(k, v) {
+      if (!allowWrite) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      store.set(String(k), String(v));
+    },
+    removeItem(k) { store.delete(String(k)); },
+    clear() { store.clear(); },
+  };
+}
+
+function loadWorkbenchExports({ localStorage = createWebStorage(), sessionStorage = createWebStorage() } = {}) {
+  const code = ts.transpileModule(
+    fs.readFileSync(new URL('../components/useWorkbenchModules.tsx', import.meta.url), 'utf8'),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+      },
+    },
+  ).outputText;
+  const jsx = (type, values, key) => ({ type, props: values ?? {}, key });
+  const stubModules = {
+    react: {
+      cloneElement: x => x,
+      useCallback: () => {},
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useMemo: () => {},
+      useRef: () => ({}),
+      useState: () => [],
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'next/link': moduleStub('Link'),
+    'next/dynamic': { __esModule: true, default: () => 'DynamicComponent' },
+    '@/lib/questionnaire': questionnaireMod,
+  };
+  const box = {
+    exports: {},
+    require: name => stubModules[name] ?? moduleStub(name),
+    window: { localStorage, sessionStorage },
+    console,
+    crypto,
+    JSON,
+  };
+  vm.runInNewContext(code, box);
+  return box.exports;
+}
+
+const { questionnaireStorageKey, isBlankDefaultQuestionnaire } = loadWorkbenchExports();
+
+function build32Question4ConstructDesign(title = '城市社区助餐服务调查问卷') {
+  const constructs = ['服务可及性', '餐食质量感知', '价格公平感知', '持续就餐意愿'];
+  const base = shared.newQuestionnaire();
+  const questions = Array.from({ length: 32 }, (_, idx) => {
+    const qNum = idx + 1;
+    const construct = idx < 24 ? constructs[idx % constructs.length] : '';
+    const isScale = idx < 24;
+    return {
+      ...questionnaireMod.newQuestion(`q-item-${qNum}`, `Q${qNum}`),
+      text: isScale ? `关于${construct}的第 ${qNum} 项测度陈述` : `受访者背景特征第 ${qNum} 题`,
+      type: isScale ? 'likert' : 'single',
+      required: true,
+      purpose: isScale ? 'research' : 'background',
+      researchQuestion: isScale ? 'RQ1 社区助餐服务体验与持续意愿关联' : '',
+      construct,
+      analysis: isScale ? 'measurement' : 'description',
+      decisionUse: isScale ? '识别核心服务短板优先级' : '样本结构事后分层校准',
+      source: isScale ? '预调查量表纯化（n = 48）' : '人口统计标准口径',
+      choices: isScale
+        ? [
+            { code: '1', label: '非常不同意' },
+            { code: '2', label: '比较不同意' },
+            { code: '3', label: '一般' },
+            { code: '4', label: '比较同意' },
+            { code: '5', label: '非常同意' },
+          ]
+        : [
+            { code: '1', label: '选项甲' },
+            { code: '2', label: '选项乙' },
+          ],
+    };
+  });
+  return {
+    ...base,
+    title,
+    objective: '评估社区老年助餐服务质量、满意度与持续就餐意愿的条件关联',
+    population: '项目所在城区 60 周岁及以上常住居民',
+    geography: '杭州市主城区街道社区',
+    period: '2026年10月至2026年11月',
+    recruitment: '街道社区网格多阶段分层抽样',
+    introduction: '本调查严格匿名，仅用于学术统计研究。',
+    pilotNotes: '已完成 n = 48 预试纯化。',
+    questions,
+  };
+}
+
+function countDistinctConstructs(design) {
+  return new Set(
+    (design?.questions ?? []).map(q => q.construct.trim()).filter(Boolean),
+  ).size;
+}
+
+function mountWorkbenchHook({
+  observeReport = true,
+  projectId = projectA,
+  authenticated = true,
+  userId = ownerA,
+  loading = false,
+  localStorage = createWebStorage(),
+  sessionStorage = createWebStorage(),
+  draftStore = new Map(),
+  archives = [],
+  writeAllowed = { current: true },
+  fetchImpl = undefined,
+} = {}) {
+  const auth = session();
+  auth.loading = loading;
+  auth.session = authenticated
+    ? { authenticated: true, user: { id: userId }, mode: 'local_test' }
+    : { authenticated: false, user: null, mode: 'local_test' };
+  auth.isCurrentAccount = (id, epoch) =>
+    Boolean(auth.session?.authenticated && id === auth.session.user?.id && epoch === auth.identityEpoch);
+  auth.isCurrentIdentity = (id, epoch) =>
+    (auth.session?.authenticated ? id === auth.session.user?.id : id === null) && epoch === auth.identityEpoch;
+
+  let pendingReport = null;
+  const rKey = (owner, proj) => JSON.stringify([owner, proj]);
+
+  const screen = mount('../components/useWorkbenchModules.tsx', {
+    fallback: true,
+    internal: '({observeReport, projectId}) => useWorkbenchModules(observeReport, projectId)',
+    props: { observeReport, projectId },
+    windowExtras: { localStorage, sessionStorage },
+    globals: fetchImpl ? { fetch: fetchImpl } : {},
+    mocks: {
+      '@/lib/questionnaire': questionnaireMod,
+      '@/lib/diagnosis-brief-source': { parseDiagnosisBriefSource },
+      '@/lib/topic-lab/evidence-reference': {
+        literatureEvidenceReference: s => s?.reference,
+        literatureEvidenceReferencesEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+      },
+      '@/components/hosted/HostedSession': { useHostedSession: () => auth },
+      '@/lib/agent/report-draft': {
+        readReportDraft: (owner, proj) => draftStore.get(rKey(owner, proj)) ?? null,
+        readReportVersions: () => [],
+        archiveReportDraft: (owner, proj, content) => {
+          if (!writeAllowed.current) return false;
+          archives.push({ owner, project: proj, content });
+          return true;
+        },
+        saveReportDraft: (owner, content, proj) => {
+          pendingReport = { owner, proj, content };
+          if (writeAllowed.current) draftStore.set(rKey(owner, proj), content);
+        },
+        flushReportDraft: () => {
+          if (!writeAllowed.current) return false;
+          if (pendingReport) draftStore.set(rKey(pendingReport.owner, pendingReport.proj), pendingReport.content);
+          pendingReport = null;
+          return true;
+        },
+      },
+    },
+  });
+
+  return { screen, auth, localStorage, sessionStorage, draftStore, archives, writeAllowed };
+}
+
+test('W44-15: SubmissionPreflight, DefenseStudio, and QuestionnaireStudio receive live report content and onUpdateReport in observeReport mode', async () => {
+  const { screen } = mountWorkbenchHook({ observeReport: true });
+  await screen.settle();
+
+  const customReport = { ...editorModel.createEditorContent(), title: '正大杯全国总决赛正本草稿' };
+  screen.tree.setLiveReport(customReport);
+  await screen.settle();
+
+  for (const panelKey of ['preflight', 'defense', 'design']) {
+    const panel = screen.tree.panels[panelKey];
+    assert.equal(panel.props.content?.title, '正大杯全国总决赛正本草稿', `${panelKey} must receive live report content`);
+    assert.equal(typeof panel.props.onUpdateReport, 'function', `${panelKey} must receive onUpdateReport callback`);
+  }
+  screen.unmount();
+});
+
+test('W44-16: Invoking onUpdateReport from SubmissionPreflight, DefenseStudio, or QuestionnaireStudio updates report across all panels and persists draft', async () => {
+  const { screen, draftStore } = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA });
+  await screen.settle();
+
+  for (const [panelKey, nextTitle] of [
+    ['preflight', '经体检面板同步附录后的报告'],
+    ['defense', '经答辩面板校准后的报告'],
+    ['design', '经问卷编码簿写入三角互证附录后的报告'],
+  ]) {
+    const updated = { ...editorModel.createEditorContent(), title: nextTitle };
+    screen.tree.panels[panelKey].props.onUpdateReport(updated);
+    await screen.settle();
+
+    assert.equal(screen.tree.reportSource.report.title, nextTitle);
+    assert.equal(screen.tree.panels.preflight.props.content.title, nextTitle);
+    assert.equal(screen.tree.panels.defense.props.content.title, nextTitle);
+    assert.equal(screen.tree.panels.design.props.content.title, nextTitle);
+    assert.equal(draftStore.get(JSON.stringify([ownerA, projectA]))?.title, nextTitle);
+  }
+  screen.unmount();
+});
+
+test('W44-17: Non-observing /workspace mode (observeReport = false) passes content: null and onUpdateReport: undefined to all three studios', async () => {
+  const { screen, localStorage, sessionStorage } = mountWorkbenchHook({ observeReport: false, projectId: null });
+  await screen.settle();
+
+  for (const panelKey of ['preflight', 'defense', 'design']) {
+    assert.equal(screen.tree.panels[panelKey].props.content, null);
+    assert.equal(screen.tree.panels[panelKey].props.onUpdateReport, undefined);
+  }
+  assert.equal(localStorage.length, 0);
+  assert.equal(sessionStorage.length, 0);
+  screen.unmount();
+});
+
+test('W44-18: applyCandidate persists 32-question 4-construct pack and restores all 32 questions & 4 constructs across full browser reload', async () => {
+  const sharedLocal = createWebStorage();
+  const sharedSession = createWebStorage();
+  const sharedDrafts = new Map();
+
+  // Tab 1 before reload: load flagship 32-question 4-construct candidate pack
+  const first = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: sharedLocal,
+    sessionStorage: sharedSession,
+    draftStore: sharedDrafts,
+  });
+  await first.screen.settle();
+
+  const design32 = build32Question4ConstructDesign();
+  assert.equal(design32.questions.length, 32);
+  assert.equal(countDistinctConstructs(design32), 4);
+
+  const pack = {
+    design: design32,
+    dataset: null,
+    report: { ...editorModel.createEditorContent(), title: '社区老年助餐实证报告（含32题问卷）' },
+  };
+  assert.equal(first.screen.tree.applyCandidate(pack, first.screen.tree.reportSource), 'applied');
+  await first.screen.settle();
+  first.screen.unmount();
+
+  // Tab 2 after full browser F5 reload: fresh VM, empty in-memory handoffs, same localStorage
+  const reloaded = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: sharedLocal,
+    sessionStorage: sharedSession,
+    draftStore: sharedDrafts,
+  });
+  await reloaded.screen.settle();
+
+  const restoredDesign = reloaded.screen.tree.panels.design.props.initialDesign;
+  assert.ok(restoredDesign, 'Reloaded QuestionnaireStudio must receive persisted initialDesign');
+  assert.equal(restoredDesign.questions.length, 32, 'Must preserve all 32 questions across browser reload');
+  assert.equal(countDistinctConstructs(restoredDesign), 4, 'Must preserve all 4 constructs across browser reload');
+  assert.equal(reloaded.screen.tree.panels.editor.props.questionnaire?.questions.length, 32);
+  assert.equal(reloaded.screen.tree.panels.analysis.props.designSnapshot?.design.questions.length, 32);
+  assert.equal(reloaded.screen.tree.panels.silicon.props.designSnapshot?.design.questions.length, 32);
+  assert.equal(reloaded.screen.tree.panels.canvas.props.design?.design.questions.length, 32);
+  assert.equal(reloaded.screen.tree.view.design?.questions.length, 32);
+  assert.equal(reloaded.screen.tree.reportSource.design?.questions.length, 32);
+  assert.equal(reloaded.screen.tree.panels.design.props.content?.title, '社区老年助餐实证报告（含32题问卷）');
+  reloaded.screen.unmount();
+});
+
+test('W44-19: Cold-mount 1-question blank default emitted by QuestionnaireStudio never clobbers persisted 32-question 4-construct design', async () => {
+  const sharedLocal = createWebStorage();
+  const design32 = build32Question4ConstructDesign();
+  sharedLocal.setItem(questionnaireStorageKey(ownerA, projectA), JSON.stringify(design32));
+
+  const { screen } = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: sharedLocal,
+  });
+  await screen.settle();
+
+  // Simulate QuestionnaireStudio firing onSnapshot with 1-question blank default before user touches anything
+  screen.tree.panels.design.props.onSnapshot({ design: shared.newQuestionnaire(), pending: false });
+  await screen.settle();
+
+  assert.equal(screen.tree.reportSource.design?.questions.length, 32, '1-question blank template must never overwrite restored 32-question design');
+  assert.equal(countDistinctConstructs(screen.tree.reportSource.design), 4);
+  const persistedAfter = JSON.parse(sharedLocal.getItem(questionnaireStorageKey(ownerA, projectA)));
+  assert.equal(persistedAfter.questions.length, 32, 'localStorage must retain all 32 questions');
+  screen.unmount();
+});
+
+test('W44-20: User edits via QuestionnaireStudio onSnapshot persist to scoped storage and survive browser reload', async () => {
+  const sharedLocal = createWebStorage();
+  const first = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA, localStorage: sharedLocal });
+  await first.screen.settle();
+
+  const authored = { ...shared.newQuestionnaire(), title: '青年夜校消费需求专项问卷' };
+  first.screen.tree.panels.design.props.onSnapshot({ design: authored, pending: false });
+  await first.screen.settle();
+  first.screen.unmount();
+
+  const second = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA, localStorage: sharedLocal });
+  await second.screen.settle();
+  assert.equal(second.screen.tree.panels.design.props.initialDesign?.title, '青年夜校消费需求专项问卷');
+  assert.equal(second.screen.tree.reportSource.design?.title, '青年夜校消费需求专项问卷');
+  second.screen.unmount();
+});
+
+test('W44-21: QuestionnaireStudio onAnalyze persists non-blank questionnaire design and publishes handoff delivery', async () => {
+  const sharedLocal = createWebStorage();
+  const { screen } = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA, localStorage: sharedLocal });
+  await screen.settle();
+
+  const design32 = build32Question4ConstructDesign('县域即时零售履约体验调查');
+  screen.tree.panels.design.props.onAnalyze({ design: design32, pending: false });
+  await screen.settle();
+
+  assert.equal(screen.tree.panels.analysis.props.designTransfer?.snapshot.design.questions.length, 32);
+  const raw = sharedLocal.getItem(questionnaireStorageKey(ownerA, projectA));
+  assert.ok(raw);
+  assert.equal(JSON.parse(raw).title, '县域即时零售履约体验调查');
+  screen.unmount();
+});
+
+test('W44-22: Strict project scope isolation ((ownerA, projectA) vs (ownerA, projectB) vs (ownerA, null)) prevents cross-project bleed', async () => {
+  const sharedLocal = createWebStorage();
+  const { screen } = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA, localStorage: sharedLocal });
+  await screen.settle();
+
+  const designA = build32Question4ConstructDesign('项目A专属32题问卷');
+  screen.tree.panels.design.props.onSnapshot({ design: designA, pending: false });
+  await screen.settle();
+
+  // Switch to projectB (empty)
+  screen.update({ projectId: projectB });
+  await screen.settle();
+  assert.equal(screen.tree.reportSource.design, null);
+  assert.equal(screen.tree.panels.design.props.initialDesign, null);
+
+  // Switch to unfiled null project (empty)
+  screen.update({ projectId: null });
+  await screen.settle();
+  assert.equal(screen.tree.reportSource.design, null);
+  screen.unmount();
+
+  // Fresh reload directly into projectB stays empty, then switching to projectA restores all 32 questions
+  const reloaded = mountWorkbenchHook({ observeReport: true, projectId: projectB, userId: ownerA, localStorage: sharedLocal });
+  await reloaded.screen.settle();
+  assert.equal(reloaded.screen.tree.reportSource.design, null);
+
+  reloaded.screen.update({ projectId: projectA });
+  await reloaded.screen.settle();
+  assert.equal(reloaded.screen.tree.reportSource.design?.title, '项目A专属32题问卷');
+  assert.equal(reloaded.screen.tree.reportSource.design?.questions.length, 32);
+  reloaded.screen.unmount();
+});
+
+test('W44-23: Strict account scope isolation ((ownerA, projectA) vs (ownerB, projectA)) prevents cross-user questionnaire leakage', async () => {
+  const sharedLocal = createWebStorage();
+  const first = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerA, localStorage: sharedLocal });
+  await first.screen.settle();
+  first.screen.tree.panels.design.props.onSnapshot({
+    design: build32Question4ConstructDesign('账户甲保密问卷'),
+    pending: false,
+  });
+  await first.screen.settle();
+  first.screen.unmount();
+
+  const otherUser = mountWorkbenchHook({ observeReport: true, projectId: projectA, userId: ownerB, localStorage: sharedLocal });
+  await otherUser.screen.settle();
+  assert.equal(otherUser.screen.tree.reportSource.design, null);
+  assert.equal(otherUser.screen.tree.panels.design.props.initialDesign, null);
+  otherUser.screen.unmount();
+});
+
+test('W44-24: Guest mode persists questionnaire strictly in sessionStorage and never writes to localStorage', async () => {
+  const sharedLocal = createWebStorage();
+  const sharedSession = createWebStorage();
+
+  const guest = mountWorkbenchHook({
+    observeReport: true,
+    projectId: null,
+    authenticated: false,
+    localStorage: sharedLocal,
+    sessionStorage: sharedSession,
+  });
+  await guest.screen.settle();
+
+  const design32 = build32Question4ConstructDesign('访客临时演练32题问卷');
+  guest.screen.tree.panels.design.props.onSnapshot({ design: design32, pending: false });
+  await guest.screen.settle();
+  assert.equal(sharedLocal.length, 0, 'Guest must never write questionnaire drafts to localStorage');
+  assert.ok(sharedSession.getItem(questionnaireStorageKey('guest', null)));
+  guest.screen.unmount();
+
+  // Same-tab guest reload restores from sessionStorage
+  const guestReload = mountWorkbenchHook({
+    observeReport: true,
+    projectId: null,
+    authenticated: false,
+    localStorage: sharedLocal,
+    sessionStorage: sharedSession,
+  });
+  await guestReload.screen.settle();
+  assert.equal(guestReload.screen.tree.panels.design.props.initialDesign?.questions.length, 32);
+  assert.equal(sharedLocal.length, 0);
+  guestReload.screen.unmount();
+});
+
+test('W44-25: Deferred session hydration (loading: true -> false) restores 32-question design and keeps QuestionnaireStudio key stable across edits', async () => {
+  const sharedLocal = createWebStorage();
+  sharedLocal.setItem(questionnaireStorageKey(ownerA, projectA), JSON.stringify(build32Question4ConstructDesign()));
+
+  const { screen, auth } = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    loading: true,
+    localStorage: sharedLocal,
+  });
+  await screen.settle();
+  assert.equal(screen.tree.reportSource.design, null);
+
+  // Auth finishes loading
+  auth.loading = false;
+  await screen.settle();
+  assert.equal(screen.tree.panels.design.props.initialDesign?.questions.length, 32);
+  const settledKey = screen.tree.panels.design.key;
+
+  // Subsequent live edits must NOT churn QuestionnaireStudio key
+  const edited = build32Question4ConstructDesign('修改标题后不重建组件');
+  screen.tree.panels.design.props.onSnapshot({ design: edited, pending: false });
+  await screen.settle();
+  assert.equal(screen.tree.panels.design.key, settledKey, 'Live edits must not remount QuestionnaireStudio');
+  assert.equal(screen.tree.reportSource.design?.title, '修改标题后不重建组件');
+  screen.unmount();
+});
+
+test('W44-26: Corrupted JSON, invalid schema, duplicate question IDs, and blank templates fail closed cleanly', () => {
+  assert.equal(isBlankDefaultQuestionnaire(null), true);
+  assert.equal(isBlankDefaultQuestionnaire(shared.newQuestionnaire()), true);
+  assert.equal(isBlankDefaultQuestionnaire({ ...shared.newQuestionnaire(), title: '有标题问卷' }), false);
+  assert.equal(isBlankDefaultQuestionnaire(build32Question4ConstructDesign()), false);
+
+  const mockLocal = createWebStorage();
+  const mockSession = createWebStorage();
+  const { readStoredQuestionnaire, writeStoredQuestionnaire } = loadWorkbenchExports({
+    localStorage: mockLocal,
+    sessionStorage: mockSession,
+  });
+
+  const k = questionnaireStorageKey(ownerA, projectA);
+  mockLocal.setItem(k, '{broken-json');
+  assert.equal(readStoredQuestionnaire(ownerA, projectA), null);
+
+  mockLocal.setItem(k, JSON.stringify({ schema: 'wrong/v1', classification: 'proposed' }));
+  assert.equal(readStoredQuestionnaire(ownerA, projectA), null);
+
+  const dup = build32Question4ConstructDesign();
+  dup.questions[1] = { ...dup.questions[1], id: dup.questions[0].id };
+  assert.equal(writeStoredQuestionnaire(ownerA, projectA, dup), false);
+});
+
+test('W44-27: QuotaExceededError on questionnaire storage degrades gracefully without throwing or blocking applyCandidate', async () => {
+  const readOnlyLocal = createWebStorage({ allowWrite: false });
+  const { screen } = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: readOnlyLocal,
+  });
+  await screen.settle();
+
+  const pack = {
+    design: build32Question4ConstructDesign(),
+    dataset: null,
+    report: { ...editorModel.createEditorContent(), title: '配额受限仍可在内存应用' },
+  };
+  assert.equal(screen.tree.applyCandidate(pack, screen.tree.reportSource), 'applied');
+  await screen.settle();
+  assert.equal(screen.tree.reportSource.design?.questions.length, 32);
+  screen.unmount();
+});
+
+test('W44-28: sourceMatches and applyCandidate conflict checks align with restored 32-question design after reload', async () => {
+  const sharedLocal = createWebStorage();
+  sharedLocal.setItem(questionnaireStorageKey(ownerA, projectA), JSON.stringify(build32Question4ConstructDesign('第一版全案问卷')));
+
+  const { screen } = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: sharedLocal,
+  });
+  await screen.settle();
+
+  const staleExpected = { ...screen.tree.reportSource, design: null };
+  const nextPack = {
+    design: build32Question4ConstructDesign('第二版全案问卷'),
+    dataset: null,
+    report: { ...editorModel.createEditorContent(), title: '第二版全案报告' },
+  };
+  assert.equal(screen.tree.applyCandidate(nextPack, staleExpected), 'conflict', 'Must reject stale expected source with null design');
+  assert.equal(screen.tree.applyCandidate(nextPack, screen.tree.reportSource), 'applied');
+  await screen.settle();
+  assert.equal(screen.tree.reportSource.design?.title, '第二版全案问卷');
+  screen.unmount();
+});
+
+test('W44-29: Cloud /api/projects/:id/questionnaire hydration preserves existing local 32-question draft and hydrates when local is empty', async () => {
+  const cloudDesign = build32Question4ConstructDesign('云端同步32题问卷');
+  const fetchCloud = async url => ({
+    ok: true,
+    json: async () => (String(url).endsWith('/questionnaire') ? { questionnaire: { design: cloudDesign } } : null),
+  });
+
+  // 1. Local storage already has user's newer 32-question draft -> cloud must NOT overwrite it
+  const localWithDraft = createWebStorage();
+  localWithDraft.setItem(
+    questionnaireStorageKey(ownerA, projectA),
+    JSON.stringify(build32Question4ConstructDesign('本地最新修订32题问卷')),
+  );
+  const withLocal = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: localWithDraft,
+    fetchImpl: fetchCloud,
+  });
+  await withLocal.screen.settle();
+  assert.equal(withLocal.screen.tree.reportSource.design?.title, '本地最新修订32题问卷');
+  withLocal.screen.unmount();
+
+  // 2. Local storage empty -> cloud hydrates and persists to localStorage
+  const emptyLocal = createWebStorage();
+  const fromCloud = mountWorkbenchHook({
+    observeReport: true,
+    projectId: projectA,
+    userId: ownerA,
+    localStorage: emptyLocal,
+    fetchImpl: fetchCloud,
+  });
+  await fromCloud.screen.settle();
+  assert.equal(fromCloud.screen.tree.reportSource.design?.title, '云端同步32题问卷');
+  assert.equal(JSON.parse(emptyLocal.getItem(questionnaireStorageKey(ownerA, projectA))).questions.length, 32);
+  fromCloud.screen.unmount();
+});
+
+test('W44-30: useWorkbenchModules.tsx maintains zero top-level runtime value imports of heavy questionnaire/draft/run/registration modules', () => {
+  const src = fs.readFileSync(new URL('../components/useWorkbenchModules.tsx', import.meta.url), 'utf8');
+  const sf = ts.createSourceFile('useWorkbenchModules.tsx', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const runtimeSpecifiers = [];
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+      const clause = stmt.importClause;
+      if (!clause) {
+        runtimeSpecifiers.push(stmt.moduleSpecifier.text);
+        continue;
+      }
+      if (clause.isTypeOnly) continue;
+      const hasDefault = Boolean(clause.name);
+      const hasNamed =
+        clause.namedBindings &&
+        (ts.isNamespaceImport(clause.namedBindings) ||
+          (ts.isNamedImports(clause.namedBindings) && clause.namedBindings.elements.some(e => !e.isTypeOnly)));
+      if (hasDefault || hasNamed) runtimeSpecifiers.push(stmt.moduleSpecifier.text);
+    }
+  }
+  for (const forbidden of [
+    '@/lib/questionnaire',
+    '@/lib/agent/report-draft',
+    '@/lib/agent/report-run',
+    '@/lib/result-registration',
+    '@/components/EviXPlatform',
+  ]) {
+    assert.equal(
+      runtimeSpecifiers.includes(forbidden),
+      false,
+      `useWorkbenchModules.tsx must not top-level value-import ${forbidden}`,
+    );
+  }
 });

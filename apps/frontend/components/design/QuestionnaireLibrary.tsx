@@ -132,7 +132,7 @@ export default function QuestionnaireLibrary({design,repairOrigin,editRevision,b
   return <details className={styles.library}>
     <summary><span>问卷项目与版本</span><small>{frozen?'身份已冻结':binding?(savedCurrent?`已保存 · v${binding.revision}`:'有未保存更改'):scope?'已连接 · 本页尚未绑定':'按需连接 · 本页设计暂存内存'}</small></summary>
     <div className={styles.body}>
-      <header className={styles.head}><div><span className={styles.eyebrow}>DESIGN HISTORY</span><h3>保存问卷与历史版本</h3><p>勾选并保存后，问卷文字才会上传到当前系统。问卷库独立于赛事控制项目与 Gate。</p></div><button type="button" disabled={busy||frozen} onClick={connect}>{scope?'刷新问卷目录':'连接问卷库'}</button></header>
+      <header className={styles.head}><div><span className={styles.eyebrow}>版本演进记录</span><h3>保存问卷与历史版本</h3><p>勾选并保存后，问卷文字才会上传到当前系统。问卷库独立于赛事控制项目与 Gate。</p></div><button type="button" disabled={busy||frozen} onClick={connect}>{scope?'刷新问卷目录':'连接问卷库'}</button></header>
       <p className={styles.privacy}>保存范围：简介、题干、选项、变量、显示条件、来源与预试备注；不含答卷、演练答案、未应用的数值或拼装输入。请删除个人信息、未授权材料和机密。已存版本不自动删除，请同时保留本地备份。</p>
       {error&&<p className={styles.error} role="alert">{error}</p>}{notice&&<p className={styles.notice} role="status">{notice}</p>}
       {blocked&&<p className={styles.warning}>请先完成数值输入、文件读取或当前确认；问卷库暂不保存和载入。</p>}
@@ -151,7 +151,7 @@ export default function QuestionnaireLibrary({design,repairOrigin,editRevision,b
           {!versions.length?<p className={styles.empty}>{selected?'选择问卷项目后读取版本列表；保存新版本后请重新选择或刷新。':'选择项目只读取版本目录，不替换当前编辑。'}</p>:<ol className={styles.versions}>{versions.map(v=><li key={v.id}><div><strong>v{v.revision} · {v.label}</strong><small>{time(v.createdAt)} · {(v.size/1024).toFixed(1)} KB</small></div><button type="button" disabled={busy||frozen||blocked} onClick={()=>inspect(v.id)}>预览 v{v.revision}</button></li>)}</ol>}
         </section>
       </div>
-      {preview&&<section className={styles.preview} aria-label="保存版本载入前预览"><header><div><span className={styles.eyebrow}>READ BEFORE RESTORE</span><h4>{preview.version.title||'未命名问卷'} · v{preview.version.revision}</h4></div><button type="button" disabled={busy} onClick={()=>{setPreview(null);setApproval(false);}}>取消载入</button></header>
+      {preview&&<section className={styles.preview} aria-label="保存版本载入前预览"><header><div><span className={styles.eyebrow}>恢复前请核对</span><h4>{preview.version.title||'未命名问卷'} · v{preview.version.revision}</h4></div><button type="button" disabled={busy} onClick={()=>{setPreview(null);setApproval(false);}}>取消载入</button></header>
         <div className={styles.comparison}><div><small>当前页面</small><strong>{design.title}</strong><p>{design.questions.length} 题 · 未保存编辑不会自动丢弃</p></div><div><small>拟载入的不可变版本</small><strong>{preview.version.label}</strong><p>{preview.version.content.questions.length} 题 · {previewIssues.filter(i=>i.level==='blocker').length} 项结构问题 · {previewIssues.filter(i=>i.level==='review').length} 项待复核</p></div></div>
         <details><summary>核对完整设计与服务端 SHA-256</summary><p className={styles.hash}>{preview.version.sha256}</p><pre>{JSON.stringify(preview.version.content,null,2)}</pre></details>
         <QuestionnaireReview key={`${scope}:${preview.version.id}:${editRevision}:${resetKey}:${blocked}:${frozen}`} source={preview.version} scope={scope} currentRevision={preview.currentRevision} disabled={stalePreview||busy||frozen||!!pending} isCurrent={()=>!frozenRef.current&&isCurrent(preview.editRevision)&&getIdentity()===preview.identity} onPrepareRevision={(finding,record)=>{

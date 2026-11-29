@@ -2,7 +2,8 @@
 // rows), what comes back (a reply and at most three tool requests from a fixed list), and what each failure means.
 // The backend holds the same list and limits (apps/backend …/agent_chat.py); the browser checks them again.
 import type { Illumination } from './illumination.ts';
-import { isFrame, standingFindings, type AgentTurn, type Line, type ResultsView, type Span } from './router.ts';
+import { isFrame, standingFindings, type ResultsView } from './router-exec.ts';
+import type { AgentTurn, Line, Span } from './router.ts';
 import { isRoomId, roomById, type RoomId } from './rooms.ts';
 
 export type ChatAction =

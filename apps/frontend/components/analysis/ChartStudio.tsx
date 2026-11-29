@@ -177,7 +177,7 @@ export default function ChartStudio({ modules, settings, onChange, activeId, onS
 
   return <section ref={studio} className={styles.studio} data-focused={focused} role={focused ? 'dialog' : 'region'} aria-modal={focused || undefined} aria-label="图表工作室">
     <header className={styles.toolbar}>
-      <div className={styles.heading}><button type="button" className={styles.back} onClick={onBack} aria-label="返回分析模块">←</button><div><span className={styles.eyebrow}>FIGURE STUDIO</span><h3>图表工作室</h3></div></div>
+      <div className={styles.heading}><button type="button" className={styles.back} onClick={onBack} aria-label="返回分析模块">←</button><div><span className={styles.eyebrow}>科研图表工坊</span><h3>图表工作室</h3></div></div>
       <label className={styles.moduleSelect}>分析模块<select aria-label="选择图表对应的分析模块" value={currentModule?.id ?? ''} disabled={!modules.length} onChange={event => { touch(); onSelect(event.target.value); }}>{modules.map((item, index) => <option value={item.id} key={item.id}>{String(index + 1).padStart(2, '0')} · {item.title}{item.question ? ` · ${item.question}` : ''}</option>)}</select></label>
       <div className={styles.fileTools}><button ref={focusButton} type="button" aria-pressed={focused} onClick={() => setFocused(previous => !previous)}>{focused ? '退出专注 · Esc' : '专注图表'}</button><input ref={fileInput} className={styles.hidden} type="file" accept=".json,application/json" aria-label="导入图表格式文件" onChange={importSettings}/><button type="button" onClick={() => fileInput.current?.click()} disabled={!modules.length || !!importing}>载入格式</button><button type="button" onClick={downloadSettings} disabled={!currentCount}>下载当前格式</button></div>
     </header>

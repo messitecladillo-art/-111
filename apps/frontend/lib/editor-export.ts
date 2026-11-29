@@ -1,11 +1,46 @@
 import { validateQuality, wordBlocks, addQualityObjects, assertFindingReferences, ensureXmlDescr, insertMath, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
 import { blockLabel, reportLabels } from "./report-numbering.ts";
-import { ACCENTS, parseEditorContent, type EditorContent } from "./editor-model.ts";
+import { ACCENTS, EDITOR_LIMITS, parseEditorContent, type EditorContent } from "./editor-model.ts";
 import {addFrameToWord} from './report-frame-export.ts';
-import { DEFAULT_REPORT_OPTIONS, parseReportFormatOptions, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
+import { DEFAULT_REPORT_OPTIONS, parseReportFormatOptions, reportExportOptions, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
 import { formatReference, referenceNumbers, unfinishedCited, unfinishedReference } from './references.ts';
 import { A4_PAGE_PX, coverHasEmbeddedTitle, pageArtBytes } from './page-art.ts';
+import { splitInlineBold, stripInlineBold } from './inline-emphasis.ts';
 import { normalizeAcademicPunctuation, normalizePaperProse } from './typography.ts';
+
+function pptxSlideRichText(
+  rawText: string,
+  baseRun: { fontFace: string; lang: string; fontSize: number; color: string },
+) {
+  const clean = normalizePaperProse(rawText);
+  const probe = splitInlineBold(clean);
+  if (!probe.some(s => s.bold)) return clean;
+  const lines = clean.split("\n");
+  const runs: Array<{ text: string; options: Record<string, unknown> }> = [];
+  lines.forEach((line, lineIdx) => {
+    const lineSpans = splitInlineBold(line);
+    const isLastLine = lineIdx === lines.length - 1;
+    if (!lineSpans.length) {
+      runs.push({
+        text: "",
+        options: { ...baseRun, ...(isLastLine ? {} : { breakLine: true }) },
+      });
+      return;
+    }
+    lineSpans.forEach((span, spanIdx) => {
+      const isLastSpan = spanIdx === lineSpans.length - 1;
+      runs.push({
+        text: span.text,
+        options: {
+          ...baseRun,
+          ...(span.bold ? { bold: true } : {}),
+          ...(!isLastLine && isLastSpan ? { breakLine: true } : {}),
+        },
+      });
+    });
+  });
+  return runs;
+}
 
 export function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -201,7 +236,77 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     if(documentXml.includes('§§OMML'))throw Error('公式写入失败，请检查公式后重试。');
     archive.file('word/document.xml',documentXml);
   }
-  return new Blob([await archive.generateAsync({type:'arraybuffer',compression:'DEFLATE'})],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+    return new Blob([await archive.generateAsync({type:'arraybuffer',compression:'DEFLATE'})],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+}
+
+export type DualVolumeDocxResult = {
+  mainDocx: Blob;
+  appendixDocx: Blob;
+  mainFilename: string;
+  appendixFilename: string;
+};
+
+export async function buildDualVolumeDocx(
+  mainContent: EditorContent,
+  appendixContent: EditorContent,
+  inputOptions?: Partial<Omit<ReportFormatOptions, 'part'>>,
+  renderSvg?: SvgPreviewRenderer,
+): Promise<DualVolumeDocxResult> {
+  const baseDefaults = mainContent.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS;
+  const baseOptions = parseReportFormatOptions({
+    part: 'main',
+    includeCover: inputOptions?.includeCover ?? baseDefaults.includeCover,
+    includeToc: inputOptions?.includeToc ?? baseDefaults.includeToc,
+    firstLineChars: inputOptions?.firstLineChars ?? baseDefaults.firstLineChars,
+    numberPages: inputOptions?.numberPages ?? baseDefaults.numberPages,
+  });
+
+  const mainDocx = await buildDocx(
+    mainContent,
+    reportExportOptions(baseOptions, 'main'),
+    renderSvg,
+  );
+
+  const appendixOnlySections = appendixContent.report.filter(
+    sec => reportPart(sec.title) === 'appendix',
+  );
+  const mainNonAppendixSections = mainContent.report.filter(
+    sec => reportPart(sec.title) !== 'appendix',
+  );
+  const baseSubtitle = normalizeAcademicPunctuation(appendixContent.subtitle || mainContent.subtitle || '').trim();
+  const volumeLabel = '独立附录与可复现材料卷';
+  const mergedSubtitle = baseSubtitle
+    ? baseSubtitle.includes(volumeLabel)
+      ? baseSubtitle
+      : `${baseSubtitle} · ${volumeLabel}`.slice(0, 240)
+    : volumeLabel;
+
+  const canShareNumberingContext =
+    mainNonAppendixSections.length + appendixOnlySections.length <= EDITOR_LIMITS.sections;
+  const appendixExportContent: EditorContent = {
+    ...(canShareNumberingContext ? mainContent : appendixContent),
+    subtitle: mergedSubtitle,
+    report: canShareNumberingContext
+      ? [...mainNonAppendixSections, ...appendixOnlySections]
+      : appendixOnlySections,
+  };
+  if (appendixExportContent.coverImage && coverHasEmbeddedTitle(appendixExportContent.coverImage)) {
+    delete appendixExportContent.coverImage;
+  }
+
+  const appendixDocx = await buildDocx(
+    appendixExportContent,
+    reportExportOptions(baseOptions, 'appendix'),
+    renderSvg,
+  );
+
+  const safeTitle = fileName(mainContent.title || appendixContent.title || '参赛调查报告');
+  return {
+    mainDocx,
+    appendixDocx,
+    mainFilename: `${safeTitle}_参赛调查报告正本卷.docx`,
+    appendixFilename: `${safeTitle}_独立附录与可复现材料卷.docx`,
+  };
 }
 export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRenderer): Promise<Blob> {
   assertFindingReferences(content);
@@ -224,7 +329,7 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
     slide.background = { color: "FFFFFF" };
     if(item.objects!==undefined){
       const sources=await addQualityObjects(slide,pptx,item.objects,content,renderSvg,altMap);
-      if(item.notes||sources)slide.addNotes(normalizePaperProse([item.notes,sources].filter(Boolean).join("\n\n")));
+      if(item.notes||sources)slide.addNotes(stripInlineBold(normalizePaperProse([item.notes,sources].filter(Boolean).join("\n\n"))));
       continue;
     }
     const accentName = `slide-${index + 1}-accent`;
@@ -232,26 +337,28 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
     slide.addShape(pptx.ShapeType.rect, { objectName: accentName, x: 0, y: 0, w: 0.15, h: 7.5, line: { transparency: 100 }, fill: { color: accent } });
     const cover = item.layout === "cover";
     const two = item.layout === "two-column";
-    const cleanTitle = normalizeAcademicPunctuation(item.title);
+    const cleanTitle = normalizeAcademicPunctuation(stripInlineBold(item.title));
     const titleName = `slide-${index + 1}-title`;
     altMap.set(titleName, sanitizeExportAltText(cleanTitle ? `幻灯片标题“${cleanTitle}”` : "幻灯片页面标题", "幻灯片页面标题"));
     slide.addText(cleanTitle, { ...chineseText, objectName: titleName, x: .65, y: cover ? 1.8 : .55, w: 12, h: cover ? 1.8 : 1.25, fontSize: cover ? 34 : 28, bold: true, color: accent, margin: 0, breakLine: false, fit: "shrink" });
-    const cleanBody = normalizePaperProse(item.body);
+    const bodyFontSize = cover ? 22 : 21;
+    const bodyInput = pptxSlideRichText(item.body, { ...chineseText, fontSize: bodyFontSize, color: "263340" });
     const bodyName = `slide-${index + 1}-body`;
     altMap.set(bodyName, "幻灯片正文内容");
-    slide.addText(cleanBody, { ...chineseText, objectName: bodyName, x: .68, y: cover ? 4 : 2.05, w: two ? 7.1 : 11.95, h: cover ? 2.4 : 4.55, fontSize: cover ? 22 : 21, color: "263340", margin: 0, valign: "top", fit: "shrink", paraSpaceAfter: 14, lineSpacingMultiple: 1.25 });
+    slide.addText(bodyInput, { ...chineseText, objectName: bodyName, x: .68, y: cover ? 4 : 2.05, w: two ? 7.1 : 11.95, h: cover ? 2.4 : 4.55, fontSize: bodyFontSize, color: "263340", margin: 0, valign: "top", fit: "shrink", paraSpaceAfter: 14, lineSpacingMultiple: 1.25 });
     if (two) {
       const asideBgName = `slide-${index + 1}-aside-bg`;
       const asideName = `slide-${index + 1}-aside`;
       altMap.set(asideBgName, "幻灯片双栏对照底衬色块");
       altMap.set(asideName, "幻灯片侧栏补充说明");
       slide.addShape(pptx.ShapeType.rect, { objectName: asideBgName, x: 8.35, y: 2.05, w: 4.2, h: 4.55, line: { transparency: 100 }, fill: { color: "F0F4F6" } });
-      slide.addText(normalizePaperProse(item.aside), { ...chineseText, objectName: asideName, x: 8.6, y: 2.3, w: 3.7, h: 4.05, fontSize: 18, color: "34495E", margin: 0, valign: "top", fit: "shrink" });
+      const asideInput = pptxSlideRichText(item.aside, { ...chineseText, fontSize: 18, color: "34495E" });
+      slide.addText(asideInput, { ...chineseText, objectName: asideName, x: 8.6, y: 2.3, w: 3.7, h: 4.05, fontSize: 18, color: "34495E", margin: 0, valign: "top", fit: "shrink" });
     }
     const pageNumName = `slide-${index + 1}-pagenum`;
     altMap.set(pageNumName, `第 ${index + 1} 页页码标识`);
     slide.addText(String(index + 1).padStart(2, "0"), { ...chineseText, objectName: pageNumName, x: 12, y: 7.02, w: .6, h: .22, fontSize: 10, color: "64748B", margin: 0, align: "right" });
-    if (item.notes) slide.addNotes(normalizePaperProse(item.notes));
+    if (item.notes) slide.addNotes(stripInlineBold(normalizePaperProse(item.notes)));
   }
   const rawBuffer = await pptx.write({ outputType: "arraybuffer", compression: true }) as ArrayBuffer;
   const archive = await JSZip.loadAsync(rawBuffer);

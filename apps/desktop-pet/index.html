@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: asset: tauri:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    />
     <title>证见桌面伴侣 — 矢量骨架与外置皮肤试验台</title>
     <style>
       :root {
@@ -29,10 +33,15 @@
         body {
           grid-template-columns: 1fr;
         }
+        .sidebar {
+          border-left: 0;
+          border-top: 1px solid var(--border);
+        }
       }
       .stage-canvas {
         position: relative;
         min-height: 540px;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -65,6 +74,8 @@
       .stage-tip {
         position: absolute;
         left: 20px;
+        right: 20px;
+        max-width: max-content;
         bottom: 16px;
         padding: 6px 10px;
         border-radius: 999px;
@@ -77,6 +88,7 @@
         border-left: 1px solid var(--border);
         background: var(--panel);
         padding: 20px;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 18px;
@@ -102,7 +114,6 @@
         font-size: 11px;
         font-weight: 700;
         letter-spacing: 0.04em;
-        text-transform: uppercase;
         color: var(--muted);
       }
       .btn-grid {
@@ -129,6 +140,11 @@
         border-color: var(--ink);
         background: #fafafa;
       }
+      button.ctrl-btn:focus-visible,
+      label.file-btn:focus-within {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
       button.ctrl-btn.is-active {
         border-color: var(--ink);
         background: var(--ink);
@@ -146,9 +162,17 @@
       }
       .row-actions > * {
         flex: 1;
+        min-width: 0;
       }
       input[type="file"].sr-only {
-        display: none;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        border: 0;
       }
       .log-box {
         border: 1px solid var(--border);
@@ -178,6 +202,41 @@
         padding: 1px 4px;
         border-radius: 4px;
       }
+      @media (prefers-reduced-motion: reduce) {
+        .stage-canvas,
+        button.ctrl-btn,
+        label.file-btn {
+          transition: none !important;
+        }
+      }
+      @media (forced-colors: active) {
+        body,
+        .sidebar,
+        .skin-meta,
+        .log-box,
+        .stage-tip {
+          background: Canvas;
+          color: CanvasText;
+          border-color: CanvasText;
+        }
+        button.ctrl-btn,
+        label.file-btn {
+          background: ButtonFace;
+          color: ButtonText;
+          border-color: ButtonText;
+        }
+        button.ctrl-btn.is-active,
+        button.ctrl-btn.is-accent {
+          background: Highlight;
+          color: HighlightText;
+          border-color: Highlight;
+        }
+        button.ctrl-btn:focus-visible,
+        label.file-btn:focus-within {
+          outline: 2px solid Highlight;
+          outline-offset: 2px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -188,20 +247,20 @@
       </div>
     </main>
 
-    <aside class="sidebar">
+    <aside class="sidebar" aria-label="桌面伴侣调试控制栏">
       <div class="title-block">
         <h1>证见桌面伴侣试验台</h1>
         <p>独立矢量动画骨架与外置皮肤热加载器，用于调试研究工作流联动状态与本地扩展皮肤。</p>
       </div>
 
       <div class="section">
-        <div class="section-label">当前皮肤</div>
-        <div class="skin-meta" id="skinMeta">加载中…</div>
+        <div class="section-label">当前外观</div>
+        <div class="skin-meta" id="skinMeta">正在载入默认外观…</div>
         <div class="row-actions">
-          <button type="button" class="ctrl-btn" id="resetSkinBtn">恢复原装 evix-hound</button>
+          <button type="button" class="ctrl-btn" id="resetSkinBtn">恢复默认白犬外观</button>
           <label class="file-btn">
             导入本地皮肤目录
-            <input type="file" id="skinFolderInput" class="sr-only" webkitdirectory multiple />
+            <input type="file" id="skinFolderInput" class="sr-only" aria-label="导入本地皮肤目录" webkitdirectory multiple />
           </label>
         </div>
       </div>
@@ -214,7 +273,7 @@
       <div class="section">
         <div class="section-label">证见研究流程联动演示</div>
         <div class="row-actions">
-          <button type="button" class="ctrl-btn is-accent" id="simulateFlowBtn">重放审稿联动闭环</button>
+          <button type="button" class="ctrl-btn is-accent" id="simulateFlowBtn">重放审稿联动流程</button>
           <button type="button" class="ctrl-btn" id="toggleDesktopBtn">桌面透明模式（关）</button>
           <button type="button" class="ctrl-btn" id="resetPosBtn">归位</button>
         </div>
@@ -231,7 +290,7 @@
 
       <div class="section">
         <div class="section-label">事件与指令日志</div>
-        <div class="log-box" id="eventLog"></div>
+        <div class="log-box" id="eventLog" role="log" aria-live="polite"></div>
       </div>
     </aside>
 
@@ -239,30 +298,31 @@
       import {
         PET_STATES,
         resolvePetSkin,
+        sanitizeCompanionText,
         validateSkinManifest,
       } from './src/pet-contract.js';
       import { createDesktopPetWidget } from './src/pet-widget.js';
 
       const STATE_CN = {
-        idle: 'idle 待命',
-        thinking: 'thinking 推演',
-        working: 'working 写作',
-        awaiting_approval: 'awaiting_approval 待批',
-        redteam_alert: 'redteam_alert 红队拦截',
-        error: 'error 异常',
-        done: 'done 完成',
-        dragging: 'dragging 拖拽',
+        idle: '待命候场',
+        thinking: '框架推演',
+        working: '章节撰写',
+        awaiting_approval: '等待确认',
+        redteam_alert: '质控预警',
+        error: '连接中断',
+        done: '阶段就绪',
+        dragging: '拖拽移动',
       };
 
       const INLINE_FALLBACK_MANIFEST = {
         schema: 'evix-pet-skin/v1',
         id: 'evix-hound',
-        name: 'EVI-X 墨线猎犬',
+        name: '证见白犬 · 默认外观',
         renderer: 'vector-rig',
         copyrightNotice: 'original-evix-mascot-asset',
         canvasSize: { width: 220, height: 240 },
         palette: {
-          ink: '#18181b',
+          outline: '#18181b',
           fur: '#f8fafc',
           furShadow: '#e2e8f0',
           collar: '#0f766e',
@@ -291,7 +351,8 @@
 
       function logLine(msg) {
         const ts = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-        eventLogEl.textContent = `（${ts}） ${msg}\n${eventLogEl.textContent}`;
+        const cleanMsg = sanitizeCompanionText(msg, 240);
+        eventLogEl.textContent = `（${ts}） ${cleanMsg}\n${eventLogEl.textContent}`.slice(0, 8000);
       }
 
       function revokeObjectUrls() {
@@ -306,17 +367,41 @@
         flowTimers = [];
       }
 
+      function appendCodeBadge(parent, value) {
+        const code = document.createElement('code');
+        code.textContent = String(value ?? '');
+        parent.appendChild(code);
+      }
+
       function updateSkinMeta(skin) {
-        skinMetaEl.innerHTML = `
-          <div><strong>${skin.persona?.displayName || skin.name}</strong> (<code>${skin.id}</code>)</div>
-          <div>渲染方式 <code>${skin.renderer}</code> · 画布 <code>${skin.canvasSize.width}×${skin.canvasSize.height}</code></div>
-          <div>版权标识 <code>${skin.copyrightNotice}</code></div>
-        `;
+        skinMetaEl.textContent = '';
+
+        const row1 = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = skin.persona?.displayName || skin.name;
+        row1.appendChild(strong);
+        row1.appendChild(document.createTextNode(' ('));
+        appendCodeBadge(row1, skin.id);
+        row1.appendChild(document.createTextNode(')'));
+
+        const row2 = document.createElement('div');
+        row2.appendChild(document.createTextNode('渲染模式 '));
+        appendCodeBadge(row2, skin.renderer);
+        row2.appendChild(document.createTextNode(' · 画布尺寸 '));
+        appendCodeBadge(row2, `${skin.canvasSize.width}×${skin.canvasSize.height}`);
+
+        const row3 = document.createElement('div');
+        row3.appendChild(document.createTextNode('资产来源 '));
+        appendCodeBadge(row3, skin.copyrightNotice);
+
+        skinMetaEl.append(row1, row2, row3);
       }
 
       function syncActiveStateButton(currentState) {
         for (const btn of stateButtonsEl.querySelectorAll('button[data-state]')) {
-          btn.classList.toggle('is-active', btn.dataset.state === currentState);
+          const isCurrent = btn.dataset.state === currentState;
+          btn.classList.toggle('is-active', isCurrent);
+          btn.setAttribute('aria-pressed', String(isCurrent));
         }
       }
 
@@ -329,8 +414,8 @@
           const manifest = await skinRes.json();
           const persona = personaRes.ok ? await personaRes.json() : {};
           return resolvePetSkin(manifest, persona);
-        } catch (err) {
-          logLine(`使用内置兜底骨架（HTTP读取失败: ${err.message}）`);
+        } catch {
+          logLine('当前环境未读取到外置目录，已启用内置默认外观。');
           return resolvePetSkin(INLINE_FALLBACK_MANIFEST, {});
         }
       }
@@ -343,9 +428,9 @@
           container: petMount,
           skin: defaultSkin,
           initialState: 'idle',
-          onStateChange({ prevState, nextState, source }) {
+          onStateChange({ prevState, nextState }) {
             syncActiveStateButton(nextState);
-            logLine(`状态由 ${prevState} 切换为 ${nextState}（来源 ${source}）`);
+            logLine(`状态由 ${STATE_CN[prevState] || prevState} 切换为 ${STATE_CN[nextState] || nextState}`);
           },
           onCommand({ command, raw, files }) {
             logLine(
@@ -355,23 +440,29 @@
             const t1 = setTimeout(() => {
               widget.applyAgentEvent({
                 status: 'completed',
-                summary: `指令 ${command || raw} 模拟执行完毕`,
+                summary: `指令 ${command || raw} 演示执行完毕`,
               });
             }, 1400);
             flowTimers.push(t1);
           },
           onAction({ action, state }) {
-            logLine(`点击快捷操作 “${action.label}”（${action.command}）· 当前状态 ${state}`);
+            logLine(`点击快捷操作 “${action.label}”（${action.command}）· 当前状态 ${STATE_CN[state] || state}`);
           },
           onFilesDrop(files) {
             logLine(`已拖入 ${files.length} 份文件（${files.map((f) => f.name).join(', ')}）`);
           },
         });
 
-        stateButtonsEl.innerHTML = PET_STATES.map(
-          (st) =>
-            `<button type="button" class="ctrl-btn ${st === 'idle' ? 'is-active' : ''}" data-state="${st}">${STATE_CN[st] || st}</button>`,
-        ).join('');
+        stateButtonsEl.textContent = '';
+        for (const st of PET_STATES) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `ctrl-btn${st === 'idle' ? ' is-active' : ''}`;
+          btn.dataset.state = st;
+          btn.setAttribute('aria-pressed', String(st === 'idle'));
+          btn.textContent = STATE_CN[st] || st;
+          stateButtonsEl.appendChild(btn);
+        }
 
         stateButtonsEl.addEventListener('click', (event) => {
           const btn = event.target.closest('button[data-state]');
@@ -380,7 +471,7 @@
           widget.setState(btn.dataset.state, { source: 'manual_panel' });
         });
 
-        logLine('桌面宠物试验台已就绪。');
+        logLine('桌面伴侣试验台已就绪。');
       }
 
       toggleDesktopBtn.addEventListener('click', () => {
@@ -406,13 +497,13 @@
 
       simulateFlowBtn.addEventListener('click', () => {
         clearFlowTimers();
-        logLine('开始重放证见审稿联动闭环…');
+        logLine('开始重放证见审稿联动流程…');
         const steps = [
           [0, { status: 'planning', summary: '拆解第 4 章实证结构与样本检验顺序' }],
-          [1600, { status: 'drafting', summary: '生成分层 Logistic 回归与书签三线表' }],
-          [3400, { status: 'redteam_alert', redteamIssues: 2, summary: '检测到 2 处跨期因果越界用词' }],
-          [5400, { status: 'awaiting_approval', awaitingApproval: true, summary: '等待你批示是否切换为关联表述' }],
-          [7600, { status: 'completed', summary: '第 4 章已定稿，红队指标全部通过' }],
+          [1600, { status: 'drafting', summary: '生成分层 Logistic 回归与标准三线表' }],
+          [3400, { status: 'redteam_alert', redteamIssues: 2, summary: '检测到 2 处横截面因果越界表述' }],
+          [5400, { status: 'awaiting_approval', awaitingApproval: true, summary: '等待你确认是否切换为统计关联表述' }],
+          [7600, { status: 'completed', summary: '第 4 章已定稿，合规核查全部通过' }],
         ];
         for (const [delay, payload] of steps) {
           flowTimers.push(setTimeout(() => widget.applyAgentEvent(payload), delay));
@@ -424,7 +515,7 @@
         revokeObjectUrls();
         updateSkinMeta(defaultSkin);
         widget.setSkin(defaultSkin, { spriteBaseUrl: '', frameObjectUrls: null });
-        logLine(`恢复内置皮肤: ${defaultSkin.id}`);
+        logLine('已恢复默认白犬外观');
       });
 
       skinFolderInput.addEventListener('change', async (event) => {
@@ -438,21 +529,27 @@
           logLine('所选目录内未找到 skin.json，导入未完成');
           return;
         }
+        if (skinFile.size > 262144) {
+          logLine('skin.json 体积超过安全上限，已取消导入');
+          return;
+        }
 
         try {
           const manifest = validateSkinManifest(JSON.parse(await skinFile.text()));
           const personaFile = fileList.find((f) => f.name === 'persona.json');
-          const persona = personaFile ? JSON.parse(await personaFile.text()) : {};
+          const persona =
+            personaFile && personaFile.size <= 262144 ? JSON.parse(await personaFile.text()) : {};
 
           const frameObjectUrls = {};
           let frameFileCount = 0;
           for (const file of fileList) {
-            if (/\.(png|webp|svg|gif|jpg|jpeg)$/i.test(file.name)) {
+            if (/\.(png|webp|svg|gif|jpg|jpeg)$/iu.test(file.name)) {
               const relPath = (file.webkitRelativePath || file.name)
                 .replaceAll('\\', '/')
                 .split('/')
                 .slice(1)
                 .join('/');
+              if (relPath.split('/').includes('..')) continue;
               const objectUrl = URL.createObjectURL(file);
               activeObjectUrls.push(objectUrl);
               if (relPath) frameObjectUrls[relPath] = objectUrl;
@@ -465,10 +562,10 @@
           updateSkinMeta(resolved);
           widget.setSkin(resolved, { spriteBaseUrl: '', frameObjectUrls });
           logLine(
-            `已加载本地皮肤包: ${resolved.id} (识别到 ${frameFileCount} 张图片帧，缺帧状态自动回落矢量骨架)`,
+            `已加载本地外观包 ${resolved.id}（识别到 ${frameFileCount} 张图片帧，缺帧状态自动回落矢量骨架）`,
           );
         } catch (err) {
-          logLine(`加载本地皮肤包出错: ${err.message}`);
+          logLine(`加载本地外观包未通过校验（${err?.message || '格式无效'}）`);
         } finally {
           skinFolderInput.value = '';
         }

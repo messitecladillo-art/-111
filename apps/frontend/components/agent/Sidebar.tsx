@@ -7,7 +7,7 @@ import { EvixIcon, Icon, ROOM_EVIX_ICON, STUDIO_HUB_EVIX_ICON } from './icons';
 import { tidyTitle as tidy, type Book, type Thread } from './threads';
 import { thousands } from '@/lib/agent/chat';
 import type { RoomId } from '@/lib/agent/rooms';
-import { hubForTab, STUDIO_HUBS, type StudioTabId } from './studios/StudioPanel';
+import { hubForTab, STUDIO_HUBS, type StudioTabId } from './studios/studio-hubs-meta';
 import styles from './AgentShell.module.css';
 
 type Props = {
