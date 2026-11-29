@@ -89,6 +89,10 @@ jobs:
       - name: Locked dependencies for TypeScript contract fixtures
         working-directory: .
         run: npm ci --ignore-scripts
+      - name: Install Chinese fonts for cover and word cloud rendering
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
