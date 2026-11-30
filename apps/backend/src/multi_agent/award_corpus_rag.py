@@ -13,6 +13,7 @@ Enforces EVI-X provenance and reuse-safety boundaries (`README.md` / `AGENTS.md`
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 import json
 import os
@@ -20,11 +21,6 @@ from pathlib import Path
 import re
 import sqlite3
 from typing import Any
-
-try:
-    import numpy as _np
-except Exception:  # pragma: no cover
-    _np = None
 
 AWARD_RAG_SCHEMA_VERSION: str = "EvixAwardCorpusRAG/v1"
 DEFAULT_RRF_K: int = 60
@@ -68,6 +64,15 @@ class CorpusHit:
 
 def resolve_default_index_paths(base_dir: str | Path | None = None) -> tuple[Path | None, Path | None]:
     """Locate the highest-resolution offline SQLite + optional fp16 embedding NPZ index."""
+    override = os.getenv("EVIX_AWARD_RAG_DB_PATH", "").strip()
+    if override:
+        db = Path(override).expanduser()
+        if not db.is_file():
+            return None, None
+        name = "evix_embeddings_fp16.npz" if db.name == "evix_corpus_index.sqlite" else "evix_embeddings_max_fp16.npz"
+        embeddings = db.with_name(name)
+        return db, embeddings if embeddings.is_file() else None
+
     candidates: list[Path] = []
     if base_dir is not None:
         candidates.append(Path(base_dir))
@@ -125,19 +130,23 @@ class AwardCorpusRetriever:
         self._embeddings: Any = None
         self._chunk_id_to_row: dict[str, int] | None = None
 
+    def _connect(self):
+        # Retrieval never creates a file if a drive is disconnected or an index is replaced.
+        return closing(sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1))
+
     def metadata(self) -> dict[str, str]:
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with self._connect() as conn:
             rows = conn.execute("SELECT key, value FROM metadata").fetchall()
         return {str(k): str(v) for k, v in rows}
 
-    def _ensure_embeddings(self) -> bool:
+    def _ensure_embeddings(self, np) -> bool:
         if self._embeddings is not None:
             return True
-        if _np is None or self.embeddings_path is None or not self.embeddings_path.is_file():
+        if self.embeddings_path is None or not self.embeddings_path.is_file():
             return False
-        data = _np.load(str(self.embeddings_path), allow_pickle=False)
-        self._chunk_ids = [str(x) for x in data["chunk_ids"].tolist()]
-        self._embeddings = data["embeddings"].astype(_np.float32)
+        with np.load(str(self.embeddings_path), allow_pickle=False) as data:
+            self._chunk_ids = [str(x) for x in data["chunk_ids"].tolist()]
+            self._embeddings = data["embeddings"].astype(np.float32)
         self._chunk_id_to_row = {cid: i for i, cid in enumerate(self._chunk_ids)}
         return True
 
@@ -145,7 +154,7 @@ class AwardCorpusRetriever:
         if not chunk_ids:
             return {}
         placeholders = ",".join("?" for _ in chunk_ids)
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with self._connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT chunk_id, source_type, doc_id, title, sector, year_hint, award_hint,
@@ -185,24 +194,42 @@ class AwardCorpusRetriever:
             ORDER BY bm25(chunks_fts)
             LIMIT ?
         """
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with self._connect() as conn:
             try:
                 rows = conn.execute(sql, params).fetchall()
             except sqlite3.OperationalError:
-                return []
+                rows = []
+            if not rows and source_prefix == "award_report_blueprint":
+                # The producer uses unicode61, which indexes unsegmented Chinese titles
+                # as whole tokens. Rank substring matches within the small L1 card set.
+                searchable = "title || ' ' || coalesce(sector, '') || ' ' || coalesce(methods_json, '')"
+                match_score = " + ".join(f"(instr({searchable}, ?) > 0)" for _ in terms)
+                sector_clause = "AND sector LIKE ?" if sector else ""
+                rows = conn.execute(
+                    f"SELECT chunk_id, ({match_score}) AS matches FROM chunks "
+                    f"WHERE source_type = ? {sector_clause} AND matches > 0 "
+                    "ORDER BY matches DESC, jury_score DESC, chunk_id LIMIT ?",
+                    [*terms, source_prefix, *([f"%{sector}%"] if sector else []), limit],
+                ).fetchall()
         return [str(r[0]) for r in rows]
 
     def _dense_rank(self, query_embedding: Any, limit: int = 30) -> list[str]:
-        if query_embedding is None or not self._ensure_embeddings() or _np is None:
+        if query_embedding is None:
             return []
-        q = _np.asarray(query_embedding, dtype=_np.float32).reshape(-1)
+        try:
+            import numpy as np
+        except ImportError:
+            return []
+        if not self._ensure_embeddings(np):
+            return []
+        q = np.asarray(query_embedding, dtype=np.float32).reshape(-1)
         if q.shape[0] != self._embeddings.shape[1]:
             return []
-        norm = float(_np.linalg.norm(q))
+        norm = float(np.linalg.norm(q))
         if norm > 0:
             q = q / norm
         sims = self._embeddings @ q
-        top_idx = _np.argsort(-sims)[:limit]
+        top_idx = np.argsort(-sims)[:limit]
         return [self._chunk_ids[int(i)] for i in top_idx]  # type: ignore[index]
 
     def search(
@@ -213,6 +240,7 @@ class AwardCorpusRetriever:
         sector: str | None = None,
         query_embedding: Any = None,
         top_k: int = 5,
+        allow_unmatched: bool = True,
     ) -> list[CorpusHit]:
         top_k = max(1, min(25, int(top_k)))
         lex_ids = self._lexical_rank(query, source_prefix=source_prefix, sector=sector, limit=max(25, top_k * 5))
@@ -224,7 +252,7 @@ class AwardCorpusRetriever:
         for rank, cid in enumerate(dense_ids, 1):
             rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.25 / (DEFAULT_RRF_K + rank)
 
-        if not rrf_scores:
+        if not rrf_scores and allow_unmatched:
             # Graceful fallback: return highest-scored blueprints matching filter
             clauses, params = [], []
             if source_prefix:
@@ -234,7 +262,7 @@ class AwardCorpusRetriever:
                 clauses.append("sector LIKE ?")
                 params.append(f"%{sector}%")
             where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-            with sqlite3.connect(str(self.db_path)) as conn:
+            with self._connect() as conn:
                 rows = conn.execute(
                     f"SELECT chunk_id FROM chunks {where} ORDER BY COALESCE(jury_score, 0) DESC LIMIT ?",
                     [*params, top_k],
@@ -280,12 +308,12 @@ class AwardCorpusRetriever:
 
     def summarize_method_cooccurrence(self, *, sector: str | None = None, top_n: int = 12) -> dict[str, Any]:
         """Compute empirical methodological co-occurrence ledger across indexed National-Award blueprints."""
-        clauses = ["source_type = 'award_report_blueprint'"]
+        clauses = ["source_type = 'award_report_blueprint'", "reuse_safety = 'pattern_reference_only'"]
         params: list[Any] = []
         if sector:
             clauses.append("sector LIKE ?")
             params.append(f"%{sector}%")
-        with sqlite3.connect(str(self.db_path)) as conn:
+        with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT methods_json FROM chunks WHERE {' AND '.join(clauses)}",
                 params,
@@ -312,20 +340,46 @@ class AwardCorpusRetriever:
         }
 
 
-def format_rag_context_for_prompt(hits: list[CorpusHit], max_chars: int = 1800) -> str:
+def format_rag_context_for_prompt(
+    hits: list[CorpusHit], max_chars: int = 1800, *, cooccurrence: dict[str, Any] | None = None,
+) -> str:
     """Format retrieved award blueprints into a safe, non-plagiarism methodology reference block."""
     if not hits:
         return ""
     lines = ["【国奖方法论参考（仅借鉴结构与统计链路，严禁照抄原文与数据）】"]
-    used = len(lines[0])
+    if cooccurrence and cooccurrence["topMethodPairs"]:
+        pairs = "；".join(f"{row['pair'][:80]}（{row['count']}份）" for row in cooccurrence["topMethodPairs"][:3])
+        lines.append(f"索引中{cooccurrence['evidenceBaseReports']}份报告蓝图的方法共现：{pairs}。"
+                     "频数仅描述历史用法；按本项目研究问题、抽样框和测量条件判断适用性，不能充当本次调查证据。")
+    used = sum(len(line) + 1 for line in lines)
     for idx, h in enumerate(hits, 1):
         m_str = " → ".join(h.methods[:6]) if h.methods else "无"
         block = (
-            f"{idx}. [{h.source_type}｜{h.doc_id}｜{h.award_hint or '国奖'} {h.year_hint}] "
+            f"{idx}. [{h.source_type}｜{h.doc_id}｜{h.award_hint or '奖项未标注'} {h.year_hint}] "
             f"《{h.title[:36]}》\n   方法链：{m_str}\n   结构要点：{h.content[:260].replace(chr(10), ' ')}"
         )
         if used + len(block) > max_chars:
             break
         lines.append(block)
-        used += len(block)
+        used += len(block) + 1
     return "\n".join(lines)
+
+
+def award_method_context(query: str) -> str:
+    """Optional offline L1 methodology guidance for a single model prompt."""
+    if not query.strip():
+        return ""
+    try:
+        db, _ = resolve_default_index_paths()
+        if db is None:
+            return ""
+        retriever = AwardCorpusRetriever(db)
+        hits = retriever.search(query[:1024], source_prefix="award_report_blueprint", top_k=3, allow_unmatched=False)
+        hits = [hit for hit in hits if hit.reuse_safety == "pattern_reference_only"]
+        if not hits:
+            return ""
+        ledger = retriever.summarize_method_cooccurrence(top_n=3)
+        return format_rag_context_for_prompt(hits, cooccurrence=ledger)
+    except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, RuntimeError):
+        # A partial sync, invalid index or offline Drive must not block generation.
+        return ""

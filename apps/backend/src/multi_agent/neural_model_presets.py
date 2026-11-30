@@ -7,6 +7,7 @@ into EVI-X's existing OpenAI-compatible `provider="compatible"` model service co
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -24,8 +25,10 @@ DEFAULT_SILICON_ANTI_COLLAPSE_PROMPT: str = (
 EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     {
         "presetId": "evix-core-14b-flagship",
+        "serviceCapabilities": ["research", "questionnaire", "report", "defense"],
         "displayName": "EVI-X-Core-14B (统一五能力旗舰模型 · 全面越级击败 72B-AWQ)",
         "roleBinding": "all_roles",
+        "provenanceWarning": "硅基预测试仅用于 evix_synthetic_reference_benchmark 合成参考基准，不能作为一手真人调查数据。",
         "baseModel": "Qwen/Qwen2.5-14B-Instruct",
         "vllmServedModelName": "evix-core-14b",
         "artifactPath": "wave6_flagship/EVI-X-Core-14B/final_adapter",
@@ -57,6 +60,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-critic-v2-14b-grpo",
+        "serviceCapabilities": ["report", "defense"],
         "displayName": "EVI-X-Critic-v2-14B-GRPO (零误报大海捞针审稿专家 · F1 0.9895)",
         "roleBinding": "reviewer_agent",
         "baseModel": "Qwen/Qwen2.5-14B-Instruct",
@@ -75,6 +79,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-writer-v3-14b-grpo",
+        "serviceCapabilities": ["report"],
         "displayName": "EVI-X-Writer-v3-14B-GRPO (外科手术级国奖修复 + 99.78% 锁数字)",
         "roleBinding": "writing_agent",
         "baseModel": "Qwen/Qwen2.5-14B-Instruct",
@@ -141,6 +146,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-silicon-14b",
+        "serviceCapabilities": ["research"],
         "displayName": "EVI-X-Silicon-14B (防 Likert-4 坍缩硅基受访者 · 89.34 保真)",
         "roleBinding": "survey_agent",
         "baseModel": "Qwen/Qwen2.5-14B-Instruct",
@@ -159,6 +165,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-humanizer-14b-grpo",
+        "serviceCapabilities": ["report"],
         "displayName": "EVI-X-Humanizer-14B (Pre-GPT 纯人类学术改写 + 精准锁数 GRPO)",
         "roleBinding": "writing_agent",
         "baseModel": "Qwen/Qwen2.5-14B-Instruct",
@@ -178,6 +185,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-judge-32b",
+        "serviceCapabilities": ["report", "defense"],
         "displayName": "EVI-X-Judge-32B-SFT (独立 32B 跨模型大海捞针裁判 · F1 0.9733)",
         "roleBinding": "reviewer_agent",
         "baseModel": "Qwen/Qwen2.5-32B-Instruct",
@@ -195,6 +203,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-reranker-v2-m3",
+        "serviceCapabilities": [],
         "displayName": "EVI-X-Reranker-v2-m3 (10,290 切片国奖语料专属精排器)",
         "roleBinding": "knowledge_rag",
         "baseModel": "BAAI/bge-reranker-v2-m3",
@@ -208,6 +217,7 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
     },
     {
         "presetId": "evix-aigc-detector",
+        "serviceCapabilities": [],
         "displayName": "EVI-X-AIGC-Detector (2014–2022 前 GPT 纯人类 vs 大模型腔分类器)",
         "roleBinding": "reviewer_agent",
         "baseModel": "BAAI/bge-reranker-v2-m3",
@@ -224,10 +234,12 @@ EVIX_NEURAL_MODEL_PRESETS: tuple[dict[str, Any], ...] = (
 PRESET_BY_ID: dict[str, dict[str, Any]] = {p["presetId"]: p for p in EVIX_NEURAL_MODEL_PRESETS}
 
 
-def list_neural_model_presets(role_binding: str | None = None) -> list[dict[str, Any]]:
-    if not role_binding:
-        return [dict(p) for p in EVIX_NEURAL_MODEL_PRESETS]
-    return [dict(p) for p in EVIX_NEURAL_MODEL_PRESETS if p["roleBinding"] == role_binding]
+def list_neural_model_presets(role_binding: str | None = None, *, verified_only: bool = False) -> list[dict[str, Any]]:
+    return [
+        deepcopy(preset) for preset in EVIX_NEURAL_MODEL_PRESETS
+        if (not role_binding or preset["roleBinding"] == role_binding)
+        and (not verified_only or preset.get("verifiedBenchmarks"))
+    ]
 
 
 def build_compatible_service_config(
@@ -242,10 +254,13 @@ def build_compatible_service_config(
         raise ValueError(f"Unknown EVI-X neural preset: {preset_id}")
     cleaned_url = (base_url or "").strip().rstrip("/")
     parsed = urlsplit(cleaned_url)
-    if parsed.scheme != "https" or not parsed.hostname:
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or "?" in cleaned_url or "#" in cleaned_url):
         raise ValueError("Custom vLLM base_url must be a valid https:// endpoint (e.g. https://<host>/v1)")
-    tokens = int(max_output_tokens or preset["recommendedMaxOutputTokens"])
-    if not 64 <= tokens <= 16384:
+    if preset.get("serviceCapabilities") == []:
+        raise ValueError("This preset requires a scoring service rather than a chat service")
+    tokens = preset["recommendedMaxOutputTokens"] if max_output_tokens is None else max_output_tokens
+    if type(tokens) is not int or not 64 <= tokens <= 16384:
         raise ValueError("max_output_tokens must be between 64 and 16384")
     return {
         "provider": "compatible",

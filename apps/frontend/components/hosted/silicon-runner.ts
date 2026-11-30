@@ -1,10 +1,10 @@
 import type { Service } from '@evix/shared';
-import { designFingerprint, estimateCalls, NO_SCENARIO, type AnswerValue, type SiliconAnswer, type SiliconResponse, type SiliconRunRequest } from '../../lib/silicon/run.ts';
+import { designFingerprint, estimateCalls, NO_SCENARIO, siliconProvenance, type AnswerValue, type SiliconAnswer, type SiliconResponse, type SiliconRunRequest } from '../../lib/silicon/run.ts';
 import type { SiliconRunner } from '@/components/silicon/SiliconLab';
 import { hostedRequest, HostedApiError } from './api-client.ts';
 
 type Status = 'running' | 'ready' | 'failed' | 'cancelled' | 'outcome_unknown';
-type RunView = { id: string; status: Status; done: number; total: number; services: Array<{ serviceId: string; name: string }>; responses?: SiliconResponse[]; errorCode?: string; createdAt: string };
+type RunView = { id: string; provenanceWarning: string; status: Status; done: number; total: number; services: Array<{ serviceId: string; name: string }>; responses?: SiliconResponse[]; errorCode?: string; createdAt: string };
 
 const isText = (v: unknown, max = 600): v is string => typeof v === 'string' && v.length <= max;
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -23,13 +23,14 @@ export function parseRunView(v: unknown): RunView {
     if (!record(v) || !isText(v.id, 36) || !['running', 'ready', 'failed', 'cancelled', 'outcome_unknown'].includes(v.status as string) || v.classification !== 'simulated') throw Error();
     if (!Number.isInteger(v.done) || !Number.isInteger(v.total) || !Array.isArray(v.services) || !isText(v.createdAt, 40)) throw Error();
     const services = v.services.map(s => { if (!record(s) || !isText(s.serviceId, 36) || !isText(s.name, 240)) throw Error(); return { serviceId: s.serviceId, name: s.name }; });
+    const provenanceWarning = siliconProvenance(v.provenanceWarning);
     const responses = v.responses === undefined ? undefined : (Array.isArray(v.responses) ? v.responses : (() => { throw Error(); })()).map((r): SiliconResponse => {
       if (!record(r) || !isText(r.personaId, 80) || !isText(r.scenarioId, 40) || !isText(r.model, 240) || (r.status !== 'ok' && r.status !== 'failed' && r.status !== 'outcome_unknown') || !Array.isArray(r.answers)) throw Error();
       if (r.status !== 'ok' && r.answers.length) throw Error();
-      return { personaId: r.personaId, scenarioId: r.scenarioId, model: r.model, status: r.status, answers: r.answers.map(answer), ...(isText(r.error, 64) ? { error: r.error } : {}) };
+      return { personaId: r.personaId, scenarioId: r.scenarioId, model: r.model, status: r.status, provenanceWarning: siliconProvenance(r.provenanceWarning ?? provenanceWarning), answers: r.answers.map(answer), ...(isText(r.error, 64) ? { error: r.error } : {}) };
     });
     if (v.status === 'ready' && responses?.some(r => r.status === 'outcome_unknown')) throw Error();
-    return { id: v.id, status: v.status as Status, done: v.done as number, total: v.total as number, services, responses, createdAt: v.createdAt, ...(isText(v.errorCode, 64) ? { errorCode: v.errorCode } : {}) };
+    return { id: v.id, provenanceWarning, status: v.status as Status, done: v.done as number, total: v.total as number, services, responses, createdAt: v.createdAt, ...(isText(v.errorCode, 64) ? { errorCode: v.errorCode } : {}) };
   } catch {
     throw new HostedApiError(200, 'invalid_server_receipt', '运行回执待核对，已发出的调用可能已计费。请稍后查询。');
   }
@@ -85,11 +86,11 @@ export function createSiliconRunner({ projectId, services, localTest, mutate, ma
       if (!ok.length) throw Error(ERRORS[view.errorCode ?? ''] || `运行没有得到可用的模拟回答（${view.errorCode || view.status}）。`);
       const names = view.services.map(s => s.name);
       return {
-        schema: 'silicon-run/v1', classification: 'simulated', id: view.id, createdAt: view.createdAt, engine: 'model', status: view.status === 'running' ? 'outcome_unknown' : view.status,
+        schema: 'silicon-run/v1', classification: 'simulated', id: view.id, createdAt: view.createdAt, provenanceWarning: view.provenanceWarning, engine: 'model', status: view.status === 'running' ? 'outcome_unknown' : view.status,
         questionnaire: { title: request.design.title, fingerprint: designFingerprint(request.design), questions: request.design.questions.length },
         attributes: request.attributes, personas: request.personas, settings: { ...request.settings, scenarios: request.settings.scenarios.length ? request.settings.scenarios : [NO_SCENARIO], models: names }, responses: view.responses ?? [],
         notes: [
-          '本次生成的模拟受访者回答仅用于问卷预测试，不得填补或扩充真实调查样本。',
+          view.provenanceWarning,
           ...(view.status !== 'ready' ? [ERRORS[view.errorCode ?? ''] || `当前运行状态为 ${view.status}`] : []),
         ],
       };

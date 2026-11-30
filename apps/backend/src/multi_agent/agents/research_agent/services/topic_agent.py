@@ -14,7 +14,7 @@ from shared.contracts import canonical, fingerprint, integer, object_fields, tex
 from infrastructure.database.models import Operation, now
 from shared.errors import ProviderFailure
 from multi_agent.agents.research_agent.services.topic_regions import assert_profile_region_executable, region_catalog_binding, region_resolution
-from multi_agent.agents.research_agent.services.topics import build_prompt, clean, iso, parse_result, profile_input, selected_blockers, string_list
+from multi_agent.agents.research_agent.services.topics import clean, iso, parse_result, profile_input, selected_blockers, string_list, topic_method_context, topic_sources
 from multi_agent.agents.research_agent.services.title_skill import bind_title_skill_versions, active_title_skill as load_title_skill
 
 SCOPE = "topic-agent/v1"
@@ -304,7 +304,7 @@ def inspect_context(data, corpus, ancestors, lookup=None):
         domains = data["profile"]["domains"]
         explored = [row for row in patterns.values() if (not domains or row["domain"] in domains)
                     and not selected_blockers(data["profile"], [row])][:3]
-    _, _, sources, _ = build_prompt(data["profile"], explored, corpus, data["message"], lookup)
+    _, sources = topic_sources(data["profile"], explored, corpus, lookup)
     source_ids = [row["id"] for row in sources]
     tools = [
         _tool("context", f"已读取当前团队条件与{min(len(ancestors), PROMPT_ANCESTORS)}轮已完成会话；当前表单优先。"),
@@ -441,6 +441,9 @@ def agent_prompt(data, context, ancestors):
         material["sourceAnnotationsShortened"] = True
     if len(canonical(material).encode("utf-8")) > 52000:
         raise ApiError(422, "input_too_large", "本轮材料过长，请减少候选或新建会话。")
+    guidance = topic_method_context(data["message"], context["explored"])
+    if guidance and len(canonical({**material, "awardMethodReference": guidance}).encode("utf-8")) <= 52000:
+        material["awardMethodReference"] = guidance
     intent_instruction = {
         "recommend": "本轮是推荐，请围绕当前消息要求的主题，解释给定可行候选各自回答的问题与决策价值。candidateIds是用户明确选择，不凭城市词重合替换方向；资料库未覆盖所需主题时说明缺口并提问，不拼出无依据的新候选。",
         "compare": "本轮是比较，请保留给定可行候选集合，逐一对比决策价值、当前已知或未知的调查入口、第一批所需证据和执行取舍；在text中写清跨题比较，whyHere写各题优势与代价。没有实证时不宣布获奖高低或用虚构总分排序；用户未明确改题时不替换候选。",

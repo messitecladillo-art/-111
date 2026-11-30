@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from infrastructure.llm import AgentModelTurn, ChatCompletionClient, Completion, ModelToolCall
+from infrastructure.settings import Settings, validate_base
 from multi_agent.agents.survey_agent.services.proposals import prompt
+from multi_agent.neural_audit import NeuralCritic
 from multi_agent.statistical_isa import _fmt_p
 
 _INFERENTIAL_OPERATORS = frozenset({
@@ -138,6 +140,22 @@ def summarize_receipts_honesty(receipts: list[dict[str, Any]], cleaned_n: int) -
         "is_small_sample_null": is_small_sample_null,
     }
 
+def compatible_neural_critic(settings: Settings, *, base_url: str, api_key: str,
+                            model: str = "evix-critic-v2-14b") -> NeuralCritic:
+    """Build an explicitly authorized callback for synchronous draft audits (use to_thread in async apps)."""
+    base = validate_base("compatible", base_url, {"compatible": settings.compatible_bases})
+    if model not in ("evix-critic-v2-14b", "evix-core-14b") or not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("Select a served EVI-X critic or core model and provide its API key.")
+    config = {"provider": "compatible", "baseUrl": base, "model": model, "maxOutputTokens": 1024}
+    client = ChatCompletionClient()
+
+    def review(messages):
+        with asyncio.Runner() as runner:
+            return runner.run(client.complete_messages(config, api_key, messages, 65536))
+
+    return review
+
+
 class LiveProvider(ChatCompletionClient):
     async def workflow_step(self, config, key, messages, limit=196608):
         """One consented workflow call; outputs still require role/tool validation."""
@@ -175,8 +193,10 @@ class LiveProvider(ChatCompletionClient):
         return await self.complete(config, key, prompt(brief), 32768)
 
     async def answer(self, config, key, message, spec):
-        """One simulated-respondent turn for a 硅基样本 run; `spec` is for fixtures only."""
+        """One simulated-respondent turn, with calibrated sampling for compatible services."""
         limit = 196608 if spec.get("mode") == "interview_pretest" else 65536
+        if "temperature" in spec:
+            return await self.complete(config, key, message, limit, temperature=spec["temperature"])
         return await self.complete(config, key, message, limit)
 
     async def agent_chat(self, config, key, message):

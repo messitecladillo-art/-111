@@ -7,6 +7,7 @@ from importlib.resources import files
 from typing import Any, Mapping
 
 from multi_agent.agents.contracts import AgentRole
+from multi_agent.award_corpus_rag import award_method_context
 from multi_agent.skill_guidance import role_corpus_guidance
 
 
@@ -54,6 +55,15 @@ def build_messages(role: AgentRole | str, task: Mapping[str, Any], *, step: str 
         if not instruction or len(instruction.encode("utf-8")) > 10_000:
             raise PromptError("Invalid step prompt")
         system += "\n\n当前内部工作流步骤（中间步骤的输出格式以本段为准）：\n" + instruction
+        if selected is AgentRole.SURVEY and step == "design_sampling":
+            envelope = task.get("task", task)
+            requirements = envelope.get("requirements") if isinstance(envelope, Mapping) else None
+            goal = requirements.get("goal") if isinstance(requirements, Mapping) else None
+            if isinstance(goal, str) and (guidance := award_method_context(goal)):
+                enriched = json.dumps({**task, "awardMethodReference": guidance}, ensure_ascii=False,
+                                      sort_keys=True, separators=(",", ":"), allow_nan=False)
+                if len(enriched.encode("utf-8")) <= MAX_TASK_BYTES:
+                    payload = enriched
     system += "\n\n" + role_corpus_guidance(role)
     return [
         {"role": "system", "content": system},

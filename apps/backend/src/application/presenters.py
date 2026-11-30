@@ -1,6 +1,8 @@
 """Serialize application results without depending on the HTTP framework."""
 from datetime import timezone
 
+from multi_agent.agents.survey_agent.services.silicon import SYNTHETIC_NOTICE
+
 def iso(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -21,7 +23,7 @@ def proposal_view(p):
 
 def silicon_view(run, full=False):
     result = {"id": run.id, "projectId": run.project_id, "status": run.status, "done": run.done, "total": run.total,
-              "services": run.services, "classification": "simulated", "createdAt": iso(run.created_at),
+              "services": run.services, "classification": "simulated", "provenanceWarning": SYNTHETIC_NOTICE, "createdAt": iso(run.created_at),
               "personas": len(run.plan["personas"]), "scenarios": len(run.plan["scenarios"]), "memory": run.plan["memory"],
               "title": run.plan["design"]["title"]}
     if run.finished_at:

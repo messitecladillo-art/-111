@@ -178,7 +178,7 @@ class TemporarySavImports:
             self._ensure_open(state)
 
             async def watch_disconnect():
-                while True:
+                while not cancelled.is_set():
                     await asyncio.sleep(0.1)
                     if await request.is_disconnected():
                         cancelled.set()

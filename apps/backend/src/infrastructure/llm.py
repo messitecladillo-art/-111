@@ -293,8 +293,8 @@ def _response_text(provider, data):
 
 
 class ChatCompletionClient:
-    async def complete(self, config, key, message, limit, timeout=30):
-        return await self._complete(config, key, message, limit, structured=False, timeout=timeout)
+    async def complete(self, config, key, message, limit, timeout=30, *, temperature=None):
+        return await self._complete(config, key, message, limit, structured=False, timeout=timeout, temperature=temperature)
 
     async def complete_messages(self, config, key, messages, limit):
         """Preserve system/user separation without enabling tools or remote parts.
@@ -304,7 +304,7 @@ class ChatCompletionClient:
         """
         return await self._complete(config, key, messages, limit, structured=True)
 
-    async def _complete(self, config, key, content, limit, *, structured, timeout=30):
+    async def _complete(self, config, key, content, limit, *, structured, timeout=30, temperature=None):
         # Long-form report sections (bounded by their own outer lease) may need more
         # than the interactive default; never allow an unbounded or tiny budget.
         if type(timeout) not in (int, float) or not 5 <= timeout <= 120:
@@ -320,6 +320,10 @@ class ChatCompletionClient:
                 if type(limit) is not int or limit < 1:
                     raise _provider_failure("input_too_large")
                 url, headers, payload = _request(config, key, content)
+                if temperature is not None:
+                    if config["provider"] != "compatible" or type(temperature) not in (float, int) or not 0 <= temperature <= 2:
+                        raise _provider_failure("provider_rejected")
+                    payload["temperature"] = temperature
             if key in url or _contains_secret(payload, key):
                 raise _provider_failure("invalid_response")
             encoded = json.dumps(payload, ensure_ascii=False).encode()

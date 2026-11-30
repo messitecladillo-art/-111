@@ -26,6 +26,7 @@ import zipfile
 import zlib
 from xml.etree import ElementTree
 from pathlib import Path
+from collections.abc import Iterable
 from typing import Any, Callable
 
 if __package__:
@@ -40,6 +41,8 @@ else:
     from multi_agent import jury_rubric_rules
     from multi_agent import pre_submission_rules as pre_submission_gate
     from multi_agent import roadshow_defense_rules
+
+from multi_agent.neural_audit import MAX_REVIEW_CHARS, NeuralCritic, audit_with_critic, needle_finding
 
 AUDITOR_SHA256 = "c77acd91592f71933c668b3c57ba6cca82ebcfecc3994b5babf1607edee0ae05"
 MAX_BYTES = 20 * 1024 * 1024
@@ -332,6 +335,7 @@ def _office_bounds(path: Path, format: str) -> None:
 
 
 GATE_FINDING_MESSAGES = {
+    "neural_needle_defect": "语义审稿发现需结合原文复核的统计或方法缺陷。",
     "stale_competition_title": "文件包含旧届赛事冠名字样，第十七届应统一使用“益普索杯”第十七届全国大学生市场调查与分析大赛。",
     "simulation_or_ai_leak": "正文残留教学模拟标记、合成数据字样或生成痕迹词，提交前请彻底清理。",
     "blind_school_leak": "正文出现未脱敏的具体高校或院系称谓，请替换为匿名代称。",
@@ -608,6 +612,7 @@ def audit_draft_compliance(
     payload: dict[str, Any] | None,
     *,
     default_location: str = "报告正文",
+    neural_critic: NeuralCritic | None = None,
     include_roadshow_defense: bool = False,
     draft_answers: Any = None,
     roadshow_id_prefix: str = "roadshow",
@@ -621,7 +626,7 @@ def audit_draft_compliance(
     `"roadshowDefense"` (`include_roadshow_defense=True` or `draft_answers` set) and/or `"juryRubric"`
     (`include_jury_rubric=True`).
     """
-    gate_res = pre_submission_gate.run_preflight_audit(payload)
+    gate_res = audit_with_critic(payload, neural_critic=neural_critic)
     findings = gate_checks_to_findings(gate_res.get("checks", []), default_location=default_location)
     result: dict[str, Any] = {
         "gate": gate_res,
@@ -645,7 +650,20 @@ def audit_draft_compliance(
     return result
 
 
-def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any]) -> list[dict[str, str]]:
+def _collect_review_text(excerpt: list[str] | None, lines: Iterable[str]) -> None:
+    if excerpt is None:
+        return
+    remaining = MAX_REVIEW_CHARS
+    for line in lines:
+        if remaining <= 0:
+            break
+        part = line[:remaining]
+        excerpt.append(part)
+        remaining -= len(part) + 1
+
+
+def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any],
+                         excerpt: list[str] | None = None) -> list[dict[str, str]]:
     raw_findings = raw.get("findings") if isinstance(raw.get("findings"), list) else []
     if len(raw_findings) >= MAX_FINDINGS or any(
         isinstance(f, dict) and f.get("code") in INCOMPLETE_CODES for f in raw_findings
@@ -677,6 +695,7 @@ def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any]
                 "expectedEdition": 17,
                 "requireBlindReview": True,
             })
+            _collect_review_text(excerpt, lines)
             return gate_checks_to_findings(
                 gate_res.get("checks", []),
                 default_location="word/document.xml",
@@ -703,6 +722,7 @@ def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any]
                 "expectedEdition": 17,
                 "requireBlindReview": True,
             })
+            _collect_review_text(excerpt, (slide["body"] for slide in slides))
             return gate_checks_to_findings(
                 gate_res.get("checks", []),
                 default_location="ppt/slides",
@@ -739,6 +759,7 @@ def _document_gate_items(path: Path, name: str, format: str, raw: dict[str, Any]
                 "expectedEdition": 17,
                 "requireBlindReview": True,
             })
+            _collect_review_text(excerpt, lines)
             return gate_checks_to_findings(
                 gate_res.get("checks", []),
                 default_location="PDF 正文",
@@ -768,7 +789,8 @@ def _truncate_units(value: str, limit: int) -> str:
     return "".join(result)
 
 
-def _report(path: Path, name: str, format: str, terms: list[str]) -> dict[str, Any]:
+def _report(path: Path, name: str, format: str, terms: list[str], *,
+            excerpt: list[str] | None = None) -> dict[str, Any]:
     try:
         import PIL
         import pypdf
@@ -803,7 +825,7 @@ def _report(path: Path, name: str, format: str, terms: list[str]) -> dict[str, A
     if (not isinstance(raw, dict) or raw.get("sha256") != hashlib.sha256(path.read_bytes()).hexdigest()
             or raw.get("bytes") != path.stat().st_size or not isinstance(raw.get("findings"), list)):
         raise PreflightError("preflight_worker_failed")
-    gate_items = _document_gate_items(path, name, format, raw)
+    gate_items = _document_gate_items(path, name, format, raw, excerpt)
     items = [*raw["findings"], *auditor.forbidden_hits(terms, [("文件名", name)]), *gate_items]
     findings = []
     for item in items[:MAX_FINDINGS]:
@@ -995,6 +1017,7 @@ async def audit_bytes(content: bytes, *, name: str, format: str, terms: list[str
                       temp_root: Path, timeout_seconds: float = 35,
                       cancel_event: asyncio.Event | None = None,
                       on_event: Callable | None = None,
+                      neural_critic: NeuralCritic | None = None,
                       include_roadshow_defense: bool = False,
                       report_payload: dict[str, Any] | None = None,
                       draft_answers: Any = None,
@@ -1026,7 +1049,10 @@ async def audit_bytes(content: bytes, *, name: str, format: str, terms: list[str
                      "createdAt": time.time(), "expiresAt": time.time() + timeout_seconds + 10}
             scratch.write_lease(job, lease)
             upload.write_bytes(content)
-            config.write_bytes(_json({"name": name, "format": format, "terms": terms}))
+            options = {"name": name, "format": format, "terms": terms}
+            if neural_critic is not None:
+                options["collectReviewText"] = True
+            config.write_bytes(_json(options))
             return upload, result, config, lease
         # Keep ownership of a running thread until its writes have settled.
         preparing = asyncio.create_task(asyncio.to_thread(prepare))
@@ -1076,6 +1102,33 @@ async def audit_bytes(content: bytes, *, name: str, format: str, terms: list[str
         value = response.get("result")
         validate_report(value, name=name, format=format, terms=terms, source_bytes=len(content),
                         source_hash=hashlib.sha256(content).hexdigest(), cleaned=False)
+        review_text = response.get("reviewText")
+        if (neural_critic is not None and isinstance(review_text, str)
+                and 0 < len(review_text) <= MAX_REVIEW_CHARS and value["status"] != "incomplete"
+                and len(value["findings"]) < MAX_FINDINGS and time.monotonic() < deadline):
+            if cancel_event is not None and cancel_event.is_set():
+                raise PreflightError("preflight_cancelled")
+            # Credentials and the explicitly supplied client stay in the parent process.
+            review = asyncio.create_task(asyncio.to_thread(needle_finding, review_text, neural_critic))
+            try:
+                watched = {review} | ({cancellation} if cancellation is not None else set())
+                done, _ = await asyncio.wait(watched, timeout=max(0, deadline - time.monotonic()),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if cancellation is not None and cancellation in done:
+                    raise PreflightError("preflight_cancelled")
+                finding = review.result() if review in done else None
+                if finding:
+                    value["findings"].append({
+                        "code": "neural_needle_defect",
+                        "level": "error" if finding["severity"] == "fatal" else "warning",
+                        "message": FINDING_MESSAGES["neural_needle_defect"],
+                        "location": {"docx": "word/document.xml", "pptx": "ppt/slides", "pdf": "PDF 正文"}[format],
+                    })
+                    value["status"] = "issues_found"
+            finally:
+                # A sync callback controls its own transport timeout. The audit never waits
+                # past the job deadline or reports a late result after cancellation.
+                review.cancel()
         if include_roadshow_defense or draft_answers is not None or include_jury_rubric:
             effective_payload = (
                 report_payload
@@ -1159,8 +1212,14 @@ def _worker(upload: Path, output: Path, config: Path) -> int:
             raise PreflightError("preflight_input")
         options = json.loads(config.read_text(encoding="utf-8"))
         name, format, terms = validate_input(options.get("name"), options.get("format"), options.get("terms"))
-        value = _report(upload, name, format, terms)
-        encoded = _json({"ok": True, "result": value})
+        excerpt = [] if options.get("collectReviewText") is True else None
+        value = _report(upload, name, format, terms, excerpt=excerpt)
+        response = {"ok": True, "result": value}
+        encoded = _json(response)
+        if excerpt and value["status"] != "incomplete" and len(value["findings"]) < MAX_FINDINGS:
+            private_result = _json({**response, "reviewText": "\n".join(excerpt)})
+            if len(private_result) <= MAX_RESULT_BYTES:
+                encoded = private_result
         if len(encoded) > MAX_RESULT_BYTES:
             raise PreflightError("preflight_limits")
     except PreflightError as error:

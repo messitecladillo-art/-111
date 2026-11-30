@@ -11,6 +11,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
+from multi_agent.neural_model_presets import PRESET_BY_ID
 from shared.contracts import uuid_string
 from shared.errors import ApiError
 
@@ -38,6 +39,25 @@ ROLE_CAPABILITIES: dict[str, str] = {
 _STEP_ROLES = {f"{role}.{step}": role for role, steps in ROLE_STEPS.items() for step in steps}
 _MAX_REVISION = 2_147_483_647
 ServiceResolver = Callable[[str], Any]
+
+
+def hybrid_role_binding_plan() -> dict:
+    """Recommend workflow overrides and the separate synthetic respondent service.
+
+    Callers select their own saved service IDs and revisions before submitting a
+    modelPlan. Planning and any unlisted steps use their chosen frontier service.
+    """
+    def preset(preset_id: str) -> dict:
+        return {"presetId": preset_id, "model": PRESET_BY_ID[preset_id]["vllmServedModelName"]}
+
+    core = preset("evix-core-14b-flagship")
+    silicon = preset("evix-silicon-14b")
+    return {
+        "default": {"roleBinding": "all_roles", "selection": "frontier", "alternative": core},
+        "roles": {"reviewer": preset("evix-critic-v2-14b-grpo")},
+        "steps": {"survey.design_questionnaire": core, "writing.draft_report": preset("evix-humanizer-14b-grpo")},
+        "siliconPretest": {**silicon, "provenanceWarning": PRESET_BY_ID[silicon["presetId"]]["provenanceWarning"]},
+    }
 
 
 def _invalid(code: str = "invalid_model_plan") -> ApiError:
