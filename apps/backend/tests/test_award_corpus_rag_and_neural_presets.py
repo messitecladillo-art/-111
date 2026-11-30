@@ -112,15 +112,39 @@ def test_method_cooccurrence_ledger(tmp_path: Path):
 
 def test_neural_presets_and_silicon_calibration_loader(tmp_path: Path):
     all_presets = list_neural_model_presets()
-    assert len(all_presets) == len(EVIX_NEURAL_MODEL_PRESETS) >= 10
+    assert len(all_presets) == len(EVIX_NEURAL_MODEL_PRESETS) >= 12
     preset_ids = {p["presetId"] for p in all_presets}
-    assert {"evix-humanizer-14b-grpo", "evix-judge-32b", "evix-reranker-v2-m3", "evix-aigc-detector"} <= preset_ids
+    assert {
+        "evix-core-14b-flagship",
+        "evix-critic-v2-14b-grpo",
+        "evix-writer-v3-14b-grpo",
+        "evix-humanizer-14b-grpo",
+        "evix-silicon-14b",
+        "evix-judge-32b",
+        "evix-reranker-v2-m3",
+        "evix-aigc-detector",
+    } <= preset_ids
+
+    core = next(p for p in all_presets if p["presetId"] == "evix-core-14b-flagship")
+    assert core["verifiedBenchmarks"]["taskA_needleCriticF1"] == pytest.approx(0.9948)
+    assert core["verifiedBenchmarks"]["taskD_defectExcisionRate"] == pytest.approx(0.9600)
+    assert core["verifiedBenchmarks"]["taskD_hallucinatedDecPerPara"] == pytest.approx(0.02)
+
     reviewer_presets = list_neural_model_presets("reviewer_agent")
     assert all(p["roleBinding"] == "reviewer_agent" for p in reviewer_presets)
 
     hum_cfg = build_compatible_service_config("evix-humanizer-14b-grpo", "https://vllm.example.com/v1")
     assert hum_cfg["model"] == "evix-humanizer-14b"
     assert hum_cfg["roleBinding"] == "writing_agent"
+
+    w3_cfg = build_compatible_service_config("evix-writer-v3-14b-grpo", "https://vllm.example.com/v1")
+    assert w3_cfg["model"] == "evix-writer-v3-14b"
+    assert w3_cfg["roleBinding"] == "writing_agent"
+
+    c2_cfg = build_compatible_service_config("evix-critic-v2-14b-grpo", "https://vllm.example.com/v1/")
+    assert c2_cfg["provider"] == "compatible"
+    assert c2_cfg["baseUrl"] == "https://vllm.example.com/v1"
+    assert c2_cfg["model"] == "evix-critic-v2-14b"
 
     cfg = build_compatible_service_config("evix-critic-14b-grpo", "https://vllm.example.com/v1/")
     assert cfg["provider"] == "compatible"
