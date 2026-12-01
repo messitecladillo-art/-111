@@ -9,13 +9,22 @@ export type Memory = 'carry' | 'independent';
 export type RunSettings = { engine: Engine; memory: Memory; shuffleOptions: boolean; scenarios: Scenario[]; models: string[] };
 export type AnswerValue = string | string[] | number | null;
 export type SiliconAnswer = { questionId: string; value: AnswerValue; shown: boolean; refused: boolean; unclear: string };
-export type SiliconResponse = { personaId: string; scenarioId: string; model: string; status: 'ok' | 'failed' | 'outcome_unknown'; answers: SiliconAnswer[]; error?: string };
+export type SiliconResponse = { personaId: string; scenarioId: string; model: string; status: 'ok' | 'failed' | 'outcome_unknown'; answers: SiliconAnswer[]; error?: string; provenanceWarning?: string };
 export type SiliconRun = {
-  schema: 'silicon-run/v1'; classification: 'simulated'; id: string; createdAt: string; engine: Engine;
+  schema: 'silicon-run/v1'; classification: 'simulated'; id: string; createdAt: string; engine: Engine; provenanceWarning?: string;
   status?: 'ready' | 'failed' | 'cancelled' | 'outcome_unknown';
   questionnaire: { title: string; fingerprint: string; questions: number };
   attributes: PersonaAttribute[]; personas: Persona[]; settings: RunSettings; responses: SiliconResponse[]; notes: string[];
 };
+export const SILICON_PROVENANCE = 'evix_synthetic_reference_benchmark';
+export const SYNTHETIC_NOTICE = SILICON_PROVENANCE + '：本记录属于模拟问卷预测试，不能作为真人受访记录或正式调查数据。';
+
+/** Older simulated receipts carry only classification. Give their exports the same provenance boundary. */
+export function siliconProvenance(value: unknown): string {
+  return typeof value === 'string' && value.startsWith(SILICON_PROVENANCE) && value.length <= 400
+    ? value : SYNTHETIC_NOTICE;
+}
+
 export const DEMO_MODEL = '本地预测试推演';
 export const NO_SCENARIO: Scenario = { id: 'base', label: '基准', text: '' };
 
@@ -108,7 +117,7 @@ export function demoRun(design: Questionnaire, attributes: PersonaAttribute[], p
   }
   return {
     schema: 'silicon-run/v1', classification: 'simulated', id: `demo-${hash32(designFingerprint(design) + personas.length + now.toISOString()).toString(16)}`,
-    createdAt: now.toISOString(), engine: 'demo', questionnaire: { title: design.title, fingerprint: designFingerprint(design), questions: design.questions.length },
+    createdAt: now.toISOString(), engine: 'demo', provenanceWarning: SYNTHETIC_NOTICE, questionnaire: { title: design.title, fingerprint: designFingerprint(design), questions: design.questions.length },
     attributes, personas, settings: { ...settings, scenarios, models: [DEMO_MODEL] }, responses,
     notes: ['本地预测试推演生成的随机可复现答案，仅用于走查问卷逻辑、界面与分析流程；不代表任何真实人群，不能作为预测试结论或正式调查数据。'],
   };

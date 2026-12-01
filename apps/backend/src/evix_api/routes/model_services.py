@@ -10,6 +10,19 @@ def register_routes(app, *, settings, db, auth, lock_user, operation, settings_i
     def services(user=Depends(auth), session=Depends(db)):
         return service.services(user=user, session=session)
 
+    @app.get('/api/services/neural-presets')
+    def neural_presets(role_binding: str | None = None, user=Depends(auth)):
+        return service.neural_presets(role_binding)
+
+    @app.post('/api/services/neural-presets/config')
+    async def neural_service_config(request: Request, user=Depends(auth)):
+        data = await body(request, ('presetId', 'baseUrl'), ('maxOutputTokens',), limit=2048)
+        return service.neural_service_config(data)
+
+    @app.get('/api/services/hybrid-plan')
+    def hybrid_plan(user=Depends(auth)):
+        return service.hybrid_plan()
+
     @app.post('/api/services', status_code=201)
     async def create_service(request: Request, user=Depends(auth), session=Depends(db)):
         data = await body(request, ('label', 'provider', 'baseUrl', 'model', 'maxOutputTokens', 'capabilities', 'apiKey', 'idempotencyKey'), limit=8192)

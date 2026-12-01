@@ -6528,6 +6528,11 @@ def run_preflight_audit(payload: dict[str, Any] | None) -> dict[str, Any]:
             "正赛提交前建议在文末附录补充第十七届要求的辅助工具使用范围核查声明（人机协同台账）。",
         )
 
+    return summarize_checks(checks)
+
+
+def summarize_checks(checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Score the combined check list using the gate's severity weights."""
     errors = sum(1 for c in checks if c["severity"] == "error")
     warnings = sum(1 for c in checks if c["severity"] == "warn")
     infos = sum(1 for c in checks if c["severity"] == "info")

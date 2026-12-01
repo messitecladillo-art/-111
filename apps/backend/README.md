@@ -77,6 +77,26 @@ can use this fixture. OTPs are not returned by the API or emitted in application
 logs. Fixture mode is explicitly returned by session/health as `local_test` and
 is not a claim of successful external mail or model delivery.
 
+## EVI-X neural services
+
+Signed-in clients can query `GET /api/services/neural-presets` and filter by `role_binding`. The eight catalog entries include benchmark metadata and their artifact paths. `POST /api/services/neural-presets/config` accepts a catalog `presetId` and an operator-approved HTTPS `baseUrl`. Add the API key and an idempotency UUID to the returned `serviceConfig` to save it through `POST /api/services`. `GET /api/services/hybrid-plan` recommends role and step overrides for a frontier default and identifies the separate silicon respondent service. Config previews and recommendations run offline.
+
+Topic, questionnaire, and sampling prompts consult the Stage 1 SQLite blueprint index when installed. Set `EVIX_AWARD_RAG_DB_PATH` to select a specific file. The default locations are `corpus-source/award-rag/` and `~/evix-a100-studio/deliverables/stage1_corpus_rag/`. Prompt retrieval uses lexical matches and method co-occurrences, without a GPU or query encoder. The historical cases are methodology references. The active project's survey evidence must come from its own fieldwork.
+
+For a silicon questionnaire run, `EVIX_SILICON_CALIBRATION_PATH` can select a Stage 3 profile. Compatible services use its temperature (built-in default 0.8), with 1.2 for the served Silicon and Core adapters. Synthetic run receipts and exports carry `evix_synthetic_reference_benchmark` and a non-fieldwork warning.
+
+To opt into one model review in a trusted application after authorizing transmission of the draft, supply a synchronous critic callback or construct one from a configured endpoint. The callback receives OpenAI-style system and user messages and returns the needle-defect JSON object or its JSON text.
+
+```python
+from application.providers import compatible_neural_critic
+from multi_agent.agents.writing_agent.services.pre_submission_gate import run_preflight_audit
+
+critic = compatible_neural_critic(settings, base_url=approved_base_url, api_key=service_key)
+gate = run_preflight_audit(draft, neural_critic=critic)
+```
+
+In async code, run the synchronous draft gate with `asyncio.to_thread`. Reviewer tools `audit_draft_compliance` and `audit_bytes` accept the same `neural_critic` keyword. The model sees up to the first 12,000 characters, and a finding must quote that excerpt. Structured gates retain the quoted evidence and fix instruction. File preflight returns a generic finding so private text stays out of the upload receipt. Omitting the callback, an unavailable endpoint, or an invalid response yields the deterministic result.
+
 ## Security and persistence
 
 Production cookies are host-only, Secure, HttpOnly, SameSite=Strict. Mutation

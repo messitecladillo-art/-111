@@ -31,3 +31,8 @@ test-results/
 
 # Historical practice bank: third-party material, served only from a private server path
 apps/frontend/data/net-exam-bank.json
+
+# Private offline award corpus installed by the Drive sync utility
+/corpus-source/award-rag/*.sqlite*
+/corpus-source/award-rag/*.npz
+/corpus-source/award-rag/.evix-sync-*

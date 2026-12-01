@@ -193,7 +193,7 @@ class TemporarySubmissionPreflights:
             source_hash = hashlib.sha256(content).hexdigest()
 
             async def watch_disconnect():
-                while True:
+                while not cancelled.is_set():
                     await asyncio.sleep(0.1)
                     if await request.is_disconnected():
                         cancelled.set()

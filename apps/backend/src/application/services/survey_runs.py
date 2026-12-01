@@ -49,7 +49,8 @@ class SurveyRunService:
         """Run one persona × scenario × model; returns (response, provider calls). Never raises."""
         meta, config, key = service
         design, calls = (plan['design'], 0)
-        response = {'personaId': persona['id'], 'scenarioId': scenario['id'] if scenario else 'base', 'model': meta['name'], 'status': 'ok', 'answers': []}
+        response = {'personaId': persona['id'], 'scenarioId': scenario['id'] if scenario else 'base', 'model': meta['name'], 'status': 'ok', 'answers': [],
+                    'provenanceWarning': silicon.SYNTHETIC_NOTICE}
 
         async def ask(message, spec):
             nonlocal calls
@@ -58,6 +59,8 @@ class SurveyRunService:
             calls += 1
             try:
                 async with asyncio.timeout(self.settings.silicon_call_seconds):
+                    if config.get('provider') == 'compatible':
+                        spec['temperature'] = silicon.respondent_temperature(plan, config.get('model'))
                     raw = await self.generator.answer(config, key, message, spec)
             except ProviderFailure as error:
                 if error.code in ('authentication_failed', 'redirect_blocked', 'input_too_large'):

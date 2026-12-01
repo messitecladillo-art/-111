@@ -1,6 +1,10 @@
 from sqlalchemy import select, func
 from shared.errors import ApiError
-from shared.contracts import uuid_string, integer
+from application.agent_model_bindings import hybrid_role_binding_plan
+from multi_agent.neural_model_presets import (
+    NEURAL_PRESETS_SCHEMA_VERSION, PRESET_BY_ID, build_compatible_service_config, list_neural_model_presets,
+)
+from shared.contracts import uuid_string, integer, text
 from infrastructure.database.models import Service, new_id
 from infrastructure.security import config_view, encrypt, decrypt
 
@@ -12,6 +16,37 @@ class ModelConfigurationService:
         self.operation = operation
         self.settings_input = settings_input
         self.owned_service = owned_service
+
+    def neural_presets(self, role_binding):
+        presets = list_neural_model_presets(role_binding, verified_only=True)
+        return {
+            "schema": NEURAL_PRESETS_SCHEMA_VERSION,
+            "presets": [{"provenanceWarning": None, **preset} for preset in presets],
+        }
+
+    def neural_service_config(self, data):
+        preset_id = text(data["presetId"], 120, 1)
+        base_url = text(data["baseUrl"], 512, 1)
+        preset = PRESET_BY_ID.get(preset_id)
+        if not preset or not preset.get("verifiedBenchmarks"):
+            raise ApiError(422, "unknown_neural_preset", "请选择已验证的专有模型。")
+        if not preset["serviceCapabilities"]:
+            raise ApiError(422, "unsupported_model_service", "该模型需要专用评分服务。")
+        tokens = integer(data["maxOutputTokens"], 128, 4096) if "maxOutputTokens" in data else None
+        try:
+            built = build_compatible_service_config(preset_id, base_url, max_output_tokens=tokens)
+        except ValueError:
+            raise ApiError(422, "destination_not_allowed", "服务地址未获运营者允许。") from None
+        config = {
+            "label": preset["displayName"], "capabilities": list(preset["serviceCapabilities"]),
+            **{key: built[key] for key in ("provider", "baseUrl", "model", "maxOutputTokens")},
+        }
+        self.settings_input(config)
+        return {"serviceConfig": config, "presetId": preset_id,
+                "roleBinding": built["roleBinding"], "recommendedTemperature": built["recommendedTemperature"]}
+
+    def hybrid_plan(self):
+        return {"plan": hybrid_role_binding_plan()}
 
     def services(self, *, user, session):
         return {'services': [config_view(s) for s in session.execute(select(Service).where(Service.user_id == user.id, Service.deleted.is_(False))).scalars()]}
