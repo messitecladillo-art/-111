@@ -1,6 +1,6 @@
 from .base import Base, now, new_id
 from datetime import datetime
-from sqlalchemy import String, Integer, DateTime, ForeignKey, UniqueConstraint, JSON
+from sqlalchemy import Boolean, String, Integer, DateTime, ForeignKey, UniqueConstraint, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
 class SiliconRun(Base):
@@ -38,6 +38,9 @@ class SurveyRelease(Base):
     status: Mapped[str] = mapped_column(String(16), default='open')
     response_count: Mapped[int] = mapped_column(Integer, default=0)
     response_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    max_responses: Mapped[int] = mapped_column(Integer, default=5000)
+    per_ip_limit: Mapped[int] = mapped_column(Integer, default=10)
+    quota_rules: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -50,4 +53,7 @@ class SurveyResponse(Base):
     payload_hash: Mapped[str] = mapped_column(String(64))
     answers: Mapped[dict] = mapped_column(JSON)
     visibility: Mapped[dict] = mapped_column(JSON)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ip_hmac: Mapped[str] = mapped_column(String(64), default='')
+    attention_passed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

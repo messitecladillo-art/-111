@@ -1,6 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type {
+  ClaimGuestDraftResult,
+  CloudClaimMutateFn,
+  CloudClaimReadFn,
+} from "@/lib/agent/cloud-project-claim";
 import type { AiBlindComplianceLedger } from "@/lib/blind-and-ai-compliance-ledger";
 import type { CitationProvenanceLedger } from "@/lib/citation-provenance-ledger";
 import type { CompetitionSubmissionManifest } from "@/lib/competition-submission-bundle";
@@ -44,10 +49,21 @@ export const EDITION17_SUBMISSION_BUNDLE_PIECES = [
   },
 ] as const;
 
+export type CloudProjectOption = {
+  id: string;
+  title: string;
+  revision?: number;
+};
+
 export type OfficeFileLibraryProps = {
   content?: EditorContent | null;
   questionnaire?: Questionnaire | null;
   onUpdateContent?: (next: EditorContent) => boolean;
+  projectId?: string | null;
+  projects?: readonly CloudProjectOption[];
+  mutate?: CloudClaimMutateFn;
+  read?: CloudClaimReadFn;
+  onClaimedToCloud?: (result: ClaimGuestDraftResult) => void;
 };
 
 type ExecutiveBriefModuleType = typeof import("@/lib/executive-policy-brief");
@@ -57,6 +73,7 @@ type FdrTriangulationModuleType = typeof import("@/lib/fdr-and-triangulation-wea
 type ConsistencyLedgerModuleType = typeof import("@/lib/cross-chapter-consistency-ledger");
 type PageBudgetModuleType = typeof import("@/lib/page-budget-and-density-planner");
 type CitationProvenanceModuleType = typeof import("@/lib/citation-provenance-ledger");
+type CloudProjectClaimModuleType = typeof import("@/lib/agent/cloud-project-claim");
 
 type TriangulationAppendixBundle = {
   section: EditorContent["report"][number];
@@ -112,6 +129,14 @@ function loadCitationProvenanceModule(): Promise<CitationProvenanceModuleType> {
     citationModulePromise = import("@/lib/citation-provenance-ledger");
   }
   return citationModulePromise;
+}
+
+let cloudProjectClaimModulePromise: Promise<CloudProjectClaimModuleType> | null = null;
+function loadCloudProjectClaimModule(): Promise<CloudProjectClaimModuleType> {
+  if (!cloudProjectClaimModulePromise) {
+    cloudProjectClaimModulePromise = import("@/lib/agent/cloud-project-claim");
+  }
+  return cloudProjectClaimModulePromise;
 }
 
 type BundleReceipt = {
@@ -193,7 +218,16 @@ function recoveryDeadline(value: string | null, now: number) {
 function recoveryExpiredNow(value: string | null) { return value !== null && Date.parse(value) <= Date.now(); }
 async function digest(bytes: ArrayBuffer) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(n => n.toString(16).padStart(2, "0")).join(""); }
 
-export default function OfficeFileLibrary({ content = null, questionnaire = null, onUpdateContent }: OfficeFileLibraryProps = {}) {
+export default function OfficeFileLibrary({
+  content = null,
+  questionnaire = null,
+  onUpdateContent,
+  projectId = null,
+  projects,
+  mutate: externalMutate,
+  read: externalRead,
+  onClaimedToCloud,
+}: OfficeFileLibraryProps = {}) {
   const inputId = useId();
   const [files, setFiles] = useState<OfficeFile[]>([]);
   const [active, setActive] = useState<OfficeFile | null>(null);
@@ -238,6 +272,16 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
   const [remoteCitation, setRemoteCitation] = useState<CitationProvenanceLedger | null>(null);
   const [citationBusy, setCitationBusy] = useState<"preview" | "append" | "reorder" | null>(null);
   const [citationCopyStatus, setCitationCopyStatus] = useState("");
+  const [cloudProjects, setCloudProjects] = useState<CloudProjectOption[]>(() =>
+    projects ? [...projects] : [],
+  );
+  const [cloudClaimProjectId, setCloudClaimProjectId] = useState<string>(
+    () => (projectId ?? projects?.[0]?.id ?? "").trim(),
+  );
+  const [allowSectionMergeOpt, setAllowSectionMergeOpt] = useState<boolean>(true);
+  const [cloudClaimBusy, setCloudClaimBusy] = useState<"projects" | "claim" | null>(null);
+  const [cloudClaimReceipt, setCloudClaimReceipt] = useState<ClaimGuestDraftResult | null>(null);
+  const [cloudClaimError, setCloudClaimError] = useState<string>("");
   const [connection, setConnection] = useState<"loading" | "ready" | "unavailable" | "error" | "scope-blocked">("loading");
   const [storage, setStorage] = useState<Library["storage"] | null>(null);
   const [limits, setLimits] = useState<Limits>(DEFAULT_LIMITS);
@@ -253,6 +297,7 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
   const consistencyController = useRef<AbortController | null>(null);
   const pageBudgetController = useRef<AbortController | null>(null);
   const citationController = useRef<AbortController | null>(null);
+  const cloudClaimController = useRef<AbortController | null>(null);
   const scope = useRef(""), scopeBlocked = useRef(false), available = useRef(false);
   const identityTransition = useRef(false);
   const [identityFrozen, setIdentityFrozen] = useState(false);
@@ -341,7 +386,7 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
     let cancelled = false; alive.current = true;
     Promise.resolve().then(() => { if (!cancelled) void loadLibrary(); });
     const urls = blobUrls.current;
-    return () => { cancelled = true; alive.current = false; operation.current?.controller.abort(); operation.current = null; bundleController.current?.abort(); bundleController.current = null; briefController.current?.abort(); briefController.current = null; rehearsalController.current?.abort(); rehearsalController.current = null; complianceController.current?.abort(); complianceController.current = null; triangulationController.current?.abort(); triangulationController.current = null; consistencyController.current?.abort(); consistencyController.current = null; pageBudgetController.current?.abort(); pageBudgetController.current = null; citationController.current?.abort(); citationController.current = null; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort(); urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+    return () => { cancelled = true; alive.current = false; operation.current?.controller.abort(); operation.current = null; bundleController.current?.abort(); bundleController.current = null; briefController.current?.abort(); briefController.current = null; rehearsalController.current?.abort(); rehearsalController.current = null; complianceController.current?.abort(); complianceController.current = null; triangulationController.current?.abort(); triangulationController.current = null; consistencyController.current?.abort(); consistencyController.current = null; pageBudgetController.current?.abort(); pageBudgetController.current = null; citationController.current?.abort(); citationController.current = null; cloudClaimController.current?.abort(); cloudClaimController.current = null; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort(); urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
   }, [loadLibrary]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (pickedRef.current || operation.current?.kind === "upload") { event.preventDefault(); event.returnValue = ""; } };
@@ -359,8 +404,9 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
       consistencyController.current?.abort(); consistencyController.current = null;
       pageBudgetController.current?.abort(); pageBudgetController.current = null;
       citationController.current?.abort(); citationController.current = null;
+      cloudClaimController.current?.abort(); cloudClaimController.current = null;
       recoveryEpoch.current += 1; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort();
-      setIdentityFrozen(true); setBusy(null); setBundleBusy(false); setBriefBusy(null); setRehearsalBusy(false); setComplianceBusy(false); setTriangulationBusy(null); setConsistencyBusy(null); setPageBudgetBusy(null); setCitationBusy(null); setConnection("scope-blocked");
+      setIdentityFrozen(true); setBusy(null); setBundleBusy(false); setBriefBusy(null); setRehearsalBusy(false); setComplianceBusy(false); setTriangulationBusy(null); setConsistencyBusy(null); setPageBudgetBusy(null); setCitationBusy(null); setCloudClaimBusy(null); setConnection("scope-blocked");
       setRecoveryBusy(null);
       setError("身份恢复已启动，当前文件选择保留，所有文件请求已暂停。请先处理未保存内容，再手动刷新页面；不会自动切换文件归属。");
     };
@@ -1308,11 +1354,157 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
       if (alive.current) setCitationBusy(null);
     }
   }
+  async function loadCloudProjectsForClaim() {
+    if (
+      identityTransition.current ||
+      scopeBlocked.current ||
+      operation.current ||
+      cloudClaimController.current
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    cloudClaimController.current = controller;
+    setCloudClaimBusy("projects");
+    setCloudClaimError("");
+    try {
+      const res = await jsonRequest("/api/projects", controller.signal);
+      if (controller.signal.aborted || !alive.current) return;
+      const rawProjects = Array.isArray((res.value as { projects?: unknown })?.projects)
+        ? ((res.value as { projects: unknown[] }).projects ?? [])
+        : [];
+      const parsed: CloudProjectOption[] = [];
+      for (const item of rawProjects) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.id === "string" && rec.id.trim() && typeof rec.title === "string" && rec.title.trim()) {
+          parsed.push({
+            id: rec.id.trim(),
+            title: rec.title.trim(),
+            ...(typeof rec.revision === "number" ? { revision: rec.revision } : {}),
+          });
+        }
+      }
+      setCloudProjects(parsed);
+      if (parsed.length > 0 && !cloudClaimProjectId.trim()) {
+        setCloudClaimProjectId(parsed[0].id);
+      }
+      setNotice(
+        parsed.length > 0
+          ? `已读取 ${parsed.length} 个团队云端项目，可选择目标项目一键升舱同步本地草稿。`
+          : "当前账号下暂无已创建的团队云项目，请先前往项目页创建团队项目后再执行升舱。",
+      );
+    } catch (failure) {
+      if (!controller.signal.aborted && alive.current) {
+        const msg =
+          failure instanceof FileServiceError && (failure.status === 401 || failure.status === 403)
+            ? "请先完成团队邮箱登录（支持高校 .edu.cn 邮箱自助验证），再读取团队云项目列表。"
+            : failure instanceof Error
+              ? failure.message
+              : "暂时无法读取团队云项目列表，请核对登录状态后重试。";
+        setCloudClaimError(msg);
+      }
+    } finally {
+      if (cloudClaimController.current === controller) cloudClaimController.current = null;
+      if (alive.current) setCloudClaimBusy(null);
+    }
+  }
+  async function claimLocalDraftToCloudProject() {
+    if (
+      identityTransition.current ||
+      scopeBlocked.current ||
+      operation.current ||
+      bundleController.current ||
+      cloudClaimController.current
+    ) {
+      return;
+    }
+    const targetProjectId = (cloudClaimProjectId || projectId || "").trim();
+    if (!targetProjectId) {
+      setCloudClaimError("请先选择或输入目标团队云项目编号后再执行本地草稿升舱。");
+      return;
+    }
+    const controller = new AbortController();
+    cloudClaimController.current = controller;
+    setCloudClaimBusy("claim");
+    setCloudClaimError("");
+    setError("");
+    try {
+      const [resolved, loadedClaimMod] = await Promise.all([
+        resolveActiveDraft(controller.signal),
+        loadCloudProjectClaimModule(),
+      ]);
+      if (!resolved || controller.signal.aborted || identityTransition.current || scopeBlocked.current) {
+        return;
+      }
+
+      let activeMutate: CloudClaimMutateFn;
+      let activeRead: CloudClaimReadFn | undefined = externalRead;
+
+      if (externalMutate) {
+        activeMutate = externalMutate;
+      } else {
+        const sessionRes = await jsonRequest("/api/session", controller.signal);
+        const sessionObj = sessionRes.value as { authenticated?: unknown; csrfToken?: unknown };
+        if (!sessionObj?.authenticated || typeof sessionObj.csrfToken !== "string" || !sessionObj.csrfToken.trim()) {
+          if (alive.current) {
+            setCloudClaimError("请先完成团队邮箱登录（支持高校 .edu.cn 邮箱自助验证），再将本地草稿升舱至团队云项目。");
+          }
+          return;
+        }
+        const csrfToken = sessionObj.csrfToken.trim();
+        activeRead = async (path: string) => {
+          const r = await jsonRequest(path, controller.signal);
+          return r.value;
+        };
+        activeMutate = async (path: string, bodyPayload?: unknown, method = "POST") => {
+          const headers: Record<string, string> = {
+            Accept: "application/json",
+            "X-CSRF-Token": csrfToken,
+          };
+          if (bodyPayload !== undefined) {
+            headers["Content-Type"] = "application/json";
+          }
+          const r = await jsonRequest(path, controller.signal, {
+            method,
+            headers,
+            ...(bodyPayload === undefined ? {} : { body: JSON.stringify(bodyPayload) }),
+          });
+          return r.value;
+        };
+      }
+
+      const result = await loadedClaimMod.claimGuestDraftIntoCloudProject({
+        projectId: targetProjectId,
+        mutate: activeMutate,
+        ...(activeRead ? { read: activeRead } : {}),
+        questionnaire,
+        report: resolved.content,
+        allowSectionMerge: allowSectionMergeOpt,
+      });
+
+      if (controller.signal.aborted || !alive.current) return;
+      setCloudClaimReceipt(result);
+      setNotice(result.message);
+      onClaimedToCloud?.(result);
+    } catch (failure) {
+      if (!controller.signal.aborted && alive.current) {
+        setCloudClaimError(
+          failure instanceof Error
+            ? failure.message
+            : "本地草稿升舱同步未完成，本地草稿已完整保留，请核对目标项目权限或章节版本状态后重试。",
+        );
+      }
+    } finally {
+      if (cloudClaimController.current === controller) cloudClaimController.current = null;
+      if (alive.current) setCloudClaimBusy(null);
+    }
+  }
   function reconnectIdentity() {
-    if (identityTransition.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current || !window.confirm("清空本页的文件选择，并重新连接当前身份？不会删除本地原件或已保存版本。请勿将未确认归属的材料上传到新身份。")) return;
+    if (identityTransition.current || operation.current || bundleController.current || briefController.current || rehearsalController.current || complianceController.current || triangulationController.current || consistencyController.current || pageBudgetController.current || citationController.current || cloudClaimController.current || !window.confirm("清空本页的文件选择，并重新连接当前身份？不会删除本地原件或已保存版本。请勿将未确认归属的材料上传到新身份。")) return;
     recoveryEpoch.current += 1; recoveryListController.current?.abort(); recoveryDownloadController.current?.abort();
     scope.current = ""; scopeBlocked.current = false; available.current = false; pending.current = null; activeRef.current = null; pickedRef.current = null; conflict.current = "none"; modeRef.current = "new";
-    setFiles([]); setActive(null); setVersions([]); setRecoveries([]); setRecoveryStatus("loading"); setRecoveryBusy(null); setPicked(null); setMode("new"); setLabel(""); setConflictStep("none"); setStorage(null); setConnection("loading"); setBundleReceipt(null); setRemoteBrief(null); setBriefCopyStatus(""); setRemoteRehearsal(null); setRehearsalCopyStatus(""); setRemoteCompliance(null); setComplianceCopyStatus(""); setRemoteTriangulation(null); setTriangulationCopyStatus(""); setRemoteConsistency(null); setConsistencyCopyStatus(""); setRemotePageBudget(null); setPageBudgetCopyStatus(""); setRemoteCitation(null); setCitationCopyStatus("");
+    setFiles([]); setActive(null); setVersions([]); setRecoveries([]); setRecoveryStatus("loading"); setRecoveryBusy(null); setPicked(null); setMode("new"); setLabel(""); setConflictStep("none"); setStorage(null); setConnection("loading"); setBundleReceipt(null); setRemoteBrief(null); setBriefCopyStatus(""); setRemoteRehearsal(null); setRehearsalCopyStatus(""); setRemoteCompliance(null); setComplianceCopyStatus(""); setRemoteTriangulation(null); setTriangulationCopyStatus(""); setRemoteConsistency(null); setConsistencyCopyStatus(""); setRemotePageBudget(null); setPageBudgetCopyStatus(""); setRemoteCitation(null); setCitationCopyStatus(""); setCloudClaimReceipt(null); setCloudClaimError("");
     void loadLibrary();
   }
 
@@ -2573,6 +2765,194 @@ export default function OfficeFileLibrary({ content = null, questionnaire = null
                     {activeCitationLedger.markdown}
                   </pre>
                 </details>
+              </div>
+            )}
+          </div>
+        </details>
+        <details
+          aria-label="本地访客草稿一键升舱与分章无冲突合并面板"
+          data-testid="guest-cloud-claim-card"
+          open={Boolean(cloudClaimReceipt || cloudClaimError)}
+          style={{
+            padding: "10px 12px",
+            border: "1px solid var(--wb-line)",
+            borderRadius: "7px",
+            background: "var(--wb-well)",
+          }}
+        >
+          <summary
+            style={{
+              cursor: "pointer",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              fontSize: "13px",
+            }}
+          >
+            <strong>本地访客草稿一键升舱至团队云项目（多人分章无冲突协同）</strong>
+            <span style={{ fontSize: "12px", color: "var(--wb-accent)" }}>
+              {cloudClaimReceipt
+                ? `${cloudClaimReceipt.status === "claimed" ? "已升舱入库" : cloudClaimReceipt.status === "already_synced" ? "已与云端对齐" : "暂无可升舱草稿"} · 项目 ${cloudClaimReceipt.projectId}`
+                : "支持问卷与报告原子同步 · 单章节乐观无冲突合并"}
+            </span>
+          </summary>
+          <div style={{ display: "grid", gap: "10px", marginTop: "10px" }}>
+            <div
+              data-testid="section-cas-merge-guide"
+              style={{
+                padding: "10px 12px",
+                border: "1px solid var(--wb-line)",
+                borderRadius: "7px",
+                background: "var(--wb-solid)",
+                fontSize: "12px",
+                lineHeight: 1.7,
+              }}
+            >
+              <div>
+                <strong>赛队多人分章无冲突合并机制说明：</strong>
+                可将单机访客态试玩生成的调查问卷与研究报告草稿一键幂等同步至团队云项目版本库。报告提交默认启用单章节乐观无冲突合并（allowSectionMerge）：当多名队员分别修订互不重叠的报告章节（如队员甲完善抽样设计章、队员乙撰写计量实证章）时，云端基于共同基准版本自动合并非重叠章节修订并生成新版本；若同一章节被多人同时修改，则自动触发版本冲突保护以防覆盖丢稿，并可衔接指导教师分章审阅批注协同定稿。
+              </div>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+              {cloudProjects.length > 0 && (
+                <select
+                  data-testid="guest-cloud-project-select"
+                  aria-label="选择目标团队云项目"
+                  value={cloudClaimProjectId}
+                  disabled={!!busy || bundleBusy || cloudClaimBusy !== null || blocked || identityFrozen}
+                  onChange={event => setCloudClaimProjectId(event.target.value)}
+                  style={{
+                    flex: "1 1 220px",
+                    padding: "7px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--wb-line)",
+                    background: "var(--wb-solid)",
+                    color: "var(--wb-text)",
+                    fontSize: "12px",
+                  }}
+                >
+                  {cloudProjects.map(proj => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.title}（{proj.id}）
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                data-testid="guest-cloud-project-id-input"
+                aria-label="输入目标团队云项目编号"
+                value={cloudClaimProjectId}
+                disabled={!!busy || bundleBusy || cloudClaimBusy !== null || blocked || identityFrozen}
+                onChange={event => setCloudClaimProjectId(event.target.value)}
+                placeholder="输入或选择目标团队云项目编号"
+                style={{
+                  flex: "1 1 200px",
+                  padding: "7px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid var(--wb-line)",
+                  background: "var(--wb-solid)",
+                  color: "var(--wb-text)",
+                  fontSize: "12px",
+                }}
+              />
+              <button
+                type="button"
+                data-testid="guest-cloud-load-projects-btn"
+                disabled={!!busy || bundleBusy || cloudClaimBusy !== null || blocked || identityFrozen}
+                onClick={() => void loadCloudProjectsForClaim()}
+              >
+                {cloudClaimBusy === "projects" ? "正在读取云项目…" : "读取我的团队云项目"}
+              </button>
+            </div>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "12px",
+                cursor: "pointer",
+                padding: "8px 10px",
+                borderRadius: "6px",
+                border: "1px solid var(--wb-line)",
+                background: "var(--wb-solid)",
+              }}
+            >
+              <input
+                type="checkbox"
+                data-testid="guest-cloud-section-merge-checkbox"
+                aria-label="启用报告单章节乐观无冲突合并"
+                checked={allowSectionMergeOpt}
+                disabled={!!busy || bundleBusy || cloudClaimBusy !== null || blocked || identityFrozen}
+                onChange={event => setAllowSectionMergeOpt(event.target.checked)}
+              />
+              <span>
+                启用报告单章节乐观无冲突合并（不同队员修改互不重叠章节时自动合并入库，同一章节并发修改自动拦截保护）
+              </span>
+            </label>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+              <button
+                type="button"
+                className={styles.primary}
+                data-testid="claim-guest-draft-btn"
+                disabled={!!busy || bundleBusy || cloudClaimBusy !== null || blocked || identityFrozen}
+                onClick={() => void claimLocalDraftToCloudProject()}
+              >
+                {cloudClaimBusy === "claim" ? "正在原子同步至云项目…" : "一键将本地草稿升舱至团队云项目"}
+              </button>
+            </div>
+            {cloudClaimError && (
+              <div
+                role="alert"
+                data-testid="guest-cloud-claim-error"
+                style={{
+                  padding: "8px 10px",
+                  border: "1px solid var(--wb-risk)",
+                  borderRadius: "7px",
+                  background: "var(--wb-solid)",
+                  color: "var(--wb-risk)",
+                  fontSize: "12px",
+                }}
+              >
+                {cloudClaimError}
+              </div>
+            )}
+            {cloudClaimReceipt && (
+              <div
+                role="status"
+                data-testid="guest-cloud-claim-receipt"
+                style={{
+                  padding: "10px 12px",
+                  border: "1px solid var(--wb-line)",
+                  borderRadius: "7px",
+                  background: "var(--wb-solid)",
+                  fontSize: "12px",
+                  lineHeight: 1.7,
+                }}
+              >
+                <div>
+                  <strong>云项目升舱回执：</strong>
+                  {cloudClaimReceipt.message}
+                </div>
+                <div style={{ color: "var(--wb-muted)" }}>
+                  目标项目：{cloudClaimReceipt.projectId} · 问卷状态：
+                  {cloudClaimReceipt.questionnaireStatus === "saved"
+                    ? `已写入 v${cloudClaimReceipt.questionnaireRevision}`
+                    : cloudClaimReceipt.questionnaireStatus === "already_synced"
+                      ? `已对齐 v${cloudClaimReceipt.questionnaireRevision}`
+                      : "未含待同步问卷"}{" "}
+                  · 报告状态：
+                  {cloudClaimReceipt.reportStatus === "saved"
+                    ? `已写入 v${cloudClaimReceipt.reportRevision}`
+                    : cloudClaimReceipt.reportStatus === "already_synced"
+                      ? `已对齐 v${cloudClaimReceipt.reportRevision}`
+                      : "未含待同步报告"}
+                  {cloudClaimReceipt.mergedSectionIds.length > 0
+                    ? ` · 已无冲突合并 ${cloudClaimReceipt.mergedSectionIds.length} 个章节（${cloudClaimReceipt.mergedSectionIds.join("、")}）`
+                    : ""}
+                </div>
               </div>
             )}
           </div>

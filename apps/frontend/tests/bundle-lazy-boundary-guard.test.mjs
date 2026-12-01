@@ -4341,3 +4341,202 @@ test('(ex) Wave 45 five-flagship-route budget lock (/agent <= 28 mods < 380 KB, 
     assert.ok(tsBytes < maxTsBytes, `${entry} exceeded ${(maxTsBytes / 1024).toFixed(0)} KB TS/TSX (${(tsBytes / 1024).toFixed(1)} KB)`);
   }
 });
+
+// ============================================================================
+// Wave 46 (Phase 65 · SaaS Productization · 144 Guards · CloudProjectClaim/v1)
+// ============================================================================
+
+test('(ey) Wave 46 Cloud Project Convergence & Guest-Draft Claim engine (lib/agent/cloud-project-claim.ts) imposes 0.0 KB synchronous impact across all 17/17 App Router UI routes', () => {
+  const target = 'lib/agent/cloud-project-claim.ts';
+  assert.ok(fs.existsSync(path.join(FRONTEND_ROOT, target)), `${target} must exist on disk`);
+  const entries = [
+    ...discoverAllAppRouterPageEntries(),
+    'app/not-found.tsx',
+    'app/global-error.tsx',
+    'app/layout.tsx',
+    'app/error.tsx',
+  ];
+  for (const entry of entries) {
+    const closure = traceStaticValueClosure(entry);
+    assert.equal(
+      closure.parentByModule.has(target),
+      false,
+      `${entry} must not synchronously pull ${target} into cold-load bundle`,
+    );
+  }
+});
+
+test('(ez) Wave 46 WeChat Fieldwork QR Poster & Telemetry engine (lib/survey-qr-poster.ts) imposes 0.0 KB synchronous impact across all 17/17 App Router UI routes', () => {
+  const target = 'lib/survey-qr-poster.ts';
+  assert.ok(fs.existsSync(path.join(FRONTEND_ROOT, target)), `${target} must exist on disk`);
+  const entries = [
+    ...discoverAllAppRouterPageEntries(),
+    'app/not-found.tsx',
+    'app/global-error.tsx',
+    'app/layout.tsx',
+    'app/error.tsx',
+  ];
+  for (const entry of entries) {
+    const closure = traceStaticValueClosure(entry);
+    assert.equal(
+      closure.parentByModule.has(target),
+      false,
+      `${entry} must not synchronously pull ${target} into cold-load bundle`,
+    );
+  }
+});
+
+test('(fa) AgentShell.tsx and OfficeFileLibrary.tsx enforce zero static value imports to cloud-project-claim.ts', () => {
+  for (const hostRel of [
+    'components/agent/AgentShell.tsx',
+    'components/editors/OfficeFileLibrary.tsx',
+  ]) {
+    const closure = traceStaticValueClosure(hostRel);
+    assert.equal(
+      closure.parentByModule.has('lib/agent/cloud-project-claim.ts'),
+      false,
+      `${hostRel} must load lib/agent/cloud-project-claim.ts strictly on demand`,
+    );
+  }
+});
+
+test('(fb) SurveyCollection.tsx and PublicSurvey.tsx enforce zero static value imports to survey-qr-poster.ts', () => {
+  for (const hostRel of [
+    'components/survey/SurveyCollection.tsx',
+    'components/survey/PublicSurvey.tsx',
+  ]) {
+    const closure = traceStaticValueClosure(hostRel);
+    assert.equal(
+      closure.parentByModule.has('lib/survey-qr-poster.ts'),
+      false,
+      `${hostRel} must load lib/survey-qr-poster.ts strictly on demand`,
+    );
+  }
+});
+
+test('(fc) cloud-project-claim.ts exports complete CloudProjectClaim/v1 convergence and section-merge claim APIs with strict de-tech prose hygiene', () => {
+  const claimSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'lib/agent/cloud-project-claim.ts'), 'utf8');
+  for (const sym of [
+    'CLOUD_PROJECT_CLAIM_SCHEMA',
+    'LOCAL_AUTONOMOUS_GATEWAY_ENDPOINT',
+    'LOOPBACK_HOSTNAMES',
+    'isLoopbackHostname',
+    'isRealCloudProjectId',
+    'resolveAutonomousDispatchTarget',
+    'canonicalClaimJson',
+    'deriveClaimIdempotencyKey',
+    'isClaimableQuestionnaire',
+    'isClaimableReport',
+    'summarizeGuestDraftForClaim',
+    'hasClaimableGuestDraft',
+    'claimGuestDraftIntoCloudProject',
+  ]) {
+    assert.match(claimSrc, new RegExp(`export (?:const|(?:async )?function) ${sym}\\b`, 'u'), `cloud-project-claim.ts must export ${sym}`);
+  }
+  assert.match(claimSrc, /allowSectionMerge:\s*true/u);
+  assert.equal(/[\u3010\u3011\u300c\u300d\u300e\u300f]/u.test(claimSrc), false);
+  assert.equal(/#[0-9a-fA-F]{6}\b/u.test(claimSrc), false);
+  assert.equal(/\b(?:ReAct|DAG|BYOK|Bento|Track\s*[12])\b/u.test(claimSrc), false);
+  assert.equal(/\bp\s*=\s*0\.0+\b/iu.test(claimSrc), false);
+});
+
+test('(fd) agent-shell-cold-bridge.ts re-exports CloudProjectClaim/v1 APIs and exposes guardPublicAutonomous503Cold + executeShellCloudProjectClaimCold with pure prose hygiene', () => {
+  const bridgeSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'lib/agent/agent-shell-cold-bridge.ts'), 'utf8');
+  for (const sym of [
+    'CLOUD_PROJECT_CLAIM_SCHEMA',
+    'resolveAutonomousDispatchTarget',
+    'claimGuestDraftIntoCloudProject',
+    'guardPublicAutonomous503Cold',
+    'executeShellCloudProjectClaimCold',
+  ]) {
+    assert.match(bridgeSrc, new RegExp(`\\b${sym}\\b`, 'u'), `agent-shell-cold-bridge.ts must expose ${sym}`);
+  }
+  assert.equal(/[\u3010\u3011\u300c\u300d\u300e\u300f]/u.test(bridgeSrc), false);
+  assert.equal(/#[0-9a-fA-F]{6}\b/u.test(bridgeSrc), false);
+  assert.equal(/\b(?:ReAct|DAG|BYOK|Bento|Track\s*[12])\b/u.test(bridgeSrc), false);
+});
+
+test('(fe) AgentShell.tsx wires guardPublicAutonomous503Cold and executeShellCloudProjectClaimCold (evix:claim-guest-draft) while staying < 166,500 B with intact 4-bridge mounts', () => {
+  const shellSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'components/agent/AgentShell.tsx'), 'utf8');
+  const shellBytes = Buffer.byteLength(shellSrc, 'utf8');
+  assert.ok(shellBytes < 166_500, `AgentShell.tsx (${shellBytes} B) must stay < 166,500 B in Wave 46`);
+  assert.match(shellSrc, /guardPublicAutonomous503Cold/u);
+  assert.match(shellSrc, /executeShellCloudProjectClaimCold/u);
+  assert.match(shellSrc, /evix:claim-guest-draft/u);
+  for (const bridgeName of [
+    'LazyShellMotionBridge',
+    'LazyGenerationBridge',
+    'LiveChoreographyBridge',
+    'LazySectionRevisionBridge',
+  ]) {
+    assert.match(shellSrc, new RegExp(`<${bridgeName}\\b`, 'u'));
+  }
+});
+
+test('(ff) /services and /preflight preserve zero synchronous reachability to cloud-project-claim.ts, survey-qr-poster.ts, questionnaire.ts, and SubmissionPreflight.tsx', () => {
+  for (const entry of ['app/services/page.tsx', 'app/preflight/page.tsx']) {
+    const closure = traceStaticValueClosure(entry);
+    for (const deferred of [
+      'lib/agent/cloud-project-claim.ts',
+      'lib/survey-qr-poster.ts',
+      'lib/questionnaire.ts',
+      'components/preflight/SubmissionPreflight.tsx',
+    ]) {
+      assert.equal(
+        closure.parentByModule.has(deferred),
+        false,
+        `${entry} must not synchronously reach ${deferred}`,
+      );
+    }
+  }
+});
+
+test('(fg) Cumulative Wave 43-46 18-module cold isolation lock on /agent and AgentShell.tsx', () => {
+  const allEighteenSevered = [
+    'lib/report-blueprint.ts',
+    'lib/questionnaire.ts',
+    'lib/agent/report-eval-lite.ts',
+    'lib/agent/chat.ts',
+    'lib/report-numbering.ts',
+    'lib/agent/report-work.ts',
+    'lib/agent/router-exec.ts',
+    'lib/agent/glyphs.ts',
+    'components/agent/threads.ts',
+    'lib/agent/model-routing.ts',
+    'lib/agent/rooms.ts',
+    'lib/agent/research-stages.ts',
+    'components/agent/code-view.ts',
+    'lib/agent/research-navigation.ts',
+    'components/workbench/shell-kit.tsx',
+    'components/brand/BrandMark.tsx',
+    'lib/agent/cloud-project-claim.ts',
+    'lib/survey-qr-poster.ts',
+    'lib/agent/agent-shell-cold-bridge.ts',
+  ];
+  for (const entry of ['app/agent/page.tsx', 'components/agent/AgentShell.tsx']) {
+    const closure = traceStaticValueClosure(entry);
+    const leaks = allEighteenSevered.filter(target => closure.parentByModule.has(target));
+    assert.deepEqual(leaks, [], `${entry} leaked severed cold modules: ${leaks.join(', ')}`);
+  }
+});
+
+test('(fh) Wave 46 SaaS productization 5-route budget lock (/agent <= 28 mods < 380 KB, /preflight <= 2 mods < 2 KB, / <= 12 mods < 50 KB, /workspace <= 15 mods < 115 KB, /agent/workspace <= 4 mods < 2 KB TS/TSX)', () => {
+  const routeCaps = [
+    ['app/agent/page.tsx', 28, 380 * 1024],
+    ['app/preflight/page.tsx', 2, 2 * 1024],
+    ['app/page.tsx', 12, 50 * 1024],
+    ['app/workspace/page.tsx', 15, 115 * 1024],
+    ['app/agent/workspace/page.tsx', 4, 2 * 1024],
+  ];
+  for (const [entry, maxMods, maxTsBytes] of routeCaps) {
+    const closure = traceStaticValueClosure(entry);
+    const localModules = [...closure.parentByModule.keys()].filter(rel =>
+      fs.existsSync(path.join(FRONTEND_ROOT, rel)),
+    );
+    const tsBytes = localModules
+      .filter(rel => /\.(?:ts|tsx|js|mjs)$/u.test(rel))
+      .reduce((sum, rel) => sum + fs.statSync(path.join(FRONTEND_ROOT, rel)).size, 0);
+    assert.ok(localModules.length <= maxMods, `${entry} exceeded ${maxMods} local modules (${localModules.length})`);
+    assert.ok(tsBytes < maxTsBytes, `${entry} exceeded ${(maxTsBytes / 1024).toFixed(0)} KB TS/TSX (${(tsBytes / 1024).toFixed(1)} KB)`);
+  }
+});

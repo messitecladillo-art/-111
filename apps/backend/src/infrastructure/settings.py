@@ -64,6 +64,17 @@ class Settings(BaseSettings):
     # only to signed-in invited members when an operator configures a path.
     net_exam_bank_path: Path | None = None
 
+    # SaaS productization controls: .edu.cn campus self-signup (enabled by default), team trial credits,
+    # managed Multi-LoRA vLLM gateway + elastic cloud fallback, object store, and headless layout renderer.
+    allow_edu_cn_self_signup: bool = True
+    default_team_trial_credits: int = 200
+    managed_vllm_base_url: str = ""
+    managed_vllm_api_key: str = Field(default="", repr=False)
+    managed_fallback_provider: Literal["", "deepseek", "qwen", "openai"] = ""
+    managed_fallback_api_key: str = Field(default="", repr=False)
+    object_store_dir: Path = Path(".local/object-store")
+    libreoffice_binary: str = ""
+
     @model_validator(mode="after")
     def valid(self):
         if not self.database_url.startswith("postgresql+psycopg://"):
@@ -125,9 +136,40 @@ class Settings(BaseSettings):
             raise ValueError("Invalid LaTeX compile bounds")
         if self.net_exam_bank_path is not None and not self.net_exam_bank_path.parts:
             raise ValueError("Invalid practice bank path")
+        if not 0 <= self.default_team_trial_credits <= 100000:
+            raise ValueError("Invalid default team trial credits")
+        if not self.object_store_dir.parts or ".." in self.object_store_dir.parts:
+            raise ValueError("Invalid object store directory")
+        if self.libreoffice_binary and (
+            not Path(self.libreoffice_binary).is_absolute()
+            or Path(self.libreoffice_binary).name.lower() not in ("soffice", "soffice.exe", "libreoffice", "libreoffice.exe")
+        ):
+            raise ValueError("LibreOffice requires an absolute soffice/libreoffice executable path")
+        if self.managed_vllm_base_url:
+            if self.managed_vllm_base_url not in self.compatible_bases:
+                self.compatible_bases = [*self.compatible_bases, self.managed_vllm_base_url]
         for base in self.compatible_bases:
             validate_base("compatible", base, {"compatible": tuple(self.compatible_bases)})
         return self
+
+
+def is_edu_cn_email(email: str) -> bool:
+    """True when a normalized email belongs to an accredited Chinese higher-education domain (*.edu.cn)."""
+    try:
+        cleaned = normalize_email(email)
+    except ValueError:
+        return False
+    _, domain = cleaned.split("@", 1)
+    return domain == "edu.cn" or (domain.endswith(".edu.cn") and len(domain) > len(".edu.cn"))
+
+
+def is_admitted_account(settings: Settings, email: str, invite_id: str | None) -> bool:
+    """Unified admission check across sign-in, session cookies, and team member invitations."""
+    if email in settings.invited_emails or invite_id is not None:
+        return True
+    if settings.allow_edu_cn_self_signup and is_edu_cn_email(email):
+        return True
+    return False
 
 
 def normalize_email(email: str) -> str:

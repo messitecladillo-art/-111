@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session as DBSession
 from shared.errors import ApiError
 from infrastructure.database.models import User, Session, now
 from infrastructure.security import keyed
+from infrastructure.settings import is_admitted_account
 
 from functools import partial
 from types import SimpleNamespace
@@ -46,8 +47,8 @@ def create_dependencies(settings, engine):
         user = None
         if row is not None and row.revoked_at is None and row.expires_at > now():
             user = session.get(User, row.user_id)
-        # Admitted: an address on the operator's list, or an account registered by invitation code.
-        if user is None or (user.email not in settings.invited_emails and user.invite_id is None):
+        # Admitted: operator list, invitation code, or enabled *.edu.cn campus self-signup.
+        if user is None or not is_admitted_account(settings, user.email, user.invite_id):
             if required:
                 raise ApiError(401, "session_required", "请先登录。")
             return None, None

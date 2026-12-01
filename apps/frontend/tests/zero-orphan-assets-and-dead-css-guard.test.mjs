@@ -309,6 +309,8 @@ const FRONTEND_PERMANENT_CI_GUARDS = [
   'apps/frontend/tests/fourway-scm-budget-and-85-bijection-guard.test.mjs',
   'apps/frontend/tests/uplift-qini-and-conjoint-wtp-guard.test.mjs',
   'apps/frontend/tests/uplift-conjoint-citation-and-88-bijection-guard.test.mjs',
+  'apps/frontend/tests/neural-presets-credit-wallet-and-edu-auth-guard.test.mjs',
+  'apps/frontend/tests/wechat-fieldwork-poster-and-wps-page-guard.test.mjs',
 ];
 
 const BACKEND_PERMANENT_CI_GUARDS = [
@@ -392,6 +394,10 @@ const BACKEND_PERMANENT_CI_GUARDS = [
   'apps/backend/tests/test_gbt7714_citation_provenance_and_order_guard.py',
   'apps/backend/tests/test_uplift_conjoint_wtp_and_citation_fabrication_redteam_guard.py',
   'apps/backend/tests/test_80be_138_guards_24_methods_26_plots_15500_tests_guard.py',
+  'apps/backend/tests/test_saas_credit_ledger_and_edu_signup_guard.py',
+  'apps/backend/tests/test_report_section_cas_merge_and_advisor_comments_guard.py',
+  'apps/backend/tests/test_durable_worker_object_store_and_gc_guard.py',
+  'apps/backend/tests/test_wechat_fieldwork_antispam_quota_and_page_verifier_guard.py',
 ];
 
 function detectFocusOnlyLeaks(relPath, sourceText) {
@@ -426,7 +432,7 @@ function detectFocusOnlyLeaks(relPath, sourceText) {
   return leaks;
 }
 
-test('138/138 permanent CI guard milestone meta-registry lock (58 Frontend + 80 Backend): all 138 suites exist, >= 1,000 bytes, and zero .only focus traps', () => {
+test('144/144 permanent CI guard milestone meta-registry lock (60 Frontend + 84 Backend): all 144 suites exist, >= 1,000 bytes, and zero .only focus traps', () => {
   // Self-check focus-leak detector on positive and comment-safe fixtures
   assert.equal(detectFocusOnlyLeaks('sample.mjs', '// comment about focused runner\ntest("ok", () => {});').length, 0);
   assert.equal(detectFocusOnlyLeaks('trap.mjs', ['test', '.only("leak", () => {});'].join('')).length, 1);
@@ -434,16 +440,16 @@ test('138/138 permanent CI guard milestone meta-registry lock (58 Frontend + 80 
   assert.equal(detectFocusOnlyLeaks('trap3.mjs', ['it', '.only("case", () => {});'].join('')).length, 1);
   assert.equal(detectFocusOnlyLeaks('trap.py', ['@pytest.mark', '.only\ndef test_x(): pass'].join('')).length, 1);
 
-  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 58, 'Expected exact 58 Frontend Permanent CI Guards');
-  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 80, 'Expected exact 80 Backend Permanent CI Guards');
+  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 60, 'Expected exact 60 Frontend Permanent CI Guards');
+  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 84, 'Expected exact 84 Backend Permanent CI Guards');
 
-  const all138Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
-  assert.equal(new Set(all138Guards).size, 138, 'Expected exact 138 unique Permanent CI Guard files');
+  const all144Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
+  assert.equal(new Set(all144Guards).size, 144, 'Expected exact 144 unique Permanent CI Guard files');
 
   const missingOrUndersized = [];
   const focusLeaks = [];
 
-  for (const relPath of all138Guards) {
+  for (const relPath of all144Guards) {
     const fullPath = path.join(REPO_ROOT, ...relPath.split('/'));
     if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
       missingOrUndersized.push(`${relPath} (missing on disk)`);
@@ -460,11 +466,73 @@ test('138/138 permanent CI guard milestone meta-registry lock (58 Frontend + 80 
   assert.deepEqual(
     missingOrUndersized,
     [],
-    `All 138/138 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
+    `All 144/144 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
   );
   assert.deepEqual(
     focusLeaks,
     [],
-    `Zero .only focus-leak traps allowed in any of the 138 permanent CI guard suites: ${focusLeaks.join(', ')}`,
+    `Zero .only focus-leak traps allowed in any of the 144 permanent CI guard suites: ${focusLeaks.join(', ')}`,
   );
+});
+
+test('editor-export buildDocx & buildDualVolumeDocx enforce WPS/Word <w:updateFields w:val="true"/>, zh-CN themeFontLang, CJK fontTable fallback, and dirty TOC/PAGE fields', async () => {
+  const { default: JSZip } = await import('jszip');
+  const { createEditorContent } = await import('../lib/editor-model.ts');
+  const { buildDualVolumeDocx } = await import('../lib/editor-export.ts');
+
+  const content = createEditorContent();
+  content.report.push({
+    id: 'appendix-q1',
+    title: '附录一 调查问卷与编码表',
+    body: '本附录汇总调查问卷题项与变量编码说明。',
+    source: '课题组整理',
+  });
+
+  const dual = await buildDualVolumeDocx(content, content, {
+    includeCover: true,
+    includeToc: true,
+    firstLineChars: 2,
+    numberPages: true,
+  });
+
+  for (const [volLabel, blob] of [
+    ['mainDocx', dual.mainDocx],
+    ['appendixDocx', dual.appendixDocx],
+  ]) {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const settingsXml = await zip.file('word/settings.xml').async('string');
+    assert.match(
+      settingsXml,
+      /<w:updateFields w:val="true"\/>/u,
+      `${volLabel} word/settings.xml must contain explicit <w:updateFields w:val="true"/> for WPS & Word auto-TOC refresh`,
+    );
+    assert.match(
+      settingsXml,
+      /<w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"\/>/u,
+      `${volLabel} word/settings.xml must declare East Asian zh-CN themeFontLang`,
+    );
+
+    const fontTableXml = await zip.file('word/fontTable.xml').async('string');
+    assert.match(fontTableXml, /<w:font w:name="宋体">[\s\S]*?SimSun[\s\S]*?Noto Serif CJK SC/u);
+    assert.match(fontTableXml, /<w:font w:name="黑体">[\s\S]*?SimHei[\s\S]*?Noto Sans CJK SC/u);
+    assert.match(fontTableXml, /<w:font w:name="Times New Roman">/u);
+
+    const docXml = await zip.file('word/document.xml').async('string');
+    assert.match(docXml, /<w:pgSz w:w="11906" w:h="16838"/u);
+    assert.match(docXml, /<w:pgMar [^>]*w:top="1440"[^>]*w:right="1803"[^>]*w:bottom="1440"[^>]*w:left="1803"/u);
+    assert.doesNotMatch(docXml, /<w:fldChar\s+w:fldCharType="begin"\s*\/>/u, `${volLabel} fields must carry w:dirty="true"`);
+    if (volLabel === 'mainDocx') {
+      assert.match(docXml, /<w:docPartGallery w:val="Table of Contents"\/>/u);
+      assert.match(docXml, /TOC \\h \\o &quot;1-3&quot;/u);
+    }
+
+    const footerNames = Object.keys(zip.files).filter((n) => /^word\/footer\d+\.xml$/u.test(n));
+    assert.ok(footerNames.length >= 1);
+    for (const fName of footerNames) {
+      const fXml = await zip.file(fName).async('string');
+      if (fXml.includes('PAGE')) {
+        assert.match(fXml, /<w:fldChar w:fldCharType="begin" w:dirty="true"\/>/u);
+      }
+    }
+  }
 });

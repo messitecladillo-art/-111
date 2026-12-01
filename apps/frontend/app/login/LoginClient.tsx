@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { parseSession } from '@evix/shared';
 import { errorMessage, hostedRequest } from '@/components/hosted/api-client';
+import { isEduCnEmail, parseAdmissionPolicy, type AdmissionPolicyView } from '@/components/hosted/HostedLogin';
 import { useHostedSession } from '@/components/hosted/HostedSession';
 import { HostedReceipt } from '@/components/hosted/HostedFrame';
 import { useContentReveal, useKeyedListMotion } from '@/components/motion/useWorkspaceMotion';
@@ -53,6 +54,8 @@ export default function LoginClient() {
   const [invite, setInvite] = useState('');
   const [code, setCode] = useState('');
   const [challenge, setChallenge] = useState('');
+  const [pledged, setPledged] = useState(true);
+  const [policy, setPolicy] = useState<AdmissionPolicyView>({ allowEduCnSelfSignup: false, defaultTrialCredits: 0 });
   const [resendCooldown, setResendCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -63,6 +66,21 @@ export default function LoginClient() {
   const sentEmail = useRef('');
 
   useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void hostedRequest('/api/auth/admission-policy')
+        .then(raw => {
+          if (active) setPolicy(parseAdmissionPolicy(raw));
+        })
+        .catch(() => {});
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     if (resendCooldown <= 0) return;
     const timer = window.setInterval(() => {
       setResendCooldown(prev => (prev <= 1 ? 0 : prev - 1));
@@ -70,6 +88,7 @@ export default function LoginClient() {
     return () => window.clearInterval(timer);
   }, [resendCooldown]);
 
+  const eduEligible = policy.allowEduCnSelfSignup && isEduCnEmail(email);
   const destination = queryNext ?? locationNext ?? (referrerAgent ? '/agent' : '/projects');
   const fromAgent = destination === '/agent' || destination.startsWith('/agent/') || destination.startsWith('/agent?') || destination.startsWith('/agent#');
 
@@ -81,6 +100,10 @@ export default function LoginClient() {
 
   async function send(e: FormEvent) {
     e.preventDefault();
+    if (!pledged) {
+      setError('请先勾选确认学术诚信与一手数据真实性承诺。');
+      return;
+    }
     if (challenge && resendCooldown > 0) return;
     setBusy(true);
     setError('');
@@ -95,7 +118,11 @@ export default function LoginClient() {
       setChallenge(result.challengeId);
       setResendCooldown(RESEND_SECONDS);
       setCode('');
-      setNotice('受邀邮箱或凭有效邀请码注册的邮箱将收到验证码，十分钟内有效；60 秒后可重新获取。');
+      setNotice(
+        eduEligible
+          ? '已识别高校 .edu.cn 邮箱，验证码已发送（十分钟内有效；60 秒后可重新获取）。'
+          : '受邀邮箱或凭有效邀请码注册的邮箱将收到验证码，十分钟内有效；60 秒后可重新获取。',
+      );
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -105,6 +132,10 @@ export default function LoginClient() {
 
   async function verify(e: FormEvent) {
     e.preventDefault();
+    if (!pledged) {
+      setError('请先勾选确认学术诚信与一手数据真实性承诺。');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -142,7 +173,7 @@ export default function LoginClient() {
         <div className="hosted-steps" ref={steps}>
           <i className="hosted-step-marker" data-motion-marker aria-hidden="true" hidden />
           <span data-motion-id="email" data-active={!challenge} aria-current={!challenge ? 'step' : undefined}>
-            01 邮箱与邀请码
+            01 邮箱与准入
           </span>
           <span data-motion-id="verify" data-active={!!challenge} aria-current={challenge ? 'step' : undefined}>
             02 验证身份
@@ -156,6 +187,12 @@ export default function LoginClient() {
         )}
       </div>
       <div>
+        {policy.allowEduCnSelfSignup && (
+          <p className="hosted-notice" role="status" data-testid="edu-cn-admission-banner">
+            高校师生自助准入已开启：持有 .edu.cn 教育网邮箱可免邀请码直接获取验证码注册
+            {policy.defaultTrialCredits > 0 ? `，新建赛队默认获赠 ${policy.defaultTrialCredits} 点初始研究额度。` : '。'}
+          </p>
+        )}
         <form onSubmit={send} aria-busy={busy}>
           <label>
             邮箱
@@ -175,13 +212,13 @@ export default function LoginClient() {
             />
           </label>
           <label>
-            邀请码（首次注册时填写）
+            {eduEligible ? '邀请码（已识别 .edu.cn 高校邮箱，可免填）' : '邀请码（非高校自助准入首次注册时填写）'}
             <input
               value={invite}
               maxLength={64}
               autoComplete="off"
               spellCheck={false}
-              placeholder="例如 ABCD-EFGH-JKMN"
+              placeholder={eduEligible ? '高校邮箱免填邀请码' : '例如 ABCD-EFGH-JKMN'}
               disabled={busy}
               onChange={e => {
                 setInvite(e.target.value);
@@ -191,10 +228,25 @@ export default function LoginClient() {
               }}
             />
           </label>
+          <div className="hosted-notice" data-testid="academic-integrity-pledge">
+            <label>
+              <input
+                type="checkbox"
+                checked={pledged}
+                disabled={busy}
+                onChange={e => {
+                  setPledged(e.target.checked);
+                  if (e.target.checked) setError('');
+                }}
+              />
+              学术诚信与一手数据承诺：本人承诺遵守全国大学生市场调查与分析大赛学术规范，平台生成的模拟预测试样本仅用于问卷信效度探针与流程检验，绝不冒充真实受访者一手抽样数据提交评审。
+            </label>
+          </div>
           <button
+            type="submit"
             className="hosted-secondary"
             data-pending={busy || undefined}
-            disabled={busy || !email.trim() || resendLocked}
+            disabled={busy || !email.trim() || resendLocked || !pledged}
           >
             {busy
               ? '正在处理…'
@@ -219,7 +271,7 @@ export default function LoginClient() {
                 onChange={e => setCode(e.target.value)}
               />
             </label>
-            <button className="hosted-primary" data-pending={busy || undefined} disabled={busy || code.length !== 6}>
+            <button type="submit" className="hosted-primary" data-pending={busy || undefined} disabled={busy || code.length !== 6 || !pledged}>
               {fromAgent ? '验证并返回研究工作台' : '验证并进入'}
             </button>
           </form>
@@ -227,7 +279,9 @@ export default function LoginClient() {
         <HostedReceipt text={notice} />
         <HostedReceipt text={error} tone="alert" />
         <p className="hosted-small">
-          内测仅限受邀邮箱或持有邀请码的新成员。已注册的证见 EVI-X 账号直接用邮箱登录；未收到验证码时，请核对邮箱与邀请码，或联系管理员。
+          {policy.allowEduCnSelfSignup
+            ? '支持全国高校 .edu.cn 邮箱自助验证注册，其他邮箱凭邀请码加入；已注册的证见 EVI-X 账号直接用邮箱登录。'
+            : '内测仅限受邀邮箱或持有邀请码的新成员。已注册的证见 EVI-X 账号直接用邮箱登录；未收到验证码时，请核对邮箱与邀请码，或联系管理员。'}
         </p>
       </div>
     </section>

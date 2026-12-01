@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PaperAnnotation } from '@/components/editors/PaperPages';
 import type { AiBlindComplianceLedger } from '@/lib/blind-and-ai-compliance-ledger';
 import type { CitationProvenanceLedger } from '@/lib/citation-provenance-ledger';
@@ -289,6 +289,175 @@ export function auditActionExaggeratedRoi(content: EditorContent): ExaggeratedRo
   };
 }
 
+export type AdvisorCommentRole = 'advisor' | 'reviewer' | 'editor' | 'owner' | 'viewer';
+
+export type AdvisorSectionComment = {
+  id: string;
+  projectId: string | null;
+  sectionId: string;
+  body: string;
+  resolved: boolean;
+  authorRole: AdvisorCommentRole;
+  authorLabel: string;
+  createdAt: string;
+  source: 'cloud' | 'local';
+};
+
+export const ADVISOR_COMMENT_ROLE_LABELS: Record<AdvisorCommentRole, string> = {
+  advisor: '指导教师',
+  reviewer: '数据审校',
+  editor: '撰稿建模',
+  owner: '赛队队长',
+  viewer: '只读观摩',
+};
+
+function cleanAdvisorCommentCopy(raw: string): string {
+  return raw
+    .replace(/[\u300c\u300e]/gu, '“')
+    .replace(/[\u300d\u300f]/gu, '”')
+    .replace(/\u3010([^\u3011]*)\u3011/gu, '（$1）')
+    .replace(/[\u3010\u3011]/gu, '')
+    .replace(/[{}]/gu, '')
+    .trim()
+    .slice(0, 2000);
+}
+
+function parseAdvisorRole(value: unknown): AdvisorCommentRole {
+  if (
+    value === 'advisor' ||
+    value === 'reviewer' ||
+    value === 'editor' ||
+    value === 'owner' ||
+    value === 'viewer'
+  ) {
+    return value;
+  }
+  return 'advisor';
+}
+
+function makeCommentRandomKey(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function detectCloudProjectIdForComments(explicitProjectId?: string | null): string | null {
+  const candidates: Array<string | null | undefined> = [explicitProjectId];
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.evixProjectId) {
+    candidates.push(document.documentElement.dataset.evixProjectId);
+  }
+  if (typeof window !== 'undefined' && typeof window.location?.pathname === 'string') {
+    const m = window.location.pathname.match(/^\/projects\/([A-Za-z0-9][A-Za-z0-9_-]{1,127})(?:\/|$)/u);
+    if (m?.[1]) candidates.push(m[1]);
+  }
+  for (const cand of candidates) {
+    if (typeof cand !== 'string') continue;
+    const trimmed = cand.trim();
+    if (!trimmed || trimmed.length > 128) continue;
+    if (/^(?:local|demo|guest|temp|draft)(?:[-:_]|$)/iu.test(trimmed)) continue;
+    if (/^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/u.test(trimmed)) return trimmed;
+  }
+  return null;
+}
+
+export function normalizeAdvisorSectionComment(
+  raw: unknown,
+  fallbackSectionId = 'intro.background',
+  defaultSource: 'cloud' | 'local' = 'cloud',
+): AdvisorSectionComment | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const outer = raw as Record<string, unknown>;
+  const rec =
+    outer.comment && typeof outer.comment === 'object' && !Array.isArray(outer.comment)
+      ? (outer.comment as Record<string, unknown>)
+      : outer;
+
+  const rawBody = typeof rec.body === 'string' ? cleanAdvisorCommentCopy(rec.body) : '';
+  if (!rawBody) return null;
+
+  const id =
+    typeof rec.id === 'string' && rec.id.trim()
+      ? rec.id.trim()
+      : makeCommentRandomKey('comment');
+  const sectionId =
+    typeof rec.sectionId === 'string' && rec.sectionId.trim()
+      ? rec.sectionId.trim()
+      : typeof rec.section_id === 'string' && rec.section_id.trim()
+        ? rec.section_id.trim()
+        : fallbackSectionId;
+  const projectId =
+    typeof rec.projectId === 'string' && rec.projectId.trim()
+      ? rec.projectId.trim()
+      : typeof rec.project_id === 'string' && rec.project_id.trim()
+        ? rec.project_id.trim()
+        : null;
+  const resolved = rec.resolved === true || rec.resolved === 1;
+  const authorRole = parseAdvisorRole(rec.authorRole ?? rec.author_role ?? rec.role);
+  const rawAuthor =
+    typeof rec.authorLabel === 'string' && rec.authorLabel.trim()
+      ? rec.authorLabel.trim()
+      : typeof rec.authorEmail === 'string' && rec.authorEmail.trim()
+        ? rec.authorEmail.trim().split('@')[0] || ADVISOR_COMMENT_ROLE_LABELS[authorRole]
+        : typeof rec.userEmail === 'string' && rec.userEmail.trim()
+          ? rec.userEmail.trim().split('@')[0] || ADVISOR_COMMENT_ROLE_LABELS[authorRole]
+          : ADVISOR_COMMENT_ROLE_LABELS[authorRole];
+  const createdAt =
+    typeof rec.createdAt === 'string' && rec.createdAt.trim()
+      ? rec.createdAt.trim()
+      : typeof rec.created_at === 'string' && rec.created_at.trim()
+        ? rec.created_at.trim()
+        : new Date().toISOString();
+  const source = rec.source === 'local' ? 'local' : rec.source === 'cloud' ? 'cloud' : defaultSource;
+
+  return {
+    id,
+    projectId,
+    sectionId,
+    body: rawBody,
+    resolved,
+    authorRole,
+    authorLabel: cleanAdvisorCommentCopy(rawAuthor) || ADVISOR_COMMENT_ROLE_LABELS[authorRole],
+    createdAt,
+    source,
+  };
+}
+
+export function parseAdvisorSectionCommentsPayload(
+  payload: unknown,
+  fallbackSectionId = 'intro.background',
+): AdvisorSectionComment[] {
+  let list: unknown[] = [];
+  if (Array.isArray(payload)) {
+    list = payload;
+  } else if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (Array.isArray(rec.comments)) list = rec.comments;
+    else if (Array.isArray(rec.items)) list = rec.items;
+    else if (Array.isArray(rec.data)) list = rec.data;
+  }
+  const normalized: AdvisorSectionComment[] = [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const parsed = normalizeAdvisorSectionComment(item, fallbackSectionId, 'cloud');
+    if (parsed && !seen.has(parsed.id)) {
+      seen.add(parsed.id);
+      normalized.push(parsed);
+    }
+  }
+  return normalized;
+}
+
+export function formatAdvisorCommentDirective(
+  comment: Pick<AdvisorSectionComment, 'authorRole' | 'body'>,
+  sectionTitleText: string,
+): string {
+  const roleLabel = ADVISOR_COMMENT_ROLE_LABELS[comment.authorRole] ?? '指导教师';
+  const cleanTitle = cleanAdvisorCommentCopy(sectionTitleText) || '目标章节';
+  const cleanBody = cleanAdvisorCommentCopy(comment.body);
+  return `${cleanTitle}（${roleLabel}审阅意见）：${cleanBody}`;
+}
+
 export default function SteeringAnnotationStudio({
   content,
   pickedSectionId,
@@ -302,6 +471,12 @@ export default function SteeringAnnotationStudio({
   onRemoveAnnotation,
   onRewriteWithIdea,
   onJumpToSection,
+  projectId,
+  signedIn,
+  currentUserEmail,
+  currentUserRole,
+  csrfToken,
+  initialAdvisorComments,
 }: {
   content: EditorContent;
   pickedSectionId?: string | null;
@@ -315,6 +490,12 @@ export default function SteeringAnnotationStudio({
   onRemoveAnnotation: (id: string) => void;
   onRewriteWithIdea: (sectionId: string, quote: string, idea: string) => void;
   onJumpToSection: (sectionId: string) => void;
+  projectId?: string | null;
+  signedIn?: boolean;
+  currentUserEmail?: string;
+  currentUserRole?: AdvisorCommentRole;
+  csrfToken?: string;
+  initialAdvisorComments?: AdvisorSectionComment[];
 }) {
   const [noteInput, setNoteInput] = useState('');
   const [targetSectionId, setTargetSectionId] = useState(() => {
@@ -794,6 +975,388 @@ export default function SteeringAnnotationStudio({
   };
 
   const sectionTitle = (id: string) => content.report.find(s => s.id === id)?.title ?? id;
+
+  const editableSections = useMemo(
+    () => content.report.filter(s => !/^(?:封面|目录)/u.test(s.title)),
+    [content.report],
+  );
+  const resolvedCloudProjectId = useMemo(
+    () => detectCloudProjectIdForComments(projectId),
+    [projectId],
+  );
+  const [advisorComments, setAdvisorComments] = useState<AdvisorSectionComment[]>(
+    () => initialAdvisorComments ?? [],
+  );
+  const [commentFilterSectionId, setCommentFilterSectionId] = useState<string>('__all__');
+  const [commentDraftSectionId, setCommentDraftSectionId] = useState<string>(() => targetSectionId);
+  const [commentAuthorRole, setCommentAuthorRole] = useState<AdvisorCommentRole>(() =>
+    currentUserRole && currentUserRole !== 'viewer' ? currentUserRole : 'advisor',
+  );
+  const [commentBodyInput, setCommentBodyInput] = useState<string>('');
+  const [commentSyncMode, setCommentSyncMode] = useState<'cloud' | 'local'>(() =>
+    resolvedCloudProjectId && signedIn !== false ? 'cloud' : 'local',
+  );
+  const [commentBusy, setCommentBusy] = useState<'loading' | 'submitting' | 'resolving' | null>(null);
+  const [commentError, setCommentError] = useState<string>('');
+  const csrfTokenCacheRef = useRef<string>('');
+
+  const [lastSyncedTargetForComment, setLastSyncedTargetForComment] = useState<string>(targetSectionId);
+  if (targetSectionId !== lastSyncedTargetForComment) {
+    setLastSyncedTargetForComment(targetSectionId);
+    setCommentDraftSectionId(targetSectionId);
+  }
+
+  const resolveCommentCsrfToken = useCallback(async (): Promise<string> => {
+    if (csrfToken) return csrfToken;
+    if (csrfTokenCacheRef.current) return csrfTokenCacheRef.current;
+    if (typeof fetch !== 'function') return '';
+    try {
+      const res = await fetch('/api/session', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      if (!res || !res.ok) return '';
+      const raw = (await res.json()) as { csrfToken?: unknown; authenticated?: unknown };
+      if (raw?.authenticated && typeof raw.csrfToken === 'string' && raw.csrfToken.trim()) {
+        csrfTokenCacheRef.current = raw.csrfToken.trim();
+        return csrfTokenCacheRef.current;
+      }
+    } catch {
+      /* Offline or local-only workspace session; degrade gracefully. */
+    }
+    return '';
+  }, [csrfToken]);
+
+  const refreshAdvisorComments = useCallback(
+    async (explicitPid?: string | null) => {
+      const pid = explicitPid ?? resolvedCloudProjectId;
+      if (!pid || signedIn === false || typeof fetch !== 'function') {
+        setCommentSyncMode('local');
+        return;
+      }
+      setCommentBusy('loading');
+      setCommentError('');
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(pid)}/report/comments`,
+          {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { accept: 'application/json' },
+          },
+        );
+        if (!res || !res.ok) {
+          setCommentSyncMode('local');
+          return;
+        }
+        const payload = await res.json();
+        const remoteList = parseAdvisorSectionCommentsPayload(
+          payload,
+          editableSections[0]?.id ?? 'intro.background',
+        );
+        setAdvisorComments(prev => {
+          const localUnsynced = prev.filter(
+            item => item.source === 'local' && !remoteList.some(r => r.id === item.id),
+          );
+          return [...remoteList, ...localUnsynced];
+        });
+        setCommentSyncMode('cloud');
+      } catch {
+        setCommentSyncMode('local');
+      } finally {
+        setCommentBusy(null);
+      }
+    },
+    [resolvedCloudProjectId, signedIn, editableSections],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!resolvedCloudProjectId || signedIn === false || typeof fetch !== 'function') {
+      return () => {
+        cancelled = true;
+      };
+    }
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(resolvedCloudProjectId)}/report/comments`,
+          {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { accept: 'application/json' },
+          },
+        );
+        if (cancelled) return;
+        if (!res || !res.ok) {
+          setCommentSyncMode('local');
+          return;
+        }
+        const payload = await res.json();
+        if (cancelled) return;
+        const remoteList = parseAdvisorSectionCommentsPayload(
+          payload,
+          content.report.find(s => !/^(?:封面|目录)/u.test(s.title))?.id ?? 'intro.background',
+        );
+        setAdvisorComments(prev => {
+          const localUnsynced = prev.filter(
+            item => item.source === 'local' && !remoteList.some(r => r.id === item.id),
+          );
+          return [...remoteList, ...localUnsynced];
+        });
+        setCommentSyncMode('cloud');
+      } catch {
+        if (!cancelled) setCommentSyncMode('local');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedCloudProjectId, signedIn, content.report]);
+
+  const appendLocalAdvisorComment = (secId: string, cleanBody: string, fallbackHint?: string) => {
+    const localAuthor =
+      currentUserEmail && currentUserEmail.trim()
+        ? currentUserEmail.trim().split('@')[0] || ADVISOR_COMMENT_ROLE_LABELS[commentAuthorRole]
+        : ADVISOR_COMMENT_ROLE_LABELS[commentAuthorRole];
+    const entry: AdvisorSectionComment = {
+      id: makeCommentRandomKey('local-comment'),
+      projectId: resolvedCloudProjectId,
+      sectionId: secId,
+      body: cleanBody,
+      resolved: false,
+      authorRole: commentAuthorRole,
+      authorLabel: localAuthor,
+      createdAt: new Date().toISOString(),
+      source: 'local',
+    };
+    setAdvisorComments(prev => [entry, ...prev]);
+    setCommentBodyInput('');
+    setCommentSyncMode('local');
+    const secName = sectionTitle(secId);
+    setDeAiStatus(
+      fallbackHint ?? `✓ 已记录“${secName}”的${ADVISOR_COMMENT_ROLE_LABELS[commentAuthorRole]}分章审阅意见（本地暂存）。`,
+    );
+  };
+
+  const handleSubmitAdvisorComment = async () => {
+    const cleanBody = cleanAdvisorCommentCopy(commentBodyInput);
+    if (!cleanBody) return;
+    const activeSecId =
+      editableSections.some(s => s.id === commentDraftSectionId)
+        ? commentDraftSectionId
+        : (editableSections[0]?.id ?? targetSectionId);
+    setCommentError('');
+
+    if (currentUserRole === 'viewer') {
+      const denyMsg = '只读观摩角色暂不支持写入章节审阅批注，请切换为指导教师或撰稿审校身份。';
+      setCommentError(denyMsg);
+      setDeAiStatus(denyMsg);
+      return;
+    }
+
+    if (resolvedCloudProjectId && signedIn !== false && typeof fetch === 'function') {
+      setCommentBusy('submitting');
+      try {
+        const activeCsrf = await resolveCommentCsrfToken();
+        const headers: Record<string, string> = {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        };
+        if (activeCsrf) headers['X-CSRF-Token'] = activeCsrf;
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(resolvedCloudProjectId)}/report/comments`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers,
+            body: JSON.stringify({
+              sectionId: activeSecId,
+              body: cleanBody,
+              idempotencyKey: makeCommentRandomKey('comment-idem'),
+            }),
+          },
+        );
+        if (res && (res.status === 200 || res.status === 201)) {
+          const payload = await res.json();
+          const saved =
+            normalizeAdvisorSectionComment(payload, activeSecId, 'cloud') ?? {
+              id: makeCommentRandomKey('cloud-comment'),
+              projectId: resolvedCloudProjectId,
+              sectionId: activeSecId,
+              body: cleanBody,
+              resolved: false,
+              authorRole: commentAuthorRole,
+              authorLabel: ADVISOR_COMMENT_ROLE_LABELS[commentAuthorRole],
+              createdAt: new Date().toISOString(),
+              source: 'cloud' as const,
+            };
+          const enriched: AdvisorSectionComment = {
+            ...saved,
+            authorRole:
+              payload &&
+              typeof payload === 'object' &&
+              ('role' in (payload as Record<string, unknown>) ||
+                'authorRole' in (payload as Record<string, unknown>))
+                ? saved.authorRole
+                : commentAuthorRole,
+          };
+          setAdvisorComments(prev => [enriched, ...prev.filter(item => item.id !== enriched.id)]);
+          setCommentBodyInput('');
+          setCommentSyncMode('cloud');
+          setDeAiStatus(`✓ 已同步保存“${sectionTitle(activeSecId)}”的分章审阅批注至云端项目。`);
+          return;
+        }
+        if (res && res.status === 403) {
+          let errMsg = '当前账号角色无权写入章节批注，输入内容已为您保留。';
+          try {
+            const errJson = (await res.json()) as { error?: { message?: unknown } };
+            if (typeof errJson?.error?.message === 'string' && errJson.error.message.trim()) {
+              errMsg = cleanAdvisorCommentCopy(errJson.error.message);
+            }
+          } catch {
+            /* keep default message */
+          }
+          setCommentError(errMsg);
+          setDeAiStatus(errMsg);
+          return;
+        }
+        appendLocalAdvisorComment(
+          activeSecId,
+          cleanBody,
+          `✓ 云端批注服务暂未连接，已将“${sectionTitle(activeSecId)}”的审阅意见优雅降级保存至本地工作台。`,
+        );
+      } catch {
+        appendLocalAdvisorComment(
+          activeSecId,
+          cleanBody,
+          `✓ 当前处于离线审阅状态，已将“${sectionTitle(activeSecId)}”的审阅意见保存至本地工作台。`,
+        );
+      } finally {
+        setCommentBusy(null);
+      }
+      return;
+    }
+
+    appendLocalAdvisorComment(activeSecId, cleanBody);
+  };
+
+  const handleToggleResolveAdvisorComment = async (item: AdvisorSectionComment) => {
+    setCommentError('');
+    if (currentUserRole === 'viewer') {
+      const denyMsg = '只读观摩角色暂不支持更改审阅批注解决状态。';
+      setCommentError(denyMsg);
+      setDeAiStatus(denyMsg);
+      return;
+    }
+
+    const nextResolved = !item.resolved;
+    if (
+      item.source === 'cloud' &&
+      resolvedCloudProjectId &&
+      signedIn !== false &&
+      typeof fetch === 'function'
+    ) {
+      setCommentBusy('resolving');
+      try {
+        const activeCsrf = await resolveCommentCsrfToken();
+        const headers: Record<string, string> = {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        };
+        if (activeCsrf) headers['X-CSRF-Token'] = activeCsrf;
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(resolvedCloudProjectId)}/report/comments/${encodeURIComponent(item.id)}/resolve`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers,
+            body: JSON.stringify({
+              resolved: nextResolved,
+              idempotencyKey: makeCommentRandomKey('resolve-idem'),
+            }),
+          },
+        );
+        if (res && res.ok) {
+          const payload = await res.json().catch(() => null);
+          const parsed = payload
+            ? normalizeAdvisorSectionComment(payload, item.sectionId, 'cloud')
+            : null;
+          setAdvisorComments(prev =>
+            prev.map(c =>
+              c.id === item.id
+                ? {
+                    ...c,
+                    resolved: parsed ? parsed.resolved : nextResolved,
+                  }
+                : c,
+            ),
+          );
+          setDeAiStatus(
+            nextResolved
+              ? `✓ 已在云端将“${sectionTitle(item.sectionId)}”的审阅意见标记为已解决。`
+              : `✓ 已重新打开“${sectionTitle(item.sectionId)}”的审阅意见。`,
+          );
+          return;
+        }
+        if (res && res.status === 403) {
+          let errMsg = '当前账号角色无权标记批注解决状态。';
+          try {
+            const errJson = (await res.json()) as { error?: { message?: unknown } };
+            if (typeof errJson?.error?.message === 'string' && errJson.error.message.trim()) {
+              errMsg = cleanAdvisorCommentCopy(errJson.error.message);
+            }
+          } catch {
+            /* keep default */
+          }
+          setCommentError(errMsg);
+          setDeAiStatus(errMsg);
+          return;
+        }
+      } catch {
+        setCommentSyncMode('local');
+      } finally {
+        setCommentBusy(null);
+      }
+    }
+
+    setAdvisorComments(prev =>
+      prev.map(c => (c.id === item.id ? { ...c, resolved: nextResolved } : c)),
+    );
+    setDeAiStatus(
+      nextResolved
+        ? `✓ 已将“${sectionTitle(item.sectionId)}”的审阅意见标记为已解决。`
+        : `✓ 已重新打开“${sectionTitle(item.sectionId)}”的审阅意见。`,
+    );
+  };
+
+  const handleConvertAdvisorCommentToSteering = (item: AdvisorSectionComment) => {
+    const secName = sectionTitle(item.sectionId);
+    const directive = formatAdvisorCommentDirective(item, secName);
+    onAddSteering(directive);
+    syncTargetSection(item.sectionId);
+    setDeAiStatus(`✓ 已将“${secName}”的${ADVISOR_COMMENT_ROLE_LABELS[item.authorRole]}审阅意见一键转为写作修订要求。`);
+  };
+
+  const filteredAdvisorComments = useMemo(() => {
+    if (commentFilterSectionId === '__all__') return advisorComments;
+    if (commentFilterSectionId === '__current__') {
+      return advisorComments.filter(c => c.sectionId === targetSectionId);
+    }
+    return advisorComments.filter(c => c.sectionId === commentFilterSectionId);
+  }, [advisorComments, commentFilterSectionId, targetSectionId]);
+
+  const unresolvedAdvisorCount = useMemo(
+    () => advisorComments.filter(c => !c.resolved).length,
+    [advisorComments],
+  );
+  const resolvedAdvisorCount = advisorComments.length - unresolvedAdvisorCount;
 
   return (
     <div className={styles.studio}>
@@ -1657,6 +2220,195 @@ export default function SteeringAnnotationStudio({
           </div>
         </details>
       </div>
+
+      {/* 2B. 指导教师与赛队分章审阅批注工作台 */}
+      <details
+        className={styles.panel}
+        data-testid="advisor-section-comments-card"
+        aria-label="指导教师与赛队分章审阅批注工作台"
+        open={unresolvedAdvisorCount > 0}
+      >
+        <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+          指导教师与赛队分章审阅批注工作台（待处理 {unresolvedAdvisorCount} 条 · 已解决{' '}
+          {resolvedAdvisorCount} 条）
+        </summary>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <span className={styles.badge} data-testid="advisor-comments-sync-badge">
+              {commentSyncMode === 'cloud' && resolvedCloudProjectId
+                ? '云端项目实时同步'
+                : '本地离线审阅模式'}
+            </span>
+            <span className={styles.badge}>
+              待处理 {unresolvedAdvisorCount} 条 · 已解决 {resolvedAdvisorCount} 条
+            </span>
+            {resolvedCloudProjectId && signedIn !== false && (
+              <button
+                type="button"
+                className={styles.btn}
+                data-testid="advisor-comments-refresh-btn"
+                disabled={commentBusy !== null}
+                onClick={() => void refreshAdvisorComments()}
+              >
+                {commentBusy === 'loading' ? '正在同步批注…' : '同步云端批注'}
+              </button>
+            )}
+          </div>
+
+          <p className={styles.muted} style={{ margin: 0, fontSize: 11.5 }}>
+            支持指导教师、数据审校与撰稿队员按章节留存审阅批注，可一键转化为本章写作修订要求；已关联云端项目时自动同步服务端审阅库，离线环境自动无损暂存至本地工作台。
+          </p>
+
+          <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+            <select
+              className={styles.select}
+              data-testid="advisor-comments-section-filter"
+              aria-label="按报告章节筛选审阅意见"
+              style={{ flex: 1, minWidth: 150 }}
+              value={commentFilterSectionId}
+              onChange={e => setCommentFilterSectionId(e.target.value)}
+            >
+              <option value="__all__">筛选：全部报告章节（{advisorComments.length}）</option>
+              <option value="__current__">
+                筛选：当前选中章节（{sectionTitle(targetSectionId)}）
+              </option>
+              {editableSections.map(sec => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className={styles.field}>
+            <div className={styles.row} style={{ flexWrap: 'wrap', gap: 6 }}>
+              <select
+                className={styles.select}
+                data-testid="advisor-comment-target-section"
+                aria-label="选择审阅意见归属章节"
+                style={{ flex: 2, minWidth: 140 }}
+                value={commentDraftSectionId}
+                onChange={e => setCommentDraftSectionId(e.target.value)}
+              >
+                {editableSections.map(sec => (
+                  <option key={sec.id} value={sec.id}>
+                    归属章节：{sec.title}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={styles.select}
+                data-testid="advisor-comment-role-select"
+                aria-label="选择审阅人角色"
+                style={{ flex: 1, minWidth: 110 }}
+                value={commentAuthorRole}
+                onChange={e => setCommentAuthorRole(parseAdvisorRole(e.target.value))}
+              >
+                <option value="advisor">指导教师</option>
+                <option value="reviewer">数据审校</option>
+                <option value="editor">撰稿建模</option>
+                <option value="owner">赛队队长</option>
+              </select>
+            </div>
+            <textarea
+              className={styles.textarea}
+              data-testid="advisor-comment-body-input"
+              aria-label="填写指导教师或队友分章审阅意见"
+              value={commentBodyInput}
+              onChange={e => setCommentBodyInput(e.target.value)}
+              placeholder="填写指导教师或队友审阅意见（如：补充异质性稳健检验标准误说明，并将强因果表述收敛为统计关联）…"
+            />
+            <button
+              type="button"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              data-testid="advisor-comment-submit-btn"
+              disabled={!commentBodyInput.trim() || commentBusy === 'submitting'}
+              onClick={() => void handleSubmitAdvisorComment()}
+            >
+              {commentBusy === 'submitting' ? '正在提交审阅意见…' : '提交分章审阅意见'}
+            </button>
+          </div>
+
+          {commentError && (
+            <div className={styles.itemCard} role="alert" data-testid="advisor-comment-error">
+              <strong style={{ fontSize: 11.5 }}>审阅权限提示</strong>
+              <p style={{ margin: '2px 0 0', fontSize: 11.5 }}>{commentError}</p>
+            </div>
+          )}
+
+          {filteredAdvisorComments.length === 0 ? (
+            <div
+              className={styles.itemCard}
+              role="note"
+              data-testid="advisor-comments-empty"
+              style={{ fontSize: 11.5 }}
+            >
+              <strong>当前筛选范围暂无分章审阅意见</strong>
+              <p className={styles.muted} style={{ margin: '2px 0 0' }}>
+                指导教师或赛队成员可在上方选择目标章节填写审阅意见，提交后支持一键转化为本章修订要求并追踪解决进度。
+              </p>
+            </div>
+          ) : (
+            <ul className={styles.list} data-testid="advisor-comments-list">
+              {filteredAdvisorComments.map((item, idx) => {
+                const secName = sectionTitle(item.sectionId);
+                const roleLabel = ADVISOR_COMMENT_ROLE_LABELS[item.authorRole] ?? '指导教师';
+                return (
+                  <li
+                    key={item.id}
+                    className={styles.itemCard}
+                    data-testid="advisor-comment-item"
+                    style={{ fontSize: 11.5 }}
+                  >
+                    <div className={styles.heroHead}>
+                      <strong>
+                        {roleLabel} · {secName}
+                      </strong>
+                      <span className={styles.badge}>
+                        {item.resolved ? '✓ 已解决' : '待修订'} ·{' '}
+                        {item.source === 'cloud' ? '云端' : '本地'}
+                      </span>
+                    </div>
+                    <p style={{ margin: '4px 0', fontSize: 12 }}>{item.body}</p>
+                    <div className={styles.row} style={{ flexWrap: 'wrap', gap: 4 }}>
+                      <button
+                        type="button"
+                        className={`${styles.btn} ${styles.btnPrimary}`}
+                        data-testid="advisor-comment-to-steering-btn"
+                        aria-label={`将第 ${idx + 1} 条审阅意见转为“${secName}”写作修订要求`}
+                        onClick={() => handleConvertAdvisorCommentToSteering(item)}
+                      >
+                        + 一键转为修订要求
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        data-testid="advisor-comment-resolve-btn"
+                        disabled={commentBusy === 'resolving'}
+                        aria-label={`${item.resolved ? '重新打开' : '标记已解决'}第 ${idx + 1} 条审阅意见（${secName}）`}
+                        onClick={() => void handleToggleResolveAdvisorComment(item)}
+                      >
+                        {item.resolved ? '重新打开' : '标记已解决'}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btn}
+                        aria-label={`定位至第 ${idx + 1} 条审阅意见所在章节“${secName}”`}
+                        onClick={() => {
+                          syncTargetSection(item.sectionId);
+                          onJumpToSection(item.sectionId);
+                        }}
+                      >
+                        定位章节
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </details>
 
       {/* 3. 正文划词批注 */}
       <div className={styles.panel}>

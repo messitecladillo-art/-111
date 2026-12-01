@@ -4,7 +4,7 @@ import hmac
 import secrets
 import re
 from sqlalchemy import select, func, text as sql_text, update
-from infrastructure.settings import normalize_email
+from infrastructure.settings import is_admitted_account, normalize_email
 from shared.errors import ApiError
 from shared.contracts import uuid_string
 from infrastructure.database.models import User, Challenge, RateEvent, Session, Team, Member, InviteCode, now, new_id
@@ -18,8 +18,19 @@ class AuthenticationService:
         self.mailer = mailer
 
     def admitted(self, session, email):
-        """Whether an address may sign in: on the operator's list, or an account registered by invitation."""
-        return email in self.settings.invited_emails or session.execute(select(User.id).where(User.email == email, User.invite_id.is_not(None))).first() is not None
+        """Whether an address may sign in: operator list, registered by invitation, or enabled *.edu.cn."""
+        if is_admitted_account(self.settings, email, None):
+            return True
+        return session.execute(select(User.id).where(User.email == email, User.invite_id.is_not(None))).first() is not None
+
+    def admission_policy(self, *, authenticated: bool = False):
+        return {
+            'allowEduCnSelfSignup': bool(self.settings.allow_edu_cn_self_signup),
+            'eduDomainSuffix': '.edu.cn',
+            'defaultTrialCredits': int(self.settings.default_team_trial_credits),
+            'requireAcademicIntegrityPledge': True,
+            'authenticated': bool(authenticated),
+        }
 
     async def auth_code(self, *, session, client_host, data):
         try:
@@ -78,7 +89,7 @@ class AuthenticationService:
             raise invalid
         if user is None:
             invite_id = None
-            if challenge.email not in self.settings.invited_emails:
+            if not is_admitted_account(self.settings, challenge.email, None):
                 # One use of the code, claimed atomically: a code used up or revoked meanwhile admits no one.
                 invite_id = session.execute(update(InviteCode).where(InviteCode.id == challenge.invite_id, InviteCode.uses < InviteCode.max_uses,
                                                                      InviteCode.revoked_at.is_(None), InviteCode.expires_at > now())

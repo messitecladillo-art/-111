@@ -7,6 +7,7 @@ from multi_agent.agents.writing_agent.services.pre_submission_gate import run_pr
 from multi_agent.agents.writing_agent.services.word_cloud_render import render_dense_wordcloud
 from application.services.reports import ReportService
 from application.services.report_ai_usage import ReportAiUsageService
+from shared.contracts import object_fields, strict_json
 from shared.errors import ApiError
 
 WORDCLOUD_OPTIONAL = (
@@ -30,6 +31,40 @@ PREFLIGHT_AUDIT_OPTIONAL = (
     'title', 'subtitle', 'competitionName', 'sections', 'report',
     'results', 'estimatedPages', 'expectedEdition', 'requireBlindReview',
 )
+
+
+def _parse_bool_query(raw: str | None, *, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in ('true', '1'):
+        return True
+    if normalized in ('false', '0'):
+        return False
+    raise ApiError()
+
+
+async def _optional_json_body(request: Request, optional: tuple[str, ...], *, limit: int = 4096) -> dict:
+    advertised = request.headers.get('content-length')
+    if advertised and (not advertised.isdecimal() or int(advertised) > limit):
+        raise ApiError(413, 'payload_too_large', '请求内容超过上限。')
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise ApiError(413, 'payload_too_large', '请求内容超过上限。')
+        chunks.append(chunk)
+    if size == 0:
+        return {}
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
+        raise ApiError(415, 'unsupported_media_type', '请求数据格式不受支持，请按标准结构化格式提交。')
+    try:
+        decoded = b''.join(chunks).decode('utf-8', errors='strict')
+    except UnicodeDecodeError:
+        raise ApiError() from None
+    return object_fields(strict_json(decoded), (), optional)
+
 
 def register_reports(app, *, auth, db, owned_project, operation):
     service = ReportService(owned_project=owned_project, operation=operation)
@@ -74,7 +109,7 @@ def register_reports(app, *, auth, db, owned_project, operation):
         return service.get_report(project_id=project_id, user=user, session=session)
 
     @app.get('/api/projects/{project_id}/report/versions')
-    def versions(project_id: str, beforeRevision: int | None=None, user=Depends(auth), session=Depends(db)):
+    def versions(project_id: str, beforeRevision: int | None = None, user=Depends(auth), session=Depends(db)):
         return service.versions(project_id=project_id, beforeRevision=beforeRevision, user=user, session=session)
 
     @app.get('/api/projects/{project_id}/report/versions/{version_id}')
@@ -83,5 +118,74 @@ def register_reports(app, *, auth, db, owned_project, operation):
 
     @app.post('/api/projects/{project_id}/report/versions', status_code=201)
     async def save(project_id: str, request: Request, user=Depends(auth), session=Depends(db)):
-        data = await body(request, ('content', 'expectedRevision', 'idempotencyKey'), limit=domain.MAX_CONTENT_BYTES + domain.MAX_PAGE_ART_BYTES + 100000)
+        data = await body(
+            request,
+            ('content', 'expectedRevision', 'idempotencyKey'),
+            ('allowSectionMerge',),
+            limit=domain.MAX_CONTENT_BYTES + domain.MAX_PAGE_ART_BYTES + 100000,
+        )
         return await service.save(project_id=project_id, user=user, session=session, data=data)
+
+    @app.post('/api/projects/{project_id}/report/merge-sections', status_code=201)
+    async def merge_sections(project_id: str, request: Request, user=Depends(auth), session=Depends(db)):
+        data = await body(
+            request,
+            ('content', 'idempotencyKey'),
+            ('expectedRevision', 'baseRevision', 'allowSectionMerge'),
+            limit=domain.MAX_CONTENT_BYTES + domain.MAX_PAGE_ART_BYTES + 100000,
+        )
+        return await service.save(
+            project_id=project_id,
+            user=user,
+            session=session,
+            data=data,
+            force_section_merge=True,
+        )
+
+    @app.get('/api/projects/{project_id}/report/comments')
+    def comments(
+        project_id: str,
+        response: Response,
+        sectionId: str | None = None,
+        includeResolved: str | None = None,
+        user=Depends(auth),
+        session=Depends(db),
+    ):
+        parsed_resolved = _parse_bool_query(includeResolved, default=True)
+        result = service.comments(
+            project_id=project_id,
+            sectionId=sectionId,
+            includeResolved=parsed_resolved,
+            user=user,
+            session=session,
+        )
+        response.headers['cache-control'] = 'no-store'
+        response.headers['vary'] = 'Cookie'
+        return result
+
+    @app.post('/api/projects/{project_id}/report/comments', status_code=201)
+    async def create_comment(project_id: str, request: Request, response: Response, user=Depends(auth), session=Depends(db)):
+        data = await body(request, ('sectionId', 'body'), ('idempotencyKey',), limit=16_384)
+        result = await service.create_comment(project_id=project_id, user=user, session=session, data=data)
+        response.headers['cache-control'] = 'no-store'
+        return result
+
+    @app.post('/api/projects/{project_id}/report/comments/{comment_id}/resolve')
+    async def resolve_comment(
+        project_id: str,
+        comment_id: str,
+        request: Request,
+        response: Response,
+        user=Depends(auth),
+        session=Depends(db),
+    ):
+        data = await _optional_json_body(request, ('resolved', 'idempotencyKey'), limit=4096)
+        result = await service.resolve_comment(
+            project_id=project_id,
+            comment_id=comment_id,
+            user=user,
+            session=session,
+            data=data,
+        )
+        response.headers['cache-control'] = 'no-store'
+        return result

@@ -23,6 +23,10 @@ def register_routes(app, *, settings, db, auth, lock_user, operation, settings_i
     def hybrid_plan(user=Depends(auth)):
         return service.hybrid_plan()
 
+    @app.get('/api/services/managed-status')
+    def managed_status(user=Depends(auth)):
+        return service.managed_status()
+
     @app.post('/api/services', status_code=201)
     async def create_service(request: Request, user=Depends(auth), session=Depends(db)):
         data = await body(request, ('label', 'provider', 'baseUrl', 'model', 'maxOutputTokens', 'capabilities', 'apiKey', 'idempotencyKey'), limit=8192)

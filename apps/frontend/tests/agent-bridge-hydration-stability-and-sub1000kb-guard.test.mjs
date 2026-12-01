@@ -4616,3 +4616,450 @@ test('CI-FE-44.112: All 17/17 App Router UI route entries enforce zero synchrono
     }
   }
 });
+
+// ============================================================================
+// Wave 46 (Phase 65 · SaaS Productization · CloudProjectClaim/v1 · 122 Tests)
+// ============================================================================
+
+test('CI-FE-44.113: isLoopbackHostname and isRealCloudProjectId strictly validate loopback origins vs public domains and real cloud project IDs', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  for (const loopHost of ['localhost', '127.0.0.1', '[::1]', '::1', 'localhost:3190', '127.0.0.1:3180', '[::1]:3190', '  LOCALHOST  ']) {
+    assert.equal(claimMod.isLoopbackHostname(loopHost), true, `${loopHost} should be loopback`);
+  }
+  for (const pubHost of ['', null, undefined, 'evix.edu.cn', 'app.evix.org:443', 'localhost.evil.com', '127.0.0.1.nip.io', '192.168.1.10']) {
+    assert.equal(claimMod.isLoopbackHostname(pubHost), false, `${String(pubHost)} must not be treated as loopback`);
+  }
+  assert.equal(claimMod.isRealCloudProjectId('11111111-1111-4111-8111-111111111111'), true);
+  assert.equal(claimMod.isRealCloudProjectId('proj_zhengda_2026'), true);
+  for (const fakeId of ['', '   ', null, undefined, 'local', 'local-studio', 'demo-pack', 'guest:123', 'draft_temp']) {
+    assert.equal(claimMod.isRealCloudProjectId(fakeId), false, `${String(fakeId)} must not be accepted as cloud project`);
+  }
+});
+
+test('CI-FE-44.114: resolveAutonomousDispatchTarget converges cloud projects and public domains onto /api/projects/:id/autonomous-runs SSE and eliminates public 503', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  const projId = '22222222-2222-4222-8222-222222222222';
+
+  const cloudOnPublic = claimMod.resolveAutonomousDispatchTarget({
+    projectId: projId,
+    hostedAuthenticated: true,
+    hostname: 'evix.edu.cn',
+  });
+  assert.equal(cloudOnPublic.mode, 'cloud_project_sse');
+  assert.equal(cloudOnPublic.canDispatch, true);
+  assert.equal(cloudOnPublic.avoidsPublic503, true);
+  assert.equal(cloudOnPublic.createEndpoint, `/api/projects/${projId}/autonomous-runs`);
+  assert.equal(cloudOnPublic.streamEndpointTemplate, `/api/projects/${projId}/autonomous-runs/{runId}/stream`);
+
+  const cloudOnLoopback = claimMod.resolveAutonomousDispatchTarget({
+    projectId: projId,
+    hostedAuthenticated: true,
+    hostname: '127.0.0.1',
+  });
+  assert.equal(cloudOnLoopback.mode, 'cloud_project_sse');
+  assert.equal(cloudOnLoopback.createEndpoint, `/api/projects/${projId}/autonomous-runs`);
+
+  const unauthedPublicWithProject = claimMod.resolveAutonomousDispatchTarget({
+    projectId: projId,
+    hostedAuthenticated: false,
+    hostname: 'evix.edu.cn',
+  });
+  assert.equal(unauthedPublicWithProject.mode, 'cloud_auth_required');
+  assert.equal(unauthedPublicWithProject.canDispatch, false);
+  assert.equal(unauthedPublicWithProject.createEndpoint, `/api/projects/${projId}/autonomous-runs`);
+  assert.notEqual(unauthedPublicWithProject.endpoint, '/api/agent/autonomous');
+
+  const publicGuestNoProject = claimMod.resolveAutonomousDispatchTarget({
+    projectId: null,
+    hostedAuthenticated: false,
+    hostname: 'evix.edu.cn',
+  });
+  assert.equal(publicGuestNoProject.mode, 'cloud_auth_required');
+  assert.equal(publicGuestNoProject.canDispatch, false);
+  assert.equal(publicGuestNoProject.endpoint, null);
+
+  const localDevGuest = claimMod.resolveAutonomousDispatchTarget({
+    projectId: 'local',
+    hostedAuthenticated: false,
+    hostname: '127.0.0.1',
+  });
+  assert.equal(localDevGuest.mode, 'local_loopback_gateway');
+  assert.equal(localDevGuest.canDispatch, true);
+  assert.equal(localDevGuest.createEndpoint, '/api/agent/autonomous');
+});
+
+test('CI-FE-44.115: hasClaimableGuestDraft and summarizeGuestDraftForClaim distinguish blank templates from populated guest questionnaire and report drafts', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  const blankQ = newQuestionnaire();
+  const blankR = createEditorContent();
+  assert.equal(claimMod.hasClaimableGuestDraft({ questionnaire: blankQ, report: blankR }), false);
+  const emptySum = claimMod.summarizeGuestDraftForClaim({ questionnaire: blankQ, report: blankR });
+  assert.equal(emptySum.hasAnyClaimable, false);
+
+  const richQ = {
+    ...newQuestionnaire(),
+    title: '高校食堂减脂餐供需匹配调查',
+    questions: [
+      { ...newQuestionnaire().questions[0], id: 'q1', title: '您每周购买减脂餐的频次', construct: '消费频次' },
+      { ...newQuestionnaire().questions[0], id: 'q2', title: '您对餐品定价的满意度', construct: '价格感知' },
+    ],
+  };
+  const richR = {
+    ...createEditorContent(),
+    title: '高校食堂减脂餐供需匹配实证报告',
+    report: createEditorContent().report.map((sec, i) =>
+      i === 0 ? { ...sec, source: '基于分层随机抽样回收有效样本 486 份。' } : sec,
+    ),
+  };
+  const sum = claimMod.summarizeGuestDraftForClaim({ questionnaire: richQ, report: richR });
+  assert.equal(sum.hasQuestionnaire, true);
+  assert.equal(sum.hasReport, true);
+  assert.equal(sum.questionCount, 2);
+  assert.equal(sum.constructCount, 2);
+  assert.equal(sum.writtenSectionCount, 1);
+  assert.match(sum.summaryText, /无冲突合并/u);
+});
+
+test('CI-FE-44.116: deriveClaimIdempotencyKey generates deterministic RFC-4122 v5 UUIDs invariant across retries and sensitive to inputs', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+  const k1 = claimMod.deriveClaimIdempotencyKey({
+    projectId: 'proj-1',
+    slot: 'report',
+    expectedRevision: 3,
+    fingerprint: '{"title":"A"}',
+  });
+  const k2 = claimMod.deriveClaimIdempotencyKey({
+    projectId: 'proj-1',
+    slot: 'report',
+    expectedRevision: 3,
+    fingerprint: '{"title":"A"}',
+  });
+  const k3 = claimMod.deriveClaimIdempotencyKey({
+    projectId: 'proj-1',
+    slot: 'report',
+    expectedRevision: 4,
+    fingerprint: '{"title":"A"}',
+  });
+  assert.match(k1, uuidRe);
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+});
+
+test('CI-FE-44.117: claimGuestDraftIntoCloudProject atomically posts questionnaire and report with allowSectionMerge: true and surfaces mergedSectionIds', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  const projId = '33333333-3333-4333-8333-333333333333';
+  const calls = [];
+  const richQ = {
+    ...newQuestionnaire(),
+    title: '校园志愿服务激励机制调查',
+    questions: [
+      { ...newQuestionnaire().questions[0], id: 'q1', title: '参与频次', construct: '参与行为' },
+      { ...newQuestionnaire().questions[0], id: 'q2', title: '激励满意度', construct: '组织支持' },
+    ],
+  };
+  const richR = {
+    ...createEditorContent(),
+    title: '校园志愿服务激励机制调查报告',
+    report: createEditorContent().report.map((s, idx) => (idx === 0 ? { ...s, source: '第一章导论正文。' } : s)),
+  };
+
+  const mutate = async (urlPath, body, method = 'POST') => {
+    calls.push({ urlPath, body, method });
+    if (method === 'GET' && urlPath.endsWith('/questionnaire')) {
+      return { questionnaire: { id: 'qh-1', projectId: projId, revision: 2, design: newQuestionnaire() } };
+    }
+    if (method === 'GET' && urlPath.endsWith('/report')) {
+      return { id: 'rh-1', projectId: projId, revision: 5, content: createEditorContent() };
+    }
+    if (method === 'POST' && urlPath.endsWith('/questionnaire/versions')) {
+      return { id: 'qv-3', projectId: projId, revision: 3, design: body.design };
+    }
+    if (method === 'POST' && urlPath.endsWith('/report/versions')) {
+      return { id: 'rv-6', projectId: projId, revision: 6, content: body.content, mergedSectionIds: ['sec-sampling', 'sec-model'] };
+    }
+    return null;
+  };
+
+  const out = await claimMod.claimGuestDraftIntoCloudProject({
+    projectId: projId,
+    mutate,
+    questionnaire: richQ,
+    report: richR,
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.status, 'claimed');
+  assert.equal(out.allowSectionMerge, true);
+  assert.equal(out.questionnaireSaved, true);
+  assert.equal(out.reportSaved, true);
+  assert.equal(out.questionnaireRevision, 3);
+  assert.equal(out.reportRevision, 6);
+  assert.equal(out.revision, 6);
+  assert.deepEqual(out.mergedSectionIds, ['sec-sampling', 'sec-model']);
+
+  const reportPost = calls.find(c => c.method === 'POST' && c.urlPath.endsWith('/report/versions'));
+  assert.ok(reportPost);
+  assert.equal(reportPost.body.expectedRevision, 5);
+  assert.equal(reportPost.body.allowSectionMerge, true);
+});
+
+test('CI-FE-44.118: claimGuestDraftIntoCloudProject deduplicates concurrent double-clicks, skips already-synced heads, and handles blank drafts', async () => {
+  const claimMod = await import('../lib/agent/cloud-project-claim.ts');
+  const projId = '44444444-4444-4444-8444-444444444444';
+
+  const blankRes = await claimMod.claimGuestDraftIntoCloudProject({
+    projectId: projId,
+    mutate: async () => null,
+    questionnaire: newQuestionnaire(),
+    report: createEditorContent(),
+  });
+  assert.equal(blankRes.ok, false);
+  assert.equal(blankRes.status, 'nothing_to_claim');
+
+  const richR = { ...createEditorContent(), title: '县域冷链物流协同效率调查报告' };
+  let postCount = 0;
+  let storedHead = null;
+  const mutate = async (urlPath, body, method = 'POST') => {
+    await new Promise(r => setTimeout(r, 10));
+    if (method === 'GET' && urlPath.endsWith('/report')) {
+      return storedHead;
+    }
+    if (method === 'POST' && urlPath.endsWith('/report/versions')) {
+      postCount += 1;
+      storedHead = { id: 'rv-1', projectId: projId, revision: 1, content: body.content };
+      return storedHead;
+    }
+    return null;
+  };
+
+  // Simultaneous double-click shares a single in-flight request
+  const [r1, r2] = await Promise.all([
+    claimMod.claimGuestDraftIntoCloudProject({ projectId: projId, mutate, report: richR }),
+    claimMod.claimGuestDraftIntoCloudProject({ projectId: projId, mutate, report: richR }),
+  ]);
+  assert.equal(postCount, 1);
+  assert.equal(r1.status, 'claimed');
+  assert.equal(r2.status, 'claimed');
+
+  // Subsequent replay sees identical cloud head and returns already_synced with 0 extra POSTs
+  const r3 = await claimMod.claimGuestDraftIntoCloudProject({ projectId: projId, mutate, report: richR });
+  assert.equal(postCount, 1);
+  assert.equal(r3.ok, true);
+  assert.equal(r3.status, 'already_synced');
+  assert.equal(r3.reportStatus, 'already_synced');
+});
+
+test('CI-FE-44.119: guardPublicAutonomous503Cold blocks unauthenticated public autonomous calls with guidance chips and permits cloud SSE & loopback dev', async () => {
+  const coldBridge = await import('../lib/agent/agent-shell-cold-bridge.ts');
+
+  const blocked = await coldBridge.guardPublicAutonomous503Cold({
+    projectId: null,
+    hostedAuthenticated: false,
+    hostname: 'evix.edu.cn',
+  });
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.blockedTurn);
+  assert.equal(blocked.blockedTurn.chips?.[0]?.action.type, 'href');
+  assert.equal(/[\u3010\u3011\u300c\u300d\u300e\u300f]/u.test(JSON.stringify(blocked.blockedTurn)), false);
+
+  const allowedCloud = await coldBridge.guardPublicAutonomous503Cold({
+    projectId: '55555555-5555-4555-8555-555555555555',
+    hostedAuthenticated: true,
+    hostname: 'evix.edu.cn',
+  });
+  assert.equal(allowedCloud.allowed, true);
+  assert.equal(allowedCloud.targetEndpoint, '/api/projects/55555555-5555-4555-8555-555555555555/autonomous-runs');
+});
+
+test('CI-FE-44.120: executeShellCloudProjectClaimCold handles unauthenticated guest gate, missing project gate, and successful cloud claim turn', async () => {
+  const coldBridge = await import('../lib/agent/agent-shell-cold-bridge.ts');
+  await withMockBrowserStorage(async () => {
+    coldBridge.threads.bind('u-claim-w46');
+    const notices = [];
+
+    const unauth = await coldBridge.executeShellCloudProjectClaimCold({
+      projectId: '66666666-6666-4666-8666-666666666666',
+      hostedAuthenticated: false,
+      mutate: async () => null,
+      onNotice: m => notices.push(m),
+    });
+    assert.equal(unauth, null);
+    assert.match(notices[0], /邮箱登录/u);
+
+    const noProj = await coldBridge.executeShellCloudProjectClaimCold({
+      projectId: 'local',
+      hostedAuthenticated: true,
+      mutate: async () => null,
+      onNotice: m => notices.push(m),
+    });
+    assert.equal(noProj, null);
+    assert.match(notices[1], /云端团队项目/u);
+
+    const claimed = await coldBridge.executeShellCloudProjectClaimCold({
+      projectId: '66666666-6666-4666-8666-666666666666',
+      hostedAuthenticated: true,
+      mutate: async (_p, _b, method = 'POST') => (method === 'GET' ? null : { revision: 2, mergedSectionIds: ['sec-4'] }),
+      report: { ...createEditorContent(), title: '夜间经济消费活力实证调查' },
+      onNotice: m => notices.push(m),
+    });
+    assert.ok(claimed?.ok);
+    assert.equal(claimed.reportRevision, 2);
+    assert.deepEqual(claimed.mergedSectionIds, ['sec-4']);
+  });
+});
+
+test('CI-FE-44.121: AgentShell finishLocal run_autonomous_audit intercepts public-host 503 before dispatchDirectChatToolIntent and passes cloud-project runs', async () => {
+  const coldBridgeReal = await import('../lib/agent/agent-shell-cold-bridge.ts');
+  const chatMod = await import('../lib/agent/chat.ts');
+  const routingMod = await import('../lib/agent/model-routing.ts');
+  const sf = ts.createSourceFile(SHELL_REL, shellSrc, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let agentCallbackText = null;
+  const helperPieces = [];
+  function walk(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(sf) === 'agent' && ts.isCallExpression(node.initializer)) {
+      agentCallbackText = node.initializer.arguments[0].getText(sf);
+    }
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => d.name.getText(sf) === 'span')) {
+      helperPieces.push(node.getText(sf));
+    }
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'chatLine') {
+      helperPieces.push(node.getText(sf));
+    }
+    ts.forEachChild(node, walk);
+  }
+  walk(sf);
+
+  const compiled = ts.transpileModule(
+    `${helperPieces.join('\n')}\nglobalThis.makeAgent = ${agentCallbackText};`,
+    { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+
+  let dispatchedDirect = 0;
+  const messages = [];
+  const prevWin = globalThis.window;
+  globalThis.window = { location: { hostname: 'evix.edu.cn' } };
+  try {
+    const ctx = vm.createContext({
+      ...chatMod,
+      ...routingMod,
+      loadColdBridge: () => Promise.resolve(coldBridgeReal),
+      loadSecondaryPanels: () => Promise.resolve({ dispatchDirectChatToolIntent: () => { dispatchedDirect += 1; } }),
+      getStageModelPreferences: () => ({ schemaVersion: 2, tasks: {}, steps: {} }),
+      latest: {
+        current: {
+          owner: 'guest',
+          identityEpoch: 1,
+          projectId: '77777777-7777-4777-8777-777777777777',
+          generation: { account: 'guest', lists: { state: 'idle', services: [] }, start: () => ({ lines: [] }) },
+          chatService: null,
+          reportService: null,
+          chatMode: 'command',
+          panel: null,
+          light: { overall: 0, rooms: [], blind: [], benchmark: null },
+          traces: [],
+          held: null,
+          plan: null,
+          report: createEditorContent(),
+          liveReport: createEditorContent(),
+          reportSource: { design: null, dataset: null, report: null, inputPending: false },
+          design: null,
+          blankReport: createEditorContent(),
+          mutate: async () => ({}),
+          knowledge: { ready: true, search: async () => [] },
+          isCurrentAccount: () => true,
+        },
+      },
+      threads: {
+        view: () => ({ active: 't1', threads: [{ id: 't1', messages, projectId: null }], draftProject: null }),
+        append: ms => messages.push(...ms),
+        appendAfter: (_a, m) => messages.push(m),
+        patch: () => {},
+        find: () => undefined,
+        threadOf: () => ({ id: 't1', messages, projectId: null }),
+        remove: () => {},
+      },
+      consented: { current: new Set() },
+      saveStudioSvgArtifactRef: { current: () => {} },
+      crypto,
+      startCall: () => {},
+      finishCall: () => {},
+      console,
+      setTimeout,
+      clearTimeout,
+      Date,
+      JSON,
+      Promise,
+      Set,
+      Map,
+      stamp: () => ({ id: `m-${messages.length + 1}`, at: Date.now() }),
+      focusInput: () => {},
+      go: () => {},
+      sendToReport: () => {},
+      HostedApiError,
+      errorMessage,
+      UNRECORDED_SERVICE: '未记录的服务',
+      route: () => ({ turn: { lines: [] } }),
+      parseDirectChatToolIntent: () => ({ kind: 'run_autonomous_audit', topic: '助餐调研' }),
+      // Simulate audit_report_readiness vs run_autonomous_audit by setting account='ready' with null projectId on public host:
+      toolTurn: () => ({ turn: { lines: [] } }),
+      lookupTurn: () => ({ lines: [] }),
+      blueprintNode: id => ({ id, title: '研究背景' }),
+      standingFindings: () => [],
+      SYNTHESIS_NODES: new Set(),
+      draftFacts: () => [],
+      sectionText: () => '',
+      reportOutline: () => [],
+      draftRequest: () => ({ facts: [], request: {} }),
+      sendChatTurn: async () => ({}),
+      readChatTurn: async () => ({}),
+      sendDraft: async () => ({}),
+      readDraft: async () => ({}),
+    });
+    ctx.window = globalThis.window;
+    ctx.latest.current.generation.account = 'ready';
+    ctx.latest.current.projectId = '77777777-7777-4777-8777-777777777777';
+    vm.runInContext(compiled, ctx);
+    const agent = ctx.makeAgent();
+
+    // 1. Authenticated cloud project on public host -> allowed & dispatched!
+    agent.send('启动自主探索');
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(dispatchedDirect, 1);
+    assert.equal(messages.length, 0);
+
+    // 2. Unauthenticated guest on public host -> intercepted by guardPublicAutonomous503Cold before 503!
+    ctx.latest.current.generation.account = 'guest';
+    ctx.latest.current.projectId = 'local';
+    agent.send('启动自主探索');
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(dispatchedDirect, 1);
+    assert.equal(messages.length, 2);
+    assert.equal(messages[1].role, 'agent');
+    assert.equal(messages[1].turn.chips?.[0]?.action.type, 'href');
+    assert.equal(messages[1].turn.chips?.[0]?.action.href, '/login?next=/agent');
+
+    // 3. Unauthenticated guest on loopback dev host -> allowed onto local dev gateway!
+    globalThis.window.location.hostname = '127.0.0.1';
+    agent.send('启动自主探索');
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(dispatchedDirect, 2);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
+
+test('CI-FE-44.122: All 17/17 App Router UI route entries enforce 0.0 KB zero synchronous reachability to Wave 46 cloud-project-claim.ts and survey-qr-poster.ts', () => {
+  const entries = [...discoverUiPageEntries(), 'app/layout.tsx', 'app/error.tsx'];
+  assert.ok(entries.length >= 19);
+  for (const entry of entries) {
+    const closure = traceClosure(entry);
+    assert.equal(closure.has('lib/agent/cloud-project-claim.ts'), false, `${entry} must not synchronously reach cloud-project-claim.ts`);
+    assert.equal(closure.has('lib/survey-qr-poster.ts'), false, `${entry} must not synchronously reach survey-qr-poster.ts`);
+  }
+  const agentMods = [...traceClosure('app/agent/page.tsx')];
+  const agentTs = agentMods.filter(rel => /\.(?:ts|tsx|js|mjs)$/u.test(rel));
+  const agentBytes = agentTs.reduce((sum, rel) => sum + fs.statSync(path.join(FRONTEND_ROOT, rel)).size, 0);
+  assert.ok(agentMods.length <= 28);
+  assert.ok(agentBytes < 380 * 1024);
+});

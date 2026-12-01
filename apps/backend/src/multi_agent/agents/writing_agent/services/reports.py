@@ -1,5 +1,6 @@
 """Project-owned immutable structured report versions, independent of native Office files."""
 from .report_visuals import validate_report_visuals
+import copy
 import re
 import math
 from datetime import timezone
@@ -338,3 +339,333 @@ def view(version, full=True):
     if full:
         result["content"] = version.content
     return result
+
+
+COMMENT_WRITE_ROLES = ("owner", "editor", "reviewer", "advisor")
+MAX_COMMENT_BODY = 2000
+MAX_PROJECT_COMMENTS = 500
+
+_TOP_LEVEL_SCALAR_OR_SETTING_KEYS = (
+    "version",
+    "title",
+    "subtitle",
+    "accent",
+    "reportFormat",
+    "visualStyle",
+    "reportFrame",
+    "coverImage",
+    "frameImage",
+    "figurePalette",
+)
+_UNSAFE_LABEL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\u3010\u3011\u300c\u300d\u300e\u300f\[\]\{\}\\/]+")
+
+
+def _safe_section_label(section_id: str, *by_id_maps: dict) -> str:
+    raw = ""
+    for mapping in by_id_maps:
+        entry = mapping.get(section_id)
+        if isinstance(entry, dict) and isinstance(entry.get("title"), str) and entry["title"].strip():
+            raw = entry["title"].strip()
+            break
+    if not raw:
+        raw = str(section_id or "").strip()
+    cleaned = re.sub(r"\s+", " ", _UNSAFE_LABEL_CHARS_RE.sub(" ", raw)).strip()
+    if not cleaned:
+        return "目标章节"
+    return cleaned[:40]
+
+
+def _changed_id_set(base_map: dict, target_map: dict, base_order: list[str], target_order: list[str]) -> list[str]:
+    changed: list[str] = []
+    seen: set[str] = set()
+    for item_id in target_order:
+        if item_id not in base_map or canonical(target_map[item_id]) != canonical(base_map[item_id]):
+            changed.append(item_id)
+            seen.add(item_id)
+    for item_id in base_order:
+        if item_id not in target_map and item_id not in seen:
+            changed.append(item_id)
+            seen.add(item_id)
+    return changed
+
+
+def _insert_new_item_by_neighbors(merged_ids: list[str], source_order: list[str], new_id_val: str) -> None:
+    if new_id_val in merged_ids:
+        return
+    idx = source_order.index(new_id_val)
+    for prev_id in reversed(source_order[:idx]):
+        if prev_id in merged_ids:
+            merged_ids.insert(merged_ids.index(prev_id) + 1, new_id_val)
+            return
+    for next_id in source_order[idx + 1:]:
+        if next_id in merged_ids:
+            merged_ids.insert(merged_ids.index(next_id), new_id_val)
+            return
+    merged_ids.append(new_id_val)
+
+
+def _merge_id_list_three_way(
+    base_items: list[dict],
+    latest_items: list[dict],
+    incoming_items: list[dict],
+    *,
+    conflict_message: str,
+    reorder_conflict_message: str | None = None,
+) -> tuple[list[dict], list[str]]:
+    base_order = [item["id"] for item in base_items]
+    latest_order = [item["id"] for item in latest_items]
+    incoming_order = [item["id"] for item in incoming_items]
+
+    base_map = {item["id"]: item for item in base_items}
+    latest_map = {item["id"]: item for item in latest_items}
+    incoming_map = {item["id"]: item for item in incoming_items}
+
+    latest_changed = _changed_id_set(base_map, latest_map, base_order, latest_order)
+    incoming_changed = _changed_id_set(base_map, incoming_map, base_order, incoming_order)
+
+    latest_changed_set = set(latest_changed)
+    incoming_changed_set = set(incoming_changed)
+    if latest_changed_set & incoming_changed_set:
+        raise ApiError(409, "revision_conflict", conflict_message)
+
+    common_survivors = [i for i in base_order if i in latest_map and i in incoming_map]
+    common_set = set(common_survivors)
+    latest_common = [i for i in latest_order if i in common_set]
+    incoming_common = [i for i in incoming_order if i in common_set]
+    if latest_common != common_survivors and incoming_common != common_survivors and latest_common != incoming_common:
+        raise ApiError(409, "revision_conflict", reorder_conflict_message or conflict_message)
+
+    use_incoming_skeleton = incoming_common != common_survivors and latest_common == common_survivors
+    if use_incoming_skeleton:
+        deleted_by_other = {i for i in base_order if i not in latest_map}
+        merged_ids = [i for i in incoming_order if i not in deleted_by_other]
+        for added_id in latest_order:
+            if added_id not in base_map and added_id not in merged_ids:
+                _insert_new_item_by_neighbors(merged_ids, latest_order, added_id)
+    else:
+        deleted_by_other = {i for i in base_order if i not in incoming_map}
+        merged_ids = [i for i in latest_order if i not in deleted_by_other]
+        for added_id in incoming_order:
+            if added_id not in base_map and added_id not in merged_ids:
+                _insert_new_item_by_neighbors(merged_ids, incoming_order, added_id)
+
+    merged_items: list[dict] = []
+    for item_id in merged_ids:
+        if item_id in incoming_changed_set and item_id in incoming_map:
+            merged_items.append(copy.deepcopy(incoming_map[item_id]))
+        else:
+            merged_items.append(copy.deepcopy(latest_map[item_id]))
+
+    combined_touched = latest_changed_set | incoming_changed_set
+    merged_id_set = set(merged_ids)
+    ordered_touched = [i for i in merged_ids if i in combined_touched]
+    for deleted_id in base_order:
+        if deleted_id in combined_touched and deleted_id not in merged_id_set and deleted_id not in ordered_touched:
+            ordered_touched.append(deleted_id)
+    return merged_items, ordered_touched
+
+
+def _merge_dict_three_way(base_dict: dict, latest_dict: dict, incoming_dict: dict, *, conflict_message: str) -> dict:
+    all_keys = list(dict.fromkeys([*base_dict.keys(), *latest_dict.keys(), *incoming_dict.keys()]))
+    merged: dict = {}
+    for key in all_keys:
+        b_has, l_has, i_has = (key in base_dict), (key in latest_dict), (key in incoming_dict)
+        l_changed = (l_has != b_has) or (l_has and canonical(latest_dict[key]) != canonical(base_dict[key]))
+        i_changed = (i_has != b_has) or (i_has and canonical(incoming_dict[key]) != canonical(base_dict[key]))
+        if l_changed and i_changed:
+            if l_has != i_has or (l_has and canonical(latest_dict[key]) != canonical(incoming_dict[key])):
+                raise ApiError(409, "revision_conflict", conflict_message)
+            if l_has:
+                merged[key] = copy.deepcopy(latest_dict[key])
+        elif i_changed:
+            if i_has:
+                merged[key] = copy.deepcopy(incoming_dict[key])
+        else:
+            if l_has:
+                merged[key] = copy.deepcopy(latest_dict[key])
+    return merged
+
+
+def merge_report_sections(base_raw: dict, latest_raw: dict, incoming_raw: dict) -> tuple[dict, list[str]]:
+    """Three-way section-level CAS merge across `base -> latest` and `base -> incoming`."""
+    incoming = report_content(copy.deepcopy(incoming_raw))
+    base = copy.deepcopy(base_raw)
+    latest = copy.deepcopy(latest_raw)
+
+    base_secs = {s["id"]: s for s in base["report"]}
+    latest_secs = {s["id"]: s for s in latest["report"]}
+    incoming_secs = {s["id"]: s for s in incoming["report"]}
+
+    base_order = [s["id"] for s in base["report"]]
+    latest_order = [s["id"] for s in latest["report"]]
+    incoming_order = [s["id"] for s in incoming["report"]]
+
+    latest_sec_changed = _changed_id_set(base_secs, latest_secs, base_order, latest_order)
+    incoming_sec_changed = _changed_id_set(base_secs, incoming_secs, base_order, incoming_order)
+    overlapping_secs = [sid for sid in incoming_sec_changed if sid in set(latest_sec_changed)]
+    if overlapping_secs:
+        label = _safe_section_label(overlapping_secs[0], incoming_secs, latest_secs, base_secs)
+        raise ApiError(
+            409,
+            "revision_conflict",
+            f"章节合并冲突：章节“{label}”已被其他协作者同步修改，请先同步最新草稿核对后再提交。",
+        )
+
+    merged_sections, merged_section_ids = _merge_id_list_three_way(
+        base["report"],
+        latest["report"],
+        incoming["report"],
+        conflict_message="章节合并冲突：同一章节已被其他协作者同步修改，请先同步最新草稿核对后再提交。",
+        reorder_conflict_message="章节合并冲突：报告章节顺序已被双方同时调整，请先同步最新草稿核对后再提交。",
+    )
+    if not 1 <= len(merged_sections) <= MAX_SECTIONS:
+        raise ApiError(409, "revision_conflict", "章节合并冲突：合并后正文不能为空且不能超出章节上限，请先同步最新草稿核对。")
+
+    merged: dict = {}
+    for key in _TOP_LEVEL_SCALAR_OR_SETTING_KEYS:
+        b_has, l_has, i_has = (key in base), (key in latest), (key in incoming)
+        l_changed = (l_has != b_has) or (l_has and canonical(latest[key]) != canonical(base[key]))
+        i_changed = (i_has != b_has) or (i_has and canonical(incoming[key]) != canonical(base[key]))
+        if l_changed and i_changed:
+            if l_has != i_has or (l_has and canonical(latest[key]) != canonical(incoming[key])):
+                raise ApiError(409, "revision_conflict", "报告顶层标题或版式设置已被双方同时修改，请先同步最新草稿核对后再提交。")
+            if l_has:
+                merged[key] = copy.deepcopy(latest[key])
+        elif i_changed:
+            if i_has:
+                merged[key] = copy.deepcopy(incoming[key])
+        else:
+            if l_has:
+                merged[key] = copy.deepcopy(latest[key])
+
+    merged["report"] = merged_sections
+
+    merged_slides, _ = _merge_id_list_three_way(
+        base["slides"],
+        latest["slides"],
+        incoming["slides"],
+        conflict_message="演示文稿合并冲突：同一页幻灯片已被其他协作者同步修改，请先同步最新草稿核对后再提交。",
+    )
+    if not 1 <= len(merged_slides) <= MAX_SLIDES:
+        raise ApiError(409, "revision_conflict", "演示文稿合并冲突：合并后幻灯片数量超出允许范围，请先同步最新草稿核对。")
+    merged["slides"] = merged_slides
+
+    for list_key, conflict_msg in (
+        ("references", "参考文献合并冲突：同一文献条目已被其他协作者同步修改，请先同步最新草稿核对后再提交。"),
+        ("figures", "图表合并冲突：同一图表条目已被其他协作者同步修改，请先同步最新草稿核对后再提交。"),
+    ):
+        b_has, l_has, i_has = (list_key in base), (list_key in latest), (list_key in incoming)
+        if not b_has and not l_has and not i_has:
+            continue
+        if (not l_has and b_has and i_has and canonical(incoming[list_key]) == canonical(base[list_key])) or (
+            not i_has and b_has and l_has and canonical(latest[list_key]) == canonical(base[list_key])
+        ):
+            continue
+        merged_list, _ = _merge_id_list_three_way(
+            base.get(list_key, []),
+            latest.get(list_key, []),
+            incoming.get(list_key, []),
+            conflict_message=conflict_msg,
+        )
+        if merged_list or (l_has and i_has) or (i_has and not b_has) or (l_has and not b_has):
+            merged[list_key] = merged_list
+
+    if "quality" in base or "quality" in latest or "quality" in incoming:
+        b_q = base.get("quality")
+        l_q = latest.get("quality")
+        i_q = incoming.get("quality")
+        l_removed = b_q is not None and l_q is None
+        i_removed = b_q is not None and i_q is None
+        if (l_removed and i_q is not None and canonical(i_q) != canonical(b_q)) or (
+            i_removed and l_q is not None and canonical(l_q) != canonical(b_q)
+        ):
+            raise ApiError(409, "revision_conflict", "统计证据合并冲突：证据库在并发版本中已被变更，请先同步最新草稿核对。")
+        if not l_removed and not i_removed and (l_q is not None or i_q is not None):
+            merged_results, _ = _merge_id_list_three_way(
+                (b_q or {}).get("results", []),
+                (l_q or {}).get("results", []),
+                (i_q or {}).get("results", []),
+                conflict_message="统计证据合并冲突：同一统计结果快照已被双方同时修改，请先同步最新草稿核对后再提交。",
+            )
+            merged_findings, _ = _merge_id_list_three_way(
+                (b_q or {}).get("findings", []),
+                (l_q or {}).get("findings", []),
+                (i_q or {}).get("findings", []),
+                conflict_message="统计证据合并冲突：同一研究发现条目已被双方同时修改，请先同步最新草稿核对后再提交。",
+            )
+            merged["quality"] = {"version": 1, "results": merged_results, "findings": merged_findings}
+
+    if "illustrations" in base or "illustrations" in latest or "illustrations" in incoming:
+        b_has, l_has, i_has = ("illustrations" in base), ("illustrations" in latest), ("illustrations" in incoming)
+        if not (
+            (not l_has and b_has and i_has and canonical(incoming["illustrations"]) == canonical(base["illustrations"]))
+            or (not i_has and b_has and l_has and canonical(latest["illustrations"]) == canonical(base["illustrations"]))
+        ):
+            merged_illus = _merge_dict_three_way(
+                base.get("illustrations", {}),
+                latest.get("illustrations", {}),
+                incoming.get("illustrations", {}),
+                conflict_message="章节插图合并冲突：同一插图槽位已被双方同时修改，请先同步最新草稿核对后再提交。",
+            )
+            if merged_illus or (l_has and i_has) or (i_has and not b_has) or (l_has and not b_has):
+                merged["illustrations"] = merged_illus
+
+    if "latex" in base or "latex" in latest or "latex" in incoming:
+        b_has, l_has, i_has = ("latex" in base), ("latex" in latest), ("latex" in incoming)
+        l_ch = (l_has != b_has) or (l_has and canonical(latest["latex"]) != canonical(base["latex"]))
+        i_ch = (i_has != b_has) or (i_has and canonical(incoming["latex"]) != canonical(base["latex"]))
+        if l_ch and i_ch:
+            if l_has != i_has or (l_has and canonical(latest["latex"]) != canonical(incoming["latex"])):
+                raise ApiError(409, "revision_conflict", "排版源码合并冲突：排版内容已被双方同时修改，请先同步最新草稿核对后再提交。")
+            if l_has:
+                merged["latex"] = copy.deepcopy(latest["latex"])
+        elif i_ch:
+            if i_has:
+                merged["latex"] = copy.deepcopy(incoming["latex"])
+        elif l_has:
+            merged["latex"] = copy.deepcopy(latest["latex"])
+
+    try:
+        validated = report_content(merged)
+    except ApiError as exc:
+        if exc.status == 413:
+            raise
+        raise ApiError(
+            409,
+            "revision_conflict",
+            "章节合并冲突：跨章节关联的证据、图表或版式约束在并发版本中不兼容，请先同步最新草稿核对后再提交。",
+        ) from None
+    return validated, merged_section_ids
+
+
+def comment_section_id(value) -> str:
+    return composition_reference(value, single_line=True)
+
+
+def comment_body(value) -> str:
+    nonblank(value, MAX_COMMENT_BODY)
+    if "\x7f" in value:
+        raise ApiError()
+    return value
+
+
+def comment_input(data: dict) -> tuple[str, str]:
+    return comment_section_id(data["sectionId"]), comment_body(data["body"])
+
+
+def comment_view(comment, *, author_email: str = "", author_role: str = "") -> dict:
+    created = comment.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return {
+        "id": comment.id,
+        "projectId": comment.project_id,
+        "userId": comment.user_id,
+        "sectionId": comment.section_id,
+        "body": comment.body,
+        "resolved": bool(comment.resolved),
+        "authorEmail": author_email,
+        "role": author_role,
+        "authorRole": author_role,
+        "createdAt": created.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }

@@ -10,6 +10,28 @@
 .tabs button[aria-selected=true] { border-color: var(--wb-line); background: var(--wb-surface); color: var(--wb-accent); box-shadow: 0 2px 5px rgb(0 0 0 / .04); }
 .accountScope { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--wb-muted); font-size: 13px; }
 .accountScope svg { width: 15px; height: 15px; }
+.saasDeck { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; min-width: 0; }
+.saasCard, .presetShelf { min-width: 0; max-width: 100%; padding: 20px 22px; border: 1px solid var(--wb-line); border-radius: 14px; background: var(--wb-surface); display: grid; gap: 14px; }
+.presetShelf { margin-bottom: 24px; }
+.saasHeader { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.saasHeader h2 { font-size: 16px; font-weight: 650; line-height: 1.45; }
+.saasHeader p { margin-top: 2px; color: var(--wb-muted); font-size: 12.5px; }
+.tierBadge { padding: 4px 10px; border: 1px solid var(--wb-line-strong); border-radius: 999px; background: var(--wb-accent-soft); color: var(--wb-accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.walletMetrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.walletMetrics > div { padding: 10px 12px; border: 1px solid var(--wb-line); border-radius: 10px; background: var(--wb-well); display: grid; gap: 2px; min-width: 0; }
+.walletMetrics span { color: var(--wb-muted); font-size: 12px; }
+.walletMetrics strong { font: 650 18px/1.3 var(--wb-mono); color: var(--wb-text); }
+.redeemForm { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; min-width: 0; }
+.planTableWrap { overflow-x: auto; min-width: 0; }
+.planTable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.planTable :is(th, td) { padding: 8px 10px; border-bottom: 1px solid var(--wb-line); text-align: left; vertical-align: top; }
+.planTable th { color: var(--wb-muted); font-weight: 600; }
+.planTable code { padding: 2px 6px; border-radius: 5px; background: var(--wb-well); font: 500 11.5px/1.4 var(--wb-mono); }
+.presetGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; min-width: 0; }
+.presetItem { padding: 14px 16px; border: 1px solid var(--wb-line); border-radius: 11px; background: var(--wb-well); display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-width: 0; }
+.presetItem strong { display: block; font-size: 14px; font-weight: 650; }
+.presetItem p { margin-top: 4px; color: var(--wb-muted); font-size: 12.5px; line-height: 1.5; }
+.presetItem small { display: block; margin-top: 6px; color: var(--wb-muted); font: 400 11.5px/1.4 var(--wb-mono); }
 .layout { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); align-items: start; gap: 32px; min-width: 0; }
 .formCard { min-width: 0; max-width: 100%; overflow: hidden; padding: 28px; border: 1px solid var(--wb-line); border-radius: 14px; background: var(--wb-surface); box-shadow: var(--wb-shadow); }
 .formHeader { display: flex; align-items: center; gap: 14px; padding-bottom: 25px; border-bottom: 1px solid var(--wb-line); margin-bottom: 24px; min-width: 0; }
@@ -89,14 +111,14 @@
 .loading > span { flex-shrink: 0; width: 15px; height: 15px; border: 1.5px solid var(--wb-line-strong); border-top-color: var(--wb-accent); border-radius: 50%; animation: load 900ms linear infinite; }
 @keyframes load { to { transform: rotate(360deg); } }
 @media (max-width: 1140px) { .layout { gap: 22px; } .formCard { padding: 22px; } .fieldGrid { grid-template-columns: minmax(0, 1fr); gap: 20px; } .formHeader { align-items: flex-start; } .headerIcon { flex-basis: 38px; height: 38px; } }
-@media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } .fieldGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } .serviceList { grid-template-columns: repeat(2, minmax(0, 1fr)); } .empty { min-height: 310px; } }
+@media (max-width: 900px) { .saasDeck, .layout { grid-template-columns: minmax(0, 1fr); } .fieldGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } .serviceList { grid-template-columns: repeat(2, minmax(0, 1fr)); } .empty { min-height: 310px; } }
 @media (max-width: 640px) {
   .navigation { align-items: stretch; flex-direction: column; gap: 13px; padding-bottom: 18px; }
   .tabs { width: 100%; }
   .tabs button { flex: 1 1 120px; min-width: 0; padding-inline: 10px; }
   .accountScope { display: none; }
-  .formCard { padding: 18px 16px; }
-  .fieldGrid, .serviceList, .capabilities > div { grid-template-columns: minmax(0, 1fr); }
+  .saasCard, .presetShelf, .formCard { padding: 18px 16px; }
+  .walletMetrics, .redeemForm, .fieldGrid, .serviceList, .capabilities > div { grid-template-columns: minmax(0, 1fr); }
   .formHeader { gap: 12px; padding-bottom: 18px; margin-bottom: 18px; }
   .services .formHeader h2 { font-size: 18px; }
   .advanced summary span { display: block; margin: 5px 0 0 18px; }
@@ -109,8 +131,8 @@
   .services :is(button, input, select, summary):focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px; box-shadow: none !important; }
   .services :is(button, input:not([type=checkbox]), select),
   .services .capabilities label { border: 1px solid ButtonText; }
-  .formCard, .serviceCard, .empty, .loading, .tabs { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none !important; }
-  .formHeader, .advanced, .services .privacy, .cardActions { border-color: CanvasText; }
+  .saasCard, .presetShelf, .presetItem, .walletMetrics > div, .tierBadge, .formCard, .serviceCard, .empty, .loading, .tabs { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none !important; }
+  .formHeader, .advanced, .services .privacy, .cardActions, .planTable :is(th, td) { border-color: CanvasText; }
   .services .capabilities label[data-checked=true], .serviceCard[data-selected=true] { border-color: Highlight !important; }
   .tabs button[aria-selected=true], .services .primary { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }
 }

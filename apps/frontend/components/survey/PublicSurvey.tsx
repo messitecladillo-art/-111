@@ -4,18 +4,22 @@ import { HostedApiError, errorMessage, hostedRequest } from '@/components/hosted
 import { parsePublicSurvey, parseSurveyReceipt, pruneSurveyDraft, shownSurveyQuestions, validateSurveyDraft, type PublicSurvey as Survey, type SurveyDraft, type SurveyReceipt, type SurveySubmission } from '@/lib/survey-collection';
 import styles from './PublicSurvey.module.css';
 
-type Recovery = { schema: 'survey-response-session/v1'; releaseId: string; pending: SurveySubmission | null; receipt: SurveyReceipt | null };
+type TimedSubmission = SurveySubmission & { durationMs?: number };
+type Recovery = { schema: 'survey-response-session/v1'; releaseId: string; pending: TimedSubmission | null; receipt: SurveyReceipt | null };
+function monotonicNowMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
 export default function PublicSurvey({ token }: { token: string }) {
   const [survey, setSurvey] = useState<Survey | null>(null), [draft, setDraft] = useState<SurveyDraft>({});
   const [errors, setErrors] = useState<Record<string, string>>({}), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [consent, setConsent] = useState(false), [receipt, setReceipt] = useState<SurveyReceipt | null>(null);
-  const pending = useRef<SurveySubmission | null>(null), mounted = useRef(true), lock = useRef(false);
+  const pending = useRef<TimedSubmission | null>(null), openedAt = useRef<number>(monotonicNowMs()), mounted = useRef(true), lock = useRef(false);
   const storageKey = `evix.survey-response.v1:${token}`;
   useEffect(() => {
-    mounted.current = true; let currentRequest = true; const controller = new AbortController();
+    mounted.current = true; openedAt.current = monotonicNowMs(); let currentRequest = true; const controller = new AbortController();
     void hostedRequest(`/api/surveys/${encodeURIComponent(token)}`, { signal: controller.signal }).then(value => {
       if (!mounted.current || !currentRequest) return;
-      const current = parsePublicSurvey(value); setSurvey(current);
+      const current = parsePublicSurvey(value); openedAt.current = monotonicNowMs(); setSurvey(current);
       try {
         const raw = sessionStorage.getItem(storageKey);
         if (!raw || raw.length > 200_000) return;
@@ -23,6 +27,7 @@ export default function PublicSurvey({ token }: { token: string }) {
         if (saved.schema !== 'survey-response-session/v1' || saved.releaseId !== current.id) return;
         if (saved.receipt) { setReceipt(parseSurveyReceipt(saved.receipt, current.id)); return; }
         if (saved.pending && /^[a-f0-9-]{36}$/i.test(saved.pending.idempotencyKey) && saved.pending.answers && typeof saved.pending.answers === 'object') {
+          if (saved.pending.durationMs !== undefined && (!Number.isSafeInteger(saved.pending.durationMs) || saved.pending.durationMs < 0 || saved.pending.durationMs > 86_400_000)) throw Error('恢复记录计时无效。');
           const recovered: SurveyDraft = {};
           for (const [id, answer] of Object.entries(saved.pending.answers)) {
             if (!current.questions.some(q => q.id === id) || (answer !== null && typeof answer !== 'string' && typeof answer !== 'number' && !(Array.isArray(answer) && answer.every(v => typeof v === 'string')))) throw Error('恢复记录格式无效。');
@@ -50,7 +55,8 @@ export default function PublicSurvey({ token }: { token: string }) {
     const checked = validateSurveyDraft(survey.questions, draft); setErrors(checked.errors); setError('');
     if (Object.keys(checked.errors).length) { document.getElementById(`survey-${Object.keys(checked.errors)[0]}`)?.focus(); return; }
     if (!consent) { setError('请先确认自愿参与本次调查。'); return; }
-    pending.current ??= { idempotencyKey: crypto.randomUUID(), answers: checked.answers };
+    const durationMs = Math.min(86_400_000, Math.max(0, Math.round(monotonicNowMs() - openedAt.current)));
+    pending.current ??= { idempotencyKey: crypto.randomUUID(), answers: checked.answers, durationMs };
     const request = pending.current;
     remember({ schema: 'survey-response-session/v1', releaseId: survey.id, pending: request, receipt: null });
     lock.current = true; setBusy(true);

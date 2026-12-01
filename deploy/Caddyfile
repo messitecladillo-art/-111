@@ -1,0 +1,51 @@
+# Production HTTPS edge gateway for evix-web and evix-api.
+# Automatic TLS provisioning via EVIX_DOMAIN and EVIX_TLS_EMAIL.
+
+{$EVIX_DOMAIN:localhost} {
+    tls {$EVIX_TLS_EMAIL:internal}
+
+    encode zstd gzip
+
+    request_body {
+        max_size 25MB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Preserve local stateless Next.js corpus, rule, diagnosis, and guest studio endpoints on evix-web.
+    @web_local_api {
+        path /api/cases /api/cases/* /api/control-contract /api/control-contract/* /api/diagnose /api/diagnose/* /api/rules /api/rules/* /api/agent/autonomous /api/agent/brain /api/agent/full-report /api/agent/image-gen
+    }
+    handle @web_local_api {
+        reverse_proxy evix-web:3180 {
+            flush_interval -1
+        }
+    }
+
+    # Route all hosted FastAPI endpoints (including SSE autonomous-runs and binary uploads) directly to evix-api with zero buffering.
+    @hosted_api {
+        path /api/*
+    }
+    handle @hosted_api {
+        reverse_proxy evix-api:8180 {
+            flush_interval -1
+            header_up X-Real-IP {remote_host}
+            transport http {
+                read_timeout 300s
+                write_timeout 300s
+            }
+        }
+    }
+
+    # Route all Next.js pages, public survey links (/s/*), and static assets to evix-web.
+    handle {
+        reverse_proxy evix-web:3180 {
+            flush_interval -1
+        }
+    }
+}

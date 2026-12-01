@@ -48,6 +48,58 @@ class ModelConfigurationService:
     def hybrid_plan(self):
         return {"plan": hybrid_role_binding_plan()}
 
+    def managed_status(self):
+        presets = list_neural_model_presets(None, verified_only=True)
+        vllm_url = str(self.settings.managed_vllm_base_url or "").strip()
+        vllm_has_key = bool(self.settings.managed_vllm_api_key)
+        vllm_ready = bool(vllm_url and (vllm_has_key or self.settings.provider_mode == "fixture"))
+        fb_provider = str(self.settings.managed_fallback_provider or "").strip()
+        fb_has_key = bool(self.settings.managed_fallback_api_key)
+        fb_ready = bool(fb_provider and (fb_has_key or (self.settings.provider_mode == "fixture" and fb_provider != "")))
+
+        if vllm_ready and fb_ready:
+            active_mode = "dual_active"
+            mode_label = "平台专精微调网关与云端备用通道双活就绪"
+        elif vllm_ready:
+            active_mode = "managed_vllm"
+            mode_label = "平台单卡多适配器专精微调网关已就绪"
+        elif fb_ready:
+            active_mode = "cloud_fallback"
+            mode_label = "平台云端备用推理通道已就绪"
+        else:
+            active_mode = "user_service_only"
+            mode_label = "当前采用个人或赛队自配模型服务模式"
+
+        preset_ids = [str(p["presetId"]) for p in presets if p.get("serviceCapabilities")]
+        preset_summaries = [
+            {
+                "presetId": p["presetId"],
+                "displayName": p["displayName"],
+                "roleBinding": p["roleBinding"],
+                "servedModelName": p.get("vllmServedModelName", ""),
+                "serviceCapabilities": list(p.get("serviceCapabilities", ())),
+            }
+            for p in presets
+            if p.get("serviceCapabilities")
+        ]
+        return {
+            "schema": "ManagedComputeStatus/v1",
+            "managedVllmConfigured": vllm_ready,
+            "vllmConfigured": vllm_ready,
+            "managedVllmBaseUrl": vllm_url,
+            "multiLoraEnabled": vllm_ready,
+            "maxLoraAdapters": 5,
+            "fallbackConfigured": fb_ready,
+            "fallbackProvider": fb_provider,
+            "dualActiveReady": vllm_ready and fb_ready,
+            "activeMode": active_mode,
+            "modeLabel": mode_label,
+            "defaultTrialCredits": int(self.settings.default_team_trial_credits),
+            "availablePresets": preset_ids,
+            "presets": preset_ids,
+            "presetSummaries": preset_summaries,
+        }
+
     def services(self, *, user, session):
         return {'services': [config_view(s) for s in session.execute(select(Service).where(Service.user_id == user.id, Service.deleted.is_(False))).scalars()]}
 

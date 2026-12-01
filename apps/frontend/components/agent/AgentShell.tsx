@@ -898,6 +898,15 @@ export default function AgentShell() {
   useLayoutEffect(() => { latest.current = { projectId, reportScope, reportSource, csrfToken: account?.csrfToken, sessionError, panel, light, theme, knowledge, traces, held, plan, report, liveReport, design, dataset, generation, owner, identityEpoch, isCurrentAccount, lastPanel, toggleSide, chatMode, chatService, reportService, mutate, outputId, tweakFigure, mountEditor, stepSection, steeringNotes, stage, expanded, effectiveBrain, customBrain, applyCandidate, blankReport }; });
   const saveStudioSvgArtifactRef = useRef<(title: string, svg: string) => void>(() => {});
   const commitAutonomousRun = useCallback(async (run: AutonomousRunView): Promise<boolean> => (await loadColdBridge()).executeAutonomousCommitCold({ run, readExpected: () => latest.current.reportSource, blankReport, applyCandidate, setReviewNotice }), [applyCandidate, blankReport]);
+  const claimGuestDraftToCloud = useCallback((targetProjectId?: string | null) => {
+    const snap = latest.current;
+    void loadColdBridge().then(m => m.executeShellCloudProjectClaimCold({ projectId: targetProjectId ?? snap.projectId, hostedAuthenticated: snap.generation.account === 'ready', mutate: snap.mutate, questionnaire: snap.design, report: snap.liveReport ?? snap.report, onNotice: setReviewNotice }));
+  }, []);
+  useEffect(() => {
+    const onClaim = (ev: Event) => claimGuestDraftToCloud((ev as CustomEvent<{ projectId?: string | null }>).detail?.projectId);
+    window.addEventListener('evix:claim-guest-draft', onClaim);
+    return () => window.removeEventListener('evix:claim-guest-draft', onClaim);
+  }, [claimGuestDraftToCloud]);
   const ensureTheaterTopicDesign = useCallback((rawTopic: string) => {
     void loadColdBridge().then(m => m.executeEnsureTheaterTopicDesignCold(rawTopic, built => setTheaterTopicDesign(prev => (prev?.topic === built.topic ? prev : built))));
   }, []);
@@ -953,7 +962,7 @@ export default function AgentShell() {
     };
     const isAsync = <T,>(v: T | Promise<T>): v is Promise<T> => Boolean(v && typeof (v as Promise<T>).then === 'function');
     const canHandleDirectIntent = (intent: DirectChatToolIntent): boolean => {
-    if (intent.kind === 'audit_report_readiness') return true;
+    if (intent.kind === 'audit_report_readiness' || intent.kind === 'run_autonomous_audit') return true;
     const { generation: g, projectId: pid } = latest.current;
     return g.account === 'ready' && Boolean(pid && !/^(?:local|demo)/i.test(pid));
     };
@@ -961,9 +970,13 @@ export default function AgentShell() {
     const { report, reportSource, design, generation, projectId: activeProjectId, csrfToken: activeCsrf, owner: activeOwner, identityEpoch: activeEpoch, isCurrentAccount: stillSameAccount, blankReport: fallbackBlank } = latest.current;
     const user: Message = { ...stamp(), role: 'user', text };
     if (directIntent) {
-    void loadSecondaryPanels().then(mod => mod.dispatchDirectChatToolIntent({ user, directIntent, report, blankReport: fallbackBlank, reportSource, design, accountState: generation.account, projects: generation.lists?.projects, activeProjectId, activeCsrf, activeOwner, activeEpoch, stillSameAccount, readLatestProjectId: () => latest.current.projectId, saveArtifact: (title, svg) => saveStudioSvgArtifactRef.current(title, svg), replaceMessage: replace,
-    }));
-    return true;
+      const dispatchDirect = () => void loadSecondaryPanels().then(mod => mod.dispatchDirectChatToolIntent({ user, directIntent, report, blankReport: fallbackBlank, reportSource, design, accountState: generation.account, projects: generation.lists?.projects, activeProjectId, activeCsrf, activeOwner, activeEpoch, stillSameAccount, readLatestProjectId: () => latest.current.projectId, saveArtifact: (title, svg) => saveStudioSvgArtifactRef.current(title, svg), replaceMessage: replace }));
+      if (directIntent.kind === 'run_autonomous_audit' && typeof loadColdBridge === 'function') {
+        void loadColdBridge().then(m => m.guardPublicAutonomous503Cold({ projectId: activeProjectId, hostedAuthenticated: generation.account === 'ready' })).then(g => { if (g.allowed) dispatchDirect(); else if (g.blockedTurn) threads.append([user, { ...stamp(), role: 'agent', turn: g.blockedTurn }]); });
+        return true;
+      }
+      dispatchDirect();
+      return true;
     }
     const routed = preRouted!;
     if ('draft' in routed) { threads.append([user]); askDraft(routed.draft); return false; }

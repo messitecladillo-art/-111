@@ -3,17 +3,21 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 
+import * as anatomyDataMod from '../data/zhengda-empirical-anatomy.ts';
+import * as cloudProjectClaimMod from '../lib/agent/cloud-project-claim.ts';
 import {
   buildDeterministicStorylineBrief,
   checkCrossSectionEcho,
   sectionCorpusSkillBlock,
 } from '../lib/agent/full-report-pipeline.ts';
+import * as deaiFullMod from '../lib/agent/interview-corpus-deai.ts';
 import {
   DUPLICATE_WORD_TYPO_RE,
   SLOGAN_ENDING_RE,
   detectAiFlavor,
   generateInterviewCorpus,
 } from '../lib/agent/interview-corpus-deai.ts';
+import * as motherInsightAuditorMod from '../lib/prose-mother-insight-auditor.ts';
 import {
   buildGenericTopicBlueprint,
   buildRichDemoPack,
@@ -1768,6 +1772,7 @@ function loadWave37OfficeFileLibrary() {
 
   const moduleMap = {
     react: mockReact,
+    '@/lib/agent/cloud-project-claim': cloudProjectClaimMod,
     '@/lib/blind-and-ai-compliance-ledger': complianceLedgerMod,
     '@/lib/citation-provenance-ledger': citationProvenanceMod,
     '@/lib/competition-submission-bundle': instrumentedBundleMod,
@@ -3135,6 +3140,7 @@ function createWave39OfficeFileLibraryHarness(initialProps = {}) {
   let consistencyImportCount = 0;
   let pageBudgetImportCount = 0;
   let citationImportCount = 0;
+  let cloudClaimImportCount = 0;
   const localRequire = (specifier) => {
     if (specifier === '@/lib/executive-policy-brief') {
       briefImportCount += 1;
@@ -3163,6 +3169,10 @@ function createWave39OfficeFileLibraryHarness(initialProps = {}) {
     if (specifier === '@/lib/citation-provenance-ledger') {
       citationImportCount += 1;
       return citationProvenanceMod;
+    }
+    if (specifier === '@/lib/agent/cloud-project-claim') {
+      cloudClaimImportCount += 1;
+      return cloudProjectClaimMod;
     }
     if (specifier === '@/lib/competition-submission-bundle') {
       bundleImportCount += 1;
@@ -3212,6 +3222,7 @@ function createWave39OfficeFileLibraryHarness(initialProps = {}) {
     getConsistencyImportCount: () => consistencyImportCount,
     getPageBudgetImportCount: () => pageBudgetImportCount,
     getCitationImportCount: () => citationImportCount,
+    getCloudClaimImportCount: () => cloudClaimImportCount,
     getBundleImportCount: () => bundleImportCount,
     bundleRecords,
     waitForBundleCall,
@@ -8803,6 +8814,1147 @@ test('CI-FE-24 [188/188] Wave 45 三份独占模块纯 LF 换行、零禁用括�
   const focusToken = ['.', 'on', 'ly'].join('');
 
   for (const rel of wave45OwnedFiles) {
+    const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.equal(src.includes('\r\n'), false, `${rel} 必须保持纯 LF 换行`);
+    assert.doesNotMatch(src, FORBIDDEN_BRACKETS_RE, `${rel} 严禁包含未转义禁用括号字面量`);
+    assert.doesNotMatch(src, RAW_HEX_COLOR_RE, `${rel} 严禁出现裸十六进制色值`);
+    assert.equal(src.includes(focusToken), false, `${rel} 严禁出现焦点测试锁定标记`);
+  }
+});
+
+// ============================================================================
+// Wave 46 (Phase 65 · SaaS 产品化全面落地):
+// 1. SteeringAnnotationStudio.tsx 挂载 [data-testid="advisor-section-comments-card"]
+// 2. OfficeFileLibrary.tsx 挂载 [data-testid="guest-cloud-claim-card"]
+// ============================================================================
+
+let cachedWave46SteeringCompiled = null;
+function createWave46SteeringStudioHarness(initialProps = {}, options = {}) {
+  if (!cachedWave46SteeringCompiled) {
+    const relUrl = '../components/agent/studios/SteeringAnnotationStudio.tsx';
+    const absUrl = new URL(relUrl, import.meta.url);
+    const sourceText = fs.readFileSync(absUrl, 'utf8');
+    const transpiled = ts.transpileModule(sourceText, {
+      fileName: relUrl,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
+    });
+    cachedWave46SteeringCompiled = {
+      sourceText,
+      outputText: transpiled.outputText.replace(/\bimport\.meta\.url\b/gu, JSON.stringify(absUrl.href)),
+    };
+  }
+
+  const cssProxy = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        return String(prop);
+      },
+    },
+  );
+
+  const stateSlots = [];
+  const memoSlots = [];
+  const effectSlots = [];
+  const effectCleanups = [];
+  let stateCursor = 0;
+  let memoCursor = 0;
+  let effectCursor = 0;
+  let pendingEffects = [];
+
+  function sameHookDeps(prev, next) {
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!Object.is(prev[i], next[i])) return false;
+    }
+    return true;
+  }
+
+  const mockReact = {
+    Fragment: 'Fragment',
+    createElement(tag, props, ...children) {
+      const normalizedChildren = children
+        .flat(Infinity)
+        .filter((c) => c !== null && c !== undefined && c !== false && c !== true);
+      if (typeof tag === 'function') {
+        return tag({ ...(props ?? {}), children: normalizedChildren });
+      }
+      return {
+        tag,
+        props: props ?? {},
+        children: normalizedChildren,
+      };
+    },
+    useState(initial) {
+      const slot = stateCursor++;
+      if (!(slot in stateSlots)) {
+        stateSlots[slot] = typeof initial === 'function' ? initial() : initial;
+      }
+      const setter = (next) => {
+        stateSlots[slot] = typeof next === 'function' ? next(stateSlots[slot]) : next;
+      };
+      return [stateSlots[slot], setter];
+    },
+    useRef(initial) {
+      const slot = stateCursor++;
+      if (!(slot in stateSlots)) stateSlots[slot] = { current: initial };
+      return stateSlots[slot];
+    },
+    useMemo(factory, deps) {
+      const slot = memoCursor++;
+      if (!memoSlots[slot] || !sameHookDeps(memoSlots[slot].deps, deps)) {
+        memoSlots[slot] = { value: factory(), deps };
+      }
+      return memoSlots[slot].value;
+    },
+    useCallback(fn, deps) {
+      return mockReact.useMemo(() => fn, deps);
+    },
+    useEffect(fn, deps) {
+      const slot = effectCursor++;
+      if (!effectSlots[slot] || !sameHookDeps(effectSlots[slot].deps, deps)) {
+        const prevCleanup = effectSlots[slot]?.cleanup;
+        effectSlots[slot] = { deps, cleanup: undefined };
+        pendingEffects.push(() => {
+          if (typeof prevCleanup === 'function') prevCleanup();
+          const nextCleanup = fn();
+          effectSlots[slot].cleanup = nextCleanup;
+          if (typeof nextCleanup === 'function') effectCleanups.push(nextCleanup);
+        });
+      }
+    },
+  };
+
+  const moduleMap = {
+    react: mockReact,
+    './Studio.module.css': { default: cssProxy },
+    '@/lib/editor-model': editorModelMod,
+    '@/lib/prose-mother-insight-auditor': motherInsightAuditorMod,
+    '@/lib/report-blueprint': reportBlueprintMod,
+    '@/data/zhengda-empirical-anatomy': anatomyDataMod,
+    '@/lib/agent/interview-corpus-deai': deaiFullMod,
+    '@/lib/blind-and-ai-compliance-ledger': complianceLedgerMod,
+    '@/lib/page-budget-and-density-planner': pageBudgetPlannerMod,
+    '@/lib/citation-provenance-ledger': citationProvenanceMod,
+  };
+
+  const cjsModule = { exports: {} };
+  const localRequire = (specifier) => {
+    if (specifier in moduleMap) return moduleMap[specifier];
+    throw new Error(`Unexpected specifier in Wave 46 SteeringAnnotationStudio loader: ${specifier}`);
+  };
+
+  const customFetch = options.fetchImpl;
+  const customDocument = options.documentImpl ?? { documentElement: { dataset: {} } };
+  const customWindow = options.windowImpl ?? { addEventListener() {}, removeEventListener() {} };
+
+  const runner = new Function(
+    'require',
+    'exports',
+    'module',
+    'React',
+    'fetch',
+    'document',
+    'window',
+    cachedWave46SteeringCompiled.outputText,
+  );
+  runner(
+    localRequire,
+    cjsModule.exports,
+    cjsModule,
+    mockReact,
+    customFetch,
+    customDocument,
+    customWindow,
+  );
+
+  let currentProps = {
+    steeringNotes: [],
+    onAddSteering() {},
+    onRemoveSteering() {},
+    annotations: [],
+    onAddAnnotation() {},
+    onToggleAnnotationStatus() {},
+    onRemoveAnnotation() {},
+    onRewriteWithIdea() {},
+    onJumpToSection() {},
+    ...initialProps,
+  };
+
+  function render(nextProps) {
+    if (nextProps !== undefined) currentProps = { ...currentProps, ...nextProps };
+    stateCursor = 0;
+    memoCursor = 0;
+    effectCursor = 0;
+    pendingEffects = [];
+    const tree = cjsModule.exports.default(currentProps);
+    const queued = pendingEffects;
+    pendingEffects = [];
+    for (const eff of queued) eff();
+    return tree;
+  }
+
+  function unmount() {
+    while (effectCleanups.length) {
+      const cleanup = effectCleanups.pop();
+      if (typeof cleanup === 'function') cleanup();
+    }
+  }
+
+  return {
+    exports: cjsModule.exports,
+    sourceText: cachedWave46SteeringCompiled.sourceText,
+    render,
+    unmount,
+  };
+}
+
+test('CI-FE-24 [189/204] SteeringAnnotationStudio 纯解析契约：normalizeAdvisorSectionComment 与 parseAdvisorSectionCommentsPayload 超集兼容并净化违禁符号', () => {
+  const harness = createWave46SteeringStudioHarness({ content: createEditorContent() });
+  const { normalizeAdvisorSectionComment, parseAdvisorSectionCommentsPayload } = harness.exports;
+
+  const dirty = normalizeAdvisorSectionComment({
+    id: 'cmt-001',
+    project_id: 'proj_campus_01',
+    section_id: 'sec-model',
+    body: '\u3010指导意见\u3011请补充\u300c异质性稳健标准误\u300d检验说明并删除{冗余标记}。',
+    resolved: 0,
+    role: 'advisor',
+    authorEmail: 'prof.lin@zju.edu.cn',
+    created_at: '2026-12-01T08:00:00Z',
+  });
+
+  assert.ok(dirty);
+  assert.equal(dirty.id, 'cmt-001');
+  assert.equal(dirty.projectId, 'proj_campus_01');
+  assert.equal(dirty.sectionId, 'sec-model');
+  assert.equal(dirty.resolved, false);
+  assert.equal(dirty.authorRole, 'advisor');
+  assert.equal(dirty.authorLabel, 'prof.lin');
+  assert.doesNotMatch(dirty.body, FORBIDDEN_BRACKETS_RE);
+  assert.equal(dirty.body.includes('{'), false);
+  assert.match(dirty.body, /（指导意见）请补充“异质性稳健标准误”检验说明/u);
+
+  const listFromObj = parseAdvisorSectionCommentsPayload({
+    comments: [
+      { id: 'c1', sectionId: 's1', body: '核对三线表样本量口径', resolved: false, role: 'advisor' },
+      { comment: { id: 'c2', section_id: 's2', body: '收敛横截面因果措辞', resolved: true, authorRole: 'reviewer' } },
+      { id: 'c1', sectionId: 's1', body: '重复主键自动去重', resolved: false },
+      { id: 'empty', sectionId: 's1', body: '   ' },
+    ],
+  });
+  assert.equal(listFromObj.length, 2);
+  assert.equal(listFromObj[0].authorRole, 'advisor');
+  assert.equal(listFromObj[1].authorRole, 'reviewer');
+  assert.equal(listFromObj[1].resolved, true);
+
+  const listFromItems = parseAdvisorSectionCommentsPayload({
+    items: [{ id: 'c3', sectionId: 's3', body: '核验自由度与置信区间', role: 'editor' }],
+  });
+  assert.equal(listFromItems.length, 1);
+  assert.equal(listFromItems[0].authorRole, 'editor');
+  harness.unmount();
+});
+
+test('CI-FE-24 [190/204] SteeringAnnotationStudio formatAdvisorCommentDirective 四类角色结构化修订指令生成与纯中文门禁', () => {
+  const harness = createWave46SteeringStudioHarness({ content: createEditorContent() });
+  const { formatAdvisorCommentDirective, ADVISOR_COMMENT_ROLE_LABELS } = harness.exports;
+
+  assert.equal(ADVISOR_COMMENT_ROLE_LABELS.advisor, '指导教师');
+  assert.equal(ADVISOR_COMMENT_ROLE_LABELS.reviewer, '数据审校');
+  assert.equal(ADVISOR_COMMENT_ROLE_LABELS.editor, '撰稿建模');
+  assert.equal(ADVISOR_COMMENT_ROLE_LABELS.owner, '赛队队长');
+
+  for (const role of ['advisor', 'reviewer', 'editor', 'owner']) {
+    const directive = formatAdvisorCommentDirective(
+      { authorRole: role, body: '补充稳健性回归对照并交代置信区间上下限。' },
+      '五、实证建模与异质性分群',
+    );
+    assert.match(directive, new RegExp(`五、实证建模与异质性分群（${ADVISOR_COMMENT_ROLE_LABELS[role]}审阅意见）：`, 'u'));
+    assert.doesNotMatch(directive, FORBIDDEN_BRACKETS_RE);
+    assert.doesNotMatch(directive, WAVE41_BANNED_JARGON_RE);
+  }
+  harness.unmount();
+});
+
+test('CI-FE-24 [191/204] SteeringAnnotationStudio.tsx 离线默认挂载：首屏渲染 advisor-section-comments-card 且默认收起零报错', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const harness = createWave46SteeringStudioHarness({ content: pack.report });
+  try {
+    const tree0 = harness.render();
+    await flushAsyncTasks();
+    const tree1 = harness.render();
+
+    const cards = findVNodes(
+      tree1,
+      (n) => n.tag === 'details' && n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    );
+    assert.equal(cards.length, 1, '必须挂载 [data-testid="advisor-section-comments-card"]');
+    assert.equal(cards[0].props.open, false, '初始无未解决批注时面板保持收起');
+    const syncBadge = findVNodes(
+      cards[0],
+      (n) => n.props && n.props['data-testid'] === 'advisor-comments-sync-badge',
+    )[0];
+    assert.match(collectVNodeText(syncBadge), /本地离线审阅模式/u);
+    assert.ok(tree0);
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('CI-FE-24 [192/204] SteeringAnnotationStudio.tsx 本地审阅全闭环：新增意见、按章节筛选、一键转为修订要求、标记已解决与定位章节', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const addedSteering = [];
+  const jumpedSections = [];
+  const editableSecs = pack.report.report.filter((s) => !/^(?:封面|目录)/u.test(s.title));
+  const secA = editableSecs[0];
+  const secB = editableSecs[2] ?? editableSecs[1];
+
+  const harness = createWave46SteeringStudioHarness({
+    content: pack.report,
+    onAddSteering: (note) => addedSteering.push(note),
+    onJumpToSection: (secId) => jumpedSections.push(secId),
+  });
+  try {
+    harness.render();
+    await flushAsyncTasks();
+
+    // 1) 在 secB 下提交一条指导教师审阅意见
+    const card0 = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    findVNodes(card0, (n) => n.props?.['data-testid'] === 'advisor-comment-target-section')[0].props.onChange({
+      target: { value: secB.id },
+    });
+    findVNodes(card0, (n) => n.props?.['data-testid'] === 'advisor-comment-role-select')[0].props.onChange({
+      target: { value: 'advisor' },
+    });
+    findVNodes(card0, (n) => n.props?.['data-testid'] === 'advisor-comment-body-input')[0].props.onChange({
+      target: { value: '请补充聚类分群与对策预算闭环的对应关系说明。' },
+    });
+
+    const card1 = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    await findVNodes(card1, (n) => n.props?.['data-testid'] === 'advisor-comment-submit-btn')[0].props.onClick();
+    await flushAsyncTasks();
+
+    const card2 = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    assert.equal(card2.props.open, true, '存在未解决批注时自动展开');
+    assert.equal(
+      findVNodes(card2, (n) => n.props?.['data-testid'] === 'advisor-comment-item').length,
+      1,
+    );
+
+    // 2) 按章节筛选：切到 secA 应为空，切到 secB 应显示 1 条
+    findVNodes(card2, (n) => n.props?.['data-testid'] === 'advisor-comments-section-filter')[0].props.onChange({
+      target: { value: secA.id },
+    });
+    const cardFilteredEmpty = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    assert.equal(
+      findVNodes(cardFilteredEmpty, (n) => n.props?.['data-testid'] === 'advisor-comment-item').length,
+      0,
+    );
+    findVNodes(cardFilteredEmpty, (n) => n.props?.['data-testid'] === 'advisor-comments-section-filter')[0].props.onChange({
+      target: { value: secB.id },
+    });
+
+    // 3) 一键转为修订要求 & 定位章节 & 标记已解决
+    const cardFilteredHit = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    findVNodes(cardFilteredHit, (n) => n.props?.['data-testid'] === 'advisor-comment-to-steering-btn')[0].props.onClick();
+    assert.equal(addedSteering.length, 1);
+    assert.match(addedSteering[0], new RegExp(`${secB.title}（指导教师审阅意见）`, 'u'));
+
+    const jumpBtn = findVNodes(cardFilteredHit, (n) => n.tag === 'button').find(
+      (b) => collectVNodeText(b).trim() === '定位章节',
+    );
+    jumpBtn.props.onClick();
+    assert.deepEqual(jumpedSections, [secB.id]);
+
+    await findVNodes(cardFilteredHit, (n) => n.props?.['data-testid'] === 'advisor-comment-resolve-btn')[0].props.onClick();
+    await flushAsyncTasks();
+
+    const cardResolved = findVNodes(
+      harness.render(),
+      (n) => n.props && n.props['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    assert.equal(cardResolved.props.open, false, '全部标记已解决后面板自动回到收起态');
+    assert.match(collectVNodeText(cardResolved), /已解决 1 条/u);
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('CI-FE-24 [193/204] SteeringAnnotationStudio.tsx 云端项目实时协同：GET 拉取、POST 严格白名单新增与 POST /resolve 闭环', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const editableSecs = pack.report.report.filter((s) => !/^(?:封面|目录)/u.test(s.title));
+  const targetSec = editableSecs[1];
+  const calls = [];
+
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const parsedBody = init.body ? JSON.parse(String(init.body)) : null;
+    calls.push({ url: String(url), method, headers: init.headers || {}, body: parsedBody });
+
+    if (url === '/api/projects/proj_cloud_99/report/comments' && method === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            comments: [
+              {
+                id: 'srv-cmt-1',
+                projectId: 'proj_cloud_99',
+                sectionId: targetSec.id,
+                body: '建议核实分层抽样设计效应系数计算步骤。',
+                resolved: false,
+                role: 'advisor',
+                authorEmail: 'advisor@fudan.edu.cn',
+                createdAt: '2026-12-01T09:00:00Z',
+              },
+            ],
+          };
+        },
+      };
+    }
+    if (url === '/api/projects/proj_cloud_99/report/comments' && method === 'POST') {
+      assert.deepEqual(
+        Object.keys(parsedBody).sort(),
+        ['body', 'idempotencyKey', 'sectionId'],
+        'POST /report/comments 请求体必须严格遵守后端白名单字段',
+      );
+      return {
+        ok: true,
+        status: 201,
+        async json() {
+          return {
+            id: 'srv-cmt-2',
+            projectId: 'proj_cloud_99',
+            sectionId: parsedBody.sectionId,
+            body: parsedBody.body,
+            resolved: false,
+            role: 'reviewer',
+            createdAt: '2026-12-01T09:05:00Z',
+          };
+        },
+      };
+    }
+    if (url === '/api/projects/proj_cloud_99/report/comments/srv-cmt-1/resolve' && method === 'POST') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: 'srv-cmt-1',
+            projectId: 'proj_cloud_99',
+            sectionId: targetSec.id,
+            body: '建议核实分层抽样设计效应系数计算步骤。',
+            resolved: true,
+            role: 'advisor',
+            createdAt: '2026-12-01T09:00:00Z',
+          };
+        },
+      };
+    }
+    throw new Error(`Unexpected fetch in [193/204]: ${method} ${url}`);
+  };
+
+  const harness = createWave46SteeringStudioHarness(
+    {
+      content: pack.report,
+      projectId: 'proj_cloud_99',
+      signedIn: true,
+      csrfToken: 'csrf-wave46-token',
+    },
+    { fetchImpl: mockFetch },
+  );
+  try {
+    harness.render();
+    await flushAsyncTasks(8);
+    const cardLoaded = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    assert.match(
+      collectVNodeText(findVNodes(cardLoaded, (n) => n.props?.['data-testid'] === 'advisor-comments-sync-badge')[0]),
+      /云端项目实时同步/u,
+    );
+    assert.equal(findVNodes(cardLoaded, (n) => n.props?.['data-testid'] === 'advisor-comment-item').length, 1);
+
+    // 新增一条云端批注
+    findVNodes(cardLoaded, (n) => n.props?.['data-testid'] === 'advisor-comment-body-input')[0].props.onChange({
+      target: { value: '请核对表 4 与正文的回归样本量完全一致。' },
+    });
+    const cardReadySubmit = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    await findVNodes(cardReadySubmit, (n) => n.props?.['data-testid'] === 'advisor-comment-submit-btn')[0].props.onClick();
+    await flushAsyncTasks(6);
+
+    const postCall = calls.find((c) => c.method === 'POST' && c.url.endsWith('/report/comments'));
+    assert.ok(postCall);
+    assert.equal(postCall.headers['X-CSRF-Token'], 'csrf-wave46-token');
+
+    // 将 srv-cmt-1 标记已解决
+    const cardWithTwo = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    assert.equal(findVNodes(cardWithTwo, (n) => n.props?.['data-testid'] === 'advisor-comment-item').length, 2);
+    const resolveBtns = findVNodes(cardWithTwo, (n) => n.props?.['data-testid'] === 'advisor-comment-resolve-btn');
+    await resolveBtns[1].props.onClick();
+    await flushAsyncTasks(6);
+
+    assert.ok(calls.some((c) => c.url.endsWith('/srv-cmt-1/resolve') && c.method === 'POST'));
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('CI-FE-24 [194/204] SteeringAnnotationStudio.tsx 云端断网或 503 无损降级：提交审阅意见零崩溃自动暂存本地工作台', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const offlineFetch = async () => {
+    throw new Error('network down');
+  };
+
+  const harness = createWave46SteeringStudioHarness(
+    {
+      content: pack.report,
+      projectId: 'proj_offline_01',
+      signedIn: true,
+    },
+    { fetchImpl: offlineFetch },
+  );
+  try {
+    harness.render();
+    await flushAsyncTasks(6);
+
+    const card0 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    findVNodes(card0, (n) => n.props?.['data-testid'] === 'advisor-comment-body-input')[0].props.onChange({
+      target: { value: '断网状态下新增的指导教师章节批注不得丢失。' },
+    });
+    const card1 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    await findVNodes(card1, (n) => n.props?.['data-testid'] === 'advisor-comment-submit-btn')[0].props.onClick();
+    await flushAsyncTasks(6);
+
+    const card2 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    const items = findVNodes(card2, (n) => n.props?.['data-testid'] === 'advisor-comment-item');
+    assert.equal(items.length, 1);
+    assert.match(collectVNodeText(items[0]), /断网状态下新增的指导教师章节批注不得丢失/u);
+    assert.match(collectVNodeText(items[0]), /本地/u);
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('CI-FE-24 [195/204] SteeringAnnotationStudio.tsx 只读观摩角色与服务端 403 权限拦截：渲染 role="alert" 且保留输入草稿', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const forbiddenFetch = async (url, init = {}) => {
+    if ((init.method || 'GET').toUpperCase() === 'GET') {
+      return { ok: true, status: 200, async json() { return { comments: [] }; } };
+    }
+    return {
+      ok: false,
+      status: 403,
+      async json() {
+        return { error: { code: 'permission_denied', message: '只读观摩成员无权发表审阅批注。' } };
+      },
+    };
+  };
+
+  const harness = createWave46SteeringStudioHarness(
+    {
+      content: pack.report,
+      projectId: 'proj_perm_403',
+      signedIn: true,
+      csrfToken: 'csrf-403',
+    },
+    { fetchImpl: forbiddenFetch },
+  );
+  try {
+    harness.render();
+    await flushAsyncTasks(6);
+
+    const card0 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    findVNodes(card0, (n) => n.props?.['data-testid'] === 'advisor-comment-body-input')[0].props.onChange({
+      target: { value: '这是一条待核验权限的审阅草稿文本。' },
+    });
+    const card1 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    await findVNodes(card1, (n) => n.props?.['data-testid'] === 'advisor-comment-submit-btn')[0].props.onClick();
+    await flushAsyncTasks(6);
+
+    const card2 = findVNodes(
+      harness.render(),
+      (n) => n.props?.['data-testid'] === 'advisor-section-comments-card',
+    )[0];
+    const alerts = findVNodes(card2, (n) => n.props?.['data-testid'] === 'advisor-comment-error');
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].props.role, 'alert');
+    assert.match(collectVNodeText(alerts[0]), /只读观摩成员无权发表审阅批注/u);
+    const textarea = findVNodes(card2, (n) => n.props?.['data-testid'] === 'advisor-comment-body-input')[0];
+    assert.equal(textarea.props.value, '这是一条待核验权限的审阅草稿文本。', '403 被拒时必须保留用户输入不清空');
+  } finally {
+    harness.unmount();
+  }
+});
+
+test('CI-FE-24 [196/204] OfficeFileLibrary.tsx 首屏惰性边界：双模式均挂载 guest-cloud-claim-card 与分章合并说明且初始零加载 cloud-project-claim.ts', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  await withMockedOfficeApi(null, async () => {
+    const standaloneHarness = createWave39OfficeFileLibraryHarness();
+    const boundHarness = createWave39OfficeFileLibraryHarness({
+      content: pack.report,
+      questionnaire: pack.questionnaire ?? null,
+    });
+    try {
+      const treeA = standaloneHarness.render();
+      const treeB = boundHarness.render();
+      await flushAsyncTasks();
+
+      assert.equal(
+        standaloneHarness.getCloudClaimImportCount(),
+        0,
+        '无参挂载初始严禁同步或自动加载 @/lib/agent/cloud-project-claim',
+      );
+      assert.equal(
+        boundHarness.getCloudClaimImportCount(),
+        0,
+        '绑定草稿挂载初始严禁加载 @/lib/agent/cloud-project-claim',
+      );
+
+      for (const tree of [treeA, treeB]) {
+        const cards = findVNodes(
+          tree,
+          (n) => n.tag === 'details' && n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        );
+        assert.equal(cards.length, 1, '必须挂载 [data-testid="guest-cloud-claim-card"]');
+        const guide = findVNodes(cards[0], (n) => n.props?.['data-testid'] === 'section-cas-merge-guide');
+        assert.equal(guide.length, 1);
+        assert.match(collectVNodeText(guide[0]), /单章节乐观无冲突合并/u);
+        assert.match(collectVNodeText(guide[0]), /allowSectionMerge/u);
+      }
+    } finally {
+      standaloneHarness.unmount();
+      boundHarness.unmount();
+    }
+  });
+});
+
+test('CI-FE-24 [197/204] OfficeFileLibrary.tsx 点击“读取我的团队云项目”实测：填充下拉框预选项目，未登录 401 提示 .edu.cn 高校邮箱验证', async () => {
+  await withMockedOfficeApi(
+    (url, method) => {
+      if (url === '/api/projects' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            projects: [
+              { id: 'proj_team_alpha', title: '社区老年助餐调查云项目', revision: 3 },
+              { id: 'proj_team_beta', title: '青年文旅夜游消费云项目', revision: 1 },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return null;
+    },
+    async () => {
+      const harness = createWave39OfficeFileLibraryHarness();
+      try {
+        harness.render();
+        await flushAsyncTasks();
+        const card0 = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(card0, (n) => n.props?.['data-testid'] === 'guest-cloud-load-projects-btn')[0].props.onClick();
+        await flushAsyncTasks(8);
+
+        const card1 = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        const selectEl = findVNodes(card1, (n) => n.props?.['data-testid'] === 'guest-cloud-project-select')[0];
+        assert.ok(selectEl, '读取到云项目列表后应渲染下拉选择器');
+        assert.equal(selectEl.props.value, 'proj_team_alpha');
+      } finally {
+        harness.unmount();
+      }
+    },
+  );
+
+  await withMockedOfficeApi(
+    (url, method) => {
+      if (url === '/api/projects' && method === 'GET') {
+        return new Response(JSON.stringify({ error: { code: 'unauthenticated', message: '未登录' } }), {
+          status: 401,
+        });
+      }
+      return null;
+    },
+    async () => {
+      const harnessUnauth = createWave39OfficeFileLibraryHarness();
+      try {
+        harnessUnauth.render();
+        await flushAsyncTasks();
+        const card0 = findVNodes(
+          harnessUnauth.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(card0, (n) => n.props?.['data-testid'] === 'guest-cloud-load-projects-btn')[0].props.onClick();
+        await flushAsyncTasks(8);
+
+        const card1 = findVNodes(
+          harnessUnauth.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        const errEl = findVNodes(card1, (n) => n.props?.['data-testid'] === 'guest-cloud-claim-error')[0];
+        assert.ok(errEl);
+        assert.match(collectVNodeText(errEl), /\.edu\.cn/u);
+      } finally {
+        harnessUnauth.unmount();
+      }
+    },
+  );
+});
+
+test('CI-FE-24 [198/204] OfficeFileLibrary.tsx 外部注入 mutate 一键升舱端到端实测：携带 allowSectionMerge=true 并展示合并章节回执', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const mutateCalls = [];
+  const claimedReceipts = [];
+
+  await withMockedOfficeApi(null, async () => {
+    const harness = createWave39OfficeFileLibraryHarness({
+      content: pack.report,
+      questionnaire: pack.design ?? pack.questionnaire ?? null,
+      projectId: 'proj_claim_flagship_01',
+      onClaimedToCloud: (res) => claimedReceipts.push(res),
+      mutate: async (path, bodyPayload, method = 'POST') => {
+        mutateCalls.push({ path, method, body: bodyPayload });
+        if (method === 'GET' && path.endsWith('/questionnaire')) {
+          return { revision: 0, design: null };
+        }
+        if (method === 'GET' && path.endsWith('/report')) {
+          return { revision: 2, content: null };
+        }
+        if (method === 'POST' && path.endsWith('/questionnaire/versions')) {
+          return { id: 'qv-1', projectId: 'proj_claim_flagship_01', revision: 1 };
+        }
+        if (method === 'POST' && path.endsWith('/report/versions')) {
+          return {
+            id: 'rv-3',
+            projectId: 'proj_claim_flagship_01',
+            revision: 3,
+            mergedSectionIds: ['sec-3-sampling', 'sec-5-regression'],
+          };
+        }
+        return {};
+      },
+    });
+    try {
+      harness.render();
+      await flushAsyncTasks();
+      assert.equal(harness.getCloudClaimImportCount(), 0);
+
+      const card0 = findVNodes(
+        harness.render(),
+        (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+      )[0];
+      findVNodes(card0, (n) => n.props?.['data-testid'] === 'claim-guest-draft-btn')[0].props.onClick();
+      await flushAsyncTasks(10);
+
+      assert.equal(harness.getCloudClaimImportCount(), 1, '点击升舱时按需加载一次 cloud-project-claim.ts');
+      const reportPost = mutateCalls.find(
+        (c) => c.method === 'POST' && c.path === '/api/projects/proj_claim_flagship_01/report/versions',
+      );
+      assert.ok(reportPost, '必须向 /report/versions 提交报告草稿');
+      assert.equal(reportPost.body.allowSectionMerge, true, '默认必须附带 allowSectionMerge: true');
+      assert.equal(reportPost.body.expectedRevision, 2);
+
+      const qPost = mutateCalls.find(
+        (c) => c.method === 'POST' && c.path === '/api/projects/proj_claim_flagship_01/questionnaire/versions',
+      );
+      assert.ok(qPost, '必须同步提交问卷版本');
+
+      assert.equal(claimedReceipts.length, 1);
+      assert.equal(claimedReceipts[0].status, 'claimed');
+
+      const card1 = findVNodes(
+        harness.render(),
+        (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+      )[0];
+      const receiptNode = findVNodes(card1, (n) => n.props?.['data-testid'] === 'guest-cloud-claim-receipt')[0];
+      assert.ok(receiptNode);
+      const receiptText = collectVNodeText(receiptNode);
+      assert.match(receiptText, /proj_claim_flagship_01/u);
+      assert.match(receiptText, /已无冲突合并 2 个章节/u);
+    } finally {
+      harness.unmount();
+    }
+  });
+});
+
+test('CI-FE-24 [199/204] OfficeFileLibrary.tsx 无参默认模式一键升舱实测：自动拉取 /api/drafts 与 /api/session CSRF 令牌同步入库', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const draftId = '33333333-3333-4333-8333-333333333333';
+  const postedReports = [];
+
+  await withMockedOfficeApi(
+    (url, method, init) => {
+      if (url === '/api/drafts' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            scope: 'scope-wave39-test',
+            drafts: [{ id: draftId, title: pack.report.title, updatedAt: '2026-12-01T10:00:00Z' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === `/api/drafts/${draftId}` && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            draft: {
+              id: draftId,
+              title: pack.report.title,
+              content: pack.report,
+              updatedAt: '2026-12-01T10:00:00Z',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/session' && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            csrfToken: 'csrf-session-auto-token',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/projects/proj_standalone_88/report' && method === 'GET') {
+        return new Response(JSON.stringify({ revision: 1, content: null }), { status: 200 });
+      }
+      if (url === '/api/projects/proj_standalone_88/report/versions' && method === 'POST') {
+        postedReports.push({
+          headers: init?.headers ?? {},
+          body: JSON.parse(String(init?.body ?? '{}')),
+        });
+        return new Response(
+          JSON.stringify({
+            id: 'rv-standalone-2',
+            projectId: 'proj_standalone_88',
+            revision: 2,
+            mergedSectionIds: [],
+          }),
+          { status: 201 },
+        );
+      }
+      return null;
+    },
+    async () => {
+      const harness = createWave39OfficeFileLibraryHarness();
+      try {
+        harness.render();
+        await flushAsyncTasks();
+
+        const card0 = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(card0, (n) => n.props?.['data-testid'] === 'guest-cloud-project-id-input')[0].props.onChange({
+          target: { value: 'proj_standalone_88' },
+        });
+        const card1 = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(card1, (n) => n.props?.['data-testid'] === 'claim-guest-draft-btn')[0].props.onClick();
+        await flushAsyncTasks(12);
+
+        assert.equal(postedReports.length, 1);
+        assert.equal(postedReports[0].headers['X-CSRF-Token'], 'csrf-session-auto-token');
+        assert.equal(postedReports[0].body.allowSectionMerge, true);
+        assert.equal(postedReports[0].body.expectedRevision, 1);
+      } finally {
+        harness.unmount();
+      }
+    },
+  );
+});
+
+test('CI-FE-24 [200/204] OfficeFileLibrary.tsx 取消勾选分章合并与 409 同章冲突保护实测：严格省略 allowSectionMerge 并展示冲突告警', async () => {
+  const [{ pack }] = await loadBenchmarkPacks();
+  const capturedBodies = [];
+
+  await withMockedOfficeApi(null, async () => {
+    const harness = createWave39OfficeFileLibraryHarness({
+      content: pack.report,
+      projectId: 'proj_conflict_409',
+      mutate: async (path, bodyPayload, method = 'POST') => {
+        if (method === 'GET') return { revision: 4, content: null };
+        capturedBodies.push(bodyPayload);
+        throw new Error('报告第 4 章存在多人并发修改冲突，请先同步最新云端版本后核对合并。');
+      },
+    });
+    try {
+      harness.render();
+      await flushAsyncTasks();
+
+      const card0 = findVNodes(
+        harness.render(),
+        (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+      )[0];
+      findVNodes(card0, (n) => n.props?.['data-testid'] === 'guest-cloud-section-merge-checkbox')[0].props.onChange({
+        target: { checked: false },
+      });
+
+      const card1 = findVNodes(
+        harness.render(),
+        (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+      )[0];
+      findVNodes(card1, (n) => n.props?.['data-testid'] === 'claim-guest-draft-btn')[0].props.onClick();
+      await flushAsyncTasks(10);
+
+      assert.equal(capturedBodies.length, 1);
+      assert.equal(
+        'allowSectionMerge' in capturedBodies[0],
+        false,
+        '取消勾选分章合并时请求体不得携带 allowSectionMerge=true',
+      );
+
+      const card2 = findVNodes(
+        harness.render(),
+        (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+      )[0];
+      const errNode = findVNodes(card2, (n) => n.props?.['data-testid'] === 'guest-cloud-claim-error')[0];
+      assert.ok(errNode);
+      assert.equal(errNode.props.role, 'alert');
+      assert.match(collectVNodeText(errNode), /多人并发修改冲突/u);
+    } finally {
+      harness.unmount();
+    }
+  });
+});
+
+test('CI-FE-24 [201/204] OfficeFileLibrary.tsx 未填写项目编号或会话未登录时点击升舱按钮拦截实测：零崩溃展示明确引导提示', async () => {
+  await withMockedOfficeApi(
+    (url, method) => {
+      if (url === '/api/session' && method === 'GET') {
+        return new Response(JSON.stringify({ authenticated: false }), { status: 200 });
+      }
+      return null;
+    },
+    async () => {
+      const harness = createWave39OfficeFileLibraryHarness();
+      try {
+        harness.render();
+        await flushAsyncTasks();
+
+        // 1) 未填项目编号直接点击
+        const card0 = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(card0, (n) => n.props?.['data-testid'] === 'claim-guest-draft-btn')[0].props.onClick();
+        const cardMissingId = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        assert.match(
+          collectVNodeText(findVNodes(cardMissingId, (n) => n.props?.['data-testid'] === 'guest-cloud-claim-error')[0]),
+          /请先选择或输入目标团队云项目编号/u,
+        );
+
+        // 2) 填入编号但未登录会话
+        findVNodes(cardMissingId, (n) => n.props?.['data-testid'] === 'guest-cloud-project-id-input')[0].props.onChange({
+          target: { value: 'proj_need_login_01' },
+        });
+        const cardWithId = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        findVNodes(cardWithId, (n) => n.props?.['data-testid'] === 'claim-guest-draft-btn')[0].props.onClick();
+        await flushAsyncTasks(10);
+
+        const cardNeedAuth = findVNodes(
+          harness.render(),
+          (n) => n.props?.['data-testid'] === 'guest-cloud-claim-card',
+        )[0];
+        assert.match(
+          collectVNodeText(findVNodes(cardNeedAuth, (n) => n.props?.['data-testid'] === 'guest-cloud-claim-error')[0]),
+          /请先完成团队邮箱登录/u,
+        );
+      } finally {
+        harness.unmount();
+      }
+    },
+  );
+});
+
+test('CI-FE-24 [202/204] OfficeFileLibrary.tsx 首屏零包冲击 AST 门禁升级：cloud-project-claim 与八大交付附录引擎全部仅限动态加载', () => {
+  const src = fs.readFileSync(new URL('../components/editors/OfficeFileLibrary.tsx', import.meta.url), 'utf8');
+  const sf = ts.createSourceFile('OfficeFileLibrary.tsx', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const staticValueImports = [];
+  const dynamicImports = [];
+
+  function walkAst(node) {
+    if (ts.isImportDeclaration(node) && !node.importClause?.isTypeOnly && ts.isStringLiteral(node.moduleSpecifier)) {
+      staticValueImports.push(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length === 1 &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      dynamicImports.push(node.arguments[0].text);
+    }
+    ts.forEachChild(node, walkAst);
+  }
+  walkAst(sf);
+
+  for (const spec of [
+    '@/lib/agent/cloud-project-claim',
+    '@/lib/citation-provenance-ledger',
+    '@/lib/page-budget-and-density-planner',
+    '@/lib/cross-chapter-consistency-ledger',
+    '@/lib/fdr-and-triangulation-weaver',
+    '@/lib/blind-and-ai-compliance-ledger',
+    '@/lib/defense-rehearsal-simulator',
+    '@/lib/executive-policy-brief',
+    '@/lib/competition-submission-bundle',
+  ]) {
+    assert.equal(
+      staticValueImports.includes(spec),
+      false,
+      `OfficeFileLibrary.tsx 严禁顶层静态值导入 ${spec}`,
+    );
+    assert.ok(
+      dynamicImports.includes(spec),
+      `OfficeFileLibrary.tsx 必须按需动态 import("${spec}")`,
+    );
+  }
+});
+
+test('CI-FE-24 [203/204] SteeringAnnotationStudio.tsx 与 OfficeFileLibrary.tsx 全量按钮 type="button"、控件无障碍命名、零空 testid 与零违禁词 AST 门禁', () => {
+  const targets = [
+    ['SteeringAnnotationStudio.tsx', '../components/agent/studios/SteeringAnnotationStudio.tsx'],
+    ['OfficeFileLibrary.tsx', '../components/editors/OfficeFileLibrary.tsx'],
+  ];
+
+  for (const [label, relUrl] of targets) {
+    const src = fs.readFileSync(new URL(relUrl, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, RAW_HEX_COLOR_RE, `${label} 严禁包含裸十六进制色值`);
+    assert.doesNotMatch(src, FORBIDDEN_BRACKETS_RE, `${label} 严禁包含未转义禁用括号`);
+    assert.doesNotMatch(src, WAVE41_BANNED_JARGON_RE, `${label} 严禁包含禁用工程黑话`);
+    assert.doesNotMatch(
+      src,
+      /data-testid\s*=\s*(?:""|''|\{\s*(?:""|'')\s*\})/u,
+      `${label} 严禁出现空字符串 data-testid=""`,
+    );
+
+    const sf = ts.createSourceFile(label, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const labelForIds = new Set();
+    function collectLabels(node) {
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(sf) === 'label') {
+        for (const prop of node.attributes.properties) {
+          if (ts.isJsxAttribute(prop) && prop.name.getText(sf) === 'htmlFor' && prop.initializer) {
+            labelForIds.add(prop.initializer.getText(sf));
+          }
+        }
+      }
+      ts.forEachChild(node, collectLabels);
+    }
+    collectLabels(sf);
+
+    function hasEnclosingLabel(node) {
+      let cur = node.parent;
+      while (cur) {
+        if (ts.isJsxElement(cur) && cur.openingElement.tagName.getText(sf) === 'label') return true;
+        cur = cur.parent;
+      }
+      return false;
+    }
+
+    const untypedButtons = [];
+    const unlabeledControls = [];
+    function inspect(node) {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = node.tagName.getText(sf);
+        const attrs = new Map();
+        for (const prop of node.attributes.properties) {
+          if (ts.isJsxAttribute(prop)) {
+            attrs.set(prop.name.getText(sf), prop.initializer ? prop.initializer.getText(sf) : 'true');
+          }
+        }
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+        if (tag === 'button') {
+          if (attrs.get('type') !== '"button"' && attrs.get('type') !== "'button'") {
+            untypedButtons.push(`${label}:${line}`);
+          }
+        }
+        if (tag === 'input' || tag === 'select' || tag === 'textarea') {
+          const idExpr = attrs.get('id');
+          if (
+            !hasEnclosingLabel(node) &&
+            !attrs.has('aria-label') &&
+            !attrs.has('aria-labelledby') &&
+            !(idExpr && labelForIds.has(idExpr))
+          ) {
+            unlabeledControls.push(`${label}:${line}`);
+          }
+        }
+      }
+      ts.forEachChild(node, inspect);
+    }
+    inspect(sf);
+
+    assert.deepEqual(untypedButtons, [], `${label} 所有 <button> 必须显式声明 type="button"`);
+    assert.deepEqual(unlabeledControls, [], `${label} 所有表单控件必须绑定 <label> 或 aria-label`);
+  }
+});
+
+test('CI-FE-24 [204/204] Wave 46 三份独占模块纯 LF 换行、零禁用括号、零裸色值与零焦点测试锁定 204 项总锁', () => {
+  const wave46OwnedFiles = [
+    '../components/agent/studios/SteeringAnnotationStudio.tsx',
+    '../components/editors/OfficeFileLibrary.tsx',
+    './national-award-rich-study-and-storyline-guard.test.mjs',
+  ];
+  const focusToken = ['.', 'on', 'ly'].join('');
+
+  for (const rel of wave46OwnedFiles) {
     const src = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.equal(src.includes('\r\n'), false, `${rel} 必须保持纯 LF 换行`);
     assert.doesNotMatch(src, FORBIDDEN_BRACKETS_RE, `${rel} 严禁包含未转义禁用括号字面量`);

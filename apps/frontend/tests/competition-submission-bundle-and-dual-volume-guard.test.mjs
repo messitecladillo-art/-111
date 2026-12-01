@@ -1102,7 +1102,7 @@ test('CI-FE-39.37 — Source and generated outputs contain zero p=0.000, zero Q/
   }
 });
 
-test('CI-FE-39.38 — CI-FE-39 guard self-hygiene: pure LF line endings, zero .only traps, zero hex literals, and >= 178 test blocks', () => {
+test('CI-FE-39.38 — CI-FE-39 guard self-hygiene: pure LF line endings, zero .only traps, zero hex literals, and >= 194 test blocks', () => {
   const selfSrc = fs.readFileSync(__filename, 'utf8');
   for (const [name, p] of [
     ['citation-provenance-ledger.ts', CITATION_TS_PATH],
@@ -1123,8 +1123,8 @@ test('CI-FE-39.38 — CI-FE-39 guard self-hygiene: pure LF line endings, zero .o
   assert.equal(FORBIDDEN_BRACKETS_RE.test(selfSrc), false, 'CI-FE-39 test source must contain zero forbidden CJK brackets');
 
   const testBlocks = [...selfSrc.matchAll(/(?:^|\n)test\s*\(/gu)];
-  assert.ok(testBlocks.length >= 178, `Expected >= 178 test(...) blocks in CI-FE-39, found ${testBlocks.length}`);
-  assert.equal(testBlocks.length, 180);
+  assert.ok(testBlocks.length >= 194, `Expected >= 194 test(...) blocks in CI-FE-39, found ${testBlocks.length}`);
+  assert.equal(testBlocks.length, 196);
 });
 
 // ============================================================================
@@ -4383,4 +4383,336 @@ test('CI-FE-39.180 — End-to-end repair: out-of-order manual citations [2] befo
   assert.equal(bundle.manifest.citationProvenanceCheck.storedOrderAligned, true);
   assert.equal(bundle.manifest.citationProvenanceCheck.passed, true);
   assert.equal(bundle.manifest.compliant, true);
+});
+
+// ============================================================================
+// Group K (Wave 46): Production Containerization, Multi-LoRA GPU & Edge Orchestration
+// ============================================================================
+
+const REPO_ROOT = path.resolve(FRONTEND_ROOT, '..', '..');
+const DEPLOY_DIR = path.join(REPO_ROOT, 'deploy');
+const DOCKERFILE_API_PATH = path.join(DEPLOY_DIR, 'Dockerfile.api');
+const DOCKERFILE_WEB_PATH = path.join(DEPLOY_DIR, 'Dockerfile.web');
+const COMPOSE_PROD_PATH = path.join(DEPLOY_DIR, 'compose.prod.yaml');
+const COMPOSE_GPU_PATH = path.join(DEPLOY_DIR, 'compose.gpu.yaml');
+const CADDYFILE_PATH = path.join(DEPLOY_DIR, 'Caddyfile');
+const API_ENV_EXAMPLE_PATH = path.join(DEPLOY_DIR, 'api.env.example');
+const BACKEND_SETTINGS_PATH = path.join(
+  REPO_ROOT,
+  'apps',
+  'backend',
+  'src',
+  'infrastructure',
+  'settings.py',
+);
+const NEURAL_PRESETS_PY_PATH = path.join(
+  REPO_ROOT,
+  'apps',
+  'backend',
+  'src',
+  'multi_agent',
+  'neural_model_presets.py',
+);
+
+const RETIRED_APP_TOKEN_RE = new RegExp(
+  `\\b${glue('evi-x-', 'platform')}\\b|\\b${glue('evi-x-', 'api')}\\b`,
+  'iu',
+);
+
+test('CI-FE-39.181 — All 6 production deploy/* artifacts exist with pure LF, zero BOM, and zero retired app names', () => {
+  const deployFiles = [
+    ['Dockerfile.api', DOCKERFILE_API_PATH],
+    ['Dockerfile.web', DOCKERFILE_WEB_PATH],
+    ['compose.prod.yaml', COMPOSE_PROD_PATH],
+    ['compose.gpu.yaml', COMPOSE_GPU_PATH],
+    ['Caddyfile', CADDYFILE_PATH],
+    ['api.env.example', API_ENV_EXAMPLE_PATH],
+  ];
+
+  for (const [label, filePath] of deployFiles) {
+    assert.equal(fs.existsSync(filePath), true, `${label} must exist under deploy/`);
+    const buf = fs.readFileSync(filePath);
+    assert.equal(
+      buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf,
+      false,
+      `${label} must not have UTF-8 BOM`,
+    );
+    const text = buf.toString('utf8');
+    assert.equal(text.includes('\r\n'), false, `${label} must use pure LF line endings`);
+    assert.equal(
+      RETIRED_APP_TOKEN_RE.test(text),
+      false,
+      `${label} must contain zero retired application identifiers`,
+    );
+  }
+});
+
+test('CI-FE-39.182 — deploy/Dockerfile.api enforces python:3.12-slim, locked uv sync, CJK fonts, optional LibreOffice, and non-root evix user', () => {
+  const src = fs.readFileSync(DOCKERFILE_API_PATH, 'utf8');
+  assert.match(src, /^FROM\s+python:3\.12-slim/mu);
+  assert.match(src, /fonts-noto-cjk/u);
+  assert.match(src, /ARG\s+INSTALL_LIBREOFFICE=true/u);
+  assert.match(src, /libreoffice-writer-nogui/u);
+  assert.match(src, /uv\s+sync\s+--locked\s+--no-dev/u);
+  assert.match(src, /skill\/zhengda-cup-champion\/scripts\/audit_submission_files\.py/u);
+  assert.match(src, /useradd[^\n]+evix/u);
+  assert.match(src, /^USER\s+evix(?::evix)?\s*$/mu);
+  assert.match(src, /HEALTHCHECK[\s\S]+http:\/\/127\.0\.0\.1:8180\/api\/health/u);
+  assert.match(src, /evix_api\.app:create_app/u);
+});
+
+test('CI-FE-39.183 — deploy/Dockerfile.web enforces multi-stage node:22-alpine build of packages/evi-x-shared and Next.js standalone runner', () => {
+  const src = fs.readFileSync(DOCKERFILE_WEB_PATH, 'utf8');
+  const fromStages = [...src.matchAll(/^FROM\s+node:22-alpine\s+AS\s+(\w+)/gmu)].map(m => m[1]);
+  assert.deepEqual(fromStages, ['deps', 'builder', 'runner']);
+  assert.match(src, /packages\/evi-x-shared/u);
+  assert.match(src, /npm\s+ci\s+--ignore-scripts/u);
+  assert.match(src, /npm\s+run\s+build\s+--workspace\s+apps\/frontend/u);
+  assert.match(src, /\.next\/standalone/u);
+  assert.match(src, /\.next\/static/u);
+  assert.match(src, /apps\/frontend\/public/u);
+  assert.match(src, /^USER\s+evix(?::evix)?\s*$/mu);
+  assert.match(src, /CMD\s+\["node",\s*"apps\/frontend\/server\.js"\]/u);
+});
+
+test('CI-FE-39.184 — deploy/compose.prod.yaml defines exact 7 canonical production services', () => {
+  const src = fs.readFileSync(COMPOSE_PROD_PATH, 'utf8');
+  const serviceNames = [
+    ...src.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gmu),
+  ]
+    .map(m => m[1])
+    .filter(
+      name =>
+        ![
+          'pg_data',
+          'object_store',
+          'caddy_data',
+          'caddy_config',
+          'edge',
+          'backend',
+        ].includes(name),
+    );
+  assert.deepEqual(serviceNames, [
+    'postgres',
+    'evix-migrate',
+    'evix-api',
+    'evix-worker',
+    'evix-gc',
+    'evix-web',
+    'caddy',
+  ]);
+  assert.match(src, /image:\s*postgres:17-alpine/u);
+  assert.match(src, /image:\s*caddy:2\.8-alpine/u);
+});
+
+test('CI-FE-39.185 — deploy/compose.prod.yaml gates evix-api, evix-worker, and evix-gc on evix-migrate completion and isolates migration owner URL', () => {
+  const src = fs.readFileSync(COMPOSE_PROD_PATH, 'utf8');
+  const completedMatches = [
+    ...src.matchAll(/evix-migrate:\s*\n\s*condition:\s*service_completed_successfully/gu),
+  ];
+  assert.equal(completedMatches.length, 3);
+  assert.match(src, /command:\s*\["alembic",\s*"upgrade",\s*"head"\]/u);
+
+  const migrateEnvAssignments = [...src.matchAll(/^\s*EVIX_MIGRATION_DATABASE_URL:/gmu)];
+  assert.equal(
+    migrateEnvAssignments.length,
+    1,
+    'EVIX_MIGRATION_DATABASE_URL must be assigned only inside evix-migrate',
+  );
+});
+
+test('CI-FE-39.186 — deploy/compose.prod.yaml configures durable application.worker_loop and --gc-only background maintenance', () => {
+  const src = fs.readFileSync(COMPOSE_PROD_PATH, 'utf8');
+  assert.match(src, /command:\s*\["python",\s*"-m",\s*"application\.worker_loop"\]/u);
+  assert.match(src, /stop_grace_period:\s*60s/u);
+  assert.match(src, /python\s+-m\s+application\.worker_loop\s+--gc-only/u);
+});
+
+test('CI-FE-39.187 — deploy/compose.prod.yaml mounts award-rag corpus strictly read-only (:ro) and enforces no-new-privileges across services', () => {
+  const src = fs.readFileSync(COMPOSE_PROD_PATH, 'utf8');
+  const ragMounts = [...src.matchAll(/:\/srv\/evix\/award-rag:ro\b/gu)];
+  assert.equal(ragMounts.length, 2, 'Both evix-api and evix-worker mount award-rag read-only');
+  assert.equal(/:\/srv\/evix\/award-rag(?!:ro)/u.test(src), false);
+
+  const secOpts = [...src.matchAll(/no-new-privileges:true/gu)];
+  assert.equal(secOpts.length, 7, 'All 7 services enforce no-new-privileges:true');
+});
+
+test('CI-FE-39.188 — deploy/Caddyfile enforces automatic TLS, 25MB upload body cap, SSE flush_interval -1, and local/hosted API split', () => {
+  const src = fs.readFileSync(CADDYFILE_PATH, 'utf8');
+  assert.match(src, /\{\$EVIX_DOMAIN:localhost\}/u);
+  assert.match(src, /tls\s+\{\$EVIX_TLS_EMAIL:internal\}/u);
+  assert.match(src, /request_body\s*\{\s*\n\s*max_size\s+25MB\s*\n\s*\}/u);
+  const flushMatches = [...src.matchAll(/flush_interval\s+-1/gu)];
+  assert.ok(flushMatches.length >= 3);
+  assert.match(src, /\/api\/cases/u);
+  assert.match(src, /\/api\/rules/u);
+  assert.match(src, /\/api\/diagnose/u);
+  assert.match(src, /reverse_proxy\s+evix-api:8180/u);
+  assert.match(src, /reverse_proxy\s+evix-web:3180/u);
+});
+
+test('CI-FE-39.189 — deploy/compose.gpu.yaml configures single-GPU evix-vllm with --enable-lora, --max-loras 5, and --max-lora-rank 64', () => {
+  const src = fs.readFileSync(COMPOSE_GPU_PATH, 'utf8');
+  assert.match(src, /^  evix-vllm:\s*$/mu);
+  assert.match(src, /vllm\/vllm-openai/u);
+  assert.match(src, /--enable-lora/u);
+  assert.match(src, /--max-loras\s*\n\s*-\s*"5"/u);
+  assert.match(src, /--max-lora-rank\s*\n\s*-\s*"64"/u);
+  assert.match(src, /driver:\s*nvidia/u);
+  assert.match(src, /count:\s*1/u);
+  assert.match(src, /capabilities:\s*\[gpu\]/u);
+});
+
+test('CI-FE-39.190 — deploy/compose.gpu.yaml mounts all 5 specialized 14B LoRA adapters matching neural_model_presets.py 1:1', () => {
+  const gpuSrc = fs.readFileSync(COMPOSE_GPU_PATH, 'utf8');
+  const presetsSrc = fs.readFileSync(NEURAL_PRESETS_PY_PATH, 'utf8');
+
+  const expectedAdapters = [
+    ['evix-core-14b', 'wave6_flagship/EVI-X-Core-14B/final_adapter'],
+    ['evix-critic-v2-14b', 'wave5_judge_grpo/EVI-X-Critic-v2-14B/best_adapter_grpo_9895'],
+    ['evix-writer-v3-14b', 'wave6_flagship/EVI-X-Writer-v3-14B/final_grpo_adapter'],
+    ['evix-humanizer-14b', 'wave3_humanizer/EVI-X-Humanizer-14B/final_grpo_adapter'],
+    ['evix-silicon-14b', 'wave4_silicon_lora/EVI-X-Silicon-14B/best_adapter_sft_8934'],
+  ];
+
+  for (const [servedName, relArtifact] of expectedAdapters) {
+    assert.ok(
+      presetsSrc.includes(`"vllmServedModelName": "${servedName}"`),
+      `neural_model_presets.py must declare ${servedName}`,
+    );
+    assert.ok(
+      presetsSrc.includes(`"artifactPath": "${relArtifact}"`),
+      `neural_model_presets.py must declare artifactPath ${relArtifact}`,
+    );
+    assert.ok(
+      gpuSrc.includes(`${servedName}=/models/loras/${relArtifact}`),
+      `compose.gpu.yaml must mount ${servedName}=/models/loras/${relArtifact}`,
+    );
+  }
+});
+
+test('CI-FE-39.191 — deploy/api.env.example documents all SaaS productization EVIX_* variables aligned with settings.py', () => {
+  const envExample = fs.readFileSync(API_ENV_EXAMPLE_PATH, 'utf8');
+  const settingsPy = fs.readFileSync(BACKEND_SETTINGS_PATH, 'utf8');
+
+  const pairs = [
+    ['EVIX_ALLOW_EDU_CN_SELF_SIGNUP', 'allow_edu_cn_self_signup'],
+    ['EVIX_DEFAULT_TEAM_TRIAL_CREDITS', 'default_team_trial_credits'],
+    ['EVIX_MANAGED_VLLM_BASE_URL', 'managed_vllm_base_url'],
+    ['EVIX_MANAGED_VLLM_API_KEY', 'managed_vllm_api_key'],
+    ['EVIX_MANAGED_FALLBACK_PROVIDER', 'managed_fallback_provider'],
+    ['EVIX_MANAGED_FALLBACK_API_KEY', 'managed_fallback_api_key'],
+    ['EVIX_OBJECT_STORE_DIR', 'object_store_dir'],
+    ['EVIX_LIBREOFFICE_BINARY', 'libreoffice_binary'],
+  ];
+
+  for (const [envName, pyAttr] of pairs) {
+    assert.ok(
+      new RegExp(`^${envName}=`, 'mu').test(envExample),
+      `api.env.example must define ${envName}=`,
+    );
+    assert.ok(
+      new RegExp(`\\b${pyAttr}\\s*:`, 'u').test(settingsPy),
+      `settings.py must declare ${pyAttr}`,
+    );
+  }
+  assert.ok(/^EVIX_AWARD_RAG_DIR=/mu.test(envExample));
+});
+
+test('CI-FE-39.192 — Dockerfile.api /usr/bin/soffice & CJK font stack aligns with dual-volume OOXML settings & EastAsia font declarations', async () => {
+  const draft = await createSampleEmpiricalDraft();
+  const split = splitReportMainAndAppendixVolumes(draft, makeSampleQuestionnaire());
+  const { mainDocx } = await buildDualVolumeDocx(
+    split.mainVolume,
+    split.appendixVolume,
+    DEFAULT_REPORT_OPTIONS,
+    renderSvgToPng,
+  );
+  const docxArchive = await JSZip.loadAsync(await mainDocx.arrayBuffer());
+  assert.ok(docxArchive.file('word/document.xml'));
+  assert.ok(docxArchive.file('word/styles.xml'));
+  const stylesXml = await docxArchive.file('word/styles.xml').async('string');
+  assert.match(stylesXml, /宋体|黑体|eastAsia/u);
+});
+
+test('CI-FE-39.193 — Dockerfile.web & compose.prod.yaml EVIX_API_ORIGIN satisfies next.config.ts strict origin contract', () => {
+  const webDocker = fs.readFileSync(DOCKERFILE_WEB_PATH, 'utf8');
+  const prodCompose = fs.readFileSync(COMPOSE_PROD_PATH, 'utf8');
+
+  const origins = [
+    ...[...webDocker.matchAll(/EVIX_API_ORIGIN=(http[^\s\n]+)/gu)].map(m => m[1]),
+    ...[...prodCompose.matchAll(/EVIX_API_ORIGIN:\s*(http[^\s\n]+)/gu)].map(m => m[1]),
+  ];
+  assert.ok(origins.length >= 3);
+  for (const origin of origins) {
+    const parsed = new URL(origin);
+    assert.ok(['http:', 'https:'].includes(parsed.protocol));
+    assert.equal(parsed.username, '');
+    assert.equal(parsed.password, '');
+    assert.equal(parsed.pathname, '/');
+    assert.equal(parsed.search, '');
+    assert.equal(parsed.hash, '');
+  }
+});
+
+test('CI-FE-39.194 — Deploy configuration hygiene: zero hardcoded host user paths, zero raw hex colors, and zero forbidden brackets', () => {
+  const hostPathRe = new RegExp(
+    `${glue('C:\\\\', 'Users\\\\')}|${glue('/Users', '/')}|${glue('/home/', 'zyy')}`,
+    'iu',
+  );
+  for (const filePath of [
+    DOCKERFILE_API_PATH,
+    DOCKERFILE_WEB_PATH,
+    COMPOSE_PROD_PATH,
+    COMPOSE_GPU_PATH,
+    CADDYFILE_PATH,
+    API_ENV_EXAMPLE_PATH,
+  ]) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(hostPathRe.test(text), false);
+    assert.equal(HEX_COLOR_RE.test(text), false);
+    assert.equal(FORBIDDEN_BRACKETS_RE.test(text), false);
+    assert.equal(BANNED_TECH_JARGON_RE.test(text), false);
+  }
+});
+
+test('CI-FE-39.195 — Repository layout guard active_config pattern accepts all deploy/* Dockerfiles and Compose files cleanly', () => {
+  const layoutGuardPy = fs.readFileSync(
+    path.join(REPO_ROOT, 'scripts', 'check-repo-layout.py'),
+    'utf8',
+  );
+  assert.match(layoutGuardPy, /path\.startswith\("deploy\/"\)/u);
+
+  for (const filePath of [
+    DOCKERFILE_API_PATH,
+    DOCKERFILE_WEB_PATH,
+    COMPOSE_PROD_PATH,
+    COMPOSE_GPU_PATH,
+  ]) {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    assert.equal(RETIRED_APP_TOKEN_RE.test(raw), false);
+  }
+});
+
+test('CI-FE-39.196 — Full 10-piece Grand-Finals .zip bundle stays well within Caddy 25MB request_body limit for cloud archival', async () => {
+  const draft = await createSampleEmpiricalDraft();
+  const bundle = await buildCompetitionSubmissionZip(draft, {
+    questionnaire: makeSampleQuestionnaire(),
+    includeDefenseRehearsalGuide: true,
+    includeComplianceLedger: true,
+    includeExecutivePolicyBrief: true,
+    includeConsistencyLedger: true,
+    includePageBudgetPlanner: true,
+    includeCitationProvenanceLedger: true,
+    renderSvg: renderSvgToPng,
+  });
+
+  const maxCaddyBytes = 25 * 1024 * 1024;
+  assert.ok(bundle.zipBytes.byteLength > 10_000);
+  assert.ok(
+    bundle.zipBytes.byteLength < maxCaddyBytes,
+    `10-piece ZIP (${bundle.zipBytes.byteLength} B) must fit within 25MB Caddy upload ceiling`,
+  );
+  assert.equal(bundle.manifest.files.length, 10);
 });

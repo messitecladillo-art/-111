@@ -1328,13 +1328,13 @@ test('CI-FE-30.47 — QualityStudio.tsx 打包异常优雅降级：捕获拒绝�
   assert.match(errorBanner, /模拟双卷流式归档中断/u);
 });
 
-test('CI-FE-30.48 — CI-FE-30 护栏规模与零跳过自检门禁（累计 >= 198 项独立测试且零跳过标记）', () => {
+test('CI-FE-30.48 — CI-FE-30 护栏规模与零跳过自检门禁（累计 >= 216 项独立测试且零跳过标记）', () => {
   const selfSrc = fs.readFileSync(new URL(import.meta.url), 'utf8');
   const directTopLevelTests = [...selfSrc.matchAll(/^\s*test\(\s*['"`]CI-FE-30\./gmu)].length;
-  // 17 项模板循环（15..31） + 10 组四大旗舰循环（68..71, 93..96, 109..112, 119..122, 133..136, 145..148, 156..159, 160..163, 180..183, 184..187 = 40 项） + 145 项直接声明 = 202 项独立测试
+  // 17 项模板循环（15..31） + 11 组四大旗舰循环（68..71, 93..96, 109..112, 119..122, 133..136, 145..148, 156..159, 160..163, 180..183, 184..187, 205..208 = 44 项） + 159 项直接声明 = 220 项独立测试
   const totalTests =
-    directTopLevelTests + SURVEY_17_CATEGORY_TEMPLATES.length + 4 * 10;
-  assert.ok(totalTests >= 198, `CI-FE-30 测试总数须 >= 198，当前统计=${totalTests}`);
+    directTopLevelTests + SURVEY_17_CATEGORY_TEMPLATES.length + 4 * 11;
+  assert.ok(totalTests >= 216, `CI-FE-30 测试总数须 >= 216，当前统计=${totalTests}`);
 
   const skipToken = ['test', '.', 'sk', 'ip'].join('');
   const todoToken = ['test', '.', 'to', 'do'].join('');
@@ -1348,6 +1348,7 @@ function loadSteeringAnnotationVm(options = {}) {
   const stylesProxy = { default: new Proxy({}, { get: (_, key) => String(key) }) };
   const downloads = [];
   const clipboardWrites = [];
+  const fetchCalls = [];
   let complianceLoadCount = 0;
   let fdrTriLoadCount = 0;
   let pageBudgetLoadCount = 0;
@@ -1420,7 +1421,15 @@ function loadSteeringAnnotationVm(options = {}) {
     Map,
     Promise,
     console,
+    crypto,
     navigator: navigatorStub,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url: String(url), init: init ?? {} });
+      if (typeof options.fetchImpl === 'function') {
+        return options.fetchImpl(url, init);
+      }
+      throw new Error('offline_default_steering_vm');
+    },
     setTimeout: () => 1,
     clearTimeout: () => {},
     URL: {
@@ -1489,6 +1498,7 @@ function loadSteeringAnnotationVm(options = {}) {
     getCitationLoadCount: () => citationLoadCount,
     downloads,
     clipboardWrites,
+    fetchCalls,
   };
 }
 
@@ -1499,6 +1509,7 @@ function mountSubmissionPreflightVm(initialProps = { standalone: true }, options
   const stylesProxy = { default: new Proxy({}, { get: (_, key) => String(key) }) };
   const downloads = [];
   const clipboardWrites = [];
+  const fetchCalls = [];
   let complianceLoadCount = 0;
   let fdrTriLoadCount = 0;
   let consistencyLoadCount = 0;
@@ -1616,6 +1627,16 @@ function mountSubmissionPreflightVm(initialProps = { standalone: true }, options
     Promise,
     console,
     navigator: navigatorStub,
+    fetch:
+      options.disableFetch === true
+        ? undefined
+        : async (url, init) => {
+            fetchCalls.push({ url: String(url), init: init ?? {} });
+            if (typeof options.fetchImpl === 'function') {
+              return options.fetchImpl(url, init);
+            }
+            throw new Error('offline_default_preflight_vm');
+          },
     setTimeout: () => 1,
     clearTimeout: () => {},
     URL: URLStub,
@@ -1677,6 +1698,7 @@ function mountSubmissionPreflightVm(initialProps = { standalone: true }, options
     getCitationLoadCount: () => citationLoadCount,
     downloads,
     clipboardWrites,
+    fetchCalls,
   };
 }
 
@@ -5765,6 +5787,550 @@ test('CI-FE-30.202 — Wave 45 新增双端引文溯源核验卡与第 10 件台
     ['算', '子'].join(''),
     ['沙', '盒'].join(''),
     ['兜', '底'].join(''),
+  ]) {
+    assert.equal(combinedText.includes(banned), false, `全量文本严禁包含违禁词: ${banned}`);
+  }
+});
+
+// ============================================================================
+// Wave 46: 显式授权 Critic-v2 语义针刺复核卡 + 高校免费确定性体检增长引流条 (CI-FE-30.203..220)
+// ============================================================================
+
+test('CI-FE-30.203 — SubmissionPreflight.tsx 静态 AST 门禁：挂载 neural-critic-optin-card 与 preflight-campus-funnel-strip 且保持 0 新增同步重依赖', () => {
+  const src = fs.readFileSync(
+    new URL('../components/preflight/SubmissionPreflight.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.equal(src.includes('\r\n'), false);
+  assert.doesNotMatch(src, FORBIDDEN_BRACKETS_RE);
+  assert.doesNotMatch(src, /#[0-9A-Fa-f]{3,8}\b/u);
+  assert.doesNotMatch(src, /data-testid="\s*"/u);
+  assert.match(src, /data-testid="neural-critic-optin-card"/u);
+  assert.match(src, /data-testid="preflight-campus-funnel-strip"/u);
+  assert.match(src, /htmlFor="neural-critic-optin-checkbox"/u);
+
+  const sf = ts.createSourceFile(
+    'SubmissionPreflight.tsx',
+    src,
+    ts.ScriptTarget.ES2022,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const staticValueSpecs = [];
+  for (const stmt of sf.statements) {
+    if (ts.isImportDeclaration(stmt) && !stmt.importClause?.isTypeOnly) {
+      staticValueSpecs.push(stmt.moduleSpecifier.text);
+    }
+  }
+  assert.deepEqual(staticValueSpecs, [
+    'next/link',
+    'react',
+    '../hosted/HostedSession',
+    '../workbench/shell-kit',
+    '../../lib/submission-preflight-schema',
+    '../../lib/preflight-upload',
+    './SubmissionPreflight.module.css',
+  ]);
+});
+
+test('CI-FE-30.204 — preflight-campus-funnel-strip 在独立公开页展示零算力确定性体检摘要与工作台/赛队模型设置双入口', async () => {
+  const preflight = mountSubmissionPreflightVm({ standalone: true });
+  const stripBefore = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'preflight-campus-funnel-strip');
+  assert.ok(stripBefore, '首屏须挂载 preflight-campus-funnel-strip');
+  assert.match(extractNodeText(stripBefore), /零算力消耗 · 免费开放/u);
+  assert.match(extractNodeText(stripBefore), /34 条统计与防伪红队规则/u);
+  assert.match(extractNodeText(stripBefore), /\.edu\.cn/u);
+
+  const wsLink = collectTreeNodes(stripBefore).find(
+    (n) => n.props?.['data-testid'] === 'preflight-goto-workspace-link',
+  );
+  const svcLink = collectTreeNodes(stripBefore).find(
+    (n) => n.props?.['data-testid'] === 'preflight-goto-services-link',
+  );
+  assert.ok(wsLink);
+  assert.ok(svcLink);
+  assert.equal(wsLink.props.href, '/workspace');
+  assert.equal(svcLink.props.href, '/services');
+  assert.match(extractNodeText(wsLink), /进入研究工作台/u);
+  assert.match(extractNodeText(svcLink), /赛队模型与配额设置/u);
+
+  await preflight.settle();
+  assert.equal(preflight.fetchCalls.length, 0, '公开免费确定性体检默认严禁发起任何网络请求');
+});
+
+WAVE40_FLAGSHIP_TOPICS.forEach((entry, index) => {
+  const shortTitle = entry.topic.slice(0, 12);
+  test(`CI-FE-30.${205 + index} — preflight-campus-funnel-strip 在旗舰课题（${shortTitle}…）实时聚合 12/12 维、篇幅水位与 14/14 引文闭环且零算力请求`, async () => {
+    const allPacks = await getAllFourRichPacks();
+    const { pack } = allPacks[index];
+    const preflight = mountSubmissionPreflightVm({ standalone: false, content: pack.report });
+    await preflight.settle();
+
+    const summaryNode = preflight
+      .allNodes()
+      .find((n) => n.props?.['data-testid'] === 'preflight-zero-compute-summary');
+    const txt = extractNodeText(summaryNode);
+    assert.match(txt, /12\/12 维通过/u);
+    assert.match(txt, /\/65 页/u);
+    assert.match(txt, /14\/14 篇 1:1 闭环/u);
+    assert.equal(preflight.fetchCalls.length, 0);
+  });
+});
+
+test('CI-FE-30.209 — neural-critic-optin-card 默认严格未勾选：隐藏逐字引证核查范围与执行按钮，零外部调用', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm({ standalone: false, content: pack.report });
+  await preflight.settle();
+
+  const card = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-card');
+  assert.ok(card);
+  assert.match(extractNodeText(card), /默认关闭 · 仅确定性规则/u);
+
+  const checkbox = collectTreeNodes(card).find(
+    (n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox',
+  );
+  assert.ok(checkbox);
+  assert.equal(checkbox.props.checked, false);
+  assert.equal(
+    collectTreeNodes(card).some((n) => n.props?.['data-testid'] === 'neural-critic-scope-list'),
+    false,
+  );
+  assert.equal(
+    collectTreeNodes(card).some((n) => n.props?.['data-testid'] === 'run-neural-critic-btn'),
+    false,
+  );
+  assert.equal(preflight.fetchCalls.length, 0);
+});
+
+test('CI-FE-30.210 — 显式勾选 Critic-v2 复核开关后展示表文矛盾、截面强因果、微样本强跑因子分析等 6 类逐字引证说明', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm({ standalone: false, content: pack.report });
+  await preflight.settle();
+
+  const checkbox = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox');
+  checkbox.props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  const scopeList = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-scope-list');
+  assert.ok(scopeList, '显式勾选后应展示逐字引证核查范围清单');
+  const scopeText = extractNodeText(scopeList);
+  assert.match(scopeText, /表文矛盾逐字引证核查/u);
+  assert.match(scopeText, /截面强因果越界识别/u);
+  assert.match(scopeText, /微样本强跑因子分析预警/u);
+  assert.match(scopeText, /便利抽样误套随机抽样公式/u);
+  assert.match(scopeText, /缺乏证据支撑的无源数字/u);
+  assert.match(scopeText, /缺乏四要素闭环的空泛对策/u);
+
+  const runBtn = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn');
+  assert.ok(runBtn);
+  assert.equal(runBtn.props.disabled, false);
+  assert.equal(preflight.fetchCalls.length, 0, '仅勾选未点击执行前不得自动发送请求');
+});
+
+test('CI-FE-30.211 — 点击执行 Critic-v2 复核在服务端正常响应（满分稿）时发送严格白名单载荷并渲染通过状态', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm(
+    { standalone: false, content: pack.report },
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ passed: true, error_count: 0, warning_count: 0, checks: [] }),
+      }),
+    },
+  );
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  assert.equal(preflight.fetchCalls.length, 1);
+  assert.equal(preflight.fetchCalls[0].url, '/api/reports/preflight-audit');
+  const sentPayload = JSON.parse(preflight.fetchCalls[0].init.body);
+  assert.deepEqual(Object.keys(sentPayload).sort(), [
+    'expectedEdition',
+    'requireBlindReview',
+    'sections',
+    'title',
+  ]);
+  assert.equal(sentPayload.expectedEdition, 17);
+  assert.equal(sentPayload.requireBlindReview, true);
+
+  const liveBadge = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-live-badge');
+  assert.ok(liveBadge);
+  assert.match(extractNodeText(liveBadge), /34 条确定性统计与合规规则已核验/u);
+});
+
+test('CI-FE-30.212 — Critic-v2 返回 neural_needle_defect 逐字引证命中时精准渲染原文引证片段与修改建议', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm(
+    { standalone: false, content: pack.report },
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          passed: false,
+          error_count: 1,
+          warning_count: 0,
+          checks: [
+            {
+              id: 'neural_needle_defect',
+              category: 'methodology',
+              severity: 'error',
+              title: '语义审稿发现待复核缺陷',
+              message: '表 5-2 中配送时效系数为 -0.18，请修正正文中“正向关联”的矛盾表述。',
+              excerpt: '表 5-2 显示配送时效系数为 -0.18，表明配送时效呈显著正向关联',
+              neuralFinding: {
+                has_defect: true,
+                defect_types: ['table_text_contradiction', 'causal_overreach_cross_sectional'],
+                severity: 'fatal',
+                evidence_quote: '表 5-2 显示配送时效系数为 -0.18，表明配送时效呈显著正向关联',
+                fix_instruction: '表 5-2 中配送时效系数为 -0.18，请修正正文中“正向关联”的矛盾表述。',
+              },
+            },
+          ],
+        }),
+      }),
+    },
+  );
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const resultPanel = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-result-panel');
+  assert.ok(resultPanel);
+  const txt = extractNodeText(resultPanel);
+  assert.match(txt, /Critic-v2 逐字引证与 34 条规则已核验/u);
+  assert.match(txt, /原文逐字引证：“表 5-2 显示配送时效系数为 -0\.18/u);
+  assert.match(txt, /修正正文中“正向关联”的矛盾表述/u);
+});
+
+test('CI-FE-30.213 — Critic-v2 网络连接失败时自动无损回退至本地确定性 34 条规则且旗舰全案保持通过', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm(
+    { standalone: false, content: pack.report },
+    {
+      fetchImpl: async () => {
+        throw new Error('ECONNREFUSED_VLLM_CRITIC');
+      },
+    },
+  );
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const fbBadge = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-fallback-badge');
+  assert.ok(fbBadge, '连接失败须展示确定性 34 条规则无损回退徽章');
+  assert.equal(extractNodeText(fbBadge), '已无损回退至 34 条确定性规则');
+
+  const panelTxt = extractNodeText(
+    preflight.allNodes().find((n) => n.props?.['data-testid'] === 'neural-critic-result-panel'),
+  );
+  assert.match(panelTxt, /全量 34 条规则与语义引证核验通过/u);
+  assert.match(panelTxt, /自动无损回退至本地 34 条确定性统计与合规核验规则/u);
+});
+
+test('CI-FE-30.214 — 服务端返回 503 或畸形非数组载荷时自动无损回退确定性 34 条规则并释放运行锁', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm(
+    { standalone: false, content: pack.report },
+    {
+      fetchImpl: async () => ({
+        ok: false,
+        status: 503,
+        json: async () => ({ detail: 'service_unavailable' }),
+      }),
+    },
+  );
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const runBtnAfter = preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn');
+  assert.equal(runBtnAfter.props.disabled, false, '503 回退后运行按钮必须恢复可点击');
+  assert.ok(
+    preflight.allNodes().find((n) => n.props?.['data-testid'] === 'neural-critic-fallback-badge'),
+  );
+});
+
+test('CI-FE-30.215 — 无 fetch 离线环境下确定性 34 条回退精准捕获截面强因果越界与微样本（n = 28）强跑因子分析', async () => {
+  const flawed = createEditorContent();
+  flawed.report = [
+    {
+      id: 's-efa',
+      title: '三、量表信效度检验',
+      body: '本次调查共回收有效样本 n = 28 份，随即开展探索性因子分析，测得 KMO = 0.74。',
+      source: '',
+    },
+    {
+      id: 's-reg',
+      title: '四、实证建模分析',
+      body: '横截面调查数据表明，餐品温度直接决定受访者持续使用意愿并产生单向因果效应。',
+      source: '',
+    },
+  ];
+
+  const preflight = mountSubmissionPreflightVm(
+    { standalone: false, content: flawed },
+    { disableFetch: true },
+  );
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const findings = preflight
+    .allNodes()
+    .filter((n) => n.props?.['data-testid'] === 'neural-critic-finding-item')
+    .map(extractNodeText)
+    .join('\n');
+  assert.match(findings, /微样本强跑因子分析预警/u);
+  assert.match(findings, /n = 28/u);
+  assert.match(findings, /截面数据强因果越界/u);
+  assert.match(findings, /直接决定受访者持续使用意愿/u);
+});
+
+test('CI-FE-30.216 — 确定性 34 条回退精准捕获便利抽样误套简单随机公式与表文显著性前后矛盾', async () => {
+  const flawed = createEditorContent();
+  flawed.report = [
+    {
+      id: 's-sample',
+      title: '二、抽样方案设计',
+      body: '团队通过社群滚雪球抽样收集问卷，直接代入简单随机抽样公式计算最小样本量。',
+      source: '',
+    },
+    {
+      id: 's-contradict',
+      title: '五、回归结果解读',
+      body: '如表 5-1 所示价格敏感度系数不显著，但后文推论却显著正向提升复购率。',
+      source: '',
+    },
+  ];
+
+  const preflight = mountSubmissionPreflightVm({ standalone: false, content: flawed });
+  await preflight.settle();
+
+  const fallbackRes = preflight.exports.evaluateDeterministic34Fallback({ content: flawed });
+  assert.equal(fallbackRes.passed, false);
+  assert.equal(fallbackRes.fallbackUsed, true);
+  assert.equal(fallbackRes.ruleCount, 34);
+  const allTypes = fallbackRes.findings.flatMap((f) => f.defectTypes);
+  assert.equal(allTypes.includes('srs_formula_on_convenience'), true);
+  assert.equal(allTypes.includes('table_text_contradiction'), true);
+});
+
+test('CI-FE-30.217 — 确定性 34 条回退联动跨载体冲突、双盲身份泄露与引文溯源异常形成零死角合拢', async () => {
+  const pack = await getSampleRichPack();
+  const dirty = structuredClone(pack.report);
+  dirty.slides[1] = {
+    ...dirty.slides[1],
+    body: `${dirty.slides[1].body}\n调整后 R² = 0.692`,
+  };
+  dirty.report[0] = {
+    ...dirty.report[0],
+    body: `${dirty.report[0].body}\n指导教师：王建国教授，联系电话 13812345678。`,
+  };
+  dirty.references.push({
+    ...emptyReference('J'),
+    id: 'ref-orphan-w46',
+    authors: ['赵明'],
+    title: '未引用孤儿文献测试',
+    source: '消费经济',
+    year: '2024',
+    volume: '40',
+    issue: '2',
+    pages: '11-20',
+    verification: 'verified',
+  });
+
+  const preflight = mountSubmissionPreflightVm({ standalone: false, content: dirty });
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const itemsText = preflight
+    .allNodes()
+    .filter((n) => n.props?.['data-testid'] === 'neural-critic-finding-item')
+    .map(extractNodeText)
+    .join('\n');
+  assert.match(itemsText, /表文与跨载体数值冲突/u);
+  assert.match(itemsText, /双盲匿名红线命中/u);
+  assert.match(itemsText, /参考文献与引文溯源预警/u);
+});
+
+test('CI-FE-30.218 — 取消勾选显式授权复选框后立即清空已展示的深度复核面板并回到默认确定性模式', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm({ standalone: false, content: pack.report });
+  await preflight.settle();
+
+  const checkbox = () =>
+    preflight
+      .allNodes()
+      .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox');
+
+  checkbox().props.onChange({ target: { checked: true } });
+  preflight.render();
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  assert.equal(
+    preflight.allNodes().some((n) => n.props?.['data-testid'] === 'neural-critic-result-panel'),
+    true,
+  );
+
+  checkbox().props.onChange({ target: { checked: false } });
+  preflight.render();
+
+  assert.equal(
+    preflight.allNodes().some((n) => n.props?.['data-testid'] === 'neural-critic-result-panel'),
+    false,
+  );
+  assert.equal(
+    preflight.allNodes().some((n) => n.props?.['data-testid'] === 'neural-critic-scope-list'),
+    false,
+  );
+});
+
+test('CI-FE-30.219 — NEURAL_CRITIC_DEFECT_CATALOG 六类针刺缺陷码与后端 neural_audit.py 严格 1:1 对齐', () => {
+  const preflight = mountSubmissionPreflightVm({ standalone: true });
+  const codes = Array.from(preflight.exports.NEURAL_CRITIC_DEFECT_CATALOG, (item) =>
+    String(item.code),
+  );
+  assert.deepEqual(codes, [
+    'table_text_contradiction',
+    'causal_overreach_cross_sectional',
+    'micro_sample_efa_overclaim',
+    'srs_formula_on_convenience',
+    'ungrounded_number_hallucination',
+    'template_fluff_recommendation',
+  ]);
+});
+
+test('CI-FE-30.220 — Wave 46 新增高校免费体检引流条与 Critic-v2 显式授权卡全状态文案去技术化纯净度门禁', async () => {
+  const pack = await getSampleRichPack();
+  const preflight = mountSubmissionPreflightVm({ standalone: true, content: pack.report });
+  await preflight.settle();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'neural-critic-optin-checkbox')
+    .props.onChange({ target: { checked: true } });
+  preflight.render();
+
+  preflight
+    .allNodes()
+    .find((n) => n.props?.['data-testid'] === 'run-neural-critic-btn')
+    .props.onClick();
+  await flushAsync();
+  preflight.render();
+
+  const combinedText = [
+    extractNodeText(
+      preflight.allNodes().find((n) => n.props?.['data-testid'] === 'preflight-campus-funnel-strip'),
+    ),
+    extractNodeText(
+      preflight.allNodes().find((n) => n.props?.['data-testid'] === 'neural-critic-optin-card'),
+    ),
+  ].join('\n');
+
+  assert.doesNotMatch(combinedText, FORBIDDEN_BRACKETS_RE);
+  assert.doesNotMatch(combinedText, /#[0-9A-Fa-f]{3,8}\b/u);
+  assert.doesNotMatch(combinedText, /\bp\s*=\s*0\.000\b/iu);
+  assert.equal(combinedText.includes(QA_SLASH_TOKEN), false);
+  for (const banned of [
+    ['大', '模型'].join(''),
+    ['提示', '词'].join(''),
+    ['算', '子'].join(''),
+    ['沙', '盒'].join(''),
+    ['兜', '底'].join(''),
+    ['BY', 'OK'].join(''),
   ]) {
     assert.equal(combinedText.includes(banned), false, `全量文本严禁包含违禁词: ${banned}`);
   }

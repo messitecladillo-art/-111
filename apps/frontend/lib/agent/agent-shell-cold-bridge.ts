@@ -81,6 +81,30 @@ export {
   tidyTitle,
 } from '../../components/agent/threads.ts';
 
+export {
+  CLOUD_PROJECT_CLAIM_SCHEMA,
+  LOCAL_AUTONOMOUS_GATEWAY_ENDPOINT,
+  LOOPBACK_HOSTNAMES,
+  canonicalClaimJson,
+  claimGuestDraftIntoCloudProject,
+  deriveClaimIdempotencyKey,
+  hasClaimableGuestDraft,
+  isClaimableQuestionnaire,
+  isClaimableReport,
+  isLoopbackHostname,
+  isRealCloudProjectId,
+  resolveAutonomousDispatchTarget,
+  summarizeGuestDraftForClaim,
+  type AutonomousDispatchMode,
+  type AutonomousDispatchReasonCode,
+  type AutonomousDispatchTarget,
+  type AutonomousDispatchTargetInput,
+  type ClaimGuestDraftParams,
+  type ClaimGuestDraftResult,
+  type CloudClaimMutateFn,
+  type GuestDraftSummary,
+} from './cloud-project-claim.ts';
+
 type FigureTweakApi = {
   parseFigureRequest: (text: string) => FigureRequest | null;
   applyFigureChange: (content: EditorContent, resultId: string, change: FigureChange) => { content: EditorContent; changes: string[] };
@@ -874,4 +898,75 @@ export function executeAskDraftBlockedNoticeCold(params: {
     [mkSpan('请到模型设置的“任务分工”选择报告拟稿服务；服务需启用报告能力。', 'dim')],
     [{ label: '打开模型设置', action: { type: 'open', room: 'services' }, primary: true }],
   );
+}
+
+export async function guardPublicAutonomous503Cold(params: {
+  projectId: string | null;
+  hostedAuthenticated: boolean;
+  hostname?: string | null;
+}): Promise<{ allowed: boolean; targetEndpoint: string | null; blockedTurn: AgentTurn | null }> {
+  const { resolveAutonomousDispatchTarget: resolveTarget } = await import('./cloud-project-claim.ts');
+  const target = resolveTarget({
+    projectId: params.projectId,
+    hostedAuthenticated: params.hostedAuthenticated,
+    hostname: params.hostname,
+  });
+  if (target.canDispatch) {
+    return { allowed: true, targetEndpoint: target.createEndpoint, blockedTurn: null };
+  }
+  return {
+    allowed: false,
+    targetEndpoint: target.createEndpoint,
+    blockedTurn: {
+      lines: [[mkSpan(target.guidanceMessage, 'dim')]],
+      chips: target.authenticated
+        ? [{ label: '打开项目门户', action: { type: 'open', room: 'workspace' }, primary: true }]
+        : [
+            { label: '邮箱登录 ↗', action: { type: 'href', href: '/login?next=/agent' }, primary: true },
+            { label: '打开项目门户', action: { type: 'open', room: 'workspace' } },
+          ],
+    },
+  };
+}
+
+export async function executeShellCloudProjectClaimCold(params: {
+  projectId: string | null;
+  hostedAuthenticated: boolean;
+  mutate: (path: string, body?: unknown, method?: string, options?: { maxBytes?: number; timeoutMs?: number }) => Promise<unknown>;
+  questionnaire?: Questionnaire | null;
+  report?: EditorContent | null;
+  onNotice?: (message: string) => void;
+}): Promise<import('./cloud-project-claim.ts').ClaimGuestDraftResult | null> {
+  if (!params.hostedAuthenticated) {
+    const msg = '请先完成邮箱登录，再将本地问卷与报告草稿升舱同步至云端项目。';
+    params.onNotice?.(msg);
+    threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[mkSpan(msg, 'dim')]], chips: [{ label: '邮箱登录 ↗', action: { type: 'href', href: '/login?next=/agent' }, primary: true }] } }]);
+    return null;
+  }
+  const { isRealCloudProjectId: isRealId, claimGuestDraftIntoCloudProject: claimFn } = await import('./cloud-project-claim.ts');
+  if (!isRealId(params.projectId)) {
+    const msg = '请先在项目栏选择或新建云端团队项目，再执行本地草稿升舱。';
+    params.onNotice?.(msg);
+    threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[mkSpan(msg, 'dim')]], chips: [{ label: '打开项目门户', action: { type: 'open', room: 'workspace' }, primary: true }] } }]);
+    return null;
+  }
+  try {
+    const out = await claimFn({
+      projectId: params.projectId!,
+      mutate: params.mutate,
+      questionnaire: params.questionnaire,
+      report: params.report,
+      allowSectionMerge: true,
+    });
+    params.onNotice?.(out.message);
+    if (out.ok) {
+      threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[mkSpan(out.message, 'teal')]] } }]);
+    }
+    return out;
+  } catch (err) {
+    const msg = `本地草稿升舱未能完成：${errorMessage(err)}`;
+    params.onNotice?.(msg);
+    threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[mkSpan(msg, 'error')]] } }]);
+    return null;
+  }
 }

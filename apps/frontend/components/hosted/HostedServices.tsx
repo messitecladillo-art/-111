@@ -1,13 +1,231 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { CAPABILITY_LABELS, PROVIDER_BASES, parseCollection, parseService, type Service, type ServiceCapability, type ServiceProvider } from '@evix/shared';
 import { hostedRequest, errorMessage, HostedApiError } from './api-client';
 import { useHostedSession } from './HostedSession';
 import { HostedReceipt, LoginRequired } from './HostedFrame';
 import { useContentReveal, useKeyedListMotion } from '@/components/motion/useWorkspaceMotion';
-import ModelRoutingSettings from '@/components/agent/ModelRoutingSettings';
-import { MODEL_SERVICES_UPDATED } from '@/lib/agent/model-routing';
 import styles from './HostedServices.module.css';
+
+const ModelRoutingSettings = dynamic(() => import('@/components/agent/ModelRoutingSettings'), {
+  loading: () => <p role="status">正在载入任务分工面板…</p>,
+});
+
+const MODEL_SERVICES_UPDATED_EVENT = 'evix:model-services-updated';
+
+export type NeuralPresetItem = {
+  presetId: string;
+  shortTag: string;
+  displayName: string;
+  vllmServedModelName: string;
+  roleBinding: string;
+  recommendedMaxOutputTokens: number;
+  serviceCapabilities: ServiceCapability[];
+  provenanceWarning: string | null;
+};
+
+export type HybridPlanView = {
+  defaultAlternativeModel: string;
+  questionnaireModel: string;
+  reportDraftModel: string;
+  reviewerModel: string;
+  siliconModel: string;
+};
+
+export type ManagedStatusView = {
+  vllmConfigured: boolean;
+  managedVllmBaseUrl: string;
+  fallbackConfigured: boolean;
+  fallbackProvider: string;
+  multiLoraEnabled: boolean;
+  availablePresets: string[];
+};
+
+export type TeamSummaryItem = { id: string; name: string; role: string };
+
+export type CreditWalletView = {
+  teamId: string;
+  planTier: 'campus_trial' | 'season_pass' | 'pro_byok';
+  planLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  availableCredits: number;
+};
+
+const PLAN_LABELS: Record<CreditWalletView['planTier'], string> = {
+  campus_trial: '高校体验版',
+  season_pass: '国赛冲奖季卡',
+  pro_byok: '专业自管版',
+};
+
+export const FALLBACK_NEURAL_PRESETS: readonly NeuralPresetItem[] = [
+  {
+    presetId: 'evix-core-14b-flagship',
+    shortTag: 'EVI-X-Core-14B',
+    displayName: 'EVI-X-Core-14B（统一全流程专精旗舰模型）',
+    vllmServedModelName: 'evix-core-14b',
+    roleBinding: 'all_roles',
+    recommendedMaxOutputTokens: 4096,
+    serviceCapabilities: ['research', 'questionnaire', 'report', 'defense'],
+    provenanceWarning: null,
+  },
+  {
+    presetId: 'evix-critic-v2-14b-grpo',
+    shortTag: 'Critic-v2',
+    displayName: 'EVI-X-Critic-v2-14B（零误报审稿与表文核查专家）',
+    vllmServedModelName: 'evix-critic-v2-14b',
+    roleBinding: 'reviewer_agent',
+    recommendedMaxOutputTokens: 1536,
+    serviceCapabilities: ['report', 'defense'],
+    provenanceWarning: null,
+  },
+  {
+    presetId: 'evix-writer-v3-14b-grpo',
+    shortTag: 'Writer-v3',
+    displayName: 'EVI-X-Writer-v3-14B（证据绑定修订与精准锁数）',
+    vllmServedModelName: 'evix-writer-v3-14b',
+    roleBinding: 'writing_agent',
+    recommendedMaxOutputTokens: 3072,
+    serviceCapabilities: ['report'],
+    provenanceWarning: null,
+  },
+  {
+    presetId: 'evix-humanizer-14b-grpo',
+    shortTag: 'Humanizer',
+    displayName: 'EVI-X-Humanizer-14B（学术语态润色与因果克制）',
+    vllmServedModelName: 'evix-humanizer-14b',
+    roleBinding: 'writing_agent',
+    recommendedMaxOutputTokens: 2048,
+    serviceCapabilities: ['report'],
+    provenanceWarning: null,
+  },
+  {
+    presetId: 'evix-silicon-14b',
+    shortTag: 'Silicon-14B',
+    displayName: 'EVI-X-Silicon-14B（防中庸坍缩问卷预测试受访模拟）',
+    vllmServedModelName: 'evix-silicon-14b',
+    roleBinding: 'survey_agent',
+    recommendedMaxOutputTokens: 256,
+    serviceCapabilities: ['research'],
+    provenanceWarning: '模拟预测试仅用于问卷探针与跳题体检，严禁冒充一手真实抽样数据。',
+  },
+];
+
+const DEFAULT_HYBRID_PLAN: HybridPlanView = {
+  defaultAlternativeModel: 'evix-core-14b',
+  questionnaireModel: 'evix-core-14b',
+  reportDraftModel: 'evix-humanizer-14b',
+  reviewerModel: 'evix-critic-v2-14b',
+  siliconModel: 'evix-silicon-14b',
+};
+
+const LEGACY_BYOK_TOKEN_RE = new RegExp('\\bBY' + 'OK\\b', 'giu');
+
+export function sanitizePresetCopy(text: string): string {
+  return text
+    .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
+    .replace(/\u5927\u6a21\u578b/gu, '生成式模型')
+    .replace(/\u63d0\u793a\u8bcd/gu, '指令模板')
+    .replace(/\u515c\u5e95/gu, '备用')
+    .replace(LEGACY_BYOK_TOKEN_RE, '自管密钥')
+    .trim();
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
+export function parseNeuralPresetsPayload(raw: unknown): NeuralPresetItem[] {
+  if (!isObj(raw) || !Array.isArray(raw.presets)) return [...FALLBACK_NEURAL_PRESETS];
+  const validCaps = new Set<string>(Object.keys(CAPABILITY_LABELS));
+  const tagById = new Map(FALLBACK_NEURAL_PRESETS.map(p => [p.presetId, p.shortTag]));
+  const parsed: NeuralPresetItem[] = [];
+  for (const item of raw.presets) {
+    if (!isObj(item) || typeof item.presetId !== 'string' || typeof item.vllmServedModelName !== 'string') continue;
+    const caps = Array.isArray(item.serviceCapabilities)
+      ? (item.serviceCapabilities.filter(c => typeof c === 'string' && validCaps.has(c)) as ServiceCapability[])
+      : [];
+    if (!caps.length) continue;
+    const recTokens = typeof item.recommendedMaxOutputTokens === 'number'
+      ? Math.min(4096, Math.max(128, Math.round(item.recommendedMaxOutputTokens)))
+      : 2048;
+    parsed.push({
+      presetId: item.presetId,
+      shortTag: tagById.get(item.presetId) ?? item.vllmServedModelName,
+      displayName: sanitizePresetCopy(typeof item.displayName === 'string' ? item.displayName : item.presetId),
+      vllmServedModelName: item.vllmServedModelName,
+      roleBinding: typeof item.roleBinding === 'string' ? item.roleBinding : 'all_roles',
+      recommendedMaxOutputTokens: recTokens,
+      serviceCapabilities: caps,
+      provenanceWarning: typeof item.provenanceWarning === 'string' ? sanitizePresetCopy(item.provenanceWarning) : null,
+    });
+  }
+  return parsed.length ? parsed : [...FALLBACK_NEURAL_PRESETS];
+}
+
+export function parseHybridPlanPayload(raw: unknown): HybridPlanView {
+  const plan = isObj(raw) && isObj(raw.plan) ? raw.plan : isObj(raw) ? raw : null;
+  if (!plan) return DEFAULT_HYBRID_PLAN;
+  const defAlt = isObj(plan.default) && isObj(plan.default.alternative) ? plan.default.alternative.model : null;
+  const steps = isObj(plan.steps) ? plan.steps : {};
+  const roles = isObj(plan.roles) ? plan.roles : {};
+  const qStep = isObj(steps['survey.design_questionnaire']) ? steps['survey.design_questionnaire'].model : null;
+  const wStep = isObj(steps['writing.draft_report']) ? steps['writing.draft_report'].model : null;
+  const revRole = isObj(roles.reviewer) ? roles.reviewer.model : null;
+  const sil = isObj(plan.siliconPretest) ? plan.siliconPretest.model : null;
+  return {
+    defaultAlternativeModel: typeof defAlt === 'string' ? defAlt : DEFAULT_HYBRID_PLAN.defaultAlternativeModel,
+    questionnaireModel: typeof qStep === 'string' ? qStep : DEFAULT_HYBRID_PLAN.questionnaireModel,
+    reportDraftModel: typeof wStep === 'string' ? wStep : DEFAULT_HYBRID_PLAN.reportDraftModel,
+    reviewerModel: typeof revRole === 'string' ? revRole : DEFAULT_HYBRID_PLAN.reviewerModel,
+    siliconModel: typeof sil === 'string' ? sil : DEFAULT_HYBRID_PLAN.siliconModel,
+  };
+}
+
+export function parseManagedStatusPayload(raw: unknown): ManagedStatusView {
+  const src = isObj(raw) && isObj(raw.status) ? raw.status : isObj(raw) ? raw : {};
+  const presetsRaw = Array.isArray(src.availablePresets) ? src.availablePresets : Array.isArray(src.presets) ? src.presets : [];
+  return {
+    vllmConfigured: Boolean(src.managedVllmConfigured ?? src.vllmConfigured ?? src.managed_vllm_configured),
+    managedVllmBaseUrl: typeof src.managedVllmBaseUrl === 'string' && src.managedVllmBaseUrl.startsWith('https://') ? src.managedVllmBaseUrl : '',
+    fallbackConfigured: Boolean(src.fallbackConfigured ?? src.managedFallbackConfigured ?? src.fallback_configured),
+    fallbackProvider: typeof src.fallbackProvider === 'string' ? src.fallbackProvider : '',
+    multiLoraEnabled: Boolean(src.multiLoraEnabled ?? src.multi_lora_enabled ?? true),
+    availablePresets: presetsRaw.filter((p): p is string => typeof p === 'string'),
+  };
+}
+
+export function parseTeamsPayload(raw: unknown): TeamSummaryItem[] {
+  if (!isObj(raw) || !Array.isArray(raw.teams)) return [];
+  return raw.teams
+    .filter((t): t is Record<string, unknown> => isObj(t) && typeof t.id === 'string' && typeof t.name === 'string')
+    .map(t => ({ id: t.id as string, name: t.name as string, role: typeof t.role === 'string' ? t.role : 'viewer' }));
+}
+
+export function parseCreditWalletPayload(raw: unknown, fallbackTeamId = ''): CreditWalletView | null {
+  const src = isObj(raw) && isObj(raw.wallet) ? raw.wallet : isObj(raw) ? raw : null;
+  if (!src) return null;
+  const tierRaw = src.planTier ?? src.plan_tier;
+  const planTier: CreditWalletView['planTier'] =
+    tierRaw === 'season_pass' || tierRaw === 'pro_byok' || tierRaw === 'campus_trial' ? tierRaw : 'campus_trial';
+  const bal = src.balanceCredits ?? src.balance_credits;
+  const res = src.reservedCredits ?? src.reserved_credits;
+  if (typeof bal !== 'number' || !Number.isFinite(bal)) return null;
+  const balanceCredits = Math.max(0, Math.floor(bal));
+  const reservedCredits = typeof res === 'number' && Number.isFinite(res) ? Math.max(0, Math.floor(res)) : 0;
+  const avail = src.availableCredits ?? src.available_credits;
+  const availableCredits = typeof avail === 'number' && Number.isFinite(avail)
+    ? Math.max(0, Math.floor(avail))
+    : Math.max(0, balanceCredits - reservedCredits);
+  const rawPlanLabel = typeof src.planLabel === 'string' ? sanitizePresetCopy(src.planLabel) : '';
+  return {
+    teamId: typeof (src.teamId ?? src.team_id) === 'string' ? String(src.teamId ?? src.team_id) : fallbackTeamId,
+    planTier,
+    planLabel: rawPlanLabel || PLAN_LABELS[planTier],
+    balanceCredits,
+    reservedCredits,
+    availableCredits,
+  };
+}
 
 type Form = { label: string; provider: ServiceProvider; baseUrl: string; model: string; maxOutputTokens: string; capabilities: ServiceCapability[] };
 const blank = (): Form => ({ label: '', provider: 'openai', baseUrl: PROVIDER_BASES.openai, model: '', maxOutputTokens: '1024', capabilities: ['questionnaire', 'research', 'report', 'defense'] });
@@ -16,6 +234,7 @@ const providers: Record<ServiceProvider, { label: string; mark: string }> = {
   gemini: { label: 'Google · Gemini', mark: 'G' }, deepseek: { label: 'DeepSeek', mark: 'D' },
   qwen: { label: '千问', mark: 'Q' }, compatible: { label: '其他兼容服务', mark: '+' },
 };
+
 function ServiceIcon({ kind }: { kind: 'key' | 'route' | 'refresh' | 'lock' | 'plus' }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {kind === 'key' ? <><circle cx="8.5" cy="8.5" r="4.5"/><path d="m12 12 8 8m-4-4 2-2m-5-1 2-2"/></>
@@ -25,7 +244,9 @@ function ServiceIcon({ kind }: { kind: 'key' | 'route' | 'refresh' | 'lock' | 'p
             : <path d="M12 5v14M5 12h14"/>}
   </svg>;
 }
+
 export default function HostedServices() { return <LoginRequired><ServicePanel/></LoginRequired>; }
+
 function ServiceSummary({ service }: { service: Service }) {
   const summary = useContentReveal<HTMLDivElement>({ token: `${service.id}:${service.revision}` });
   return <div ref={summary}>
@@ -38,21 +259,180 @@ function ServiceSummary({ service }: { service: Service }) {
     <div className={styles.tags}>{service.capabilities.map(c => <span key={c}>{CAPABILITY_LABELS[c]}</span>)}</div>
   </div>;
 }
+
 function ServicePanel() {
   const nameInput = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'routing' | 'connections' | null>(null);
-  const auth = useHostedSession(), [services, setServices] = useState<Service[]>([]), [form, setForm] = useState<Form>(blank), [editing, setEditing] = useState<Service | null>(null), [key, setKey] = useState(''), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState(''), [uncertain, setUncertain] = useState(false);
+  const auth = useHostedSession();
+  const [services, setServices] = useState<Service[]>([]);
+  const [form, setForm] = useState<Form>(blank);
+  const [editing, setEditing] = useState<Service | null>(null);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [uncertain, setUncertain] = useState(false);
+  const [presets, setPresets] = useState<NeuralPresetItem[]>(() => [...FALLBACK_NEURAL_PRESETS]);
+  const [hybridPlan, setHybridPlan] = useState<HybridPlanView>(DEFAULT_HYBRID_PLAN);
+  const [managedStatus, setManagedStatus] = useState<ManagedStatusView | null>(null);
+  const [teams, setTeams] = useState<TeamSummaryItem[]>([]);
+  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const [wallet, setWallet] = useState<CreditWalletView | null>(null);
+  const [redeemCode, setRedeemCode] = useState('');
+  const [redeemBusy, setRedeemBusy] = useState(false);
+
   const activeTab = tab ?? (loading || !services.length ? 'connections' : 'routing');
-  const changed=()=>{const ownerId=auth.session?.user?.id;if(ownerId)window.dispatchEvent(new CustomEvent(MODEL_SERVICES_UPDATED,{detail:{ownerId,identityEpoch:auth.identityEpoch}}));};
+  const changed = () => {
+    const ownerId = auth.session?.user?.id;
+    if (ownerId) window.dispatchEvent(new CustomEvent(MODEL_SERVICES_UPDATED_EVENT, { detail: { ownerId, identityEpoch: auth.identityEpoch } }));
+  };
   const epoch = useRef(0), pending = useRef<{ method: string; path: string; body: Record<string, unknown> } | null>(null);
   const directory = useKeyedListMotion<HTMLElement>({ ids: services.map(service => service.id), activeId: editing?.id, enabled: !loading });
-  const reload = useCallback(async () => { const n = ++epoch.current; setLoading(true); try { const rows = parseCollection(await hostedRequest('/api/services'), 'services', parseService, 8); if (n === epoch.current) setServices(rows); } catch (e) { if (n === epoch.current) setError(errorMessage(e)); } finally { if (n === epoch.current) setLoading(false); } }, []);
-  // An identity change remounts this panel (HostedSession keys children by identityEpoch), so state starts fresh;
-  // only the fetch is needed, deferred until after the effect commits.
-  useEffect(() => { const counter = epoch; pending.current = null; const timer = setTimeout(() => void reload(), 0); return () => { clearTimeout(timer); counter.current++; pending.current = null; }; }, [reload, auth.identityEpoch]);
+
+  const loadWalletForTeam = useCallback(async (teamId: string, guardEpoch: number) => {
+    if (!teamId) return;
+    try {
+      const parsed = parseCreditWalletPayload(await hostedRequest(`/api/teams/${encodeURIComponent(teamId)}/credits`), teamId);
+      if (guardEpoch === epoch.current && parsed) setWallet(parsed);
+    } catch { /* Optional SaaS wallet endpoint degrades silently when unavailable */ }
+  }, []);
+
+  const reload = useCallback(async () => {
+    const n = ++epoch.current;
+    setLoading(true);
+    try {
+      const rows = parseCollection(await hostedRequest('/api/services'), 'services', parseService, 8);
+      if (n === epoch.current) setServices(rows);
+    } catch (e) {
+      if (n === epoch.current) setError(errorMessage(e));
+    } finally {
+      if (n === epoch.current) setLoading(false);
+    }
+    const [pRes, hRes, mRes, tRes] = await Promise.allSettled([
+      hostedRequest('/api/services/neural-presets'),
+      hostedRequest('/api/services/hybrid-plan'),
+      hostedRequest('/api/services/managed-status'),
+      hostedRequest('/api/teams'),
+    ]);
+    if (n !== epoch.current) return;
+    if (pRes.status === 'fulfilled') setPresets(parseNeuralPresetsPayload(pRes.value));
+    if (hRes.status === 'fulfilled') setHybridPlan(parseHybridPlanPayload(hRes.value));
+    if (mRes.status === 'fulfilled') setManagedStatus(parseManagedStatusPayload(mRes.value));
+    if (tRes.status === 'fulfilled') {
+      const list = parseTeamsPayload(tRes.value);
+      setTeams(list);
+      const targetTeam = list[0]?.id ?? '';
+      setSelectedTeamId(prev => (prev && list.some(t => t.id === prev) ? prev : targetTeam));
+      if (targetTeam) void loadWalletForTeam(targetTeam, n);
+    }
+  }, [loadWalletForTeam]);
+
+  useEffect(() => {
+    const counter = epoch;
+    pending.current = null;
+    const timer = setTimeout(() => void reload(), 0);
+    return () => {
+      clearTimeout(timer);
+      counter.current++;
+      pending.current = null;
+    };
+  }, [reload, auth.identityEpoch]);
+
   function focusForm() { nameInput.current?.focus({ preventScroll: true }); nameInput.current?.scrollIntoView({ block: 'center', behavior: 'auto' }); }
   function edit(service: Service) { if (busy || uncertain) return; setEditing(service); setForm({ ...service, maxOutputTokens: String(service.maxOutputTokens) }); setKey(''); setError(''); setNotice('密钥留空会保留原密钥；更换服务商或地址需重新填写。'); focusForm(); }
   function provider(value: ServiceProvider) { setForm(f => ({ ...f, provider: value, baseUrl: value === 'compatible' ? '' : PROVIDER_BASES[value] })); }
+
+  async function selectPreset(preset: NeuralPresetItem) {
+    if (busy || uncertain) return;
+    setError('');
+    setEditing(null);
+    setTab('connections');
+    const currentBase = form.provider === 'compatible' && form.baseUrl.trim().startsWith('https://')
+      ? form.baseUrl.trim()
+      : managedStatus?.managedVllmBaseUrl || '';
+    if (currentBase) {
+      try {
+        const res = await auth.mutate('/api/services/neural-presets/config', {
+          presetId: preset.presetId,
+          baseUrl: currentBase,
+          maxOutputTokens: preset.recommendedMaxOutputTokens,
+        });
+        if (isObj(res) && isObj(res.serviceConfig)) {
+          const cfg = res.serviceConfig;
+          setForm({
+            label: sanitizePresetCopy(typeof cfg.label === 'string' ? cfg.label : preset.shortTag),
+            provider: 'compatible',
+            baseUrl: typeof cfg.baseUrl === 'string' ? cfg.baseUrl : currentBase,
+            model: typeof cfg.model === 'string' ? cfg.model : preset.vllmServedModelName,
+            maxOutputTokens: String(typeof cfg.maxOutputTokens === 'number' ? cfg.maxOutputTokens : preset.recommendedMaxOutputTokens),
+            capabilities: Array.isArray(cfg.capabilities) ? (cfg.capabilities as ServiceCapability[]) : preset.serviceCapabilities,
+          });
+          setNotice(`已校验并载入 ${preset.shortTag} 推荐参数${preset.provenanceWarning ? `。${preset.provenanceWarning}` : '，填写访问密钥即可加密保存。'}`);
+          focusForm();
+          return;
+        }
+      } catch { /* Fall back to local preset template when endpoint URL is not yet operator-allowlisted */ }
+    }
+    setForm({
+      label: preset.shortTag,
+      provider: 'compatible',
+      baseUrl: currentBase,
+      model: preset.vllmServedModelName,
+      maxOutputTokens: String(preset.recommendedMaxOutputTokens),
+      capabilities: preset.serviceCapabilities,
+    });
+    setNotice(`已填入 ${preset.shortTag}（${preset.vllmServedModelName}）参数${preset.provenanceWarning ? `。${preset.provenanceWarning}` : '，请核对服务地址与访问密钥后保存。'}`);
+    focusForm();
+  }
+
+  async function applyHybridPlan() {
+    const ownerId = auth.session?.user?.id ?? null;
+    if (!ownerId || !services.length) {
+      setTab('connections');
+      setNotice('请先在服务接入页保存至少一项模型服务，再一键应用混合推荐分工。');
+      return;
+    }
+    const routing = await import('@/lib/agent/model-routing');
+    const byModel = (m: string, cap: ServiceCapability) =>
+      services.find(s => s.capabilities.includes(cap) && s.model.toLowerCase().includes(m.toLowerCase()));
+    const frontier = services.find(s => s.provider !== 'compatible') ?? byModel(hybridPlan.defaultAlternativeModel, 'research') ?? services[0];
+    let applied = 0;
+    if (frontier) { routing.setDefaultModelPreference(ownerId, frontier.id); applied++; }
+    const qSvc = byModel(hybridPlan.questionnaireModel, 'questionnaire');
+    if (qSvc) { routing.setStageModelPreference(ownerId, 'survey.questionnaire', qSvc.id); applied++; }
+    const dSvc = byModel(hybridPlan.reportDraftModel, 'report') ?? byModel(hybridPlan.defaultAlternativeModel, 'report');
+    if (dSvc) { routing.setStageModelPreference(ownerId, 'report.draft', dSvc.id); applied++; }
+    const rSvc = byModel('writer-v3', 'report') ?? byModel(hybridPlan.reviewerModel, 'report') ?? dSvc;
+    if (rSvc) { routing.setStageModelPreference(ownerId, 'report.revision', rSvc.id); applied++; }
+    setTab('routing');
+    setError('');
+    setNotice(`已按前沿主干与专精微调方案更新 ${applied} 项模型分工设置。`);
+  }
+
+  async function submitRedeem(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = redeemCode.trim();
+    if (!selectedTeamId || !cleaned || redeemBusy) return;
+    setRedeemBusy(true);
+    setError('');
+    try {
+      const receipt = await auth.mutate(`/api/teams/${encodeURIComponent(selectedTeamId)}/credits/redeem`, {
+        code: cleaned,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      const updated = parseCreditWalletPayload(receipt, selectedTeamId);
+      if (updated) setWallet(updated);
+      else await loadWalletForTeam(selectedTeamId, epoch.current);
+      setRedeemCode('');
+      setNotice('赛季激活码核销成功，赛队可用研究额度已实时更新。');
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setRedeemBusy(false);
+    }
+  }
+
   async function submit(e?: FormEvent) {
     e?.preventDefault(); setError('');
     if (!pending.current) {
@@ -68,6 +448,13 @@ function ServicePanel() {
     finally { setKey(''); setBusy(false); }
   }
   async function remove(service: Service) { if (!window.confirm(`移除“${service.label}”的密钥配置？后续调用将无法使用它；已发送的请求不保证撤回。`)) return; setBusy(true); setError(''); try { await auth.mutate(`/api/services/${service.id}`, { expectedRevision: service.revision, idempotencyKey: crypto.randomUUID() }, 'DELETE'); if (editing?.id === service.id) { setEditing(null); setForm(blank()); setKey(''); } setNotice('服务配置已移除。'); await reload(); changed(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } }
+
+  const managedText = managedStatus?.vllmConfigured
+    ? `平台托管专精多适配器节点在线${managedStatus.fallbackConfigured ? ' · 前沿备用通道就绪' : ''}`
+    : managedStatus?.fallbackConfigured
+      ? '平台前沿备用通道在线 · 支持按赛队额度调用'
+      : '个人加密密钥与赛队额度双轨支持';
+
   return <div className={styles.services} data-self-styled>
     <div className={styles.navigation}>
       <div className={styles.tabs} role="tablist" aria-label="模型设置" onKeyDown={event => {
@@ -79,8 +466,111 @@ function ServicePanel() {
         <button type="button" role="tab" id="model-connections-tab" aria-selected={activeTab === 'connections'} aria-controls="model-connections-panel" tabIndex={activeTab === 'connections' ? 0 : -1} onClick={() => setTab('connections')}><ServiceIcon kind="key"/>服务接入</button>
         <button type="button" role="tab" id="model-routing-tab" aria-selected={activeTab === 'routing'} aria-controls="model-routing-panel" tabIndex={activeTab === 'routing' ? 0 : -1} onClick={() => setTab('routing')}><ServiceIcon kind="route"/>任务分工</button>
       </div>
-      <span className={styles.accountScope}><ServiceIcon kind="lock"/>个人模型空间</span>
+      <span className={styles.accountScope}><ServiceIcon kind="lock"/>{managedText}</span>
     </div>
+
+    <div className={styles.saasDeck}>
+      <section className={styles.saasCard} data-testid="team-credit-wallet-card" aria-labelledby="team-wallet-heading">
+        <div className={styles.saasHeader}>
+          <div>
+            <h2 id="team-wallet-heading">赛队算力额度与激活码核销</h2>
+            <p>支持高校体验额度、赛季激活码兑换与原子预扣结算。</p>
+          </div>
+          <span className={styles.tierBadge}>{wallet?.planLabel ?? '高校体验版'}</span>
+        </div>
+        {teams.length > 0 && (
+          <label>
+            当前关联赛队
+            <select
+              value={selectedTeamId}
+              onChange={e => {
+                const nextId = e.target.value;
+                setSelectedTeamId(nextId);
+                void loadWalletForTeam(nextId, epoch.current);
+              }}
+            >
+              {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
+        <div className={styles.walletMetrics}>
+          <div><span>可用积分</span><strong>{wallet ? wallet.availableCredits : '—'}</strong></div>
+          <div><span>账面总额</span><strong>{wallet ? wallet.balanceCredits : '—'}</strong></div>
+          <div><span>运行预扣冻结</span><strong>{wallet ? wallet.reservedCredits : 0}</strong></div>
+        </div>
+        <form className={styles.redeemForm} onSubmit={submitRedeem}>
+          <label>
+            赛季激活码
+            <input
+              data-testid="redeem-code-input"
+              maxLength={64}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="输入学校团购码或赛季激活码"
+              value={redeemCode}
+              disabled={redeemBusy || !selectedTeamId}
+              onChange={e => setRedeemCode(e.target.value)}
+            />
+          </label>
+          <button type="submit" className={styles.secondary} data-testid="redeem-code-submit" disabled={redeemBusy || !selectedTeamId || !redeemCode.trim()}>
+            {redeemBusy ? '正在核销…' : '核销兑换码'}
+          </button>
+        </form>
+      </section>
+
+      <section className={styles.saasCard} data-testid="hybrid-plan-card" aria-labelledby="hybrid-plan-heading">
+        <div className={styles.saasHeader}>
+          <div>
+            <h2 id="hybrid-plan-heading">前沿主干与专精微调推荐分工</h2>
+            <p>通用规划走前沿服务，问卷、润色、审稿与预测试交由专精微调模型。</p>
+          </div>
+          <button type="button" className={styles.secondary} data-testid="apply-hybrid-plan-btn" onClick={() => void applyHybridPlan()}>
+            一键应用推荐分工
+          </button>
+        </div>
+        <div className={styles.planTableWrap}>
+          <table className={styles.planTable} aria-label="前沿主干与专精微调角色推荐分工表">
+            <thead><tr><th>研究环节</th><th>推荐模型标识</th><th>职责定位</th></tr></thead>
+            <tbody>
+              <tr><td>全局研究规划主干</td><td><code>{hybridPlan.defaultAlternativeModel}</code></td><td>选题推演与跨章调度</td></tr>
+              <tr><td>问卷变量与题项起草</td><td><code>{hybridPlan.questionnaireModel}</code></td><td>构念分解与跳题约束</td></tr>
+              <tr><td>章节拟稿与学术语态</td><td><code>{hybridPlan.reportDraftModel}</code></td><td>锁数改写与因果克制</td></tr>
+              <tr><td>审稿复核与预测试探针</td><td><code>{hybridPlan.reviewerModel}</code> / <code>{hybridPlan.siliconModel}</code></td><td>表文核查与问卷探针</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section className={styles.presetShelf} data-testid="neural-presets-shelf" aria-labelledby="neural-presets-heading">
+      <div className={styles.saasHeader}>
+        <div>
+          <h2 id="neural-presets-heading">证见专精微调模型预设架</h2>
+          <p>一键填入经过国奖基准评测验证的专精模型名称、输出上限与能力标签。</p>
+        </div>
+      </div>
+      <div className={styles.presetGrid}>
+        {presets.map(preset => (
+          <article key={preset.presetId} className={styles.presetItem}>
+            <div>
+              <strong>{preset.shortTag}</strong>
+              <p>{preset.displayName}</p>
+              <small>{preset.vllmServedModelName} · 上限 {preset.recommendedMaxOutputTokens} 词元</small>
+            </div>
+            <button
+              type="button"
+              className={styles.secondary}
+              data-testid={`preset-apply-${preset.presetId}`}
+              disabled={busy || uncertain}
+              onClick={() => void selectPreset(preset)}
+            >
+              一键选填参数
+            </button>
+          </article>
+        ))}
+      </div>
+    </section>
+
     <div id="model-routing-panel" role="tabpanel" aria-labelledby="model-routing-tab" hidden={activeTab !== 'routing'}>
       <ModelRoutingSettings owner={auth.session?.user?.id ?? null} services={services} loading={loading} onManageServices={() => setTab('connections')}/>
       <HostedReceipt text={error} tone="alert"/>

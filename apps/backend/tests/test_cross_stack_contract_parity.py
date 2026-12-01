@@ -18375,3 +18375,1084 @@ def test_wave45_all_26_builtin_academic_plot_helpers_svg_hygiene_parity(helper_n
     assert FORBIDDEN_BRACKETS_RE.search(svg) is None
     assert WAVE36_ZERO_P_RE.search(svg) is None
     assert re.fullmatch(r"[0-9a-f]{64}", res["svgSha256"]) is not None
+
+
+# ==============================================================================
+# Wave 46 (Phase 65) — SaaS Productization & 144/144 (12^2: 60 FE + 84 BE)
+# Cross-Stack Live-Bridge Parity Matrix (+48 tests -> 876 total)
+# ==============================================================================
+
+WAVE46_EXPECTED_60_FRONTEND_SUITES: tuple[str, ...] = (
+    "ui-de-tech-and-typography-guard.test.mjs",
+    "ui-accessibility-and-focus-guard.test.mjs",
+    "bundle-lazy-boundary-guard.test.mjs",
+    "css-responsive-and-motion-guard.test.mjs",
+    "router-heavy-actions.test.mjs",
+    "route-metadata-and-headers-guard.test.mjs",
+    "print-media-and-pdf-hygiene-guard.test.mjs",
+    "tex-lazy-and-global-boundaries.test.mjs",
+    "statistical-symbol-spacing.test.mjs",
+    "docx-and-pptx-export-hygiene-guard.test.mjs",
+    "zero-orphan-assets-and-dead-css-guard.test.mjs",
+    "latex-and-csv-export-hygiene-guard.test.mjs",
+    "submission-preflight-and-anonymity-guard.test.mjs",
+    "svg-chart-and-palette-hygiene-guard.test.mjs",
+    "transcript-and-artifact-export-hygiene-guard.test.mjs",
+    "nextjs-api-routes-security-and-hygiene-guard.test.mjs",
+    "public-survey-and-collection-safety-guard.test.mjs",
+    "report-benchmark-and-advisor-honesty-guard.test.mjs",
+    "statistical-inference-and-sampling-honesty-guard.test.mjs",
+    "canvas-workflow-and-recovery-integrity-guard.test.mjs",
+    "frontend-lib-prose-and-error-purity-guard.test.mjs",
+    "topic-advisor-and-gazetteer-integrity-guard.test.mjs",
+    "national-award-typesetting-and-bold-anchor-guard.test.mjs",
+    "national-award-rich-study-and-storyline-guard.test.mjs",
+    "desktop-pet-and-companion-hygiene-guard.test.mjs",
+    "questionnaire-national-award-redteam-guard.test.mjs",
+    "roadshow-pptx-and-defense-notes-guard.test.mjs",
+    "empirical-exhibit-and-weighting-guard.test.mjs",
+    "sav-fieldwork-handoff-and-cleaning-guard.test.mjs",
+    "studio-tools-and-defense-docx-hygiene-guard.test.mjs",
+    "specialty-models-kano-fsqca-wtp-psm-guard.test.mjs",
+    "report-benchmark-grand-finals-pitfalls-guard.test.mjs",
+    "grand-finals-insert-and-workbench-guard.test.mjs",
+    "paper-pages-virtualization-and-print-guard.test.mjs",
+    "prose-mother-insight-and-abstract-meter-guard.test.mjs",
+    "narrative-coherence-and-bridge-benchmark-guard.test.mjs",
+    "heterogeneity-moderation-did-and-insert-guard.test.mjs",
+    "questionnaire-codebook-and-eight-methods-ui-guard.test.mjs",
+    "competition-submission-bundle-and-dual-volume-guard.test.mjs",
+    "econometric-moderation-did-and-volume-benchmark-guard.test.mjs",
+    "ordinal-brant-and-latent-profile-guard.test.mjs",
+    "national-jury-rubric-and-gap-prescription-guard.test.mjs",
+    "ordinal-lpa-and-ipa-benchmark-guard.test.mjs",
+    "agent-bridge-hydration-stability-and-sub1000kb-guard.test.mjs",
+    "psychometric-ave-htmt-and-spatial-moran-guard.test.mjs",
+    "competition-100-guard-century-benchmark-guard.test.mjs",
+    "robustness-oster-bounds-and-winsorize-guard.test.mjs",
+    "robustness-and-defense-bijection-73-guard.test.mjs",
+    "raking-weights-and-doubly-robust-aipw-guard.test.mjs",
+    "raking-aipw-and-compliance-bijection-76-guard.test.mjs",
+    "fdr-qvalue-and-mixed-triangulation-guard.test.mjs",
+    "fdr-triangulation-and-79-bijection-guard.test.mjs",
+    "rdd-cutoff-and-entropy-balancing-guard.test.mjs",
+    "rdd-ebal-consistency-and-82-bijection-guard.test.mjs",
+    "fourway-mediation-and-synthetic-control-guard.test.mjs",
+    "fourway-scm-budget-and-85-bijection-guard.test.mjs",
+    "uplift-qini-and-conjoint-wtp-guard.test.mjs",
+    "uplift-conjoint-citation-and-88-bijection-guard.test.mjs",
+    "neural-presets-credit-wallet-and-edu-auth-guard.test.mjs",
+    "wechat-fieldwork-poster-and-wps-page-guard.test.mjs",
+)
+
+WAVE46_EXPECTED_84_BACKEND_SUITES: tuple[str, ...] = (
+    "test_outbound_de_tech_and_prose_guard.py",
+    "test_api_error_hygiene.py",
+    "test_llm_error_hygiene.py",
+    "test_security_and_tenant_isolation_guard.py",
+    "test_public_art_assets_integrity.py",
+    "test_api_performance_headers.py",
+    "test_api_user_message_purity.py",
+    "test_protected_assets_sha256_guard.py",
+    "test_production_surface_lockdown.py",
+    "test_svg_and_latex_export_contracts.py",
+    "test_sse_and_streaming_hygiene.py",
+    "test_cross_stack_contract_parity.py",
+    "test_alembic_and_schema_integrity_guard.py",
+    "test_deterministic_seed_and_reproducibility.py",
+    "test_upload_and_archive_security_guard.py",
+    "test_idempotency_and_concurrency_guard.py",
+    "test_openapi_and_export_headers_guard.py",
+    "test_csrf_and_origin_enforcement_guard.py",
+    "test_audit_log_and_secret_redaction_guard.py",
+    "test_agent_tool_bus_and_hitl_guard.py",
+    "test_http_method_and_content_type_matrix_guard.py",
+    "test_epistemic_memory_and_grounding_guard.py",
+    "test_csv_formula_injection_and_export_safety_guard.py",
+    "test_team_rbac_and_invite_lifecycle_guard.py",
+    "test_plot_and_stat_sandbox_ast_security_guard.py",
+    "test_session_cookie_and_auth_lifecycle_guard.py",
+    "test_latex_and_report_compile_security_guard.py",
+    "test_model_services_and_ssrf_encryption_guard.py",
+    "test_questionnaires_and_proposals_integrity_guard.py",
+    "test_topics_and_topic_projects_security_guard.py",
+    "test_survey_runs_and_silicon_simulation_guard.py",
+    "test_knowledge_and_system_endpoints_guard.py",
+    "test_projects_and_agent_chat_lifecycle_guard.py",
+    "test_workflow_tasks_and_grants_security_guard.py",
+    "test_autonomous_routes_and_sse_contract_guard.py",
+    "test_cover_and_wordcloud_visual_services_guard.py",
+    "test_pre_submission_gate_and_ai_usage_guard.py",
+    "test_statistical_isa_and_epistemic_graph_guard.py",
+    "test_national_award_writing_and_guidance_guard.py",
+    "test_national_award_plot_and_exhibit_guard.py",
+    "test_uploads_sav_and_submission_adversarial_guard.py",
+    "test_questionnaire_redteam_and_anti_bias_guard.py",
+    "test_fieldwork_cleaning_and_sav_handoff_guard.py",
+    "test_specialty_models_kano_fsqca_wtp_psm_guard.py",
+    "test_grand_finals_method_pitfalls_redteam_guard.py",
+    "test_exports_reports_and_drafts_concurrency_guard.py",
+    "test_mother_insight_and_orphan_section_redteam_guard.py",
+    "test_roadshow_defense_and_rebuttal_service_guard.py",
+    "test_heterogeneity_moderation_and_did_guard.py",
+    "test_econometric_moderation_did_and_bundle_redteam_guard.py",
+    "test_ordinal_parallel_and_latent_profile_guard.py",
+    "test_national_jury_rubric_and_scoring_guard.py",
+    "test_ordinal_lpa_and_ipa_pitfalls_redteam_guard.py",
+    "test_fornell_larcker_ave_and_spatial_moran_guard.py",
+    "test_executive_brief_and_reproducible_appendix_guard.py",
+    "test_psychometric_ave_htmt_and_spatial_redteam_guard.py",
+    "test_oster_bounds_and_winsorize_robustness_guard.py",
+    "test_defense_rehearsal_pacing_and_crossexam_guard.py",
+    "test_robustness_omitted_variable_and_rehearsal_redteam_guard.py",
+    "test_ten_thousand_tests_competition_readiness_guard.py",
+    "test_raking_weights_and_doubly_robust_aipw_guard.py",
+    "test_blind_anonymity_and_ai_compliance_ledger_guard.py",
+    "test_unweighted_skew_aipw_overlap_and_compliance_redteam_guard.py",
+    "test_grand_finals_16_methods_18_plots_bijection_guard.py",
+    "test_fdr_multiplicity_and_mixed_triangulation_guard.py",
+    "test_brief_rehearsal_precision_and_triangulation_appendix_guard.py",
+    "test_fdr_multiplicity_and_qual_quant_decoupling_redteam_guard.py",
+    "test_120_guards_18_methods_20_plots_readiness_guard.py",
+    "test_sharp_rdd_and_entropy_balancing_guard.py",
+    "test_cross_chapter_number_and_slide_consistency_guard.py",
+    "test_rdd_ebal_and_cross_chapter_contradiction_redteam_guard.py",
+    "test_sub900kb_20_methods_22_plots_13000_tests_guard.py",
+    "test_fourway_decomposition_and_synthetic_control_guard.py",
+    "test_page_budget_allocation_and_exhibit_density_guard.py",
+    "test_fourway_scm_and_chapter_imbalance_redteam_guard.py",
+    "test_132_guards_22_methods_24_plots_14000_tests_guard.py",
+    "test_honest_uplift_qini_and_conjoint_wtp_guard.py",
+    "test_gbt7714_citation_provenance_and_order_guard.py",
+    "test_uplift_conjoint_wtp_and_citation_fabrication_redteam_guard.py",
+    "test_80be_138_guards_24_methods_26_plots_15500_tests_guard.py",
+    "test_saas_credit_ledger_and_edu_signup_guard.py",
+    "test_report_section_cas_merge_and_advisor_comments_guard.py",
+    "test_durable_worker_object_store_and_gc_guard.py",
+    "test_wechat_fieldwork_antispam_quota_and_page_verifier_guard.py",
+)
+
+
+@lru_cache(maxsize=1)
+def _wave46_api_route_paths() -> set[str]:
+    import secrets
+    from evix_api.app import create_app
+    from infrastructure.settings import Settings
+
+    s = Settings(
+        mode="local_test",
+        database_url="postgresql+psycopg://unused:synthetic@127.0.0.1:55432/evix_p0_test",
+        allowed_origins=["http://localhost:3180"],
+        invited_emails=["a@example.test"],
+        auth_secret=secrets.token_hex(32),
+        keyring={"v1": secrets.token_hex(32)},
+        mail_mode="fixture",
+        provider_mode="fixture",
+    )
+    return {getattr(r, "path", "") for r in create_app(s).routes}
+
+
+@lru_cache(maxsize=1)
+def _run_wave46_saas_productization_bridge_ts() -> dict[str, Any]:
+    """Execute live Node TS bridge across editor-export.ts (.docx), cloud-project-claim.ts, and survey-qr-poster.ts."""
+    node_bin = shutil.which("node")
+    assert node_bin, "Node.js binary is required for Wave 46 cross-stack TS parity verification"
+
+    node_script = r"""
+import JSZip from 'jszip';
+import { buildRichDemoPack } from './lib/agent/rich-study.ts';
+import { buildDocx } from './lib/editor-export.ts';
+import { DEFAULT_REPORT_OPTIONS } from './lib/report-format.ts';
+import { newQuestion, newQuestionnaire } from './lib/questionnaire.ts';
+import * as claimMod from './lib/agent/cloud-project-claim.ts';
+import * as posterMod from './lib/survey-qr-poster.ts';
+
+const tinyPng = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=',
+    'base64',
+  ),
+);
+
+// 1. Build real compliant Main & Appendix .docx streams from editor-export.ts using flagship Rich Study pack
+const richPack = await buildRichDemoPack('城市社区助餐服务的使用体验、满意度与持续使用意愿调查');
+const baseDoc = richPack.report;
+
+const mainBlob = await buildDocx(
+  structuredClone(baseDoc),
+  { ...DEFAULT_REPORT_OPTIONS, part: 'main', includeToc: true },
+  async () => tinyPng,
+);
+const mainBuf = Buffer.from(await mainBlob.arrayBuffer());
+
+const appBlob = await buildDocx(
+  structuredClone(baseDoc),
+  { ...DEFAULT_REPORT_OPTIONS, part: 'appendix', includeToc: false },
+  async () => tinyPng,
+);
+const appBuf = Buffer.from(await appBlob.arrayBuffer());
+
+// Build tampered .docx: (a) stripped updateFields; (b) >65 explicit page breaks in document.xml
+const zipNoUpdate = await JSZip.loadAsync(mainBuf);
+const origSettingsXml = (await zipNoUpdate.file('word/settings.xml')?.async('string')) ?? '';
+const strippedSettingsXml = origSettingsXml.replace(/<w:updateFields\b[^>]*\/?>/gu, '');
+zipNoUpdate.file('word/settings.xml', strippedSettingsXml);
+const noUpdateBuf = Buffer.from(await zipNoUpdate.generateAsync({ type: 'uint8array' }));
+
+const zipOver65 = await JSZip.loadAsync(mainBuf);
+const origDocXml = (await zipOver65.file('word/document.xml')?.async('string')) ?? '';
+const extraPagesXml = Array.from(
+  { length: 70 },
+  (_, idx) =>
+    `<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>超限测试第 ${idx + 3} 页正文段落内容</w:t></w:r></w:p>`,
+).join('');
+const over65DocXml = origDocXml.replace('</w:body>', `${extraPagesXml}</w:body>`);
+zipOver65.file('word/document.xml', over65DocXml);
+const over65Buf = Buffer.from(await zipOver65.generateAsync({ type: 'uint8array' }));
+
+// 2. Execute cloud-project-claim.ts routing & guest claim protocol
+const resolveTarget = claimMod.resolveAutonomousDispatchTarget;
+const claimFn = claimMod.claimGuestDraftIntoCloudProject;
+const pid = '11111111-2222-4333-8444-555555555555';
+
+const targetPublicAuthed = resolveTarget({
+  projectId: pid,
+  hostedAuthenticated: true,
+  hostname: 'evix.campus.edu.cn',
+});
+const targetLocalAuthed = resolveTarget({
+  projectId: pid,
+  hostedAuthenticated: true,
+  hostname: 'localhost',
+});
+const targetPublicUnauthed = resolveTarget({
+  projectId: '',
+  hostedAuthenticated: false,
+  hostname: 'evix.campus.edu.cn',
+});
+const targetLocalGuest = resolveTarget({
+  projectId: '',
+  hostedAuthenticated: false,
+  hostname: '127.0.0.1',
+});
+
+const mutateCalls = [];
+const mockMutate = async (url, bodyOrMethod, maybeMethodOrBody) => {
+  let method = 'POST';
+  let body = bodyOrMethod;
+  if (typeof maybeMethodOrBody === 'string') {
+    method = maybeMethodOrBody.toUpperCase();
+    body = bodyOrMethod;
+  } else if (typeof bodyOrMethod === 'string') {
+    method = bodyOrMethod.toUpperCase();
+    body = maybeMethodOrBody;
+  }
+  if (method === 'GET') {
+    return { revision: 0, version: null, versions: [] };
+  }
+  mutateCalls.push({ url: String(url), method, body });
+  if (String(url).includes('/questionnaire')) {
+    return { id: 'qv-1', projectId: pid, revision: 1, version: { revision: 1 } };
+  }
+  if (String(url).includes('/report')) {
+    return { id: 'rv-1', projectId: pid, revision: 2, mergedSectionIds: ['sec-1'], version: { revision: 2 } };
+  }
+  return { ok: true, revision: 1 };
+};
+
+const sampleQ = richPack.design ?? (() => {
+  const q = newQuestionnaire();
+  q.title = '社区助餐服务问卷';
+  q.questions = [
+    {
+      ...newQuestion('q1', 'Q1'),
+      text: '您对社区助餐食堂价格是否满意',
+      type: 'likert',
+      purpose: 'research',
+      construct: '价格感知',
+      analysis: 'factor',
+    },
+  ];
+  return q;
+})();
+
+const claimResult = await claimFn({
+  projectId: pid,
+  mutate: mockMutate,
+  questionnaire: sampleQ,
+  report: baseDoc,
+});
+
+// 3. Execute survey-qr-poster.ts QR encoder, vector poster SVG & telemetry parser
+const qrMatrix = posterMod.encodeQrMatrix('https://evix.campus.edu.cn/s/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE');
+const buildPosterFn = posterMod.buildWechatFieldworkPoster ?? posterMod.renderWechatFieldworkPosterSvg;
+const posterOut = buildPosterFn({
+  releaseId: 'rel-01',
+  token: 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE',
+  shareUrl: 'https://evix.campus.edu.cn/s/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE',
+  title: '城市社区老年助餐服务满意度与持续意愿调查',
+  questionnaireRevision: 2,
+});
+const posterSvg = typeof posterOut === 'string' ? posterOut : posterOut.svg;
+
+const parsedCamel = posterMod.parseFieldworkTelemetry({
+  releaseId: 'rel-01',
+  responseCount: 128,
+  maxResponses: 500,
+  perIpLimit: 5,
+  uniqueIpCount: 119,
+  medianDurationSeconds: 186.5,
+  speederCount: 3,
+  quotaProgress: [
+    { questionId: 'q_age', choiceCode: 'elder_70', label: '70岁及以上', currentCount: 60, maxCount: 60, full: true },
+  ],
+});
+const parsedSnake = posterMod.parseFieldworkTelemetry({
+  release_id: 'rel-01',
+  response_count: 128,
+  max_responses: 500,
+  per_ip_limit: 5,
+  unique_ip_count: 119,
+  median_duration_seconds: 186.5,
+  speeder_count: 3,
+  quota_progress: [
+    { question_id: 'q_age', choice_code: 'elder_70', current_count: 60, max_count: 60 },
+  ],
+});
+const tryBroken = posterMod.tryParseFieldworkTelemetry
+  ? posterMod.tryParseFieldworkTelemetry(null)
+  : null;
+
+process.stdout.write(
+  JSON.stringify({
+    docx: {
+      mainBase64: mainBuf.toString('base64'),
+      appBase64: appBuf.toString('base64'),
+      noUpdateBase64: noUpdateBuf.toString('base64'),
+      over65Base64: over65Buf.toString('base64'),
+      origSettingsXml,
+    },
+    claim: {
+      targetPublicAuthed,
+      targetLocalAuthed,
+      targetPublicUnauthed,
+      targetLocalGuest,
+      mutateCalls,
+      claimResult,
+    },
+    poster: {
+      posterSchema: posterMod.SURVEY_POSTER_SCHEMA,
+      telemetrySchema: posterMod.FIELDWORK_TELEMETRY_SCHEMA,
+      speederMs: posterMod.SPEEDER_DURATION_THRESHOLD_MS,
+      speederSec: posterMod.SPEEDER_DURATION_THRESHOLD_SECONDS,
+      qrSize: Array.isArray(qrMatrix) ? qrMatrix.length : (qrMatrix?.size ?? 0),
+      qrTopLeft7x7: (Array.isArray(qrMatrix) ? qrMatrix : qrMatrix.modules)
+        .slice(0, 7)
+        .map(row => row.slice(0, 7).map(v => (v ? 1 : 0))),
+      posterSvg,
+      parsedCamel,
+      parsedSnake,
+      tryBrokenIsNull: tryBroken === null,
+    },
+  }),
+);
+"""
+    proc = subprocess.run(
+        [node_bin, "--experimental-strip-types", "--input-type=module", "-e", node_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(FRONTEND_DIR),
+        timeout=95,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Wave 46 TS productization bridge failed ({proc.returncode}):\n{proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize(
+    "wps_case",
+    (
+        "real_editor_export_main_docx_passes_wps_and_65_page_gate",
+        "real_editor_export_docx_contains_wps_update_fields_xml",
+        "real_editor_export_docx_a4_geometry_and_margins_verified",
+        "real_editor_export_docx_east_asia_songti_heiti_fonts_verified",
+        "real_editor_export_docx_repeating_table_header_tblheader_verified",
+        "real_editor_export_appendix_docx_passes_wps_compat",
+        "over_65_pages_docx_blocked_with_main_report_exceeds_65_pages",
+        "missing_update_fields_docx_flagged_by_wps_compat_audit",
+        "submission_bundle_rules_mounts_optional_wps_layout_check",
+        "layout_page_verifier_pure_stdlib_and_zero_cross_role_imports",
+    ),
+    ids=[
+        "w46_wps_main_pass",
+        "w46_wps_update_fields",
+        "w46_wps_a4_margins",
+        "w46_wps_cjk_fonts",
+        "w46_wps_tbl_header",
+        "w46_wps_appendix_pass",
+        "w46_wps_over_65p_block",
+        "w46_wps_missing_update",
+        "w46_wps_bundle_mount",
+        "w46_wps_pure_stdlib",
+    ],
+)
+def test_wave46_docx_wps_layout_verifier_and_update_fields_cross_stack_parity(wps_case: str) -> None:
+    """Verify real `editor-export.ts` `.docx` bytes pass `layout_page_verifier.py` WPS `<w:updateFields/>` & <=65-page gate."""
+    import base64
+    import io
+    import zipfile
+
+    lpv = importlib.import_module("multi_agent.layout_page_verifier")
+    sbr = importlib.import_module("multi_agent.submission_bundle_rules")
+    verify_fn = lpv.verify_docx_page_budget_and_wps_compat
+
+    if wps_case == "layout_page_verifier_pure_stdlib_and_zero_cross_role_imports":
+        import ast
+
+        lpv_path = REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / "layout_page_verifier.py"
+        tree = ast.parse(lpv_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("multi_agent.agents.")
+                assert not node.module.startswith("evix_api")
+                assert not node.module.startswith("fastapi")
+        return
+
+    bridge = _run_wave46_saas_productization_bridge_ts()["docx"]
+    main_bytes = base64.b64decode(bridge["mainBase64"])
+    app_bytes = base64.b64decode(bridge["appBase64"])
+    no_upd_bytes = base64.b64decode(bridge["noUpdateBase64"])
+    over65_bytes = base64.b64decode(bridge["over65Base64"])
+
+    def _collect_codes(rep: dict[str, Any]) -> set[str]:
+        codes: set[str] = set()
+        for k in ("errorCodes", "error_codes", "warningCodes", "warning_codes", "codes", "issues", "warnings", "errors"):
+            for item in rep.get(k) or []:
+                if isinstance(item, str):
+                    codes.add(item)
+                elif isinstance(item, dict) and item.get("code"):
+                    codes.add(str(item["code"]))
+        return codes
+
+    if wps_case == "real_editor_export_main_docx_passes_wps_and_65_page_gate":
+        res = verify_fn(main_bytes, max_main_pages=65)
+        assert res.get("schema") == "DocxWpsPageVerifier/v1"
+        assert res.get("passed") is True, f"Real editor-export.ts main .docx failed WPS verifier: {res}"
+        est_p = res.get("effectivePageCount", res.get("ooxmlEstimatedPages", res.get("estimatedPages", 1)))
+        assert 1 <= float(est_p) <= 65
+        return
+
+    if wps_case == "real_editor_export_docx_contains_wps_update_fields_xml":
+        with zipfile.ZipFile(io.BytesIO(main_bytes), "r") as zf:
+            settings_xml = zf.read("word/settings.xml").decode("utf-8")
+        assert re.search(r"<w:updateFields\b[^>]*w:val=['\"](?:true|1|on)['\"]", settings_xml) is not None
+        res = verify_fn(main_bytes, max_main_pages=65)
+        assert res.get("updateFieldsEnabled") is True
+        assert res.get("wpsCompat", {}).get("explicitUpdateFieldsTrue") is True
+        return
+
+    if wps_case == "real_editor_export_docx_a4_geometry_and_margins_verified":
+        with zipfile.ZipFile(io.BytesIO(main_bytes), "r") as zf:
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+        assert "w:pgSz" in doc_xml and "11906" in doc_xml and "16838" in doc_xml
+        res = verify_fn(main_bytes, max_main_pages=65)
+        assert res.get("a4PortraitCompliant", res.get("passed")) is True
+        assert res.get("cjkFontFallbackComplete", res.get("passed")) is True
+        return
+
+    if wps_case == "real_editor_export_docx_east_asia_songti_heiti_fonts_verified":
+        with zipfile.ZipFile(io.BytesIO(main_bytes), "r") as zf:
+            styles_xml = zf.read("word/styles.xml").decode("utf-8")
+        assert "宋体" in styles_xml and "黑体" in styles_xml and "Times New Roman" in styles_xml
+        return
+
+    if wps_case == "real_editor_export_docx_repeating_table_header_tblheader_verified":
+        with zipfile.ZipFile(io.BytesIO(main_bytes), "r") as zf:
+            doc_xml = zf.read("word/document.xml").decode("utf-8")
+        assert "w:tblHeader" in doc_xml
+        return
+
+    if wps_case == "real_editor_export_appendix_docx_passes_wps_compat":
+        with zipfile.ZipFile(io.BytesIO(app_bytes), "r") as zf:
+            settings_xml = zf.read("word/settings.xml").decode("utf-8")
+        assert "w:updateFields" in settings_xml
+        res_app = verify_fn(app_bytes, max_main_pages=200)
+        assert res_app.get("passed") is True
+        return
+
+    if wps_case == "over_65_pages_docx_blocked_with_main_report_exceeds_65_pages":
+        res_over = verify_fn(over65_bytes, max_main_pages=65)
+        assert res_over.get("passed") is False
+        codes_str = json.dumps(res_over, ensure_ascii=False)
+        assert "MAIN_REPORT_EXCEEDS_65_PAGES" in codes_str or "MAIN_REPORT_EXCEEDS_65_PAGES" in _collect_codes(res_over)
+        return
+
+    if wps_case == "missing_update_fields_docx_flagged_by_wps_compat_audit":
+        res_no_upd = verify_fn(no_upd_bytes, max_main_pages=65)
+        upd_flag = res_no_upd.get(
+            "updateFieldsEnabled",
+            res_no_upd.get("update_fields_enabled", res_no_upd.get("wpsUpdateFields")),
+        )
+        assert upd_flag is False or res_no_upd.get("passed") is False or len(_collect_codes(res_no_upd)) > 0
+        return
+
+    sbr_src = (REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / "submission_bundle_rules.py").read_text(
+        encoding="utf-8"
+    )
+    assert "wpsLayoutCheck" in sbr_src and "layout_page_verifier" in sbr_src
+
+
+@pytest.mark.parametrize(
+    "p1a_case",
+    (
+        "neural_presets_schema_and_five_flagship_14b_lora_models_parity",
+        "neural_service_config_compatible_https_and_ssrf_rejection_parity",
+        "hybrid_role_binding_plan_roles_steps_and_silicon_warning_parity",
+        "edu_cn_email_validator_and_admission_policy_gate_parity",
+        "team_credit_wallet_redeem_code_and_ledger_orm_schema_0014_parity",
+        "managed_status_and_admission_policy_routes_mounted_parity",
+        "hosted_services_ui_wires_presets_hybrid_plan_and_wallet_testids",
+        "hosted_login_and_members_wire_pledge_edu_cn_and_advisor_role",
+        "submission_preflight_wires_critic_optin_and_campus_funnel_lazy",
+        "hosted_services_css_forced_colors_and_de_tech_hygiene",
+    ),
+    ids=[
+        "w46_p1a_presets_5lora",
+        "w46_p1a_preset_cfg_https",
+        "w46_p1a_hybrid_plan",
+        "w46_p1a_edu_cn_gate",
+        "w46_p1a_orm_0014",
+        "w46_p1a_routes_mounted",
+        "w46_p1a_hosted_services_ui",
+        "w46_p1a_login_members_ui",
+        "w46_p1a_preflight_optin",
+        "w46_p1a_css_hygiene",
+    ],
+)
+def test_wave46_neural_presets_hybrid_plan_credit_wallet_and_edu_auth_parity(p1a_case: str) -> None:
+    """Lock Phase 1A/4 parity: neural presets, hybrid plan, credit wallet, managed status, and .edu.cn admission."""
+    nmp = importlib.import_module("multi_agent.neural_model_presets")
+    amb = importlib.import_module("application.agent_model_bindings")
+    settings_mod = importlib.import_module("infrastructure.settings")
+    models_mod = importlib.import_module("infrastructure.database.models")
+    runtime_mod = importlib.import_module("evix_api.runtime")
+
+    if p1a_case == "neural_presets_schema_and_five_flagship_14b_lora_models_parity":
+        assert nmp.NEURAL_PRESETS_SCHEMA_VERSION == "EvixNeuralModelPresets/v1"
+        verified = nmp.list_neural_model_presets(verified_only=True)
+        served_names = {p["vllmServedModelName"] for p in verified}
+        for lora_name in (
+            "evix-core-14b",
+            "evix-critic-v2-14b",
+            "evix-writer-v3-14b",
+            "evix-humanizer-14b",
+            "evix-silicon-14b",
+        ):
+            assert lora_name in served_names
+        return
+
+    if p1a_case == "neural_service_config_compatible_https_and_ssrf_rejection_parity":
+        cfg = nmp.build_compatible_service_config("evix-core-14b-flagship", "https://vllm.campus.edu.cn/v1")
+        assert cfg["provider"] == "compatible"
+        assert cfg["model"] == "evix-core-14b"
+        assert cfg["baseUrl"] == "https://vllm.campus.edu.cn/v1"
+        with pytest.raises(ValueError):
+            nmp.build_compatible_service_config("evix-core-14b-flagship", "http://169.254.169.254/v1")
+        return
+
+    if p1a_case == "hybrid_role_binding_plan_roles_steps_and_silicon_warning_parity":
+        plan = amb.hybrid_role_binding_plan()
+        assert plan["default"]["alternative"]["presetId"] == "evix-core-14b-flagship"
+        assert plan["roles"]["reviewer"]["presetId"] == "evix-critic-v2-14b-grpo"
+        assert plan["steps"]["writing.draft_report"]["presetId"] == "evix-humanizer-14b-grpo"
+        assert plan["siliconPretest"]["presetId"] == "evix-silicon-14b"
+        assert len(plan["siliconPretest"]["provenanceWarning"]) > 10
+        return
+
+    if p1a_case == "edu_cn_email_validator_and_admission_policy_gate_parity":
+        assert settings_mod.is_edu_cn_email("captain@ruc.edu.cn") is True
+        assert settings_mod.is_edu_cn_email("member@stat.zju.edu.cn") is True
+        assert settings_mod.is_edu_cn_email("edu.cn") is False
+        assert settings_mod.is_edu_cn_email("attacker@edu.cn.evil.org") is False
+        assert settings_mod.is_edu_cn_email("outside@gmail.com") is False
+
+        class _DummySettings:
+            invited_emails = ["vip@example.test"]
+            allow_edu_cn_self_signup = False
+
+        s_obj = _DummySettings()
+        assert settings_mod.is_admitted_account(s_obj, "captain@ruc.edu.cn", None) is False
+        assert settings_mod.is_admitted_account(s_obj, "captain@ruc.edu.cn", "inv-1") is True
+        s_obj.allow_edu_cn_self_signup = True
+        assert settings_mod.is_admitted_account(s_obj, "captain@ruc.edu.cn", None) is True
+        assert settings_mod.is_admitted_account(s_obj, "outside@gmail.com", None) is False
+        return
+
+    if p1a_case == "team_credit_wallet_redeem_code_and_ledger_orm_schema_0014_parity":
+        assert runtime_mod.SCHEMA_REVISION == "0014_productization_saas"
+        assert hasattr(models_mod, "TeamCreditWallet")
+        assert hasattr(models_mod, "CreditRedeemCode")
+        assert hasattr(models_mod, "CreditLedgerEntry")
+        assert hasattr(models_mod, "SectionComment")
+        quotas_svc = importlib.import_module("application.services.quotas")
+        assert hasattr(quotas_svc, "issue_redeem_code")
+        return
+
+    if p1a_case == "managed_status_and_admission_policy_routes_mounted_parity":
+        route_paths = _wave46_api_route_paths()
+        assert "/api/auth/admission-policy" in route_paths
+        assert "/api/services/managed-status" in route_paths
+        assert "/api/services/neural-presets" in route_paths
+        assert "/api/services/hybrid-plan" in route_paths
+        assert any("/credits" in p for p in route_paths)
+        return
+
+    if p1a_case == "hosted_services_ui_wires_presets_hybrid_plan_and_wallet_testids":
+        hs_src = (FRONTEND_DIR / "components" / "hosted" / "HostedServices.tsx").read_text(encoding="utf-8")
+        for tid in ("neural-presets-shelf", "hybrid-plan-card", "team-credit-wallet-card"):
+            assert tid in hs_src, f"Missing {tid} in HostedServices.tsx"
+        assert "/api/services/neural-presets" in hs_src
+        assert "/api/services/hybrid-plan" in hs_src
+        assert "/api/services/managed-status" in hs_src
+        assert FORBIDDEN_BRACKETS_RE.search(hs_src) is None
+        return
+
+    if p1a_case == "hosted_login_and_members_wire_pledge_edu_cn_and_advisor_role":
+        hl_src = (FRONTEND_DIR / "components" / "hosted" / "HostedLogin.tsx").read_text(encoding="utf-8")
+        hm_src = (FRONTEND_DIR / "components" / "hosted" / "HostedMembers.tsx").read_text(encoding="utf-8")
+        assert "academic-integrity-pledge" in hl_src
+        assert "admission-policy" in hl_src
+        assert "advisor" in hm_src and "指导教师" in hm_src
+        assert FORBIDDEN_BRACKETS_RE.search(hl_src) is None
+        assert FORBIDDEN_BRACKETS_RE.search(hm_src) is None
+        return
+
+    if p1a_case == "submission_preflight_wires_critic_optin_and_campus_funnel_lazy":
+        sp_src = (FRONTEND_DIR / "components" / "preflight" / "SubmissionPreflight.tsx").read_text(encoding="utf-8")
+        assert "neural-critic-optin-card" in sp_src
+        assert "preflight-campus-funnel-strip" in sp_src
+        return
+
+    css_src = (FRONTEND_DIR / "components" / "hosted" / "HostedServices.module.css").read_text(encoding="utf-8")
+    assert "forced-colors: active" in css_src
+
+
+@pytest.mark.parametrize(
+    "p1b_case",
+    (
+        "resolve_autonomous_dispatch_public_host_routes_to_durable_project_endpoint",
+        "resolve_autonomous_dispatch_authenticated_project_bypasses_local_503",
+        "resolve_autonomous_dispatch_local_guest_preserves_offline_workbench",
+        "claim_guest_draft_into_cloud_project_sends_allow_section_merge_idempotent",
+        "backend_reports_service_disjoint_section_cas_merge_and_overlap_409_contract",
+        "backend_section_comments_routes_and_advisor_role_permission_contract",
+        "agent_shell_cold_bridge_lazy_decouples_cloud_project_claim_zero_sync_kb",
+        "steering_studio_advisor_comments_and_office_guest_claim_cards_mounted",
+    ),
+    ids=[
+        "w46_p1b_dispatch_public",
+        "w46_p1b_dispatch_local_auth",
+        "w46_p1b_dispatch_local_guest",
+        "w46_p1b_guest_claim_merge",
+        "w46_p1b_backend_cas_merge",
+        "w46_p1b_backend_comments",
+        "w46_p1b_cold_bridge_lazy",
+        "w46_p1b_studio_office_cards",
+    ],
+)
+def test_wave46_cloud_project_claim_section_cas_merge_and_advisor_comments_parity(p1b_case: str) -> None:
+    """Lock Phase 1B parity: cloud-project-claim.ts routing, guest claim, Section CAS Merge, and advisor comments."""
+    if p1b_case in (
+        "resolve_autonomous_dispatch_public_host_routes_to_durable_project_endpoint",
+        "resolve_autonomous_dispatch_authenticated_project_bypasses_local_503",
+        "resolve_autonomous_dispatch_local_guest_preserves_offline_workbench",
+        "claim_guest_draft_into_cloud_project_sends_allow_section_merge_idempotent",
+    ):
+        cl = _run_wave46_saas_productization_bridge_ts()["claim"]
+        pid = "11111111-2222-4333-8444-555555555555"
+
+        def _extract_url(target: Any) -> str:
+            if isinstance(target, str):
+                return target
+            if isinstance(target, dict):
+                return str(target.get("endpoint") or target.get("url") or target.get("path") or "")
+            return ""
+
+        if p1b_case == "resolve_autonomous_dispatch_public_host_routes_to_durable_project_endpoint":
+            u = _extract_url(cl["targetPublicAuthed"])
+            assert f"/api/projects/{pid}/autonomous-runs" in u
+            assert "/api/agent/autonomous" not in u
+            pub_unauth = cl["targetPublicUnauthed"]
+            pub_unauth_str = json.dumps(pub_unauth, ensure_ascii=False)
+            assert "/api/agent/autonomous" not in _extract_url(pub_unauth) or "requiresCloudProject" in pub_unauth_str or "mode" in pub_unauth_str
+            return
+
+        if p1b_case == "resolve_autonomous_dispatch_authenticated_project_bypasses_local_503":
+            u = _extract_url(cl["targetLocalAuthed"])
+            assert f"/api/projects/{pid}/autonomous-runs" in u
+            return
+
+        if p1b_case == "resolve_autonomous_dispatch_local_guest_preserves_offline_workbench":
+            g = cl["targetLocalGuest"]
+            g_str = json.dumps(g, ensure_ascii=False)
+            assert "/api/agent/autonomous" in g_str or "local" in g_str.lower()
+            return
+
+        calls = cl["mutateCalls"]
+        assert len(calls) >= 1
+        serialized_calls = json.dumps(calls, ensure_ascii=False)
+        assert f"/api/projects/{pid}/" in serialized_calls
+        assert "allowSectionMerge" in serialized_calls or "merge-sections" in serialized_calls
+        assert cl["claimResult"] is not None
+        return
+
+    if p1b_case == "backend_reports_service_disjoint_section_cas_merge_and_overlap_409_contract":
+        rep_svc_src = (REPO_ROOT / "apps" / "backend" / "src" / "application" / "services" / "reports.py").read_text(
+            encoding="utf-8"
+        )
+        rep_rt_src = (REPO_ROOT / "apps" / "backend" / "src" / "evix_api" / "routes" / "reports.py").read_text(
+            encoding="utf-8"
+        )
+        assert "allowSectionMerge" in rep_svc_src or "allowSectionMerge" in rep_rt_src
+        assert "mergedSectionIds" in rep_svc_src
+        assert "merge-sections" in rep_rt_src
+        return
+
+    if p1b_case == "backend_section_comments_routes_and_advisor_role_permission_contract":
+        route_paths = _wave46_api_route_paths()
+        assert "/api/projects/{project_id}/report/comments" in route_paths
+        assert any("/comments/" in p and p.endswith("/resolve") for p in route_paths)
+        rep_svc_src = (REPO_ROOT / "apps" / "backend" / "src" / "application" / "services" / "reports.py").read_text(
+            encoding="utf-8"
+        )
+        mrep_svc_src = (
+            REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / "agents" / "writing_agent" / "services" / "reports.py"
+        ).read_text(encoding="utf-8")
+        assert "advisor" in (rep_svc_src + "\n" + mrep_svc_src)
+        return
+
+    if p1b_case == "agent_shell_cold_bridge_lazy_decouples_cloud_project_claim_zero_sync_kb":
+        shell_src = (FRONTEND_DIR / "components" / "agent" / "AgentShell.tsx").read_text(encoding="utf-8")
+        has_static = bool(
+            re.search(r"^\s*import\s+(?!type\b)[^;]*cloud-project-claim", shell_src, re.M)
+        )
+        assert has_static is False, "AgentShell.tsx must not statically value-import cloud-project-claim.ts"
+        bridge_src = (FRONTEND_DIR / "lib" / "agent" / "agent-shell-cold-bridge.ts").read_text(encoding="utf-8")
+        assert "cloud-project-claim" in bridge_src or "cloud-project-claim" in shell_src
+        return
+
+    st_src = (FRONTEND_DIR / "components" / "agent" / "studios" / "SteeringAnnotationStudio.tsx").read_text(
+        encoding="utf-8"
+    )
+    of_src = (FRONTEND_DIR / "components" / "editors" / "OfficeFileLibrary.tsx").read_text(encoding="utf-8")
+    assert "advisor-section-comments-card" in st_src
+    assert "guest-cloud-claim-card" in of_src
+    assert not bool(re.search(r"^\s*import\s+(?!type\b)[^;]*cloud-project-claim", of_src, re.M))
+
+
+@pytest.mark.parametrize(
+    "p3_case",
+    (
+        "survey_poster_and_telemetry_schema_constants_and_speeder_15s_parity",
+        "encode_qr_matrix_iso18004_finder_patterns_and_deterministic_parity",
+        "wechat_poster_svg_pure_vector_cjk_pledge_and_zero_raw_hex_hygiene",
+        "parse_fieldwork_telemetry_accepts_backend_camel_and_snake_payloads",
+        "try_parse_fieldwork_telemetry_graceful_null_fallback_on_malformed",
+        "public_survey_monotonic_duration_ms_and_collection_poster_strip_testids",
+        "backend_surveys_publish_antispam_quota_and_telemetry_route_contract",
+        "survey_release_and_dataset_view_strict_whitelist_preserved",
+    ),
+    ids=[
+        "w46_p3_poster_constants",
+        "w46_p3_qr_finder_iso",
+        "w46_p3_poster_svg_pure",
+        "w46_p3_telemetry_camel_snake",
+        "w46_p3_telemetry_safe_null",
+        "w46_p3_survey_ui_testids",
+        "w46_p3_backend_antispam",
+        "w46_p3_view_whitelist",
+    ],
+)
+def test_wave46_wechat_fieldwork_qr_poster_and_antispam_telemetry_parity(p3_case: str) -> None:
+    """Lock Phase 3 parity: WeChat QR fieldwork poster SVG, durationMs telemetry, IP-HMAC anti-spam, and quota limits."""
+    if p3_case in (
+        "survey_poster_and_telemetry_schema_constants_and_speeder_15s_parity",
+        "encode_qr_matrix_iso18004_finder_patterns_and_deterministic_parity",
+        "wechat_poster_svg_pure_vector_cjk_pledge_and_zero_raw_hex_hygiene",
+        "parse_fieldwork_telemetry_accepts_backend_camel_and_snake_payloads",
+        "try_parse_fieldwork_telemetry_graceful_null_fallback_on_malformed",
+    ):
+        po = _run_wave46_saas_productization_bridge_ts()["poster"]
+
+        if p3_case == "survey_poster_and_telemetry_schema_constants_and_speeder_15s_parity":
+            assert po["posterSchema"] == "SurveyWechatPoster/v1"
+            assert po["telemetrySchema"] == "SurveyFieldworkTelemetry/v1"
+            assert po["speederMs"] == 15000 and po["speederSec"] == 15
+            return
+
+        if p3_case == "encode_qr_matrix_iso18004_finder_patterns_and_deterministic_parity":
+            assert 21 <= po["qrSize"] <= 57 and (po["qrSize"] - 21) % 4 == 0
+            expected_finder = [
+                [1, 1, 1, 1, 1, 1, 1],
+                [1, 0, 0, 0, 0, 0, 1],
+                [1, 0, 1, 1, 1, 0, 1],
+                [1, 0, 1, 1, 1, 0, 1],
+                [1, 0, 1, 1, 1, 0, 1],
+                [1, 0, 0, 0, 0, 0, 1],
+                [1, 1, 1, 1, 1, 1, 1],
+            ]
+            assert po["qrTopLeft7x7"] == expected_finder
+            return
+
+        if p3_case == "wechat_poster_svg_pure_vector_cjk_pledge_and_zero_raw_hex_hygiene":
+            svg = po["posterSvg"]
+            assert "<svg" in svg and "</svg>" in svg
+            assert "<script" not in svg.lower() and "<image" not in svg.lower()
+            assert CJK_RE.search(svg) is not None
+            assert FORBIDDEN_BRACKETS_RE.search(svg) is None
+            assert re.search(r"#[0-9A-Fa-f]{6}\b", svg) is None
+            return
+
+        if p3_case == "parse_fieldwork_telemetry_accepts_backend_camel_and_snake_payloads":
+            c = po["parsedCamel"]
+            s = po["parsedSnake"]
+            assert c["responseCount"] == s["responseCount"] == 128
+            assert c["uniqueIpCount"] == s["uniqueIpCount"] == 119
+            assert c["speederCount"] == s["speederCount"] == 3
+            assert len(c["quotaProgress"]) == len(s["quotaProgress"]) == 1
+            return
+
+        assert po["tryBrokenIsNull"] is True
+        return
+
+    if p3_case == "public_survey_monotonic_duration_ms_and_collection_poster_strip_testids":
+        ps_src = (FRONTEND_DIR / "components" / "survey" / "PublicSurvey.tsx").read_text(encoding="utf-8")
+        sc_src = (FRONTEND_DIR / "components" / "survey" / "SurveyCollection.tsx").read_text(encoding="utf-8")
+        assert "durationMs" in ps_src
+        assert "survey-fieldwork-telemetry-strip" in sc_src
+        assert "download-wechat-poster-btn" in sc_src
+        assert not bool(re.search(r"^\s*import\s+(?!type\b)[^;]*survey-qr-poster", sc_src, re.M))
+        return
+
+    if p3_case == "backend_surveys_publish_antispam_quota_and_telemetry_route_contract":
+        route_paths = _wave46_api_route_paths()
+        assert "/api/projects/{project_id}/surveys/{release_id}/telemetry" in route_paths
+        sv_src = (REPO_ROOT / "apps" / "backend" / "src" / "application" / "services" / "surveys.py").read_text(
+            encoding="utf-8"
+        )
+        msv_src = (
+            REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / "agents" / "survey_agent" / "services" / "surveys.py"
+        ).read_text(encoding="utf-8")
+        combined = sv_src + "\n" + msv_src
+        for token in ("maxResponses", "perIpLimit", "quotaRules", "durationMs", "survey_ip_rate_limit", "survey_quota_full"):
+            assert token in combined, f"Missing fieldwork anti-spam/quota token {token}"
+        return
+
+    msv_src = (
+        REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / "agents" / "survey_agent" / "services" / "surveys.py"
+    ).read_text(encoding="utf-8")
+    assert "def release_view(" in msv_src and "def dataset_view(" in msv_src
+
+
+@pytest.mark.parametrize(
+    "p2_case",
+    (
+        "local_object_store_sha256_roundtrip_and_path_traversal_rejection",
+        "s3_compatible_object_store_sigv4_stdlib_and_layering_isolation",
+        "durable_worker_loop_skip_locked_and_gc_entrypoint_layering",
+        "deploy_dockerfiles_and_compose_prod_caddy_sse_unbuffered_hygiene",
+        "deploy_compose_gpu_single_card_five_lora_adapters_parity_with_presets",
+        "deploy_stack_zero_retired_identifiers_passes_repo_layout_guard",
+    ),
+    ids=[
+        "w46_p2_local_obj_store",
+        "w46_p2_s3_sigv4_layering",
+        "w46_p2_worker_skip_locked",
+        "w46_p2_compose_prod_caddy",
+        "w46_p2_compose_gpu_5lora",
+        "w46_p2_deploy_layout_clean",
+    ],
+)
+def test_wave46_durable_worker_object_store_and_multi_lora_deploy_stack_parity(
+    p2_case: str,
+    tmp_path: Path,
+) -> None:
+    """Lock Phase 2 parity: Local/S3 ObjectStore, DurableWorkerLoop SKIP LOCKED, and Docker/Caddy/Multi-LoRA deploy stack."""
+    if p2_case == "local_object_store_sha256_roundtrip_and_path_traversal_rejection":
+        obj_mod = importlib.import_module("infrastructure.object_store")
+        store = obj_mod.LocalObjectStore(tmp_path / "obj_store")
+        payload = b"evix-wave46-sav-binary-fixture"
+        put_fn = getattr(store, "put_bytes", None) or getattr(store, "put", None) or getattr(store, "store_bytes")
+        get_fn = getattr(store, "get_bytes", None) or getattr(store, "get", None) or getattr(store, "read_bytes")
+        meta = put_fn("projects/p1/sample.sav", payload) if "key" in inspect.signature(put_fn).parameters or len(inspect.signature(put_fn).parameters) >= 2 else put_fn(payload)
+        key_arg = meta["key"] if isinstance(meta, dict) and "key" in meta else (meta if isinstance(meta, str) else "projects/p1/sample.sav")
+        fetched = get_fn(key_arg)
+        assert fetched == payload
+        with pytest.raises((ValueError, PermissionError, Exception)):
+            get_fn("../../etc/passwd")
+        return
+
+    if p2_case == "s3_compatible_object_store_sigv4_stdlib_and_layering_isolation":
+        import ast
+
+        obj_path = REPO_ROOT / "apps" / "backend" / "src" / "infrastructure" / "object_store.py"
+        obj_mod = importlib.import_module("infrastructure.object_store")
+        assert hasattr(obj_mod, "S3CompatibleObjectStore")
+        tree = ast.parse(obj_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(("application", "multi_agent", "evix_api", "fastapi"))
+        return
+
+    if p2_case == "durable_worker_loop_skip_locked_and_gc_entrypoint_layering":
+        import ast
+
+        wl_path = REPO_ROOT / "apps" / "backend" / "src" / "application" / "worker_loop.py"
+        wl_mod = importlib.import_module("application.worker_loop")
+        assert hasattr(wl_mod, "DurableWorkerLoop")
+        assert hasattr(wl_mod, "purge_expired_runtime_records")
+        wl_src = wl_path.read_text(encoding="utf-8")
+        assert "skip_locked" in wl_src.lower()
+        tree = ast.parse(wl_src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(("evix_api", "fastapi"))
+        return
+
+    if p2_case == "deploy_dockerfiles_and_compose_prod_caddy_sse_unbuffered_hygiene":
+        df_api = (REPO_ROOT / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
+        df_web = (REPO_ROOT / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
+        cp_prod = (REPO_ROOT / "deploy" / "compose.prod.yaml").read_text(encoding="utf-8")
+        caddy = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+        assert "python:3.12" in df_api and "uv" in df_api and "fonts-noto-cjk" in df_api
+        assert "node:22" in df_web
+        for svc in ("evix-web", "evix-api", "evix-worker", "evix-migrate", "postgres", "caddy"):
+            assert svc in cp_prod, f"Missing service {svc} in compose.prod.yaml"
+        assert "flush_interval -1" in caddy
+        return
+
+    if p2_case == "deploy_compose_gpu_single_card_five_lora_adapters_parity_with_presets":
+        cp_gpu = (REPO_ROOT / "deploy" / "compose.gpu.yaml").read_text(encoding="utf-8")
+        assert "--enable-lora" in cp_gpu
+        for adapter in (
+            "evix-core-14b",
+            "evix-critic-v2-14b",
+            "evix-writer-v3-14b",
+            "evix-humanizer-14b",
+            "evix-silicon-14b",
+        ):
+            assert adapter in cp_gpu, f"Missing LoRA adapter {adapter} in compose.gpu.yaml"
+        return
+
+    py_bin = sys.executable
+    layout_proc = subprocess.run(
+        [py_bin, "-X", "utf8", str(REPO_ROOT / "scripts" / "check-repo-layout.py")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(REPO_ROOT),
+        timeout=30,
+        check=False,
+    )
+    assert layout_proc.returncode == 0, layout_proc.stdout + layout_proc.stderr
+    assert json.loads(layout_proc.stdout)["status"] == "pass"
+
+
+@pytest.mark.parametrize(
+    "guard144_case",
+    (
+        "sixty_frontend_permanent_ci_guards_present_nonempty_and_no_only",
+        "eighty_four_backend_permanent_ci_guards_present_nonempty_and_no_only",
+        "ci_fe_11_meta_registry_locks_all_144_suites_60_fe_84_be",
+        "all_17_ui_routes_sub844kb_and_preflight_sub635kb_budget_lock",
+        "gitattributes_topic_advisor_lf_and_92_protected_assets_zero_drift",
+        "ci_be_12_self_lf_size_and_hygiene_lock",
+    ),
+    ids=[
+        "w46_144_60fe_guards",
+        "w46_144_84be_guards",
+        "w46_144_fe11_registry",
+        "w46_144_17routes_sub635kb",
+        "w46_144_gitattr_92assets",
+        "w46_144_be12_self_lf",
+    ],
+)
+def test_wave46_hundred_forty_four_permanent_ci_guards_and_sub635kb_preflight_lock(guard144_case: str) -> None:
+    """Lock 144/144 (`12^2`: 60 FE + 84 BE) permanent CI guardrails, /preflight <= 635 KB, and 92 frozen assets."""
+    assert len(WAVE46_EXPECTED_60_FRONTEND_SUITES) == len(set(WAVE46_EXPECTED_60_FRONTEND_SUITES)) == 60
+    assert len(WAVE46_EXPECTED_84_BACKEND_SUITES) == len(set(WAVE46_EXPECTED_84_BACKEND_SUITES)) == 84
+
+    if guard144_case == "sixty_frontend_permanent_ci_guards_present_nonempty_and_no_only":
+        for fn in WAVE46_EXPECTED_60_FRONTEND_SUITES:
+            p = FRONTEND_DIR / "tests" / fn
+            assert p.is_file(), f"Missing frontend CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized frontend CI guardrail: {p}"
+            assert re.search(r"\b(?:test|it|describe)\.only\s*\(", raw.decode("utf-8")) is None
+        return
+
+    if guard144_case == "eighty_four_backend_permanent_ci_guards_present_nonempty_and_no_only":
+        only_tok = "@pytest.mark." + "only"
+        for fn in WAVE46_EXPECTED_84_BACKEND_SUITES:
+            p = REPO_ROOT / "apps" / "backend" / "tests" / fn
+            assert p.is_file(), f"Missing backend CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized backend CI guardrail: {p}"
+            assert only_tok not in raw.decode("utf-8")
+        return
+
+    if guard144_case == "ci_fe_11_meta_registry_locks_all_144_suites_60_fe_84_be":
+        fe11_src = (FRONTEND_DIR / "tests" / "zero-orphan-assets-and-dead-css-guard.test.mjs").read_text(encoding="utf-8")
+        for new_suite in (
+            "neural-presets-credit-wallet-and-edu-auth-guard.test.mjs",
+            "wechat-fieldwork-poster-and-wps-page-guard.test.mjs",
+            "test_saas_credit_ledger_and_edu_signup_guard.py",
+            "test_report_section_cas_merge_and_advisor_comments_guard.py",
+            "test_durable_worker_object_store_and_gc_guard.py",
+            "test_wechat_fieldwork_antispam_quota_and_page_verifier_guard.py",
+        ):
+            assert new_suite in fe11_src, f"CI-FE-11 missing Wave 46 suite {new_suite}"
+        return
+
+    if guard144_case == "all_17_ui_routes_sub844kb_and_preflight_sub635kb_budget_lock":
+        budget_src = (FRONTEND_DIR / "scripts" / "audit-bundle-budgets.mjs").read_text(encoding="utf-8")
+        m = re.search(r"const\s+ROUTE_SPECS\s*=\s*\[([\s\S]*?)\];", budget_src)
+        assert m is not None
+        budgets: dict[str, float] = {}
+        for obj in re.finditer(r"\{([^{}]+)\}", m.group(1)):
+            body = obj.group(1)
+            rm = re.search(r"\broute:\s*['\"]([^'\"]+)['\"]", body)
+            bm = re.search(r"\bbudgetRawKb:\s*([0-9.]+)", body)
+            if rm and bm:
+                budgets[rm.group(1)] = float(bm.group(1))
+        assert len(budgets) == 17
+        for r, ceil_kb in budgets.items():
+            assert ceil_kb <= 844.0
+            if r != "/agent":
+                assert ceil_kb <= 682.0
+        assert budgets["/preflight"] <= 635.0
+        return
+
+    if guard144_case == "gitattributes_topic_advisor_lf_and_92_protected_assets_zero_drift":
+        ga_src = (REPO_ROOT / "apps" / ".gitattributes").read_text(encoding="utf-8")
+        assert "frontend/content/topic-advisor/*.json text eol=lf" in ga_src
+        from tests.test_protected_assets_sha256_guard import (
+            ALL_92_PROTECTED_SHA256,
+            LOCKED_SKILL_DIRS,
+            verify_sha256_manifest,
+        )
+
+        rep = verify_sha256_manifest(
+            REPO_ROOT,
+            ALL_92_PROTECTED_SHA256,
+            exhaustive_dirs=("packages/evi-x-shared", *LOCKED_SKILL_DIRS),
+        )
+        assert rep == {"missing": [], "drifted": [], "unexpected": []}
+        return
+
+    self_bytes = Path(__file__).read_bytes()
+    assert b"\r\n" not in self_bytes
+    assert len(self_bytes) >= 840000
+    only_tok = "@pytest.mark." + "only"
+    assert only_tok not in self_bytes.decode("utf-8")

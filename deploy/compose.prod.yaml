@@ -1,0 +1,215 @@
+name: evix-prod
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_OWNER_USER:-evix_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?set POSTGRES_OWNER_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-evix}
+      POSTGRES_INITDB_ARGS: --encoding=UTF8
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_OWNER_USER:-evix_owner} -d ${POSTGRES_DB:-evix}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  evix-migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        INSTALL_LIBREOFFICE: "true"
+    image: evix-backend:prod
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      EVIX_MIGRATION_DATABASE_URL: ${EVIX_MIGRATION_DATABASE_URL:?set EVIX_MIGRATION_DATABASE_URL}
+    working_dir: /srv/evix/apps/backend
+    command: ["alembic", "upgrade", "head"]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  evix-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        INSTALL_LIBREOFFICE: "true"
+    image: evix-backend:prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      evix-migrate:
+        condition: service_completed_successfully
+    env_file:
+      - ./api.env
+    environment:
+      EVIX_ALLOW_EDU_CN_SELF_SIGNUP: ${EVIX_ALLOW_EDU_CN_SELF_SIGNUP:-true}
+      EVIX_DEFAULT_TEAM_TRIAL_CREDITS: ${EVIX_DEFAULT_TEAM_TRIAL_CREDITS:-200}
+      EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
+      EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
+      EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
+      EVIX_SAV_TEMP_DIR: /tmp/evix/sav-imports
+      EVIX_PREFLIGHT_TEMP_DIR: /tmp/evix/submission-preflight
+    volumes:
+      - object_store:/var/lib/evix/object-store
+      - ${EVIX_AWARD_RAG_HOST_DIR:-../corpus-source/award-rag}:/srv/evix/award-rag:ro
+    command:
+      - uvicorn
+      - evix_api.app:create_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8180"
+      - --workers
+      - "2"
+      - --proxy-headers
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/api/health', timeout=4).read()"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+      - edge
+
+  evix-worker:
+    image: evix-backend:prod
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      evix-migrate:
+        condition: service_completed_successfully
+    env_file:
+      - ./api.env
+    environment:
+      EVIX_ALLOW_EDU_CN_SELF_SIGNUP: ${EVIX_ALLOW_EDU_CN_SELF_SIGNUP:-true}
+      EVIX_DEFAULT_TEAM_TRIAL_CREDITS: ${EVIX_DEFAULT_TEAM_TRIAL_CREDITS:-200}
+      EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
+      EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
+      EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
+      EVIX_SAV_TEMP_DIR: /tmp/evix/sav-imports
+      EVIX_PREFLIGHT_TEMP_DIR: /tmp/evix/submission-preflight
+    volumes:
+      - object_store:/var/lib/evix/object-store
+      - ${EVIX_AWARD_RAG_HOST_DIR:-../corpus-source/award-rag}:/srv/evix/award-rag:ro
+    command: ["python", "-m", "application.worker_loop"]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  evix-gc:
+    image: evix-backend:prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      evix-migrate:
+        condition: service_completed_successfully
+    env_file:
+      - ./api.env
+    environment:
+      EVIX_ALLOW_EDU_CN_SELF_SIGNUP: ${EVIX_ALLOW_EDU_CN_SELF_SIGNUP:-true}
+      EVIX_DEFAULT_TEAM_TRIAL_CREDITS: ${EVIX_DEFAULT_TEAM_TRIAL_CREDITS:-200}
+      EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
+    volumes:
+      - object_store:/var/lib/evix/object-store
+    command:
+      - sh
+      - -c
+      - "while true; do python -m application.worker_loop --gc-only && sleep 900; done"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+
+  evix-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        EVIX_API_ORIGIN: http://evix-api:8180
+    image: evix-web:prod
+    restart: unless-stopped
+    depends_on:
+      evix-api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3180"
+      HOSTNAME: 0.0.0.0
+      EVIX_API_ORIGIN: http://evix-api:8180
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3180/login').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    depends_on:
+      evix-web:
+        condition: service_healthy
+      evix-api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      EVIX_DOMAIN: ${EVIX_DOMAIN:-localhost}
+      EVIX_TLS_EMAIL: ${EVIX_TLS_EMAIL:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+
+volumes:
+  pg_data:
+  object_store:
+  caddy_data:
+  caddy_config:
+
+networks:
+  edge:
+    driver: bridge
+  backend:
+    driver: bridge

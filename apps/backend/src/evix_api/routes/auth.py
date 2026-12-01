@@ -8,6 +8,14 @@ def register_routes(app, *, settings, mailer, db, auth, origin, session_user):
     service = AuthenticationService(settings=settings, mailer=mailer)
     invites = InviteService(settings=settings)
 
+    @app.get('/api/auth/admission-policy')
+    def admission_policy(request: Request, session=Depends(db)):
+        user, _ = session_user(request, session, required=False)
+        return JSONResponse(
+            service.admission_policy(authenticated=user is not None),
+            headers={'Cache-Control': 'no-store', 'Vary': 'Cookie'},
+        )
+
     @app.post('/api/auth/code', status_code=202)
     async def auth_code(request: Request, session=Depends(db)):
         origin(request)

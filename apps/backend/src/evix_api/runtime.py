@@ -15,7 +15,7 @@ from infrastructure.mail import FixtureMail, ResendMail
 from infrastructure.settings import Settings
 from shared.boundary_prose import sanitize_boundary_error_message
 
-SCHEMA_REVISION = "0013_memory_recalled_event"
+SCHEMA_REVISION = "0014_productization_saas"
 
 _SAFE_INTERNAL_MESSAGE = "当前操作暂未完成，请稍后手动核查状态，勿自动重复提交。"
 

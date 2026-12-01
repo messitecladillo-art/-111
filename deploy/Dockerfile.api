@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1.7
+# Production container image for evix-api, evix-worker, evix-migrate, and evix-gc.
+# Build from the repository root:
+#   docker build -f deploy/Dockerfile.api -t evix-backend:prod .
+
+FROM ghcr.io/astral-sh/uv:0.6.6 AS uv-bin
+
+FROM python:3.12-slim-bookworm AS runtime
+
+ARG INSTALL_LIBREOFFICE=true
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        fontconfig \
+        fonts-noto-cjk \
+    && if [ "${INSTALL_LIBREOFFICE}" = "true" ]; then \
+        apt-get install -y --no-install-recommends libreoffice-writer-nogui; \
+    fi \
+    && fc-cache -fv \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=uv-bin /uv /uvx /usr/local/bin/
+
+RUN groupadd --gid 10001 evix \
+    && useradd --uid 10001 --gid evix --create-home --shell /usr/sbin/nologin evix \
+    && mkdir -p \
+        /srv/evix/apps/backend \
+        /srv/evix/skill/zhengda-cup-champion/scripts \
+        /srv/evix/award-rag \
+        /var/lib/evix/object-store \
+        /tmp/evix/sav-imports \
+        /tmp/evix/submission-preflight \
+        /tmp/evix/soffice-profile \
+    && chown -R evix:evix /srv/evix /var/lib/evix /tmp/evix \
+    && chmod 0750 /var/lib/evix/object-store /tmp/evix
+
+WORKDIR /srv/evix/apps/backend
+
+COPY --chown=evix:evix apps/backend/pyproject.toml apps/backend/uv.lock ./
+COPY --chown=evix:evix skill/zhengda-cup-champion/scripts/audit_submission_files.py /srv/evix/skill/zhengda-cup-champion/scripts/audit_submission_files.py
+
+RUN uv sync --locked --no-dev --no-install-project
+
+COPY --chown=evix:evix apps/backend/alembic.ini ./alembic.ini
+COPY --chown=evix:evix apps/backend/migrations ./migrations
+COPY --chown=evix:evix apps/backend/src ./src
+
+RUN uv sync --locked --no-dev \
+    && chown -R evix:evix /srv/evix/apps/backend/.venv
+
+USER evix:evix
+
+ENV HOME="/home/evix" \
+    PATH="/srv/evix/apps/backend/.venv/bin:${PATH}" \
+    PYTHONPATH="/srv/evix/apps/backend/src" \
+    EVIX_OBJECT_STORE_DIR="/var/lib/evix/object-store" \
+    EVIX_SAV_TEMP_DIR="/tmp/evix/sav-imports" \
+    EVIX_PREFLIGHT_TEMP_DIR="/tmp/evix/submission-preflight" \
+    EVIX_AWARD_RAG_DIR="/srv/evix/award-rag"
+
+EXPOSE 8180
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/api/health', timeout=4).read()"]
+
+CMD ["uvicorn", "evix_api.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8180", "--workers", "2", "--proxy-headers"]

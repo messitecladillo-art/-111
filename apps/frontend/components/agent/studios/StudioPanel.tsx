@@ -219,6 +219,10 @@ export default function StudioPanel({
           onRemoveAnnotation={onRemoveAnnotation}
           onRewriteWithIdea={onRewriteWithIdea}
           onJumpToSection={onJumpToSection}
+          projectId={projectId}
+          signedIn={signedIn}
+          currentUserEmail={currentUserEmail}
+          csrfToken={csrfToken}
         />
       )}
       {activeTab === 'corpus' && (

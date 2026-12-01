@@ -32,3 +32,22 @@ def register_routes(app, *, settings, db, auth, membership):
     async def heartbeat_presence(team_id: str, request: Request, user=Depends(auth), session=Depends(db)):
         data = await body(request, ('status',), optional=('note',), limit=512)
         return service.heartbeat_presence(team_id=team_id, user=user, session=session, data=data)
+
+    @app.get('/api/teams/{team_id}/credits')
+    def credits(team_id: str, user=Depends(auth), session=Depends(db)):
+        return service.credits(team_id=team_id, user=user, session=session)
+
+    @app.post('/api/teams/{team_id}/credits/redeem')
+    async def redeem_credits(team_id: str, request: Request, user=Depends(auth), session=Depends(db)):
+        data = await body(request, ('code', 'idempotencyKey'), limit=1024)
+        return service.redeem_credits(team_id=team_id, user=user, session=session, data=data)
+
+    @app.post('/api/teams/{team_id}/credits/ledger')
+    async def ledger_credits(team_id: str, request: Request, user=Depends(auth), session=Depends(db)):
+        data = await body(
+            request,
+            ('kind', 'amount', 'idempotencyKey'),
+            optional=('reservationKey', 'promptTokens', 'completionTokens', 'modelId', 'note'),
+            limit=2048,
+        )
+        return service.ledger_credits(team_id=team_id, user=user, session=session, data=data)

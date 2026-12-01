@@ -1266,6 +1266,26 @@ def build_bundle_citation_provenance_ledger(
     )
 
 
+def verify_bundle_main_docx_layout(
+    docx_bytes_or_path: Any,
+    *,
+    max_main_pages: int = EDITION17_MAIN_VOLUME_MAX_PAGES,
+    libreoffice_binary: str = "",
+    timeout_seconds: float = 30.0,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Collaborative Wave 46 entry point delegating to sibling pure-stdlib `layout_page_verifier`."""
+    pkg = __package__ or "multi_agent"
+    lpv_mod = importlib.import_module(f"{pkg}.layout_page_verifier")
+    return lpv_mod.verify_docx_page_budget_and_wps_compat(
+        docx_bytes_or_path,
+        max_main_pages=max_main_pages,
+        libreoffice_binary=libreoffice_binary,
+        timeout_seconds=timeout_seconds,
+        **kwargs,
+    )
+
+
 def build_dual_volume_submission_manifest(
     *,
     title: str,
@@ -1286,6 +1306,9 @@ def build_dual_volume_submission_manifest(
     include_consistency_ledger: bool = False,
     include_page_budget_planner: bool = False,
     include_citation_provenance_ledger: bool = False,
+    include_wps_layout_check: bool = False,
+    libreoffice_binary: str = "",
+    wps_layout_check: dict[str, Any] | None = None,
     report_payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Construct a canonical `submission-manifest.json` dictionary for the 17th-edition 4-piece bundle."""
@@ -1477,6 +1500,17 @@ def build_dual_volume_submission_manifest(
             manifest_out["pageBudgetCheck"] = build_bundle_page_budget_planner(report_payload)
         if citation_provenance_ledger is None:
             manifest_out["citationProvenanceCheck"] = build_bundle_citation_provenance_ledger(report_payload)
+
+    if isinstance(wps_layout_check, dict):
+        manifest_out["wpsLayoutCheck"] = wps_layout_check
+    elif include_wps_layout_check:
+        main_raw_docx = artifacts.get("main_report_docx") or artifacts.get("01_参赛调查报告正本卷.docx")
+        if isinstance(main_raw_docx, (bytes, bytearray)):
+            manifest_out["wpsLayoutCheck"] = verify_bundle_main_docx_layout(
+                bytes(main_raw_docx),
+                max_main_pages=EDITION17_MAIN_VOLUME_MAX_PAGES,
+                libreoffice_binary=libreoffice_binary,
+            )
 
     return manifest_out
 
@@ -1851,6 +1885,29 @@ def audit_dual_volume_submission_manifest(manifest_payload: dict[str, Any] | Non
                         str(cp_obj.get("summaryText") or "随附第 10 件参考文献 GB/T 7714 著录或引文溯源核验未通过。"),
                     )
 
+    wps_obj = manifest.get("wpsLayoutCheck") if isinstance(manifest.get("wpsLayoutCheck"), dict) else None
+    if wps_obj is not None and wps_obj.get("passed") is False:
+        wps_err_codes = wps_obj.get("errorCodes") if isinstance(wps_obj.get("errorCodes"), list) else []
+        already_exceeded = any(f["code"] == "main_volume_page_budget_exceeded" for f in findings)
+        if ("MAIN_REPORT_EXCEEDS_65_PAGES" in wps_err_codes or wps_obj.get("withinPageLimit") is False) and not already_exceeded:
+            _add_finding(
+                "main_volume_page_budget_exceeded",
+                str(wps_obj.get("summaryText") or "正本物理排版实测页数超出第十七届 65 页硬上限。"),
+            )
+        elif any(
+            c in wps_err_codes
+            for c in (
+                "MISSING_WPS_UPDATE_FIELDS",
+                "NON_A4_PORTRAIT_PAGE_GEOMETRY",
+                "MISSING_CJK_SERIF_SANS_FALLBACK",
+                "INVALID_OR_CORRUPT_DOCX_ARCHIVE",
+            )
+        ):
+            _add_finding(
+                "invalid_artifact_sha256_or_empty",
+                str(wps_obj.get("summaryText") or "正本 Word 文档 OOXML 纸张版式或金山 WPS 目录域兼容核验未通过。"),
+            )
+
     errors = [f for f in findings if f["severity"] == "error"]
     warnings = [f for f in findings if f["severity"] == "warning"]
     error_codes = [f["code"] for f in errors]
@@ -1876,4 +1933,6 @@ def audit_dual_volume_submission_manifest(manifest_payload: dict[str, Any] | Non
         out_audit["pageBudgetCheck"] = pb_obj
     if cp_obj is not None:
         out_audit["citationProvenanceCheck"] = cp_obj
+    if wps_obj is not None:
+        out_audit["wpsLayoutCheck"] = wps_obj
     return out_audit

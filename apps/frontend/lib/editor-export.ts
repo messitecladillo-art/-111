@@ -203,6 +203,28 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
   // docx exposes twips but not beforeLines, so set this exact OOXML attribute after packing.
   const archive=await JSZip.loadAsync(await Packer.toArrayBuffer(doc));
   if(content.reportFrame)await addFrameToWord(archive,content.reportFrame,sectionKinds);
+  const rawSettingsXml=await archive.file('word/settings.xml')?.async('string');
+  if(rawSettingsXml){
+    let settingsXml=/<w:updateFields\b/.test(rawSettingsXml)
+      ?rawSettingsXml.replace(/<w:updateFields(?:\s+[^>]*)?\/>/g,'<w:updateFields w:val="true"/>')
+      :rawSettingsXml.replace(/(<w:compat\b|<\/w:settings>)/,'<w:updateFields w:val="true"/>$1');
+    if(!/<w:themeFontLang\b/.test(settingsXml)){
+      settingsXml=settingsXml.replace('</w:settings>','<w:themeFontLang w:val="en-US" w:eastAsia="zh-CN"/></w:settings>');
+    }
+    archive.file('word/settings.xml',settingsXml);
+  }
+  const rawFontTableXml=await archive.file('word/fontTable.xml')?.async('string');
+  if(rawFontTableXml&&!/<w:font\s+w:name="宋体"/.test(rawFontTableXml)){
+    const cjkFontEntries=[
+      '<w:font w:name="宋体"><w:altName w:val="SimSun,Songti SC,Noto Serif CJK SC"/><w:charset w:val="86"/><w:family w:val="auto"/><w:pitch w:val="variable"/></w:font>',
+      '<w:font w:name="黑体"><w:altName w:val="SimHei,Heiti SC,Noto Sans CJK SC"/><w:charset w:val="86"/><w:family w:val="auto"/><w:pitch w:val="variable"/></w:font>',
+      '<w:font w:name="Times New Roman"><w:altName w:val="Liberation Serif,Nimbus Roman"/><w:charset w:val="00"/><w:family w:val="roman"/><w:pitch w:val="variable"/></w:font>',
+    ].join('');
+    const fontTableXml=/<\/w:fonts>/.test(rawFontTableXml)
+      ?rawFontTableXml.replace('</w:fonts>',`${cjkFontEntries}</w:fonts>`)
+      :rawFontTableXml.replace(/<w:fonts\b([^>]*)\/>/,`<w:fonts$1>${cjkFontEntries}</w:fonts>`);
+    archive.file('word/fontTable.xml',fontTableXml);
+  }
   const styleXml=await archive.file('word/styles.xml')!.async('string');
   archive.file('word/styles.xml',styleXml.replace(/<w:style\b[\s\S]*?<\/w:style>/g,block=>{
     // A style that sets its own space before (table text, captions, figures, notes, contents, the cover) states that
@@ -215,8 +237,23 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
   for(const name of Object.keys(archive.files).filter(n=>/^word\/(?:document|footer\d+|header\d+)\.xml$/.test(n))){
     let xml=await archive.file(name)!.async('string');
     xml=xml.replace(/<w:spacing\b(?![^>]*w:beforeLines)([^>]*\sw:before="[^"]*"[^>]*?)\/>/g,(_m,attrs:string)=>`<w:spacing${attrs} w:beforeLines="0"/>`);
+    xml=xml.replace(/<w:fldChar\s+w:fldCharType="begin"\s*\/>/g,'<w:fldChar w:fldCharType="begin" w:dirty="true"/>');
     xml=ensureXmlDescr(xml,'docx');
     if(name==='word/document.xml'){
+      xml=xml.replace(
+        /<w:sdtPr><w:alias w:val="(目录|表目录|图目录)"\/><\/w:sdtPr>/g,
+        '<w:sdtPr><w:alias w:val="$1"/><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr>',
+      );
+      xml=xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g,(tblXml)=>{
+        if(tblXml.includes('ReportEquation')||tblXml.includes('<w:tblHeader'))return tblXml;
+        const trMatches=tblXml.match(/<w:tr[\s>]/g);
+        if(!trMatches||trMatches.length<2)return tblXml;
+        return tblXml.replace(/<w:tr(\s[^>]*)?>([\s\S]*?)<\/w:tr>/,(firstRow,trAttrs='',rowInner:string)=>
+          /<w:trPr>/.test(rowInner)
+            ?firstRow.replace('<w:trPr>','<w:trPr><w:tblHeader/>')
+            :`<w:tr${trAttrs}><w:trPr><w:tblHeader/></w:trPr>${rowInner}</w:tr>`,
+        );
+      });
       // Keep short numeric cells in data rows on a single line (<w:noWrap/> before <w:tcMar> per ECMA-376 CT_TcPrBase).
       xml=xml.replace(/<w:tr[\s>][\s\S]*?<\/w:tr>/g,(rowXml)=>{
         if(rowXml.includes('<w:tblHeader/>'))return rowXml;

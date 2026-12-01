@@ -10495,3 +10495,490 @@ def test_http_sandbox_plot_renders_wave45_uplift_and_conjoint_charts(
         assert body["audit"]["overlapCount"] == 0
         _assert_national_award_svg_aesthetics(body["svg"])
         assert expected_svg_text in " ".join(_extract_svg_texts(body["svg"]))
+
+
+# ==============================================================================
+# Section Q: Wave 46 LibreOffice/WPS Physical <= 65 Page Budget & OOXML Compatibility Verifier (20 Tests)
+# ==============================================================================
+
+
+def _build_synthetic_docx_bytes(
+    *,
+    body_inner_xml: str = "",
+    update_fields_xml: str = '<w:updateFields w:val="true"/>',
+    pg_w: int = 11906,
+    pg_h: int = 16838,
+    orient: str = "portrait",
+    mar_top: int = 1440,
+    mar_bottom: int = 1440,
+    mar_left: int = 1803,
+    mar_right: int = 1803,
+    east_asia_body_font: str = "宋体",
+    east_asia_heading_font: str = "黑体",
+    latin_font: str = "Times New Roman",
+    font_table_extra_xml: str = "",
+    include_settings: bool = True,
+    include_document: bool = True,
+) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    w_ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+    default_body = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>一、导论与研究问题</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>本研究立足社区养老助餐实地抽样调查数据展开多阶段统计建模检验。</w:t></w:r></w:p>'
+    )
+    doc_xml = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:document {w_ns}><w:body>"
+        f"{body_inner_xml or default_body}"
+        f'<w:sectPr><w:pgSz w:w="{pg_w}" w:h="{pg_h}" w:orient="{orient}"/>'
+        f'<w:pgMar w:top="{mar_top}" w:bottom="{mar_bottom}" w:left="{mar_left}" w:right="{mar_right}"/>'
+        f"</w:sectPr></w:body></w:document>"
+    )
+    styles_xml = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:styles {w_ns}>"
+        f'<w:style w:type="paragraph" w:styleId="Normal">'
+        f'<w:pPr><w:spacing w:before="120" w:after="0" w:line="300"/></w:pPr>'
+        f'<w:rPr><w:rFonts w:ascii="{latin_font}" w:hAnsi="{latin_font}" w:eastAsia="{east_asia_body_font}"/><w:sz w:val="24"/></w:rPr>'
+        f"</w:style>"
+        f'<w:style w:type="paragraph" w:styleId="Heading1">'
+        f'<w:pPr><w:outlineLvl w:val="0"/><w:spacing w:before="120" w:after="60" w:line="300"/></w:pPr>'
+        f'<w:rPr><w:rFonts w:ascii="{latin_font}" w:hAnsi="{latin_font}" w:eastAsia="{east_asia_heading_font}"/><w:sz w:val="30"/></w:rPr>'
+        f"</w:style></w:styles>"
+    )
+    settings_xml = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:settings {w_ns}>{update_fields_xml}</w:settings>"
+    )
+    font_table_xml = (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f"<w:fonts {w_ns}>{font_table_extra_xml}</w:fonts>"
+    )
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        if include_document:
+            zf.writestr("word/document.xml", doc_xml)
+        zf.writestr("word/styles.xml", styles_xml)
+        if include_settings:
+            zf.writestr("word/settings.xml", settings_xml)
+        zf.writestr("word/fontTable.xml", font_table_xml)
+    return buf.getvalue()
+
+
+def test_layout_page_verifier_pure_stdlib_zero_cross_role_ast_contract() -> None:
+    import ast
+    import multi_agent.layout_page_verifier as lpv
+
+    mod_path = Path(lpv.__file__)
+    raw = mod_path.read_bytes()
+    assert b"\r\n" not in raw
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    src = raw.decode("utf-8")
+    assert not _FORBIDDEN_BRACKET_RE.search(src)
+    assert re.search(r"#[0-9A-Fa-f]{6}\b", src) is None
+    for banned in ("\u5927\u6a21\u578b", "\u63d0\u793a\u8bcd", "\u515c\u5e95"):
+        assert banned not in src
+
+    tree = ast.parse(src, filename=str(mod_path))
+    forbidden_roots = {"application", "evix_api", "fastapi", "sqlalchemy", "docx", "lxml", "pypdf", "fitz"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert alias.name.split(".")[0] not in forbidden_roots
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            assert node.module.split(".")[0] not in forbidden_roots
+
+
+def test_layout_page_verifier_passes_compliant_a4_wps_docx_within_budget() -> None:
+    from multi_agent.layout_page_verifier import LAYOUT_VERIFIER_SCHEMA, verify_docx_page_budget_and_wps_compat
+
+    tbl_xml = (
+        "<w:tbl>"
+        "<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>指标</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>系数</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:tr><w:tc><w:p><w:r><w:t>服务感知</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>0.342</w:t></w:r></w:p></w:tc></w:tr>"
+        "</w:tbl>"
+    )
+    body_xml = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>四、实证建模分析</w:t></w:r></w:p>'
+        + ('<w:p><w:r><w:t>' + ("社区助餐满意度回归估计稳健。" * 18) + "</w:t></w:r></w:p>") * 12
+        + tbl_xml
+    )
+    docx_bytes = _build_synthetic_docx_bytes(body_inner_xml=body_xml)
+    res = verify_docx_page_budget_and_wps_compat(docx_bytes)
+    assert res["schema"] == LAYOUT_VERIFIER_SCHEMA
+    assert res["passed"] is True
+    assert res["withinPageLimit"] is True
+    assert 1 <= res["effectivePageCount"] <= 65
+    assert res["wpsCompat"]["passed"] is True
+    assert res["wpsCompat"]["updateFieldsEnabled"] is True
+    assert res["wpsCompat"]["explicitUpdateFieldsTrue"] is True
+    assert res["wpsCompat"]["a4PortraitCompliant"] is True
+    assert res["wpsCompat"]["cjkFontFallbackComplete"] is True
+    assert res["wpsCompat"]["repeatHeaderCoveragePct"] == 100.0
+    assert res["errorCodes"] == []
+
+
+def test_layout_page_verifier_accepts_empty_val_update_fields_on_off_standard() -> None:
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    docx_bytes = _build_synthetic_docx_bytes(update_fields_xml="<w:updateFields/>")
+    res = verify_docx_page_budget_and_wps_compat(docx_bytes)
+    assert res["passed"] is True
+    assert res["updateFieldsEnabled"] is True
+    assert res["wpsCompat"]["explicitUpdateFieldsTrue"] is True
+
+
+def test_layout_page_verifier_blocks_missing_or_false_wps_update_fields() -> None:
+    from multi_agent.layout_page_verifier import ERROR_MISSING_WPS_UPDATE_FIELDS, verify_docx_page_budget_and_wps_compat
+
+    res_missing = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(update_fields_xml=""))
+    assert res_missing["passed"] is False
+    assert ERROR_MISSING_WPS_UPDATE_FIELDS in res_missing["errorCodes"]
+
+    res_false = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(update_fields_xml='<w:updateFields w:val="false"/>')
+    )
+    assert res_false["passed"] is False
+    assert ERROR_MISSING_WPS_UPDATE_FIELDS in res_false["errorCodes"]
+
+
+def test_layout_page_verifier_blocks_landscape_or_non_a4_page_geometry() -> None:
+    from multi_agent.layout_page_verifier import ERROR_NON_A4_PORTRAIT_GEOMETRY, verify_docx_page_budget_and_wps_compat
+
+    res_land = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(pg_w=16838, pg_h=11906, orient="landscape")
+    )
+    assert res_land["passed"] is False
+    assert ERROR_NON_A4_PORTRAIT_GEOMETRY in res_land["errorCodes"]
+
+    res_letter = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(pg_w=12240, pg_h=15840)
+    )
+    assert res_letter["passed"] is False
+    assert ERROR_NON_A4_PORTRAIT_GEOMETRY in res_letter["errorCodes"]
+
+    res_margin = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(mar_left=360, mar_right=360)
+    )
+    assert res_margin["passed"] is False
+    assert ERROR_NON_A4_PORTRAIT_GEOMETRY in res_margin["errorCodes"]
+
+
+def test_layout_page_verifier_blocks_missing_cjk_songti_font_fallback() -> None:
+    from multi_agent.layout_page_verifier import ERROR_MISSING_CJK_FONT_FALLBACK, verify_docx_page_budget_and_wps_compat
+
+    res = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(east_asia_body_font="Arial", east_asia_heading_font="Calibri", latin_font="Arial")
+    )
+    assert res["passed"] is False
+    assert ERROR_MISSING_CJK_FONT_FALLBACK in res["errorCodes"]
+
+
+def test_layout_page_verifier_accepts_linux_noto_serif_cjk_altname_fallback() -> None:
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    extra_font = '<w:font w:name="BodyCJK"><w:altName w:val="Noto Serif CJK SC,SimSun"/></w:font><w:font w:name="HeadCJK"><w:altName w:val="Noto Sans CJK SC,SimHei"/></w:font>'
+    res = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(
+            east_asia_body_font="BodyCJK",
+            east_asia_heading_font="HeadCJK",
+            latin_font="Liberation Serif",
+            font_table_extra_xml=extra_font,
+        )
+    )
+    assert res["passed"] is True
+    assert res["cjkFontFallbackComplete"] is True
+    assert res["wpsCompat"]["hasSongti"] is True
+    assert res["wpsCompat"]["hasHeiti"] is True
+
+
+def test_layout_page_verifier_warns_long_table_without_repeat_tbl_header() -> None:
+    from multi_agent.layout_page_verifier import WARN_MULTIROW_TABLE_NO_HEADER, verify_docx_page_budget_and_wps_compat
+
+    rows_xml = "".join(
+        f"<w:tr><w:tc><w:p><w:r><w:t>题项{i}</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>0.75</w:t></w:r></w:p></w:tc></w:tr>"
+        for i in range(10)
+    )
+    res = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(body_inner_xml=f"<w:tbl>{rows_xml}</w:tbl>"))
+    assert res["passed"] is True
+    assert WARN_MULTIROW_TABLE_NO_HEADER in res["warningCodes"]
+    assert res["wpsCompat"]["repeatHeaderCoveragePct"] == 0.0
+
+
+def test_layout_page_verifier_simulates_explicit_page_breaks_above_65_pages() -> None:
+    from multi_agent.layout_page_verifier import ERROR_MAIN_EXCEEDS_65_PAGES, verify_docx_page_budget_and_wps_compat
+
+    pages_xml = "".join(
+        f'<w:p><w:r><w:t>第{i + 1}页内容</w:t></w:r></w:p>'
+        + ('<w:p><w:r><w:br w:type="page"/></w:r></w:p>' if i < 67 else "")
+        for i in range(68)
+    )
+    res = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(body_inner_xml=pages_xml))
+    assert res["passed"] is False
+    assert res["withinPageLimit"] is False
+    assert res["effectivePageCount"] >= 68
+    assert res["excessPages"] >= 3
+    assert ERROR_MAIN_EXCEEDS_65_PAGES in res["errorCodes"]
+    assert len(res["trimSuggestions"]) >= 1
+
+
+def test_layout_page_verifier_simulates_dense_chapters_and_ranks_largest_chapter_for_trim() -> None:
+    from multi_agent.layout_page_verifier import ERROR_MAIN_EXCEEDS_65_PAGES, verify_docx_page_budget_and_wps_compat
+
+    ch1 = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第一章 简要导论</w:t></w:r></w:p>'
+        + ('<w:p><w:r><w:t>' + ("导论精炼背景阐述。" * 10) + "</w:t></w:r></w:p>") * 8
+    )
+    bloated_para = '<w:p><w:r><w:t>' + ("冗长实证附表逐行展开复述与过度铺陈段落文本。" * 28) + "</w:t></w:r></w:p>"
+    ch2 = (
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第五章 冗长附录化实证堆砌章</w:t></w:r></w:p>'
+        + bloated_para * 220
+    )
+    res = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(body_inner_xml=ch1 + ch2))
+    assert res["passed"] is False
+    assert ERROR_MAIN_EXCEEDS_65_PAGES in res["errorCodes"]
+    assert res["effectivePageCount"] > 65
+    assert "第五章 冗长附录化实证堆砌章" in res["trimSuggestions"][0]
+
+
+def test_layout_page_verifier_warns_tight_safety_margin_at_64_pages() -> None:
+    from multi_agent.layout_page_verifier import WARN_PAGE_SAFETY_MARGIN_TIGHT, verify_docx_page_budget_and_wps_compat
+
+    pages_64_xml = "".join(
+        f'<w:p><w:r><w:t>第{i + 1}页紧凑正文</w:t></w:r></w:p>'
+        + ('<w:p><w:r><w:br w:type="page"/></w:r></w:p>' if i < 63 else "")
+        for i in range(64)
+    )
+    res = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(body_inner_xml=pages_64_xml))
+    assert res["passed"] is True
+    assert res["effectivePageCount"] == 64
+    assert res["safetyMarginPages"] == 1
+    assert WARN_PAGE_SAFETY_MARGIN_TIGHT in res["warningCodes"]
+
+
+def test_layout_page_verifier_toc_sdt_field_expansion_compensation() -> None:
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    toc_sdt = (
+        '<w:sdt><w:sdtContent><w:p><w:r><w:instrText xml:space="preserve"> TOC \\o "1-3" \\h \\z \\u </w:instrText></w:r></w:p></w:sdtContent></w:sdt>'
+    )
+    headings = "".join(
+        f'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>第{k + 1}节 专题分析</w:t></w:r></w:p>'
+        for k in range(55)
+    )
+    res = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(body_inner_xml=toc_sdt + headings))
+    assert res["passed"] is True
+    assert res["wpsCompat"]["tocFieldPresent"] is True
+    assert res["ooxmlEstimatedPages"] >= 3
+
+
+def test_layout_page_verifier_tier2_libreoffice_headless_pdf_exact_count_pass(tmp_path: Path) -> None:
+    import sys
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    fake_lo_py = tmp_path / "fake_soffice_52.py"
+    fake_lo_py.write_text(
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "assert '--headless' in args\n"
+        "assert any(a.startswith('-env:UserInstallation=file://') for a in args)\n"
+        "out_idx = args.index('--outdir')\n"
+        "out_dir = pathlib.Path(args[out_idx + 1])\n"
+        "in_docx = pathlib.Path(args[-1])\n"
+        "(out_dir / (in_docx.stem + '.pdf')).write_bytes(b'%PDF-1.7\\n1 0 obj << /Type /Pages /Count 52 >> endobj\\n%%EOF')\n",
+        encoding="utf-8",
+    )
+    shim = tmp_path / ("fake_soffice.cmd" if sys.platform.startswith("win") else "fake_soffice.sh")
+    if sys.platform.startswith("win"):
+        shim.write_text(f'@echo off\r\n"{sys.executable}" "{fake_lo_py}" %*\r\n', encoding="utf-8")
+    else:
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_lo_py}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+
+    res = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(),
+        libreoffice_binary=str(shim),
+        timeout_seconds=15.0,
+    )
+    assert res["passed"] is True
+    assert res["rendererUsed"] == "libreoffice_pdf"
+    assert res["libreofficeInvoked"] is True
+    assert res["pdfPageCount"] == 52
+    assert res["effectivePageCount"] == 52
+    assert res["safetyMarginPages"] == 13
+
+
+def test_layout_page_verifier_tier2_libreoffice_pdf_66_pages_blocks_main_exceeds_65(tmp_path: Path) -> None:
+    import sys
+    from multi_agent.layout_page_verifier import ERROR_MAIN_EXCEEDS_65_PAGES, verify_docx_page_budget_and_wps_compat
+
+    fake_lo_py = tmp_path / "fake_soffice_66.py"
+    fake_lo_py.write_text(
+        "import pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "out_dir = pathlib.Path(args[args.index('--outdir') + 1])\n"
+        "in_docx = pathlib.Path(args[-1])\n"
+        "(out_dir / (in_docx.stem + '.pdf')).write_bytes(b'%PDF-1.7\\n1 0 obj << /Count 66 /Type /Pages >> endobj\\n%%EOF')\n",
+        encoding="utf-8",
+    )
+    shim = tmp_path / ("fake_soffice66.cmd" if sys.platform.startswith("win") else "fake_soffice66.sh")
+    if sys.platform.startswith("win"):
+        shim.write_text(f'@echo off\r\n"{sys.executable}" "{fake_lo_py}" %*\r\n', encoding="utf-8")
+    else:
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_lo_py}" "$@"\n', encoding="utf-8")
+        shim.chmod(0o755)
+
+    res = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(),
+        libreoffice_binary=str(shim),
+        timeout_seconds=15.0,
+    )
+    assert res["passed"] is False
+    assert res["rendererUsed"] == "libreoffice_pdf"
+    assert res["pdfPageCount"] == 66
+    assert res["effectivePageCount"] == 66
+    assert res["excessPages"] == 1
+    assert ERROR_MAIN_EXCEEDS_65_PAGES in res["errorCodes"]
+    assert len(res["trimSuggestions"]) >= 1
+
+
+def test_layout_page_verifier_missing_libreoffice_binary_gracefully_falls_back_to_ooxml(tmp_path: Path) -> None:
+    from multi_agent.layout_page_verifier import WARN_LIBREOFFICE_FALLBACK, verify_docx_page_budget_and_wps_compat
+
+    missing_bin = str(tmp_path / "no_such_soffice_binary")
+    res = verify_docx_page_budget_and_wps_compat(
+        _build_synthetic_docx_bytes(),
+        libreoffice_binary=missing_bin,
+    )
+    assert res["passed"] is True
+    assert res["rendererUsed"] == "ooxml_estimator"
+    assert res["pdfPageCount"] is None
+    assert WARN_LIBREOFFICE_FALLBACK in res["warningCodes"]
+
+
+def test_count_pdf_pages_from_bytes_parses_page_tree_and_leaf_fallback() -> None:
+    from multi_agent.layout_page_verifier import count_pdf_pages_from_bytes
+
+    assert count_pdf_pages_from_bytes(b"%PDF-1.5\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 48 >> endobj\n%%EOF") == 48
+    assert count_pdf_pages_from_bytes(b"%PDF-1.4\n3 0 obj << /Type /Page >> endobj\n4 0 obj << /Type /Page >> endobj\n%%EOF") == 2
+    with pytest.raises(ValueError, match="invalid_pdf_header"):
+        count_pdf_pages_from_bytes(b"NOT_A_PDF")
+
+
+def test_layout_page_verifier_rejects_corrupt_zip_missing_document_and_xml_entity_bomb() -> None:
+    import io
+    import zipfile
+    from multi_agent.layout_page_verifier import ERROR_INVALID_DOCX_ARCHIVE, verify_docx_page_budget_and_wps_compat
+
+    r_bad = verify_docx_page_budget_and_wps_compat(b"not-a-zip-stream")
+    assert r_bad["passed"] is False
+    assert ERROR_INVALID_DOCX_ARCHIVE in r_bad["errorCodes"]
+
+    r_nodoc = verify_docx_page_budget_and_wps_compat(_build_synthetic_docx_bytes(include_document=False))
+    assert r_nodoc["passed"] is False
+    assert ERROR_INVALID_DOCX_ARCHIVE in r_nodoc["errorCodes"]
+
+    bomb_buf = io.BytesIO()
+    with zipfile.ZipFile(bomb_buf, "w") as zf:
+        zf.writestr("word/document.xml", '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><w:document/>')
+    r_bomb = verify_docx_page_budget_and_wps_compat(bomb_buf.getvalue())
+    assert r_bomb["passed"] is False
+    assert ERROR_INVALID_DOCX_ARCHIVE in r_bomb["errorCodes"]
+
+
+def test_layout_page_verifier_accepts_filesystem_path_input(tmp_path: Path) -> None:
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    docx_bytes = _build_synthetic_docx_bytes()
+    docx_file = tmp_path / "01_参赛调查报告正本卷.docx"
+    docx_file.write_bytes(docx_bytes)
+    r_path = verify_docx_page_budget_and_wps_compat(docx_file)
+    r_mem = verify_docx_page_budget_and_wps_compat(docx_bytes)
+    assert r_path["passed"] is True
+    assert r_path["effectivePageCount"] == r_mem["effectivePageCount"]
+
+
+def test_submission_bundle_rules_mounts_optional_wps_layout_check_and_blocks_66_page_docx() -> None:
+    from multi_agent.submission_bundle_rules import (
+        audit_dual_volume_submission_manifest,
+        build_dual_volume_submission_manifest,
+    )
+
+    clean_docx = _build_synthetic_docx_bytes()
+    mf_ok = build_dual_volume_submission_manifest(
+        title="社区养老助餐服务满意度专题调查",
+        artifacts={
+            "main_report_docx": clean_docx,
+            "appendix_volume_docx": b"PK-appendix",
+            "roadshow_deck_pptx": b"PK-roadshow",
+            "defense_checklist_md": "# 防守手卡".encode("utf-8"),
+        },
+        main_volume_pages=48,
+        include_wps_layout_check=True,
+    )
+    assert mf_ok["wpsLayoutCheck"]["passed"] is True
+    aud_ok = audit_dual_volume_submission_manifest(mf_ok)
+    assert aud_ok["passed"] is True
+    assert aud_ok["wpsLayoutCheck"]["passed"] is True
+
+    over_xml = "".join(
+        f'<w:p><w:r><w:t>第{i + 1}页</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+        for i in range(67)
+    )
+    over_docx = _build_synthetic_docx_bytes(body_inner_xml=over_xml)
+    mf_over = build_dual_volume_submission_manifest(
+        title="社区养老助餐服务满意度专题调查",
+        artifacts={
+            "main_report_docx": over_docx,
+            "appendix_volume_docx": b"PK-appendix",
+            "roadshow_deck_pptx": b"PK-roadshow",
+            "defense_checklist_md": "# 防守手卡".encode("utf-8"),
+        },
+        main_volume_pages=52,
+        include_wps_layout_check=True,
+    )
+    assert mf_over["wpsLayoutCheck"]["passed"] is False
+    aud_over = audit_dual_volume_submission_manifest(mf_over)
+    assert aud_over["passed"] is False
+    assert "main_volume_page_budget_exceeded" in aud_over["errorCodes"]
+
+
+def test_live_node_editor_export_docx_passes_layout_page_verifier_end_to_end() -> None:
+    import base64
+    import json
+    import shutil
+    import subprocess
+    from multi_agent.layout_page_verifier import verify_docx_page_budget_and_wps_compat
+
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    fe_dir = Path(__file__).resolve().parents[2] / "frontend"
+    js_code = (
+        "import { buildRichDemoPack } from './lib/agent/rich-study.ts';"
+        "import { buildDocx } from './lib/editor-export.ts';"
+        "const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=', 'base64'));"
+        "const pack = await buildRichDemoPack('城市社区助餐服务的使用体验、满意度与持续使用意愿调查');"
+        "const r = { ...pack.report }; delete r.coverImage; delete r.frameImage;"
+        "const blob = await buildDocx(r, undefined, async () => png);"
+        "console.log(JSON.stringify({ b64: Buffer.from(await blob.arrayBuffer()).toString('base64') }));"
+    )
+    proc = subprocess.run(
+        [node_bin, "--experimental-strip-types", "--input-type=module", "-e", js_code],
+        cwd=str(fe_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=True,
+    )
+    docx_bytes = base64.b64decode(json.loads(proc.stdout)["b64"])
+    res = verify_docx_page_budget_and_wps_compat(docx_bytes)
+    assert res["passed"] is True, res
+    assert 35 <= res["effectivePageCount"] <= 62
+    assert res["wpsCompat"]["updateFieldsEnabled"] is True
+    assert res["wpsCompat"]["explicitUpdateFieldsTrue"] is True
+    assert res["wpsCompat"]["a4PortraitCompliant"] is True
+    assert res["wpsCompat"]["cjkFontFallbackComplete"] is True
+    assert res["wpsCompat"]["repeatHeaderCoveragePct"] == 100.0

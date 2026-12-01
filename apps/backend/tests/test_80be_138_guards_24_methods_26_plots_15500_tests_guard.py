@@ -1208,7 +1208,8 @@ def test_readiness138_citation_provenance_ten_piece_bundle_and_preflight_lazy_cl
         suite_path = FRONTEND_DIR / "tests" / "studio-tools-and-defense-docx-hygiene-guard.test.mjs"
         src = suite_path.read_text(encoding="utf-8")
         assert "citation-provenance-card" in src
-        assert "totalTests >= 198" in src
+        m_tot = re.search(r"totalTests\s*>=\s*(\d+)", src)
+        assert m_tot is not None and int(m_tot.group(1)) >= 198
         assert "CI-FE-30.198" in src and "CI-FE-30.202" in src
         assert len(re.findall(r"\b(?:test|it)\s*\(", src)) >= 158
         return

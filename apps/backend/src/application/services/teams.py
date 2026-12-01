@@ -1,6 +1,7 @@
 import time
 from sqlalchemy import func, select
-from infrastructure.settings import normalize_email
+from application.services.quotas import TeamQuotaService
+from infrastructure.settings import is_admitted_account, normalize_email
 from shared.errors import ApiError
 from shared.contracts import uuid_string
 from infrastructure.database.models import User, Team, Member
@@ -8,6 +9,7 @@ from infrastructure.database.models import User, Team, Member
 MAX_TEAM_MEMBERS = 6
 PRESENCE_TTL_SECONDS = 180
 VALID_PRESENCE_STATUSES = ('online', 'writing', 'offline')
+ASSIGNABLE_MEMBER_ROLES = ('editor', 'reviewer', 'advisor', 'viewer')
 
 
 class TeamService:
@@ -15,6 +17,7 @@ class TeamService:
     def __init__(self, *, settings, membership):
         self.settings = settings
         self.membership = membership
+        self.quotas = TeamQuotaService(settings=settings, membership=membership)
         self._presence: dict[tuple[str, str], dict] = {}
 
     def teams(self, *, user, session):
@@ -70,11 +73,11 @@ class TeamService:
             email = normalize_email(data['email'])
         except ValueError:
             raise ApiError() from None
-        if data['role'] not in ('editor', 'reviewer', 'viewer'):
+        if data['role'] not in ASSIGNABLE_MEMBER_ROLES:
             raise ApiError()
         other = session.execute(select(User).where(User.email == email)).scalar_one_or_none()
-        # Only admitted accounts join a team: listed addresses, or accounts registered by invitation code.
-        if other is None or (email not in self.settings.invited_emails and other.invite_id is None):
+        # Only admitted accounts join a team: listed addresses, invitation-code accounts, or enabled *.edu.cn accounts.
+        if other is None or not is_admitted_account(self.settings, email, other.invite_id):
             raise ApiError(404, 'not_found', '账号不可添加。')
         member = session.get(Member, (team_id, other.id))
         if member and member.role == 'owner':
@@ -103,3 +106,12 @@ class TeamService:
         session.delete(member)
         session.commit()
         return None
+
+    def credits(self, *, team_id: str, user, session):
+        return self.quotas.get_credits(team_id=team_id, user=user, session=session)
+
+    def redeem_credits(self, *, team_id: str, user, session, data):
+        return self.quotas.redeem_code(team_id=team_id, user=user, session=session, data=data)
+
+    def ledger_credits(self, *, team_id: str, user, session, data):
+        return self.quotas.record_ledger_operation(team_id=team_id, user=user, session=session, data=data)
