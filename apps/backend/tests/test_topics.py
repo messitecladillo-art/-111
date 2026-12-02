@@ -102,6 +102,28 @@ def test_packaged_corpus_tamper_or_missing_file_cannot_start(monkeypatch):
         topics.load_corpus()
 
 
+@pytest.mark.parametrize(("pattern_id", "approved"), [
+    ("p01-campus-food", "一餐的距离——校园餐食可达性与价格体验研究"),
+    ("p03-campus-digital", "学生使用校园数字服务时的办事障碍研究"),
+])
+def test_model_proposals_use_the_packaged_naming_guidance_and_preserve_approved_titles(pattern_id, approved):
+    corpus = topics.load_corpus()
+    candidate = next(row for row in corpus["catalog"]["patterns"] if row["id"] == pattern_id)
+    prompt, sources, _, _ = topics.build_prompt(profile(region="", city=""), [candidate], corpus, approved)
+    instructions, raw_material = prompt.split("资料JSON：", 1)
+    assert topics.active_title_skill().prompt() in instructions
+    assert "已有题目获得用户认可时保持原文" in instructions
+    assert "直接研究题名都可以" in instructions
+    assert "没有确定的人群、城市、方法和样本量不写成既定事实" in instructions
+    material = json.loads(raw_material)
+    assert material["goal"] == approved
+    assert material["teamClaims"]["city"] == ""
+    returned = output(pattern_id, next(iter(sources)))
+    returned["items"][0]["title"] = approved
+    result = topics.parse_result(json.dumps(returned, ensure_ascii=False), [pattern_id], sources)
+    assert result["items"][0]["title"] == approved
+
+
 def test_sources_coverage_and_prompts_preserve_limits_and_never_claim_award_training():
     corpus = topics.load_corpus()
     sources = {s["id"]: s for s in corpus["sources"]["sources"]}

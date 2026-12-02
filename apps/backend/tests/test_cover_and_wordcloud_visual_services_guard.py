@@ -544,7 +544,7 @@ def test_cover_assemble_deterministic_byte_for_byte_output(shared_visual_artifac
         ),
         (
             {"title": "社区助餐人工智能大语言模型教学模拟市场调查与统计分析报告"},
-            lambda s: "大语言模型" not in s["mainTitle"] and "教学模拟" not in s["mainTitle"] and "市场调查与统计分析报告" not in s["mainTitle"],
+            lambda s: s["mainTitle"] == "社区助餐人工智能大语言模型教学模拟市场调查与统计分析报告",
         ),
         (
             {"title": "县域消费调查", "competitionName": "“正大杯”第十七届全国大学生市场调查与分析大赛"},

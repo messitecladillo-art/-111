@@ -13,7 +13,7 @@ import { assertTrueVector } from './svg-safety.ts';
 import { diagramSnapshotSVG, isDiagramMethod } from './diagram-figures.ts';
 import { canChart, conformalCalibrationPlot, forestPlot, ipaPlot, kanoQuadrantPlot, methodFigure, mirroredGroupComparePlot, psmLovePlot } from './method-figures.ts';
 import { renderResourceLibraryReportSvg } from './resource-library/snapshot-vector-bridge.ts';
-import type { FigureInk } from './figure-palette.ts';
+import { wordCloudInk, type FigureInk } from './figure-palette.ts';
 import { categoryOrder, crosstabOrder, groupRows } from './report-tables.ts';
 import { normalizeAcademicPunctuation } from './typography.ts';
 
@@ -656,7 +656,7 @@ export function svgSize(svg: string): { width: number; height: number } {
 export async function figureSVG(r: ResultSnapshot, column: number, ink: FigureInk): Promise<string> {
   const libSvg = renderResourceLibraryReportSvg(r, ink);
   if (libSvg) return libSvg;
-  if (isDiagramMethod(r.method)) return assertTrueVector(diagramSnapshotSVG(r, ink));
+  if (isDiagramMethod(r.method)) return assertTrueVector(diagramSnapshotSVG(r, r.method === 'wordcloud' ? await wordCloudInk(ink) : ink));
   return planSVG(figurePlan(r, column, ink));
 }
 

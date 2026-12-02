@@ -47,6 +47,8 @@ BUILTIN_SHAPES = (
     "drone_wing",
     "paw_care",
     "museum_arch",
+    "care_bowl",
+    "transit_bus",
 )
 AXES = ("auto", "persona", "artifact")
 _MASK_NAME_RE = re.compile(r"^[a-z0-9_]{2,40}$")
@@ -62,9 +64,9 @@ FONT_CANDIDATES = (
 )
 
 PALETTE_PRESETS: dict[str, tuple[str, ...]] = {
-    "teal": ("#0F766E", "#182634", "#155E63", "#B5802A", "#A65A3A", "#2B6A6C", "#334155"),
-    "blue": ("#234E80", "#182232", "#1E6091", "#B5802A", "#9E4747", "#2F6690", "#334155"),
-    "burgundy": ("#8A3449", "#1F2430", "#6D2E46", "#B5802A", "#23576E", "#9C4A5B", "#334155"),
+    "teal": ("#0F766E", "#124F4E", "#155E63", "#346D68"),
+    "blue": ("#234E80", "#183755", "#1E6091", "#2F6690"),
+    "burgundy": ("#8A3449", "#56283B", "#6D2E46", "#914557"),
 }
 
 STOPWORDS = frozenset((
@@ -129,13 +131,15 @@ def associate_topic_silhouettes(topic: str) -> list[dict]:
             ("persona", "elder_portrait", "elder_portrait", "银发长者温和侧影", "代际数字反哺与社区照护诉求"),
             ("artifact", "smart_watch", "smart_watch", "智能健康监测手表轮廓", "设备交互体验与功能改进建言"),
         ]
-    elif has_elder or has_dining:
-        artifact_shape = "smart_watch" if has_watch else "heart"
-        artifact_concept = "smart_watch" if has_watch else "care_bowl"
-        artifact_label = "智能健康监测手表轮廓" if has_watch else "社区温情助餐关怀轮廓"
+    elif has_dining:
         pairs = [
             ("persona", "elder_portrait", "elder_portrait", "银发长者温和侧影", "长者群体照护与适老服务诉求"),
-            ("artifact", artifact_shape, artifact_concept, artifact_label, "服务流程与品质改进建言"),
+            ("artifact", "care_bowl", "care_bowl", "带盖餐盘轮廓", "供餐时段与餐品体验"),
+        ]
+    elif re.search(r"公交|巴士|接驳|校车|通勤车|公共交通|班车|客运", clean):
+        pairs = [
+            ("persona", "city_skyline", "commuter", "通勤场景", "乘客需求"),
+            ("artifact", "transit_bus", "transit_bus", "接驳巴士轮廓", "乘车体验与班次安排"),
         ]
     elif has_watch:
         pairs = [
@@ -217,12 +221,13 @@ def _hex_to_rgb(value: str) -> tuple[int, int, int]:
 
 def _ensure_contrast_on_white(hex_color: str) -> str:
     """Darken overly pale colors so every word remains crisp on pure #FFFFFF."""
-    r, g, b = _hex_to_rgb(hex_color)
-    luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    if luminance <= 178:
-        return f"#{r:02X}{g:02X}{b:02X}"
-    scale = 165.0 / max(luminance, 1.0)
-    return f"#{max(0, min(255, int(r * scale))):02X}{max(0, min(255, int(g * scale))):02X}{max(0, min(255, int(b * scale))):02X}"
+    rgb = _hex_to_rgb(hex_color)
+    while True:
+        linear = [v / 3294.6 if v <= 10 else ((v / 255 + .055) / 1.055) ** 2.4 for v in rgb]
+        luminance = sum(v * w for v, w in zip(linear, (.2126, .7152, .0722)))
+        if 1.05 / (.05 + luminance) >= 4.5:
+            return "#%02X%02X%02X" % rgb
+        rgb = tuple(int(channel * .94) for channel in rgb)
 
 
 def _resolve_palette(data: dict) -> tuple[str, ...]:
@@ -231,20 +236,24 @@ def _resolve_palette(data: dict) -> tuple[str, ...]:
     custom = data.get("palette")
     if isinstance(custom, dict):
         extracted = []
-        for key in ("primary", "secondary", "opposite"):
+        for key in ("primary", "secondary"):
             val = custom.get(key)
             if isinstance(val, str) and _HEX_COLOR_RE.fullmatch(val.strip()):
                 extracted.append(_ensure_contrast_on_white(val.strip()))
         if extracted:
-            return tuple(extracted + [c for c in base if c.upper() not in {x.upper() for x in extracted}])
+            primary = _hex_to_rgb(extracted[0])
+            secondary = _hex_to_rgb(extracted[-1])
+            dark = tuple(round(channel * .76) for channel in primary)
+            blend = tuple(round((a + b) / 2) for a, b in zip(primary, secondary))
+            return (extracted[0], "#%02X%02X%02X" % dark, "#%02X%02X%02X" % blend, extracted[-1])
     if isinstance(custom, list):
         extracted = [
             _ensure_contrast_on_white(item.strip())
             for item in custom[:8]
             if isinstance(item, str) and _HEX_COLOR_RE.fullmatch(item.strip())
         ]
-        if len(extracted) >= 2:
-            return tuple(extracted + base[:3])
+        if extracted:
+            return tuple(extracted)
     return tuple(base)
 
 
@@ -270,6 +279,14 @@ def _choose_shape(requested: str | None, axis: str, topic: str, words: list[str]
         raise ApiError(422, "invalid_shape", "不支持的词云轮廓类型。")
 
     joined = topic + " " + " ".join(words[:30])
+    if axis != "persona":
+        for candidate in (topic, " ".join(words[:30])):
+            if re.search(r"助餐|食堂|就餐|送餐|餐饮|晚餐|供餐|配餐", candidate):
+                return "care_bowl"
+            if re.search(r"公交|巴士|接驳|校车|通勤车|公共交通|班车|客运", candidate):
+                return "transit_bus"
+            if re.search(r"文博|博物馆|美术馆|文旅|景区|古镇|非遗", candidate):
+                return "museum_arch"
     has_elder = bool(re.search(r"银发|老年|老人|长者|养老|高龄|康养", joined))
     has_watch = bool(re.search(r"健康监测|智能穿戴|手表|手环|设备|监测仪", joined))
 
@@ -407,7 +424,20 @@ def _build_procedural_mask(shape: str, width: int = TARGET_WIDTH, height: int = 
     draw = ImageDraw.Draw(img)
     cx, cy = w * 0.5, h * 0.5
 
-    if shape == "circle":
+    if shape == "care_bowl":
+        draw.ellipse((w*.45,h*.08,w*.55,h*.20),fill=0)
+        draw.rectangle((w*.48,h*.17,w*.52,h*.24),fill=0)
+        draw.pieslice((w*.08,h*.21,w*.92,h*1.22),180,360,fill=0)
+        draw.polygon([(w*.02,h*.75),(w*.98,h*.75),(w*.86,h*.88),(w*.14,h*.88)],fill=0)
+        draw.rounded_rectangle((int(w*.34),int(h*.90),int(w*.66),int(h*.96)),radius=int(h*.025),fill=0)
+    elif shape == "transit_bus":
+        draw.polygon([(w*.04,h*.18),(w*.76,h*.18),(w*.85,h*.22),(w*.97,h*.55),(w*.97,h*.80),(w*.03,h*.80)],fill=0)
+        for x in (.08,.25,.42,.59):
+            draw.rectangle((w*x,h*.26,w*(x+.13),h*.43),fill=255)
+        for x in (.22,.77):
+            draw.ellipse((w*(x-.09),h*.66,w*(x+.09),h*.95),fill=0)
+            draw.ellipse((w*(x-.035),h*.76,w*(x+.035),h*.87),fill=255)
+    elif shape == "circle":
         rx, ry = w * 0.36, h * 0.45
         draw.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=0)
     elif shape == "capsule":
@@ -762,7 +792,7 @@ def _extract_frequencies(data: dict) -> dict[str, float]:
     if raw_text is None and isinstance(data.get("texts"), list):
         pieces = [bounded_text(t, 4000) for t in data["texts"][:600] if isinstance(t, str)]
         raw_text = "\n".join(pieces)
-    if isinstance(raw_text, str) and raw_text.strip():
+    if not freqs and isinstance(raw_text, str) and raw_text.strip():
         bounded_text(raw_text, MAX_RAW_TEXT_CHARS)
         with _JIEBA_LOCK:
             tokens = jieba.lcut(raw_text, cut_all=False)
@@ -863,7 +893,7 @@ def render_dense_wordcloud(data: dict, *, pairedBar: bool | None = None) -> dict
         relative_scaling=0.45,
         prefer_horizontal=0.88,
         collocations=False,
-        repeat=True,
+        repeat=False,
         margin=1,
         background_color="white",
         mode="RGB",
@@ -872,6 +902,14 @@ def render_dense_wordcloud(data: dict, *, pairedBar: bool | None = None) -> dict
     )
     wc.generate_from_frequencies(freqs)
     pil_hi = wc.to_image()
+    # Keep the real object's silhouette readable even for a handful of responses.
+    # A light paper tint uses the same allowed pixels as the word placement.
+    silhouette = Image.fromarray(255 - mask).resize(pil_hi.size, Image.Resampling.LANCZOS)
+    tint = tuple(round(255 * .90 + c * .10) for c in _hex_to_rgb(palette[0]))
+    backing = Image.new("RGB", pil_hi.size, "white")
+    backing.paste(tint, (0, 0, *pil_hi.size), silhouette)
+    ink_pixels = pil_hi.convert("L").point(lambda level: 255 if level < 255 else 0)
+    pil_hi = Image.composite(pil_hi.convert("RGB"), backing, ink_pixels)
 
     top_records: list[dict] = []
     if is_paired:

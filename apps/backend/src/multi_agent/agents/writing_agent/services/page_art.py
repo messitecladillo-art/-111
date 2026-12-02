@@ -142,8 +142,9 @@ _BANNED_UI_BRACKETS_RX = re.compile(r'[\u3010\u3011\u300c\u300d\u300e\u300f\[\]\
 
 
 def _normalize_ascii_quotes(raw_value: str) -> str:
-    paired = re.sub(r'"([^"]+)"', r'“\1”', raw_value)
-    return paired.replace('"', '')
+    cleaned = raw_value.translate(str.maketrans('「」『』', '“”‘’', '【】[]{}'))
+    paired = re.sub(r'"([^"]+)"', r'“\1”', cleaned)
+    return re.sub(r"'([^']+)'", r'‘\1’', paired.replace('"', ''))
 
 
 def derive_blind_safe_team_name(title: str = '') -> str:
@@ -166,18 +167,16 @@ def derive_blind_safe_team_name(title: str = '') -> str:
 
 
 def sanitize_blind_safe_team_name(team_name: str | None = None, fallback_title: str = '') -> str:
-    """Sanitizes a team name for strict blind-review compliance."""
-    raw = re.sub(r'^(?:参赛团队|参赛队伍|队伍名称|团队名称|团队|队伍)\s*[:：]?\s*', '', team_name or '')
-    raw = _BLIND_REVIEW_INSTITUTION_RX.sub('', _COVER_BANNED_META_RX.sub('', raw))
-    raw = re.sub(r'[\x00-\x1f\x7f"“”\'‘’《》\u3010\u3011\u300c\u300d\u300e\u300f\[\]()（）\s]', '', raw).strip()
-    cjk_only = re.sub(r'[^\u4e00-\u9fa5A-Za-z0-9]', '', raw)
-    if len(cjk_only) < 2:
+    """Keep the supplied team label, substituting an anonymous alias for identifying affiliations."""
+    name = re.sub(r'^(?:参赛团队|参赛队伍|队伍名称|团队名称|团队|队伍)\s*[:：]\s*', '', (team_name or '').strip())
+    personal_name = re.match(r'^(?:姓名|队长|成员|负责人)\s*[:：]', name) or (
+        re.fullmatch(r'[王李张刘陈杨黄赵吴周孙徐马朱胡林郭何高罗][\u3400-\u9fff]{1,2}', name)
+        and not name.endswith(('队', '组', '团', '社'))
+    )
+    placeholder = re.search(r'测试数据|测试样本|模拟样本|模拟数据|教学模拟|示例队名|样例队名', name)
+    if not name or placeholder or personal_name or _BLIND_REVIEW_INSTITUTION_RX.search(name):
         return derive_blind_safe_team_name(fallback_title)
-    if not re.search(r'(?:调研队|实践队|课题组|调研团|研学队|探索队|观察团|小分队|团队|小组)$', cjk_only):
-        if re.fullmatch(r'[\u4e00-\u9fa5]{2,3}', cjk_only):
-            return derive_blind_safe_team_name(fallback_title)
-        return f'{cjk_only[:8]}调研队'
-    return cjk_only[:14]
+    return re.sub(r'[\x00-\x1f\x7f]', ' ', _normalize_ascii_quotes(name)).strip() or derive_blind_safe_team_name(fallback_title)
 
 
 def normalize_cover_text_spec(spec: dict | None = None) -> dict:
@@ -188,16 +187,19 @@ def normalize_cover_text_spec(spec: dict | None = None) -> dict:
         raise ApiError()
     title_layout = layout_raw or 'horizontal'
 
-    comp_cleaned = re.sub(r'[“"\u300c\u300e]?正大杯[”"\u300d\u300f]?\s*第十七届', '“益普索杯”第十七届', _COVER_BANNED_META_RX.sub('', str(payload.get('competitionName') or '')))
+    comp_cleaned = _normalize_ascii_quotes(re.sub(r'[“"\u300c\u300e]?正大杯[”"\u300d\u300f]?\s*第十七届', '“益普索杯”第十七届', str(payload.get('competitionName') or '')))
     comp_raw = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', comp_cleaned)).strip()
-    competition_name = comp_raw[:48] if len(comp_raw) >= 6 else DEFAULT_COVER_COMPETITION_NAME
+    competition_name = comp_raw or DEFAULT_COVER_COMPETITION_NAME
 
-    title_raw = _normalize_ascii_quotes(_COVER_BANNED_META_RX.sub('', str(payload.get('title') or '')))
+    title_raw = _normalize_ascii_quotes(str(payload.get('title') or ''))
     title_clean = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', title_raw)).strip()
-    main_title = (title_clean or '社会民生与消费体验专题实证研究')[:52]
+    main_title = title_clean or '调查研究报告'
 
-    sub_raw = _normalize_ascii_quotes(_COVER_BANNED_META_RX.sub('', str(payload.get('subtitle') or '')))
-    subtitle = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', sub_raw)).strip()[:56]
+    sub_raw = _normalize_ascii_quotes(str(payload.get('subtitle') or ''))
+    subtitle = re.sub(r'\s+', ' ', re.sub(r'[\x00-\x1f\x7f]', ' ', sub_raw)).strip()
+    compound = re.fullmatch(r'(.+?)\s*——\s*(.+)', main_title)
+    if compound and (not subtitle or subtitle == compound[2].strip()):
+        main_title, subtitle = compound[1].strip(), compound[2].strip()
 
     team_name = sanitize_blind_safe_team_name(
         str(payload['teamName']) if payload.get('teamName') is not None else None,

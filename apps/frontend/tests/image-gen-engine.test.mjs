@@ -22,6 +22,7 @@ import {
 } from '../lib/page-art.ts';
 import * as policy from '../lib/agent/local-gateway-policy.ts';
 import * as engine from '../lib/agent/image-gen-engine.ts';
+import { frameworkArtPrompt, requestFrameworkArt } from '../lib/agent/framework-art.ts';
 
 const requireFromFrontend = createRequire(new URL('../package.json', import.meta.url));
 const localOrigin = 'http://127.0.0.1:3180';
@@ -78,6 +79,36 @@ function makeGatewayPostRequest(body, extraHeaders = {}) {
     body: JSON.stringify(body),
   });
 }
+
+test('approved research framework calls the configured local gateway once and receives normalized provider art', async () => {
+  const topic = '模拟校园食堂排队研究';
+  const prompt = frameworkArtPrompt({ ...createEditorContent(), title: topic }, '错峰用餐研究框架', {
+    nodes: [{ id: 'queue', label: '观察队列' }, { id: 'action', label: '比较行动' }],
+    edges: [{ id: 'flow', source: 'queue', target: 'action' }],
+  });
+  const providerPng = await sharp({ create: { width: 720, height: 480, channels: 3, background: '#bc8044' } }).png().toBuffer();
+  const env = { NODE_ENV: 'development', EVIX_ENABLE_LOCAL_MODEL_GATEWAY: '1', EVIX_LOCAL_MODEL_GATEWAY_ORIGIN: localOrigin,
+    IMAGE_GEN_BASE_URL: 'https://example.test/v1', OPENAI_API_KEY: 'synthetic-fixture-key' };
+  const { route, calls } = compileImageGenRoute(env, async (url, init) => {
+    assert.equal(url, 'https://example.test/v1/images/generations');
+    const upstream = JSON.parse(init.body);
+    assert.ok(upstream.prompt.startsWith(prompt));
+    assert.match(upstream.prompt, /只排印清单中的图题/u);
+    assert.doesNotMatch(upstream.prompt, /三十天试点|样本量为|KANO|高精中文排版铁律/u);
+    return Response.json({ data: [{ b64_json: providerPng.toString('base64') }] });
+  });
+  const status = await (await route.GET(new Request(localOrigin + '/api/agent/image-gen?purpose=research_framework',
+    { headers: { 'sec-fetch-site': 'same-origin', referer: localOrigin + '/', host: '127.0.0.1:3180' } }))).json();
+  assert.equal(status.localGenerationEnabled, true);
+  assert.equal(status.destinations.openai_compatible, 'https://example.test');
+  const art = await requestFrameworkArt({
+    prompt, modelId: 'gpt-image-2', resultId: 'simulated-workflow', accent: 'teal', signal: new AbortController().signal,
+  }, (_url, init) => route.POST(makeGatewayPostRequest(JSON.parse(init.body))));
+  assert.equal(calls.length, 1);
+  assert.equal(art.widthPx, 1280);
+  assert.equal(art.heightPx, 720);
+  assert.equal((await sharp(Buffer.from(art.data, 'base64')).metadata()).width, art.widthPx);
+});
 
 async function createLargeSyntheticRasterPng(width = 1024, height = 1536) {
   // Deterministic high-entropy pseudo-random gradient + blocks so raw PNG exceeds 1.1 MB before sharp optimization
@@ -649,17 +680,40 @@ test('generateTopicFeatureOverviewArt normalizes 16:9 sectionArt via sharp, bind
   assert.ok(placedSec?.blocks?.some(b => b.kind === 'chart' && b.evidenceId === liveOverview.snapshot.id));
 });
 
-test('Wave 7: zero simulation/AI leak on cover & notes, generateStructuredSummaryCardArt (4 slots, pure white), and generateDenseWordCloudArt', async () => {
+test('cover art direction follows the research object and keeps the exact competition fields', () => {
+  const cases = [
+    ['一餐的距离', '社区长者取餐与步行体验调查', /物件经过的空隙/u],
+    ['“知”在何处', '生成式人工智能学习平台的授权与隐私选择', /可见与遮挡/u],
+    ['一线生花', '城市青年的刺绣工艺体验与购买意愿', /纹理的方向/u],
+    ['船厂空间的更新与社区记忆', '', /器物轮廓/u],
+  ];
+  for (const [title, subtitle, expected] of cases) {
+    const fields = { title, subtitle, competitionName: '第九届海湾调查赛', teamName: '拾径' };
+    for (const prompt of [
+      engine.buildEmbeddedCoverPrompt(fields),
+      ...engine.COVER_CANDIDATE_PRESETS.map(p => engine.buildCoverCandidatePrompt({...fields, candidateId:p.id})),
+    ]) {
+      const copy = [...prompt.matchAll(/"([^"]+)"/gu)].map(m => m[1]);
+      assert.deepEqual(copy, [fields.competitionName, title, ...(subtitle ? [subtitle] : []), '参赛团队：拾径']);
+      assert.match(prompt, expected);
+      assert.match(prompt, /顶部赛事安全区与页脚队名安全区/u);
+      assert.doesNotMatch(prompt, /益普索杯|入户调查|老花镜|小龙虾|红虾|手绘山水/u);
+    }
+  }
+  assert.equal(engine.sanitizeEmpiricalCoverSubtitle(undefined), '');
+});
+
+test('Wave 7: preserve the supplied cover text, generateStructuredSummaryCardArt (4 slots, pure white), and generateDenseWordCloudArt', async () => {
   const REDLINE_LEAK_RX =
     /教学模拟|模拟数据|模拟样本|模拟记录|随机种子|算法合成|演练语料|机器生成|数据生成|人工智能|大语言模型|AI\s*生成|AIGC/iu;
 
-  // 1. Empirical subtitle sanitizer & buildGptIntegratedCoverPrompt scrub all simulation/AI disclaimers
+  // Explicit simulation provenance must never be rewritten as completed fieldwork.
   const scrubbedSub = engine.sanitizeEmpiricalCoverSubtitle(
     '基于 610 份教学模拟样本的调查报告（教学模拟数据，不作为实际调查结论）',
     '城市老年人智能健康监测设备体验调查',
   );
-  assert.doesNotMatch(scrubbedSub, REDLINE_LEAK_RX);
-  assert.match(scrubbedSub, /多阶段分层.*实证研究/u);
+  assert.equal(scrubbedSub, '基于 610 份教学模拟样本的调查报告（教学模拟数据，不作为实际调查结论）');
+  assert.doesNotMatch(scrubbedSub, /多阶段分层|实地入户/u);
 
   const coverPrompt = engine.buildGptIntegratedCoverPrompt({
     title: '城市老年人智能健康监测设备调查（教学模拟）',
@@ -674,9 +728,8 @@ test('Wave 7: zero simulation/AI leak on cover & notes, generateStructuredSummar
   assert.match(coverPrompt, /严禁使用死板机械的电脑印刷黑体或印刷宋体/u);
   assert.match(coverPrompt, /参赛团队：银发智守调研队/u);
   assert.doesNotMatch(coverPrompt, /市场调查与统计分析报告|#[0-9A-Fa-f]{6}/u);
-  for (const seg of quotedSegments) {
-    assert.doesNotMatch(seg, REDLINE_LEAK_RX, `Quoted cover text "${seg}" must contain zero simulation/AI words`);
-  }
+  assert.ok(quotedSegments.includes('城市老年人智能健康监测设备调查（教学模拟）'));
+  assert.ok(quotedSegments.includes('基于 610 份教学模拟样本的调查报告（AI 生成演练语料）'));
 
   // 2. Structured summary card prompts & live generation across all 4 prose slots on pure #FFFFFF canvas
   const pack = await buildDemoPack('城市老年人智能健康监测设备使用体验调查');
@@ -822,15 +875,13 @@ test('Wave 7.1: generateCoverCandidates & generateFrameCandidates return 3 disti
   );
   assert.equal(new Set(detCoverCands.candidates.map(c => c.coverImage.data)).size, 6, '6 visually distinct cover candidates');
   for (const c of detCoverCands.candidates) {
-    assert.doesNotMatch(c.prompt, /市场调查与统计分析报告|不作为实际调查结论|仅作演示|免责说明|正大杯.*第十七届/u);
+    assert.doesNotMatch(c.prompt, /多阶段分层.*实证研究|正大杯.*第十七届/u);
     assert.match(c.prompt, /“益普索杯”第十七届全国大学生市场调查与分析大赛/u);
     assert.match(c.prompt, /非板正艺术字/u);
     assert.match(c.prompt, /参赛团队：银发智守调研队/u);
     const candQuotes = [...c.prompt.matchAll(/"([^"]+)"/gu)].map(m => m[1]);
     assert.equal(candQuotes.length, 4, `${c.id} quotes competitionName + mainTitle + subTitle + teamLabel`);
-    for (const seg of candQuotes) {
-      assert.doesNotMatch(seg, REDLINE_LEAK_RX);
-    }
+    assert.ok(candQuotes.includes(draft.subtitle));
     assert.doesNotMatch(c.coverImage.note, REDLINE_LEAK_RX);
     assert.doesNotMatch(c.prompt, /#[0-9A-Fa-f]{6}/u, `${c.id} prompt contains zero raw #RRGGBB hex codes`);
   }

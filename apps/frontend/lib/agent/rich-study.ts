@@ -31,7 +31,6 @@ import {
   buildSummaryCardResultSnapshot,
   buildTopicFrameworkSpec,
   buildWordCloudResultSnapshot,
-  type CooccurrenceEntry,
   type MacroTrendPoint,
   type WordCloudEntry,
 } from '../diagram-figures.ts';
@@ -47,6 +46,8 @@ import { texProblem } from '../omml.ts';
 import { invert, samplingAdequacy } from '../psychometrics.ts';
 import { parseQuestionnaire, type DesignQuestion, type Questionnaire } from '../questionnaire.ts';
 import { datasetIdentity } from '../questionnaire-mapping.ts';
+import {buildTermMap} from '../topic-lab/network.ts';
+import {buildTermIndex} from '../topic-lab/terms.ts';
 import { type ReferenceEntry } from '../references.ts';
 import { linearRegression } from '../regression.ts';
 import { blueprintOutline } from '../report-blueprint.ts';
@@ -5341,73 +5342,10 @@ export async function computeRichDemoReport(
     if (s.length < 3 || s.length > 8) return fallback;
     return s;
   };
-  const derivePolicyCooccurrenceTags = (topicScope: string, policies: readonly string[]): string[] => {
-    if (/健康监测|智能穿戴|手环|血压|血糖|数字反哺|适老智能/u.test(topicScope)) {
-      return ['长者数字驿站', '家庭医生签约', '适老改造补贴', '银龄互助带教'];
-    }
-    if (/即时零售|闪电仓|前置仓|外卖|生鲜配送|同城急送/u.test(topicScope)) {
-      return ['县域商业行动', '骑手微停靠位', '阳光仓配溯源', '县乡村共同配送'];
-    }
-    if (/助餐|社区食堂|老年餐|长者食堂/u.test(topicScope)) {
-      return ['助餐梯度补贴', '长者阳光厨房', '中心热链配餐', '银龄结对送餐'];
-    }
-    if (/aigc|生成式|大模型|ai\s*学习|ai\s*工具|智能助手/iu.test(topicScope)) {
-      return ['课程分级清单', '真实引文核验', '本地脱敏沙箱', '启发导学工坊'];
-    }
-    if (/充电桩|新能源|停车|老旧小区|电网/u.test(topicScope)) {
-      return ['充电统建统管', '峰谷电价公示', '错峰共享公约', '桩体巡检溯源'];
-    }
-    const extracted = policies
-      .map(p => /“([^”建议由在请]{4,8})”/u.exec(p)?.[1]?.trim() ?? '')
-      .filter(w => w.length >= 4 && w.length <= 8);
-    return extracted.length >= 2 ? extracted.slice(0, 3) : ['服务准入目录', '社区驻点帮办', '双确认授权制'];
-  };
   const cleanBizKeywords = bp.keywords
     .filter(w => !METHOD_LABEL_IN_CLOUD_RX.test(w))
     .map(w => toCompleteCooccurrenceTerm(w, ''))
     .filter(Boolean);
-  const shortPolicyTags = derivePolicyCooccurrenceTags(`${bp.title} ${stim}`, bp.localGovernancePolicies);
-  const rawCoocCandidates: CooccurrenceEntry[] = [
-    // Cluster 0: 核心场景与对象簇
-    { word: toCompleteCooccurrenceTerm(stim, '核心服务实体'), weight: 52, category: '核心对象', cluster: 0 },
-    { word: toCompleteCooccurrenceTerm(bp.domainLabel, '民生服务场景'), weight: 46, category: '研究领域', cluster: 0 },
-    ...cleanBizKeywords.slice(0, 4).map((word, idx) => ({ word, weight: 42 - idx * 3, category: '核心议题', cluster: 0 })),
-    { word: '使用状态分流', weight: 30, category: '调查场景', cluster: 0 },
-    // Cluster 1: 采纳与质量理论簇
-    { word: '技术接受模型', weight: 45, category: '理论基础', cluster: 1 },
-    { word: '服务质量差距', weight: 41, category: '理论基础', cluster: 1 },
-    { word: '知觉行为控制', weight: 37, category: '理论基础', cluster: 1 },
-    { word: '创新扩散理论', weight: 33, category: '理论基础', cluster: 1 },
-    { word: toCompleteCooccurrenceTerm(bp.conversionConstruct, '持续使用倾向'), weight: 31, category: '采纳倾向', cluster: 1 },
-    { word: '试行报名意向', weight: 28, category: '采纳倾向', cluster: 1 },
-    // Cluster 2: 多维感知与痛点簇
-    ...bp.subscales.map((s, idx) => ({
-      word: toCompleteCooccurrenceTerm(s.name, ['核心履约品质', '规则信息透明', '稳定响应保障'][idx] ?? `体验维度${idx + 1}`),
-      weight: 44 - idx * 3,
-      category: '潜变量构念',
-      cluster: 2,
-    })),
-    ...bp.subscales.flatMap(s => s.items).slice(0, 2).map((it, idx) => ({
-      word: toCompleteCooccurrenceTerm(it.short, ['操作流程便捷', '条款说明清晰'][idx] ?? '关键服务细节'),
-      weight: 32 - idx * 2,
-      category: '体验维度',
-      cluster: 2,
-    })),
-    { word: toCompleteCooccurrenceTerm(bp.overallSatConstruct, '总体满意度'), weight: 30, category: '体验绩效', cluster: 2 },
-    // Cluster 3: 协同支持与政策簇
-    { word: toCompleteCooccurrenceTerm(bp.mechanismScaleName, '启发式协同支持'), weight: 43, category: '作用机制', cluster: 3 },
-    { word: '分步启发引导', weight: 36, category: '协同边界', cluster: 3 },
-    { word: '本人知情确认', weight: 34, category: '协同边界', cluster: 3 },
-    { word: '权责边界透明', weight: 29, category: '协同边界', cluster: 3 },
-    ...shortPolicyTags.slice(0, 3).map((polWord, idx) => ({ word: polWord, weight: 27 - idx * 2, category: '政策工具', cluster: 3 })),
-  ];
-  const seenCoocWords = new Set<string>();
-  const coocEntries = rawCoocCandidates.filter(entry => {
-    const norm = entry.word.trim().toLowerCase();
-    if (!norm || METHOD_LABEL_IN_CLOUD_RX.test(entry.word) || seenCoocWords.has(norm)) return false;
-    seenCoocWords.add(norm);
-    return true;
-  });
   const deriveResearchSubjectSpec = (
     topicScope: string,
     bpTitle: string,
@@ -5415,7 +5353,6 @@ export async function computeRichDemoReport(
   ): {
     researchSubject: string;
     roadmapTitle: string;
-    coocTitle: string;
     theories: readonly string[];
   } => {
     if (/健康监测|智能穿戴|手环|血压|血糖|数字反哺|适老智能/u.test(topicScope)) {
@@ -5423,7 +5360,6 @@ export async function computeRichDemoReport(
       return {
         researchSubject,
         roadmapTitle: '城市老年人智能健康监测采纳与代际数字反哺研究技术路线图',
-        coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
         theories: ['技术接受模型', '服务质量差距', '知觉行为控制', '代际文化反哺'],
       };
     }
@@ -5432,7 +5368,6 @@ export async function computeRichDemoReport(
       return {
         researchSubject,
         roadmapTitle: `${researchSubject}调查研究技术路线图`,
-        coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
         theories: ['技术接受模型', '服务质量差距', '期望确认理论', '知觉行为控制'],
       };
     }
@@ -5441,7 +5376,6 @@ export async function computeRichDemoReport(
       return {
         researchSubject,
         roadmapTitle: `${researchSubject}调查研究技术路线图`,
-        coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
         theories: ['服务质量差距', '知觉行为控制', '社会支持理论', '技术接受模型'],
       };
     }
@@ -5450,7 +5384,6 @@ export async function computeRichDemoReport(
       return {
         researchSubject,
         roadmapTitle: `${researchSubject}调查研究技术路线图`,
-        coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
         theories: ['技术接受模型', '知觉行为控制', '自主学习理论', '创新扩散理论'],
       };
     }
@@ -5459,7 +5392,6 @@ export async function computeRichDemoReport(
       return {
         researchSubject,
         roadmapTitle: `${researchSubject}调查研究技术路线图`,
-        coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
         theories: ['服务质量差距', '公共池塘治理', '技术接受模型', '知觉行为控制'],
       };
     }
@@ -5483,23 +5415,27 @@ export async function computeRichDemoReport(
     return {
       researchSubject,
       roadmapTitle: `${researchSubject}调查研究技术路线图`,
-      coocTitle: `${researchSubject}文献与核心构念共现聚类网络图`,
       theories: genericTheories,
     };
   };
 
   const subjectSpec = deriveResearchSubjectSpec(`${bp.title} ${stim}`, bp.title, stim);
-  const coocSnap = await buildCooccurrenceResultSnapshot({
-    id: `rich-cooccurrence-${bp.slug}`,
-    title: subjectSpec.coocTitle,
-    words: coocEntries,
-    clusterLabels: ['核心场景与对象簇', '采纳与质量理论簇', '多维感知与痛点簇', '协同支持与政策簇'],
-    classification: resolvedClass,
-    sourceName: source.sourceName,
-    sourceHash: source.sourceHash,
-  });
-  const litTarget = targetSection(appendRegisteredResult(content, { result: coocSnap }), 'intro.literature');
-  content = placeResult(litTarget.content, coocSnap.id, { sectionId: litTarget.sectionId, exhibits: ['chart'] }).content;
+  const titles=(content.references ?? []).filter(r=>r.verification==='verified' && ['J','M','D','C'].includes(r.type));
+  if (titles.length) {
+    const records = titles.map(r=>({id:r.id,title:r.title,authors:r.authors,year:null,source:r.source,
+      keywords:[],keywordsPlus:[],abstract:'',citations:null,doi:r.doi,refs:[],refLabels:[],format:'library' as const}));
+    const index=buildTermIndex(records,{source:'title'});
+    const map=buildTermMap(index,{maxTerms:32,minDf:1,maxLinks:496});
+    const coocSnap=await buildCooccurrenceResultSnapshot({
+      id:'rich-cooccurrence-'+bp.slug,title:subjectSpec.researchSubject+'：所引文献题名词项共现',
+      words:map.nodes.map(n=>({word:n.label,weight:n.df,cluster:n.cluster})),
+      links:map.links.map(l=>({source:map.nodes[l.a].label,target:map.nodes[l.b].label,strength:l.count})),
+      documentCount:records.length,classification:resolvedClass,sourceName:'参考文献表中已核对的期刊、专著与学位或会议文献题名',
+      sourceHash:await digestText(JSON.stringify(records.map(r=>[r.id,r.title]))),
+    });
+    const litTarget=targetSection(appendRegisteredResult(content,{result:coocSnap}),'intro.literature');
+    content=placeResult(litTarget.content,coocSnap.id,{sectionId:litTarget.sectionId,exhibits:['chart']}).content;
+  }
 
   const fwSpec = buildTopicFrameworkSpec({
     topic: subjectSpec.researchSubject,
@@ -5794,288 +5730,53 @@ export async function computeRichDemoReport(
 
   applyDedupedInsert(multiBundle.insert);
 
-  // Wave-7.4 Dual-Axis Silhouette Word Clouds (`research-themed-wordcloud` Skill):
-  //   (1) Axis A Persona / Audience Care Demands (`rich-wordcloud-persona-${bp.slug}`) -> elder_portrait.png silhouette
-  //   (2) Axis B Artifact / Device Interaction & Q32 Feedback (`rich-wordcloud-${bp.slug}`) -> smart_watch.png silhouette
-  type WordCloudShapeOpt = NonNullable<Parameters<typeof buildWordCloudResultSnapshot>[0]['shape']>;
-  const dedupeCloudWords = (entries: readonly WordCloudEntry[]): WordCloudEntry[] => {
-    const seen = new Set<string>();
-    const out: WordCloudEntry[] = [];
-    for (const item of entries) {
-      const w = item.word
-        .trim()
-        .replace(/[「」『』“”"'（）()[\]【】]/gu, '')
-        .replace(/人工智能|大语言模型|AI\s*生成|AIGC|教学模拟|模拟数据|模拟样本|模拟记录/giu, '')
-        .trim();
-      if (w.length < 2 || METHOD_LABEL_IN_CLOUD_RX.test(w)) continue;
-      const key = w.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({ word: w, weight: Math.min(68, Math.max(8, Math.round(item.weight))), category: item.category ?? '核心诉求' });
-      if (out.length >= 56) break;
-    }
-    const rawSum = out.reduce((s, e) => s + e.weight, 0);
-    if (rawSum <= 2800) return out;
-    const scale = 2600 / rawSum;
-    return out.map(e => ({ ...e, weight: Math.max(6, Math.round(e.weight * scale)) }));
-  };
-
-  const openCloudCandidates = rawOpenTerms.rows
-    .filter(r => !MODAL_OPEN_STOPWORD_RX.test(r.term.trim()))
-    .slice(0, 18)
-    .map((r, idx) => ({
-      word: r.term.trim(),
-      weight: Math.min(68, Math.max(46 - idx * 2, Math.round(r.count * 0.6))),
-      category: distinctMap.get(r.term) ?? '主动建言诉求',
-    }));
-
-  const deriveDualAxisWordCloudSpec = (
-    topicScope: string,
-    targetStim: string,
-  ): {
-    personaTitle: string;
-    personaShape: WordCloudShapeOpt;
-    personaWords: WordCloudEntry[];
-    artifactTitle: string;
-    artifactShape: WordCloudShapeOpt;
-    artifactBoostWords: WordCloudEntry[];
-  } => {
-    if (/健康监测|智能穿戴|手环|血压|血糖|数字反哺|适老智能/u.test(topicScope)) {
-      const personaRaw: Array<[string, string]> = [
-        ['代际数字反哺', '代际支持'], ['分步启发演示', '代际支持'], ['本人知情确认', '权责边界'], ['长者数字驿站', '社区载体'],
-        ['家庭医生签约', '基层医养'], ['居家慢病安心', '照护诉求'], ['子女耐心带教', '代际支持'], ['独居空巢关怀', '照护诉求'],
-        ['亲属共享边界', '权责边界'], ['随时撤回授权', '权责边界'], ['适老改造补贴', '政策扶持'], ['银龄互助结对', '社区载体'],
-        ['拒绝越权代办', '权责边界'], ['自主操作信心', '心理认同'], ['社区驻点帮办', '社区载体'], ['规则事先透明', '权责边界'],
-        ['夜间应急兜底', '照护诉求'], ['床头三步指引', '适老辅导'], ['基层网格随访', '基层医养'], ['健康自主管理', '心理认同'],
-        ['手把手慢速教', '代际支持'], ['血压日常看护', '照护诉求'], ['心率波动提醒', '照护诉求'], ['邻里同伴示范', '社区载体'],
-        ['隐私范围可控', '权责边界'], ['高龄友善沟通', '适老辅导'], ['社康中心联动', '基层医养'], ['子女远程陪伴', '代际支持'],
-        ['知情双签确认', '权责边界'], ['街道便民专窗', '社区载体'], ['慢病随访档案', '基层医养'], ['跨越数字鸿沟', '心理认同'],
-        ['减少误触顾虑', '心理认同'], ['跌倒及时响应', '照护诉求'], ['长者自主决策', '权责边界'], ['周末亲情辅导', '代际支持'],
-        ['志愿者入户教', '社区载体'], ['睡眠节律看护', '照护诉求'], ['血糖日常记录', '照护诉求'], ['社区健康讲堂', '社区载体'],
-        ['低门槛试戴包', '政策扶持'], ['安心居家养老', '照护诉求'], ['家属知情协同', '代际支持'], ['尊重长者意愿', '权责边界'],
-        ['基层医养衔接', '基层医养'], ['银发友好社区', '社区载体'], ['适老服务可及', '政策扶持'], ['应急联络直通', '照护诉求'],
-      ];
-      const artifactRaw: Array<[string, string]> = [
-        ['大字高反差屏', '界面显示'], ['离线语音播报', '语音交互'], ['启动指引简明', '操作引导'], ['读数醒目清晰', '界面显示'],
-        ['蓝牙自动同步', '连接续航'], ['长效续航待机', '连接续航'], ['一键紧急求助', '安全守护'], ['历史曲线查阅', '数据复盘'],
-        ['方言分步语音', '语音交互'], ['实体按键防滑', '硬件体验'], ['磁吸充电便捷', '连接续航'], ['佩戴亲肤透气', '硬件体验'],
-        ['光电心率校准', '传感精度'], ['血压袖带贴合', '传感精度'], ['异常阈值复核', '传感精度'], ['误报过滤降噪', '安全守护'],
-        ['屏幕常亮可读', '界面显示'], ['夜间柔光背光', '界面显示'], ['无广告纯净页', '操作引导'], ['免繁琐验证码', '操作引导'],
-        ['首次配对简化', '连接续航'], ['健康周报打印', '数据复盘'], ['生活防水免摘', '硬件体验'], ['表带松紧易调', '硬件体验'],
-        ['低电量语音提', '连接续航'], ['断网本地缓存', '数据复盘'], ['字号档位可调', '界面显示'], ['图标直观易认', '界面显示'],
-        ['收费明细前置', '规则公示'], ['售后换新保障', '规则公示'], ['固件静默升级', '连接续航'], ['定位精度稳定', '安全守护'],
-        ['血氧脉搏同测', '传感精度'], ['睡眠步数简报', '数据复盘'], ['吃药整点震动', '日常提醒'], ['单屏三项核心', '界面显示'],
-        ['关闭复杂弹窗', '操作引导'], ['防误触锁屏键', '硬件体验'], ['播报音量洪亮', '语音交互'], ['七天超长待机', '连接续航'],
-      ];
-      return {
-        personaTitle: '银发群体代际数字反哺与社区照护诉求词云图',
-        personaShape: 'heart',
-        personaWords: personaRaw.map(([word, category], idx) => ({ word, weight: Math.max(14, 96 - idx * 2), category })),
-        artifactTitle: '智能健康监测设备交互体验与功能改进建言词云图',
-        artifactShape: 'shield',
-        artifactBoostWords: artifactRaw.map(([word, category], idx) => ({ word, weight: Math.max(12, 84 - idx * 2), category })),
-      };
-    }
-    if (/即时零售|闪电仓|前置仓|外卖|生鲜配送|同城急送/u.test(topicScope)) {
-      const personaRaw: Array<[string, string]> = [
-        ['县域家庭急购', '消费场景'], ['夜间应急买药', '消费场景'], ['缺货本人确认', '权责边界'], ['拒绝擅自换货', '权责边界'],
-        ['骑手微停靠位', '属地协同'], ['县域商业行动', '属地协同'], ['县乡村共同配', '属地协同'], ['老旧小区上楼', '履约诉求'],
-        ['宝妈生鲜补货', '消费场景'], ['熟人社区信任', '信任基础'], ['售后当面核验', '权责边界'], ['雨雪天气体谅', '骑手协同'],
-        ['乡镇延伸覆盖', '属地协同'], ['配送礼貌沟通', '骑手协同'], ['明码实价安心', '信任基础'], ['邻里拼单互助', '消费场景'],
-        ['长辈代买药品', '消费场景'], ['节假日保供稳', '履约诉求'], ['门店驻点自提', '属地协同'], ['隐私号码保护', '权责边界'],
-        ['超时如实告知', '骑手协同'], ['退换免跑腿费', '权责边界'], ['本地商超联动', '属地协同'], ['生鲜足斤足两', '信任基础'],
-        ['冷热分袋卫生', '履约诉求'], ['消费维权直通', '权责边界'], ['返乡青年习惯', '消费场景'], ['县城十分钟圈', '属地协同'],
-        ['家庭日常囤货', '消费场景'], ['骑手安全护航', '骑手协同'], ['夜间值守药房', '属地协同'], ['事前知情同意', '权责边界'],
-        ['差价透明退补', '信任基础'], ['订单异常提醒', '履约诉求'], ['零门槛退换权', '权责边界'], ['街镇便民驿站', '属地协同'],
-      ];
-      const artifactRaw: Array<[string, string]> = [
-        ['冷链保温冰袋', '仓配包装'], ['防压防洒封口', '仓配包装'], ['实时库存校准', '系统交互'], ['临期效期醒目', '商品品控'],
-        ['打包干湿分离', '仓配包装'], ['缺货弹窗确认', '系统交互'], ['骑手轨迹实况', '系统交互'], ['免凑单透明费', '计费规则'],
-        ['破损极速秒赔', '售后保障'], ['拣货视频溯源', '商品品控'], ['电子小票明细', '计费规则'], ['温控箱体消毒', '仓配包装'],
-        ['易碎品缓冲垫', '仓配包装'], ['分步取货指引', '系统交互'], ['出库扫码复核', '商品品控'], ['预计送达准点', '履约时效'],
-        ['生鲜净菜封装', '商品品控'], ['汤汁双层密封', '仓配包装'], ['售后一键上传', '售后保障'], ['满减规则直观', '计费规则'],
-        ['商品实拍主图', '商品品控'], ['生产日期前置', '商品品控'], ['冰品独立铝箔', '仓配包装'], ['智能取餐柜格', '履约时效'],
-      ];
-      return {
-        personaTitle: '县域居民即时消费习惯与协同履约诉求词云图',
-        personaShape: 'bag',
-        personaWords: personaRaw.map(([word, category], idx) => ({ word, weight: Math.max(14, 94 - idx * 2), category })),
-        artifactTitle: `${targetStim}交互体验与功能改进建言词云图`,
-        artifactShape: 'shield',
-        artifactBoostWords: artifactRaw.map(([word, category], idx) => ({ word, weight: Math.max(12, 82 - idx * 2), category })),
-      };
-    }
-    if (/助餐|社区食堂|老年餐|长者食堂/u.test(topicScope)) {
-      const personaRaw: Array<[string, string]> = [
-        ['高龄独居长者', '受众特征'], ['助餐梯度补贴', '政策扶持'], ['银龄结对送餐', '社区互助'], ['低盐低糖慢病', '膳食照护'],
-        ['本人知情确认', '权责边界'], ['社区熟人陪伴', '情感需求'], ['子女远程安心', '代际支持'], ['行动不便上门', '送餐诉求'],
-        ['刷卡支付自愿', '权责边界'], ['邻里共餐交流', '情感需求'], ['长者膳食评议', '社区互助'], ['街道养老驿站', '政策扶持'],
-        ['特困兜底保障', '政策扶持'], ['节气暖心加餐', '膳食照护'], ['家庭照护减负', '代际支持'], ['就近步行可达', '空间可及'],
-        ['老伴结伴堂食', '情感需求'], ['雨雪送餐到户', '送餐诉求'], ['志愿者敲门看', '社区互助'], ['饮食禁忌登记', '膳食照护'],
-        ['尊重用餐习惯', '权责边界'], ['高龄津贴衔接', '政策扶持'], ['慢病营养指导', '膳食照护'], ['无障碍扶手坡', '空间可及'],
-        ['退订随时自主', '权责边界'], ['拒绝捆绑充值', '权责边界'], ['社区医养联动', '政策扶持'], ['价格亲民普惠', '膳食照护'],
-        ['分步点餐引导', '适老辅导'], ['家属代付透明', '代际支持'], ['长者意见回音', '社区互助'], ['睦邻助餐氛围', '情感需求'],
-      ];
-      const artifactRaw: Array<[string, string]> = [
-        ['少油软烂适口', '菜品品质'], ['中心热链保温', '供餐保障'], ['长者阳光厨房', '食安透明'], ['小份半份拼菜', '点餐体验'],
-        ['每日菜谱大字', '适老交互'], ['留样溯源公示', '食安透明'], ['餐盒防烫密封', '送餐器具'], ['出餐错峰分流', '现场动线'],
-        ['过敏食材标注', '食安透明'], ['语音播报菜价', '适老交互'], ['卡内余额明晰', '结算透明'], ['窗口低位取餐', '现场动线'],
-        ['热汤恒温盛放', '菜品品质'], ['杂粮软饭可选', '菜品品质'], ['餐具高温消毒', '食安透明'], ['每周菜单预告', '适老交互'],
-        ['无糖糕点专窗', '菜品品质'], ['无刺鱼肉处理', '菜品品质'], ['保温送餐餐箱', '送餐器具'], ['现金刷卡兼容', '结算透明'],
-        ['菜品克重标明', '结算透明'], ['地面防滑干燥', '现场动线'], ['当餐现炒现做', '菜品品质'], ['营养热量标签', '适老交互'],
-      ];
-      return {
-        personaTitle: '社区长者日常膳食照护与助餐协同诉求词云图',
-        personaShape: 'heart',
-        personaWords: personaRaw.map(([word, category], idx) => ({ word, weight: Math.max(14, 94 - idx * 2), category })),
-        artifactTitle: `${targetStim}交互体验与功能改进建言词云图`,
-        artifactShape: 'leaf',
-        artifactBoostWords: artifactRaw.map(([word, category], idx) => ({ word, weight: Math.max(12, 82 - idx * 2), category })),
-      };
-    }
-    if (/aigc|生成式|大模型|ai\s*学习|ai\s*工具|智能助手|辅助学习/iu.test(topicScope)) {
-      const personaRaw: Array<[string, string]> = [
-        ['自主深度思考', '研学素养'], ['学术诚信红线', '规范认知'], ['启发分步推演', '导学机制'], ['拒绝整篇代写', '规范认知'],
-        ['课程分级清单', '制度引导'], ['本人审校确认', '权责边界'], ['启发导学工坊', '制度引导'], ['师生透明沟通', '导学机制'],
-        ['批判思维训练', '研学素养'], ['跨学科文献读', '研学场景'], ['实验排错复盘', '研学场景'], ['研学隐私保护', '权责边界'],
-        ['论文原创声明', '规范认知'], ['同伴研讨互促', '导学机制'], ['导师过程指导', '导学机制'], ['减轻机械检索', '研学场景'],
-        ['培养问题意识', '研学素养'], ['方法论基本功', '研学素养'], ['课堂互动共创', '导学机制'], ['学习自主掌控', '权责边界'],
-        ['严谨求证习惯', '规范认知'], ['考核标准明晰', '制度引导'], ['本科科研启蒙', '研学场景'], ['代码思路拆解', '研学场景'],
-        ['阅读笔记梳理', '研学场景'], ['学术规范承诺', '规范认知'], ['避免思维惰性', '研学素养'], ['独立推导能力', '研学素养'],
-        ['馆藏数字素养', '制度引导'], ['教务边界指引', '制度引导'], ['课程助教答疑', '导学机制'], ['实事求是学风', '规范认知'],
-      ];
-      const artifactRaw: Array<[string, string]> = [
-        ['真实引文核验', '溯源功能'], ['本地脱敏沙箱', '安全架构'], ['步骤追问模式', '启发交互'], ['公式排版精准', '功能细节'],
-        ['原文段落定位', '溯源功能'], ['错误前提纠偏', '启发交互'], ['多轮上下文稳', '系统性能'], ['图表脚本排错', '功能细节'],
-        ['术语中英对照', '功能细节'], ['知识库离线搜', '安全架构'], ['导出格式整洁', '功能细节'], ['推理步骤折叠', '启发交互'],
-        ['文献来源直链', '溯源功能'], ['关闭自动续写', '启发交互'], ['校园网免卡顿', '系统性能'], ['学生普惠订阅', '计费透明'],
-        ['错题归因卡片', '启发交互'], ['大纲结构视图', '功能细节'], ['外文摘要速览', '功能细节'], ['代码逐行注释', '启发交互'],
-        ['版本对比回溯', '溯源功能'], ['虚构文献预警', '溯源功能'], ['草稿本地加密', '安全架构'], ['算力额度透明', '计费透明'],
-      ];
-      return {
-        personaTitle: '高校学子自主研学规范与启发导学诉求词云图',
-        personaShape: 'brain',
-        personaWords: personaRaw.map(([word, category], idx) => ({ word, weight: Math.max(14, 94 - idx * 2), category })),
-        artifactTitle: `${targetStim}交互体验与功能改进建言词云图`,
-        artifactShape: 'shield',
-        artifactBoostWords: artifactRaw.map(([word, category], idx) => ({ word, weight: Math.max(12, 82 - idx * 2), category })),
-      };
-    }
-    if (/充电桩|新能源|停车|老旧小区|电网/u.test(topicScope)) {
-      const personaRaw: Array<[string, string]> = [
-        ['夜间下班补能', '用车场景'], ['错峰共享公约', '社区共治'], ['充电统建统管', '属地政策'], ['邻里礼让挪车', '社区共治'],
-        ['老旧小区扩容', '属地政策'], ['业委会公开议', '社区共治'], ['本人知情确认', '权责边界'], ['拒绝隐形收费', '权责边界'],
-        ['物业巡查协调', '社区共治'], ['油车占桩劝导', '社区共治'], ['地下车库安全', '安全诉求'], ['通勤里程安心', '用车场景'],
-        ['节假日返程充', '用车场景'], ['峰谷电价实惠', '计费诉求'], ['消防联动安心', '安全诉求'], ['车位产权明晰', '权责边界'],
-        ['租户办卡同权', '社区共治'], ['电网台区增容', '属地政策'], ['社区网格调解', '社区共治'], ['分步预约引导', '操作支持'],
-        ['超时温和提醒', '社区共治'], ['车主互助群组', '社区共治'], ['雨夜充电便利', '用车场景'], ['应急快充兜底', '安全诉求'],
-        ['透明账单监督', '权责边界'], ['物业响应及时', '社区共治'], ['绿色低碳出行', '用车场景'], ['共享时段灵活', '计费诉求'],
-        ['杜绝私拉飞线', '安全诉求'], ['新老车主公平', '社区共治'], ['夜间错峰让位', '社区共治'], ['基层电管协同', '属地政策'],
-      ];
-      const artifactRaw: Array<[string, string]> = [
-        ['空闲桩位实况', '状态查询'], ['峰谷分时计价', '计费透明'], ['充满自动断电', '安全硬件'], ['桩体巡检溯源', '运维保障'],
-        ['枪线轻便防缠', '安全硬件'], ['地锁感应灵敏', '硬件体验'], ['离线刷卡即充', '弱网交互'], ['故障扫码秒报', '运维保障'],
-        ['功率稳定输出', '充电性能'], ['预冻结秒原退', '计费透明'], ['地下弱网直连', '弱网交互'], ['雨棚防雨照明', '安全硬件'],
-        ['过温漏电保护', '安全硬件'], ['电量百分比屏', '状态查询'], ['排队到号推送', '状态查询'], ['服务费单列明', '计费透明'],
-        ['一桩双枪分流', '充电性能'], ['插枪自检提速', '硬件体验'], ['夜间静音散热', '硬件体验'], ['蓝牙近场解锁', '弱网交互'],
-        ['月度电费账单', '计费透明'], ['占位免责申诉', '运维保障'], ['电缆悬臂托架', '硬件体验'], ['急停按钮醒目', '安全硬件'],
-      ];
-      return {
-        personaTitle: '社区新能源车主夜间补能与错峰共治诉求词云图',
-        personaShape: 'shield',
-        personaWords: personaRaw.map(([word, category], idx) => ({ word, weight: Math.max(14, 94 - idx * 2), category })),
-        artifactTitle: `${targetStim}交互体验与功能改进建言词云图`,
-        artifactShape: 'circle',
-        artifactBoostWords: artifactRaw.map(([word, category], idx) => ({ word, weight: Math.max(12, 82 - idx * 2), category })),
-      };
-    }
-    const genericPersona: WordCloudEntry[] = [
-      { word: conciseLabel(bp.groupA, '核心受访群', 8), weight: 92, category: '受众群体' },
-      { word: conciseLabel(bp.groupB, '对照受访群', 8), weight: 86, category: '受众群体' },
-      ...bp.mechanisms.map((m, idx) => ({ word: conciseLabel(m.short, '协同支持', 8), weight: 84 - idx * 4, category: '协同机制' })),
-      ...shortPolicyTags.map((p, idx) => ({ word: p, weight: 78 - idx * 4, category: '属地政策' })),
-      ...bp.subscales.map((s, idx) => ({ word: conciseLabel(s.name, '体验维度', 8), weight: 72 - idx * 4, category: '核心诉求' })),
-      { word: '本人知情确认', weight: 68, category: '权责边界' },
-      { word: '分步启发引导', weight: 64, category: '协同机制' },
-      { word: '规则事先透明', weight: 60, category: '权责边界' },
-      { word: '基层驿站指引', weight: 56, category: '基层服务' },
-      { word: '随时撤回授权', weight: 52, category: '权责边界' },
-      { word: '拒绝越权代办', weight: 48, category: '权责边界' },
-      { word: '自主选择信心', weight: 44, category: '心理认同' },
-      { word: '基层服务可及', weight: 40, category: '基层服务' },
-      { word: '隐私边界安心', weight: 36, category: '权责边界' },
-      { word: '限时人工响应', weight: 32, category: '基层服务' },
-      { word: '同伴示范引导', weight: 28, category: '基层服务' },
-      { word: '低门槛试行包', weight: 24, category: '属地政策' },
-    ];
-    const genericArtifact: WordCloudEntry[] = [
-      ...bp.subscales.flatMap(s => s.items).map((it, idx) => ({ word: conciseLabel(it.short, '交互细节', 8), weight: 78 - idx * 4, category: '体验关注词' })),
-      ...bp.kanoFeatures.map((kf, idx) => ({ word: conciseLabel(kf.name, '功能细节', 8), weight: 62 - idx * 4, category: '功能改进' })),
-      ...bp.painOptions.map((p, idx) => ({ word: conciseLabel(p, '痛点修补', 8), weight: 50 - idx * 3, category: '痛点关联词' })),
-      { word: '流程指引简明', weight: 46, category: '交互改进' },
-      { word: '收费明细公示', weight: 42, category: '规则透明' },
-      { word: '异常快速接管', weight: 38, category: '售后保障' },
-      { word: '历史记录可查', weight: 34, category: '功能改进' },
-      { word: '操作界面清晰', weight: 30, category: '交互改进' },
-      { word: '状态进度可视', weight: 26, category: '交互改进' },
-    ];
-    const isDroneOrTechTopic = /无人机|低空|自动驾驶|机器人|智能终端/iu.test(topicScope);
-    const isCultureOrTourismTopic = /非遗|文旅|茶饮|餐饮|景区|夜游|古镇|乡村旅游/u.test(topicScope);
-    return {
-      personaTitle: `${conciseLabel(bp.groupA, '受访群体', 8)}协同支持与场景诉求词云图`,
-      personaShape: isDroneOrTechTopic ? 'shield' : isCultureOrTourismTopic ? 'leaf' : 'heart',
-      personaWords: genericPersona,
-      artifactTitle: `${targetStim}交互体验与功能改进建言词云图`,
-      artifactShape: isDroneOrTechTopic ? 'circle' : 'shield',
-      artifactBoostWords: genericArtifact,
-    };
-  };
-
-  const dualCloudSpec = deriveDualAxisWordCloudSpec(`${bp.title} ${stim}`, stim);
-  const usePairedWordCloud = options.pairedWordCloud === true;
-  const attachPairedCloudMeta = async (snap: ResultSnapshot): Promise<ResultSnapshot> => {
-    if (!usePairedWordCloud) return snap;
-    const nextMetrics = [...snap.metrics, { label: '并排词频条形联排', value: 1 }];
-    const updated: ResultSnapshot = {
-      ...snap,
-      title: snap.title.replace(/词云图$/u, '词云与高频词分布联排图'),
-      metrics: nextMetrics,
-    };
-    return { ...updated, resultHash: await digestText(JSON.stringify(resultPayload(updated))) };
-  };
-  const personaWordCloudSnap = await attachPairedCloudMeta(
-    await buildWordCloudResultSnapshot({
-      id: `rich-wordcloud-persona-${bp.slug}`,
-      title: dualCloudSpec.personaTitle,
-      words: dedupeCloudWords(dualCloudSpec.personaWords),
-      shape: dualCloudSpec.personaShape,
-      classification: resolvedClass,
-      sourceName: source.sourceName,
-      sourceHash: source.sourceHash,
-    }),
-  );
-  const personaCloudTarget = targetSection(appendRegisteredResult(content, { result: personaWordCloudSnap }), 'sample.descriptive');
-  content = placeResult(personaCloudTarget.content, personaWordCloudSnap.id, {
-    sectionId: personaCloudTarget.sectionId,
-    exhibits: ['chart'],
-  }).content;
-
-  const openWordCloudSnap = await attachPairedCloudMeta(
-    await buildWordCloudResultSnapshot({
+  // Both figures are reproducible from the screened Q32 answers and the declared Q1 subgroup.
+  const groupAnswers = table.rows
+    .filter(row => row[q1Col] === bp.groupA)
+    .map(row => row[q32Col] ?? '')
+    .filter(answer => answer.trim() !== '-99');
+  const groupTerms = termTable(groupAnswers, { top: 40 });
+  const clouds = [
+    {
       id: `rich-wordcloud-${bp.slug}`,
-      title: dualCloudSpec.artifactTitle,
-      words: dedupeCloudWords([...openCloudCandidates, ...dualCloudSpec.artifactBoostWords]),
-      shape: dualCloudSpec.artifactShape,
+      title: `${stim} · 全部建言者开放题词云图`,
+      terms: rawOpenTerms,
+      scope: 'Q32 · 全部有效建言',
+    },
+    {
+      id: `rich-wordcloud-persona-${bp.slug}`,
+      title: `${bp.groupA} · 分组建言词云图`,
+      terms: groupTerms,
+      scope: `Q32 · Q1 = ${bp.groupA}`,
+    },
+  ];
+  for (const cloud of clouds) {
+    if ('refused' in cloud.terms) continue;
+    const words: WordCloudEntry[] = cloud.terms.rows
+      .filter(row => !MODAL_OPEN_STOPWORD_RX.test(row.term))
+      .map(row => ({ word: row.term, weight: row.count, category: distinctMap.get(row.term) ?? '开放题建言' }));
+    if (!words.length) continue;
+    let snapshot = await buildWordCloudResultSnapshot({
+      id: cloud.id,
+      title: cloud.title,
+      topic: bp.title,
+      words,
+      documentCount: cloud.terms.n,
       classification: resolvedClass,
-      sourceName: source.sourceName,
+      sourceName: `${source.sourceName} · ${cloud.scope}`,
       sourceHash: source.sourceHash,
-    }),
-  );
-  const openCloudTarget = targetSection(appendRegisteredResult(content, { result: openWordCloudSnap }), 'sample.descriptive');
-  content = placeResult(openCloudTarget.content, openWordCloudSnap.id, {
-    sectionId: openCloudTarget.sectionId,
-    exhibits: ['chart'],
-  }).content;
+    });
+    if (options.pairedWordCloud) {
+      snapshot = {
+        ...snapshot,
+        title: snapshot.title.replace(/词云图$/u, '词云与高频词分布联排图'),
+        metrics: [...snapshot.metrics, { label: '并排词频条形联排', value: 1 }],
+      };
+      snapshot.resultHash = await digestText(JSON.stringify(resultPayload(snapshot)));
+    }
+    const destination = targetSection(appendRegisteredResult(content, { result: snapshot }), 'sample.descriptive');
+    content = placeResult(destination.content, snapshot.id, { sectionId: destination.sectionId, exhibits: ['chart'] }).content;
+  }
 
   applyDedupedInsert({
     id: crypto.randomUUID(),
@@ -6097,6 +5798,18 @@ export async function computeRichDemoReport(
       },
     ],
   });
+
+  if(openTerms.rows.length && coocList.length){
+    const feedbackMap=await buildCooccurrenceResultSnapshot({
+      id:'rich-feedback-network-'+bp.slug,title:bp.openFeedbackConstruct+'：主动建言词项共现',
+      words:openTerms.rows.map(row=>({word:row.term,weight:row.answers})),
+      links:coocList.map(pair=>({source:pair.a,target:pair.b,strength:pair.answers})),
+      documentCount:openTerms.n,classification:resolvedClass,sourceName:source.sourceName+' · Q32 开放题（词对至少在两份答卷中共现）',
+      sourceHash:source.sourceHash,
+    });
+    const destination=targetSection(appendRegisteredResult(content,{result:feedbackMap}),'sample.descriptive');
+    content=placeResult(destination.content,feedbackMap.id,{sectionId:destination.sectionId,exhibits:['chart']}).content;
+  }
 
   // 10. Group Comparisons & Correlation (`compare.tests`)
   await basic('crosstab', 'Q1', 'Q2', `不同${label('Q1')}受访者的${label('Q2')}差异`, null, table, identity, 'compare.tests');
@@ -7031,7 +6744,7 @@ export async function computeRichDemoReport(
   const matrixSnapFinal = snapByMethod('pilot-decision-matrix');
   const macroTrendReg = results.find(r => r.id === `rich-macro-trend-${bp.slug}`) ?? snapByMethod('macro-trend');
   const sigSummaryReg = results.find(r => r.id === `rich-significance-summary-${bp.slug}`);
-  const litNetworkReg = results.find(r => r.id === `rich-cooccurrence-${bp.slug}`) ?? snapByMethod('cooccurrence') ?? snapByMethod('wordcloud');
+  const litNetworkReg = results.find(r => r.id === `rich-cooccurrence-${bp.slug}`);
   const fwSnapReg = results.find(r => r.id === `rich-framework-${bp.slug}`) ?? snapByMethod('framework');
   const innovSummaryReg = results.find(r => r.id === `rich-innovation-summary-${bp.slug}`);
   const qStructureReg = results.find(r => r.id === `rich-questionnaire-structure-${bp.slug}`);
@@ -7296,8 +7009,8 @@ export async function computeRichDemoReport(
       deaiClean([
         `梳理技术与服务采纳、质量评价及人际协同文献可见，个体从初次接触走向稳定使用受多重因素共同制约。其中，Davis 的技术接受模型（TAM）[[引:ref-davis1989]]与 Venkatesh 等的 UTAUT 框架[[引:ref-venkatesh2003]]证实，易用性与绩效期望构成持续使用的基础前因；Parasuraman 等提出的 SERVQUAL 体系[[引:ref-parasuraman1988]]指出，履约可靠性、过程透明与异常响应同服务质量感知紧密关联。`,
         isClinicalPilot
-          ? `在自主控制与协助边界上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调知觉行为控制与低门槛可试性的关键地位；周晓虹关于文化反哺与代际知识传递的研究[[引:ref-zhou2000]]进一步揭示，保留主体知情确认权的启发式分步支持比单向替代包办更利于巩固独立使用信心。结合研究文献关键词共现聚类网络${blockToken(litNetworkReg, 'chart')}所示的四大主题社区与跨簇桥接关系，本文据此提出待检验核心命题，即在总体满意度相近的条件下，启发式协同支持认同仍同更高水平的持续使用倾向与试行报名意向相伴随。`
-          : `在服务承诺透明与决策信心形成机制上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调规则可预期性与低门槛可试性的关键作用，而多向信息反哺视角[[引:ref-zhou2000]]提示保留主体知情权有助于建立稳健参与信心；结合“${stim}”所处行业生态的多方协作特征，当关键标准事前明示且服务边界清晰时，受访者更易形成持续使用意愿。结合研究文献关键词共现聚类网络${blockToken(litNetworkReg, 'chart')}所示的四大主题社区与跨簇桥接关系，本文据此提出待检验核心命题，即在总体满意度相近的条件下，“${bp.mechanismScaleName}”仍同更高水平的未来持续倾向与“${bp.binaryConversionConstruct}”相伴随。`,
+          ? `在自主控制与协助边界上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调知觉行为控制与低门槛可试性的关键地位；周晓虹关于文化反哺与代际知识传递的研究[[引:ref-zhou2000]]进一步揭示，保留主体知情确认权的启发式分步支持比单向替代包办更利于巩固独立使用信心。${litNetworkReg ? '所引文献题名中的词项共现见'+blockToken(litNetworkReg,'chart')+'。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，启发式协同支持认同仍同更高水平的持续使用倾向与试行报名意向相伴随。`
+          : `在服务承诺透明与决策信心形成机制上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调规则可预期性与低门槛可试性的关键作用，而多向信息反哺视角[[引:ref-zhou2000]]提示保留主体知情权有助于建立稳健参与信心；结合“${stim}”所处行业生态的多方协作特征，当关键标准事前明示且服务边界清晰时，受访者更易形成持续使用意愿。${litNetworkReg ? '所引文献题名中的词项共现见'+blockToken(litNetworkReg,'chart')+'。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，“${bp.mechanismScaleName}”仍同更高水平的未来持续倾向与“${bp.binaryConversionConstruct}”相伴随。`,
       ]),
     ],
     [
@@ -8041,7 +7754,7 @@ export async function computeRichDemoReport(
     'pilot-decision-matrix': '实施方案与验收矩阵',
     'macro-trend': '宏观规模演进趋势',
     'summary-card': '结构化框架总结图',
-    cooccurrence: '文献关键词共现网络',
+    cooccurrence: '词项共现网络',
     framework: '技术路线框架图',
     diagram: '机制与结构框图',
     infographic: '样本特征复合画像',

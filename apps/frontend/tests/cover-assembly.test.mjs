@@ -146,7 +146,12 @@ test('buildTransparentCoverTypographySvg renders pure transparent A4 vector call
   }
 
   // Composite sculpted_orbit SVG over backdrop-cand-f.png and verify valid <= 1 MB CoverImage/v1
-  const state = createInitialCoverLayeredState({ presetId: 'f', mode: 'layered_assembly' });
+  const blank = createInitialCoverLayeredState({ presetId: 'f', mode: 'layered_assembly' });
+  assert.equal(blank.title, '调查研究报告');
+  assert.equal(blank.subtitle, '');
+  assert.doesNotMatch(blank.vectorTypographySvg, /分层抽样|入户调查/);
+  assert.doesNotMatch(blank.vectorTypographySvg, /银发|健康监测/);
+  const state = createInitialCoverLayeredState({ title, subtitle, presetId: 'f', mode: 'layered_assembly' });
   assert.equal(state.competitionName, '“益普索杯”第十七届全国大学生市场调查与分析大赛');
   assert.match(state.title, /^银发“智”守：/u);
   assert.doesNotMatch(state.title, /[【】「」『』]/u);
@@ -379,4 +384,64 @@ test('editorial_serif & modern_geometric styles + V3 open showcase assets + doma
       assert.equal(b.prompt.includes(forbidden), false, `Found hardcoded leak ${forbidden}`);
     }
   }
+});
+
+test('main Word and LaTeX keep the accepted cover once and the separate appendix retains its own volume name', async () => {
+  const { buildDualVolumeDocx } = await import('../lib/editor-export.ts');
+  const { applyCoverImage, createEditorContent } = await import('../lib/editor-model.ts');
+  const { latexCompileInput, buildLatexSource } = await import('../lib/latex-report.ts');
+  const { coverFields } = await import('../lib/cover-assembly.ts');
+  const JSZip = require('jszip');
+  const fields = { title: '末班之后', subtitle: '校园夜间接驳需求调查', competitionName: '校园研究展', teamName: '夜航' };
+  const state = createInitialCoverLayeredState({ ...fields, presetId: 'b' });
+  assert.deepEqual(coverFields(state), fields);
+  assert.ok(state.vectorTypographySvg.includes(fields.competitionName) && state.vectorTypographySvg.includes('参赛团队：' + fields.teamName));
+  assert.ok(state.vectorTypographySvg.includes(fields.subtitle));
+  assert.equal(splitHeroAndTopicLines('一口麻辣，几分明白').heroLead, '一口麻辣，几分明白');
+  const split = splitHeroAndTopicLines('校园夜间接驳控制时刻与学生步行时间', fields.subtitle);
+  assert.equal(split.heroLead + split.topicLines.join(''), '校园夜间接驳控制时刻与学生步行时间');
+  assert.equal(split.empiricalLine, fields.subtitle);
+  const media = await sharp(Buffer.from(state.vectorTypographySvg)).png().toBuffer();
+  const cover = parseCoverImage({ schema: 'CoverImage/v1', mime: 'image/png', widthPx: 1000, heightPx: 1414,
+    data: media.toString('base64'), note: '本项目已采纳的完整封面（题名字形在图中）' });
+  const main = applyCoverImage({ ...createEditorContent(), title: fields.title, subtitle: fields.subtitle }, cover);
+  const appendix = { ...main, report: [{ id: 'fixture-appendix', title: '附录一 调查工具', body: '模拟题项说明。', source: '测试样例' }] };
+  const both = await buildDualVolumeDocx(main, appendix);
+  {
+    const doc = both.mainDocx;
+    const zip = await JSZip.loadAsync(await doc.arrayBuffer());
+    const mediaPaths = Object.keys(zip.files).filter(name => /^word\/media\/.+\.png$/u.test(name));
+    assert.ok((await Promise.all(mediaPaths.map(name => zip.file(name).async('nodebuffer')))).some(image => image.equals(media)));
+    const xml = await zip.file('word/document.xml').async('string');
+    const first = xml.slice(0, xml.indexOf('</w:p>'));
+    assert.match(first, /<wp:anchor/u);
+    assert.doesNotMatch(first, /ReportCoverTitle|<w:t[ >]/u);
+  }
+  const appendixZip = await JSZip.loadAsync(await both.appendixDocx.arrayBuffer());
+  const appendixXml = await appendixZip.file('word/document.xml').async('string');
+  assert.match(appendixXml, /独立附录与可复现材料卷/u);
+  const request = latexCompileInput(main);
+  assert.equal(request.coverImage.data, cover.data);
+  const titlePage = buildLatexSource(request).split('\\begin{titlepage}')[1].split('\\end{titlepage}')[0];
+  assert.equal((titlePage.match(/\\includegraphics/gu) ?? []).length, 1);
+  assert.ok(!titlePage.includes(fields.title) && !titlePage.includes(fields.subtitle));
+});
+
+test('wearable examples remain a reference for unrelated topics; supplied project background keeps its place', async () => {
+  const { stockCoverFitsReport } = await import('../lib/cover-assembly.ts');
+  const common = { title: '末班之后', subtitle: '校园夜间接驳需求调查', competitionName: '校园研究展', teamName: '夜航' };
+  let sent;
+  const transport = async (_url, init) => { sent = JSON.parse(String(init.body)); return new Response(null, { status: 503 }); };
+  const vector = await requestBackendCoverAssembly({ ...common, backdropPreset: 'b', fetchImpl: transport });
+  assert.ok(sent.backdropBase64?.length);
+  assert.match(sent.note, /中性底图排印稿/);
+  assert.ok(vector.vectorTypographySvg.includes('校园研究展'));
+  const own = sent.backdropBase64;
+  await requestBackendCoverAssembly({ ...common, backdropPreset: 'b', backdropBase64: own, fetchImpl: transport });
+  assert.equal(sent.backdropBase64, own);
+  assert.equal(sent.note, undefined);
+  await requestBackendCoverAssembly({ ...common, title: '智能健康监测设备采纳调查', backdropPreset: 'b', fetchImpl: transport });
+  assert.equal(sent.backdropBase64, undefined);
+  assert.equal(stockCoverFitsReport(common, '/art/cover-blue-editorial.png'), false);
+  assert.equal(stockCoverFitsReport({ ...common, title: '无人机配送' }, '/art/cover-blue-editorial.png'), true);
 });

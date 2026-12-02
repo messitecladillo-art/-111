@@ -7,6 +7,7 @@
  * cited by reference token, and the wording never turns an association into a cause. No AI service is involved.
  */
 import type { ResultSnapshot } from './research-quality.ts';
+import { readCooccurrenceNetwork } from './cooccurrence-figure.ts';
 import { referenceToken } from './report-numbering.ts';
 import { categoryOrder, crosstabOrder, groupRows, scaleOrder, scaleScores } from './report-tables.ts';
 
@@ -381,10 +382,14 @@ export function readingParagraph(r: ResultSnapshot, refs: ResultRefs = {}): stri
       return `${lead(refs)}立足“${title}”汇总${cols || '关键结论'}等 ${r.n} 条经验线索，呈现问题诊断向分群治理转化的闭环逻辑。`;
     }
     case 'cooccurrence': {
-      const top = r.rows.slice(0, 4).map(item => `“${literal(String(item[0]))}”`).join('、');
-      const edgeCount = metric(r, '共现连边数');
-      const clusterCount = metric(r, '主题聚类数') ?? 4;
-      return `${lead(refs)}围绕研究主题构建包含 ${r.n} 个高频构念节点${edgeCount !== null ? `与 ${Math.round(edgeCount)} 条加权共现连边` : ''}的文献关键词共现聚类网络，划分出 ${Math.round(clusterCount)} 个语义聚类社区，核心节点聚焦于${top || '关键研究维度'}，直观揭示了既有研究的概念耦合结构与跨簇桥接缺口。`;
+      const network = readCooccurrenceNetwork(r);
+      if (!network) return `${lead(refs)}的历史词对来源待复核。`;
+      const corpus = metric(r, '语料条数');
+      const scope = corpus === null ? literal(r.sourceName) : `${literal(r.sourceName)}（${corpus} 条）`;
+      const summary = `${lead(refs)}依据${scope}，记录 ${network.nodes.length} 个词项及 ${network.edges.length} 对共现关系。`;
+      if (!network.edges.length) return summary + '尚无可用于判断词项关系的词对。';
+      const [i, j, strength] = network.edges.reduce((best, pair) => pair[2] > best[2] ? pair : best);
+      return summary + `其中“${literal(network.nodes[i].label)}”与“${literal(network.nodes[j].label)}”的共现权重为 ${strength}。`;
     }
     case 'wordcloud': {
       const top = r.rows.slice(0, 4).map(item => `“${literal(String(item[0]))}”`).join('、');

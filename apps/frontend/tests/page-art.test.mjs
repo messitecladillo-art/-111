@@ -169,6 +169,23 @@ test('cover typography spec enforces edition competition name, non-rigid calligr
   assert.throws(() => normalizeCoverTextSpec({ title: '题目', titleLayout: 'diagonal' }));
 });
 
+test('approved report names keep both title roles without inventing a research subtitle', () => {
+  const main = '一餐的距离';
+  const sub = '社区老年人助餐服务可达性与餐食需求研究';
+  const full = main + '——' + sub;
+  for (const fields of [{title:full}, {title:main,subtitle:sub}, {title:full,subtitle:sub}]) {
+    const spec = normalizeCoverTextSpec(fields);
+    assert.deepEqual([spec.mainTitle,spec.subtitle],[main,sub]);
+    const text = [...buildCoverTypographyPrompt(fields).matchAll(/"([^"]+)"/gu)].map(m => m[1]);
+    assert.deepEqual(text.slice(1,3),[main,sub]);
+  }
+  const direct = normalizeCoverTextSpec({title:sub});
+  assert.deepEqual([direct.mainTitle,direct.subtitle],[sub,'']);
+  for (const teamName of ['拾径','夜航','云图研究社','王者队']) assert.equal(normalizeCoverTextSpec({ title:main,teamName }).teamName,teamName);
+  assert.equal(normalizeCoverTextSpec({title:main,teamName:'王小明'}).teamName,deriveBlindSafeTeamName(main));
+  assert.equal(normalizeCoverTextSpec({title:full,subtitle:'团队另拟的副标题'}).mainTitle,full);
+});
+
 test('frame perimeter clause locks 4%-6% outer band and retractFrameRgbaCrisply avoids feather-blur bite', () => {
   assert.equal(FRAME_OUTER_BAND_SPEC.minRatio, 0.04);
   assert.equal(FRAME_OUTER_BAND_SPEC.maxRatio, 0.06);

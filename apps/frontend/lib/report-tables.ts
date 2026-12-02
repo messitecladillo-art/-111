@@ -199,6 +199,19 @@ export function columnWeights(table: PresentedTable): number[] {
   });
 }
 
+/** The unit actually represented by a diagram or vocabulary snapshot, including legacy records. */
+export function figureCountLabel(r: ResultSnapshot): string | null {
+  if (r.method === 'framework' || (r.method === 'diagram' && r.headers[0] === '节点编号')) {
+    return `${r.rows.length} 个节点`;
+  }
+  if (r.method !== 'wordcloud' && r.method !== 'cooccurrence') return null;
+  const terms = `${r.rows.length} 个词项`;
+  const documents = r.metrics.find(m => m.label === '语料条数')?.value;
+  return typeof documents === 'number' && Number.isSafeInteger(documents) && documents >= 0
+    ? `${documents} 条语料 · ${terms}`
+    : terms;
+}
+
 /** A one-line source note under a figure or table; method caveats are gathered once per section instead. */
 export function sourceLine(r: ResultSnapshot): string {
   // A sampling frame is part of the design, not a sample: no sample size or data class to report.
@@ -206,7 +219,8 @@ export function sourceLine(r: ResultSnapshot): string {
   // AHP weighs experts' judgements: its n is the number of criteria, not a sample.
   if (r.method === 'ahp') return `资料来源：${r.sourceName}（${r.n} 项准则）。`;
   const kind = r.classification === 'simulated' ? '；模拟数据' : r.classification === 'public' ? '；公开数据' : '；用户提供数据';
-  return `资料来源：${r.sourceName}${r.sourceUrl ? `（${r.sourceUrl}）` : ''}；有效样本 n = ${r.n}${r.total !== r.n ? `（共 ${r.total}）` : ''}${kind}。`;
+  const detail = figureCountLabel(r) ?? `有效样本 n = ${r.n}${r.total !== r.n ? `（共 ${r.total}）` : ''}`;
+  return `资料来源：${r.sourceName}${r.sourceUrl ? `（${r.sourceUrl}）` : ''}；${detail}${kind}。`;
 }
 
 const INTERNAL_NOTE_GUARDRAIL_RE =

@@ -4,7 +4,7 @@ import type {EditorContent} from './editor-model.ts';
 import {getVectorPrimitives} from './vector-assets.ts';
 import {assertTrueVector} from './vector-svg.ts';
 import {blockLabel, numberedCaption, referenceSegments, resolveReferences, type BlockLabel} from './report-numbering.ts';
-import {columnWeights, isExhibitNote, isLongProseColumn, isShortNumericColumn, presentResult, sectionNotes, sourceLine, tableSpans} from './report-tables.ts';
+import {columnWeights, figureCountLabel, isExhibitNote, isLongProseColumn, isShortNumericColumn, presentResult, sectionNotes, sourceLine, tableSpans} from './report-tables.ts';
 import {splitInlineBold, stripInlineBold} from './inline-emphasis.ts';
 import {splitInlineMath} from './inline-math.ts';
 import {figureFor,reportFigureSVG,assertFormalFigureCapacity,projectPalette,defaultProjectVisualStyle,percentSeries,type ReportFigure} from './report-figure.ts';
@@ -45,7 +45,7 @@ export function ensureXmlDescr(xmlText:string,kind:'docx'|'pptx',altByObjectName
   return `<p:${parentTag}>${ws}<p:cNvPr${nextAttrs}${close}`;
  });
 }
-export const evidenceLabel=(r:ResultSnapshot)=>normalizeAcademicPunctuation(r.method==='ahp'?`数据源自${r.sourceName}（${r.n} 项准则）`:r.method==='sampling-frame'?`依据本研究抽样设计${r.warnings.length?'；'+r.warnings.join('；'):''}`:`数据源自${r.sourceName}${r.sourceUrl?' · '+r.sourceUrl:''}，有效样本 n=${r.n} / ${r.total}（${r.classification==='simulated'?'模拟数据':r.classification==='public'?'公开数据':'用户提供数据'}）${r.warnings.length?'；'+r.warnings.join('；'):''}`);
+export const evidenceLabel=(r:ResultSnapshot)=>normalizeAcademicPunctuation(r.method==='ahp'?`数据源自${r.sourceName}（${r.n} 项准则）`:r.method==='sampling-frame'?`依据本研究抽样设计${r.warnings.length?'；'+r.warnings.join('；'):''}`:`数据源自${r.sourceName}${r.sourceUrl?' · '+r.sourceUrl:''}，${figureCountLabel(r) ?? `有效样本 n=${r.n} / ${r.total}`}（${r.classification==='simulated'?'模拟数据':r.classification==='public'?'公开数据':'用户提供数据'}）${r.warnings.length?'；'+r.warnings.join('；'):''}`);
 export const valueText=(v:string|number|null)=>v===null?'—':typeof v==='number'?String(Number(v.toFixed(3))):v;
 export const chartNumberFormat=(values:number[])=>values.every(Number.isInteger)?'0':'0.000';
 export function assertTableRows(r:ResultSnapshot){if(!r.rows.length)throw Error(`表格“${normalizeAcademicPunctuation(r.title)}”没有数据行，请调整筛选或共同应答范围后重新计算，或移除该表格。`);}
@@ -281,11 +281,13 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
    });
   }
   else{if(o.rotation!==0||o.opacity!==1)throw Error('原生图表和表格暂不支持旋转或透明度，请恢复为 0° 和完全不透明。');const sourceResult=resultFor(c.quality,o.evidenceId),figure=o.figureId?figureFor(c,o.figureId,o.evidenceId):null;const r=figure?.kind==='table'?{...sourceResult,...figure.table}:sourceResult;evidence.set(sourceResult.id,sourceResult);
+   const countLabel = figureCountLabel(sourceResult);
+   const countDetail = countLabel ?? `有效样本 n=${r.n}`;
    if(figure&&((o.kind==='table')!==(figure.kind==='table')))throw Error('图形与对象类型不一致，请重新选择。');if(figure?.note)figureNotes.add(normalizeAcademicPunctuation(`关于“${figure.title}”，${figure.note}`));
    if(figure)assertFormalFigureCapacity(figure);
    if(o.kind==='chart'&&figure){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
-    const figAlt=sanitizeExportAltText(`统计图表“${figure.title}”，有效样本 n=${figure.n}`,'统计图表');altMap?.set(o.id,figAlt);
+    const figAlt=sanitizeExportAltText(`统计图表“${figure.title}”，${countLabel ?? `有效样本 n=${figure.n}`}`,'统计图表');altMap?.set(o.id,figAlt);
     const palette=projectPalette(c.visualStyle??defaultProjectVisualStyle()),native=['bar','horizontal_bar','grouped_bar','percent_stacked'].includes(figure.kind)&&figure.series.every(s=>s.values.every(v=>v!==null));
     if(native){const series=figure.kind==='percent_stacked'?percentSeries(figure):figure.series;const format=figure.kind==='percent_stacked'?'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'')+'"%"':'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'');const cleanLabels=figure.labels.map(normalizeAcademicPunctuation);
      slide.addChart(pptx.ChartType.bar,series.map(s=>({name:normalizeAcademicPunctuation(s.name),labels:cleanLabels,values:s.values as number[]})),{...box,h:box.h-.4,altText:figAlt,barDir:figure.kind==='horizontal_bar'?'bar':'col',barGrouping:figure.kind==='percent_stacked'?'stacked':'clustered',showLegend:series.length>1,showValue:figure.style.showLabels,showTitle:false,chartColors:palette.colors.map(color=>color.slice(1)),catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:16,valAxisLabelFontSize:16,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:'263D4D',legendFontSize:16,dataLabelFormatCode:format,dataLabelPosition:figure.kind==='percent_stacked'?'ctr':'outEnd',catAxisLabelPos:'low',valAxisLabelFormatCode:figure.kind==='percent_stacked'?'0"%"':undefined,valAxisMinVal:figure.kind==='percent_stacked'?0:undefined,valAxisMaxVal:figure.kind==='percent_stacked'?100:undefined,catAxisTitle:figure.xLabel?normalizeAcademicPunctuation(figure.xLabel):figure.xLabel,valAxisTitle:figure.yLabel?normalizeAcademicPunctuation(figure.yLabel):figure.yLabel,catAxisLineShow:figure.style.showBorder,valAxisLineShow:figure.style.showBorder,valGridLine:{style:figure.style.showGrid?'solid':'none',color:'E4E9EC',size:1}});
@@ -294,20 +296,25 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
    else if(o.kind==='chart'&&c.illustrations?.some(x=>x.resultId===sourceResult.id)){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
     const ill=c.illustrations.find(x=>x.resultId===sourceResult.id)!;
-    const illAlt=sanitizeExportAltText(`统计配图“${r.title}”，有效样本 n=${r.n}，${ill.note.replace(/[：:]/gu,'，')}`,'统计配图');altMap?.set(o.id,illAlt);
-    slide.addImage({...box,h:box.h-.4,data:sectionIllustrationDataUrl(ill),altText:illAlt});
+    const illAlt=sanitizeExportAltText(`统计配图“${r.title}”，${countDetail}，${ill.note.replace(/[：:]/gu,'，')}`,'统计配图');altMap?.set(o.id,illAlt);
+    const availableHeight = box.h - .4;
+    const fit = Math.min(box.w / ill.widthPx, availableHeight / ill.heightPx);
+    const w = ill.widthPx * fit, h = ill.heightPx * fit;
+    slide.addImage({x:box.x+(box.w-w)/2,y:box.y+(availableHeight-h)/2,w,h,data:sectionIllustrationDataUrl(ill),altText:illAlt});
    }
    else if(o.kind==='chart'&&(await import('./method-figures.ts')).carriesFigure(r)){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
-    const methodAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计图“${r.title}”`:r.method==='ahp'?`层次分析权重图“${r.title}”（${r.n} 项准则）`:`统计图表“${r.title}”，数据源自${r.sourceName}，有效样本 n=${r.n}`,'统计矢量图表');altMap?.set(o.id,methodAlt);
+    const methodAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计图“${r.title}”`:r.method==='ahp'?`层次分析权重图“${r.title}”（${r.n} 项准则）`:`统计图表“${r.title}”，数据源自${r.sourceName}，${countDetail}`,'统计矢量图表');altMap?.set(o.id,methodAlt);
     const {figureSVG}=await import('./report-figures.ts');
-    await addSvgFigure(slide,await figureSVG(r,o.valueColumn,c.figurePalette??(/^#[0-9a-fA-F]{6}$/.test(o.color)?o.color:'#2F6B4F')),{...box,h:box.h-.4},renderSvg,methodAlt);
+    const reportInk = figureInk(c);
+    const ink = typeof reportInk === 'string' ? o.color : reportInk;
+    await addSvgFigure(slide,await figureSVG(r,o.valueColumn,ink),{...box,h:box.h-.4},renderSvg,methodAlt);
    }
    else if(o.kind==='chart'&&!(await import('./method-figures.ts')).canChart(r))throw Error(`“${normalizeAcademicPunctuation(r.title)}”没有可画的图，请在幻灯片中改用表格。`);
-   else if(o.kind==='chart'){const {labels,values}=chartData(r,o.valueColumn);if(o.chartType==='pie'&&(values.some(v=>v<0)||values.reduce((a,b)=>a+b,0)<=0))throw Error('饼图需要非负且总和大于零的数值。');if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');const chartAlt=sanitizeExportAltText(`统计图表“${r.title}”，数据源自${r.sourceName}，有效样本 n=${r.n}（共 ${r.total}）`,'统计图表');altMap?.set(o.id,chartAlt);const categoryColors=c.figurePalette?(await import('./report-figures.ts')).categoryColors:null;slide.addChart(pptx.ChartType[o.chartType],[{name:normalizeAcademicPunctuation(r.headers[o.valueColumn]),labels:labels.map(normalizeAcademicPunctuation),values}],{...box,h:box.h-.4,altText:chartAlt,barDir:'col',showLegend:o.chartType==='pie',showValue:true,showTitle:false,chartColors:c.figurePalette&&categoryColors?categoryColors(c.figurePalette,5,false).map(h=>h.slice(1)):[o.color.slice(1),'4C83A8','78A8B9','B6CED6','E0EBEE'],catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:14,valAxisLabelFontSize:14,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:o.chartType==='bar'?'FFFFFF':'243849',legendFontSize:16,dataLabelFormatCode:chartNumberFormat(values),dataLabelPosition:o.chartType==='bar'?'ctr':o.chartType==='line'?'t':'bestFit',catAxisLabelPos:'low'});}
+   else if(o.kind==='chart'){const {labels,values}=chartData(r,o.valueColumn);if(o.chartType==='pie'&&(values.some(v=>v<0)||values.reduce((a,b)=>a+b,0)<=0))throw Error('饼图需要非负且总和大于零的数值。');if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');const chartAlt=sanitizeExportAltText(`统计图表“${r.title}”，数据源自${r.sourceName}，${countLabel ?? `有效样本 n=${r.n}（共 ${r.total}）`}`,'统计图表');altMap?.set(o.id,chartAlt);const categoryColors=c.figurePalette?(await import('./report-figures.ts')).categoryColors:null;slide.addChart(pptx.ChartType[o.chartType],[{name:normalizeAcademicPunctuation(r.headers[o.valueColumn]),labels:labels.map(normalizeAcademicPunctuation),values}],{...box,h:box.h-.4,altText:chartAlt,barDir:'col',showLegend:o.chartType==='pie',showValue:true,showTitle:false,chartColors:c.figurePalette&&categoryColors?categoryColors(c.figurePalette,5,false).map(h=>h.slice(1)):[o.color.slice(1),'4C83A8','78A8B9','B6CED6','E0EBEE'],catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:14,valAxisLabelFontSize:14,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:o.chartType==='bar'?'FFFFFF':'243849',legendFontSize:16,dataLabelFormatCode:chartNumberFormat(values),dataLabelPosition:o.chartType==='bar'?'ctr':o.chartType==='line'?'t':'bestFit',catAxisLabelPos:'low'});}
    else {
     assertTableRows(r);
-    const tblAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计三线表“${r.title}”`:`统计三线表“${r.title}”，共 ${r.rows.length} 行数据，有效样本 n=${r.n}`,'统计数据表');altMap?.set(o.id,tblAlt);
+    const tblAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计三线表“${r.title}”`:`统计三线表“${r.title}”，共 ${r.rows.length} 行数据，${countDetail}`,'统计数据表');altMap?.set(o.id,tblAlt);
     const rows=[r.headers,...r.rows].map(row=>row.map(cell=>normalizeAcademicPunctuation(figureCell(cell,figure))));
     const fs=Math.max(14,o.fontSize), cellWidth=box.w/r.headers.length-.1;
     const rowH=rows.map(row=>Math.max(fs*1.45,Math.max(...row.map(cell=>textLines(cell,cellWidth,fs)))*fs*1.22+4)/72);
@@ -318,7 +325,7 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
       border:[i===0?rule(1.5):none,none,i===0?rule(.75):i===rows.length-1?rule(1.5):none,none] as [PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps]}})));
     slide.addTable(cells,{...box,h:box.h-.35,fontSize:fs,fontFace:'Microsoft YaHei',color:o.color.slice(1),align:'center',valign:'middle',margin:2,autoPage:false,rowH,border:none});
    }
-   const caption=oneLine(r.method==='sampling-frame'?`${normalizeAcademicPunctuation(r.title)} · 本研究抽样设计`:r.method==='ahp'?`${normalizeAcademicPunctuation(r.title)} · ${normalizeAcademicPunctuation(r.sourceName)}`:`n=${r.n} / ${r.total} · ${normalizeAcademicPunctuation(r.sourceName)}`,box.w,13);fitText(caption,box.w,.27,13);
+   const caption=oneLine(r.method==='sampling-frame'?`${normalizeAcademicPunctuation(r.title)} · 本研究抽样设计`:r.method==='ahp'?`${normalizeAcademicPunctuation(r.title)} · ${normalizeAcademicPunctuation(r.sourceName)}`:`${countLabel ?? `n=${r.n} / ${r.total}`} · ${normalizeAcademicPunctuation(r.sourceName)}`,box.w,13);fitText(caption,box.w,.27,13);
    const capName=`${o.id}.caption`;altMap?.set(capName,sanitizeExportAltText(`图表题注“${caption}”`,'幻灯片图表题注'));
    slide.addText(caption,{objectName:capName,x:box.x,y:box.y+box.h-.28,w:box.w,h:.27,fontFace:'Microsoft YaHei',fontSize:13,color:'64748B',margin:0});
   }

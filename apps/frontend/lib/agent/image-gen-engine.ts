@@ -17,7 +17,8 @@
 
 import { applyCoverImage, applyFrameImage, applySectionIllustration, type EditorContent } from '../editor-model.ts';
 import { descriptiveInfographicSVG } from '../diagram-figures.ts';
-import { paletteFromPixels, parseFigurePalette, type FigurePalette } from '../figure-palette.ts';
+import { figureInk, wordCloudInk, paletteFromPixels, parseFigurePalette, type FigurePalette } from '../figure-palette.ts';
+import { reportCloudObject, reportObjectMask } from '../report-cloud-objects.ts';
 import {
   COVER_CANDIDATE_SPEC_POOL,
   COVER_TITLE_LAYOUTS,
@@ -415,13 +416,13 @@ export const REPORT_IMAGE_TASKS: readonly ReportImageTaskSpec[] = [
   },
   {
     id: 'section_illustration',
-    label: '第九章实施机制与场景架构图',
+    label: '对策章节实施机制图',
     shortLabel: '实施机制图',
     aspect: '16:9',
     track: 'track2_ai_non_quantitative',
     track2Kind: 'scene',
     recommendedModelId: 'gpt-image-1.5',
-    description: '绘制契合课题主题的多方协同治理与三十天试点实施机制架构插画（可绑定图 9-1）。',
+    description: '按所选行动建议章节制作实施机制插图。',
   },
   {
     id: 'report_cover',
@@ -573,9 +574,14 @@ export function buildTrack2AssetPrompt(params: BuildTrack2AssetPromptParams): st
     case 'cover':
       return enforceTrack2VisualPrompt(
         [
-          `为主题“${cleanTitle}”创作全国大学生市场调查与分析大赛国一水准的 A4 竖版出版级学术报告封面底图（Editorial A4 Cover Artwork）。`,
-          `核心视觉意象：围绕“${cleanTitle}”及“${cleanDims}”提炼抽象行业建筑几何符号、等高线层叠切面与秩序感空间构图，兼具学术庄重感与现代设计美感。`,
-          `版面负空间：上部与中上部预留大面积干净温暖纸基负空间用于标题排版，中下部呈现主视觉层叠结构；${palette.promptClause}。`,
+          '制作 A4 竖版无字封面底图（Editorial A4 Cover Artwork）。',
+          coverArtDirection(
+            qualitativeSubjectPhrase(params.title, '调查研究报告', 180),
+            qualitativeSubjectPhrase(params.subtitle ?? '', '', 240),
+            params.dimensions?.map(label => qualitativeSubjectPhrase(label, '', 48)).filter(Boolean),
+            true,
+          ),
+          `保留便于后续叠字的低干扰区域。项目强调色为${palette.zhName}。`,
           styleSpec.promptClause,
         ].join('\n'),
         'cover',
@@ -1072,6 +1078,8 @@ function sanitizeArtNote(raw: string, fallback: string): string {
 
 export interface DeterministicCoverArtOptions {
   title?: string;
+  /** Varies the geometry for side-by-side candidates sharing one project palette and medium. */
+  variantIndex?: number;
   accent?: EditorContent['accent'];
   style?: EditorialArtStyleId;
   note?: string;
@@ -1111,7 +1119,7 @@ export async function synthesizeDeterministicCoverArt(
   fillRectRgba(rgba, width, height, 68, height - 68, width - 68, height - 66, inkRgb, 190);
 
   // 3. Lower-half bespoke editorial composition seeded by topic + style (strictly below y = 550 so top/center stays clear)
-  const shift = ((seed % 7) - 3) * 14;
+  const shift = (((seed + (options.variantIndex ?? 0)) % 7) - 3) * 14;
   if (style === 'spatial_diorama') {
     // Isometric plinths & architectural columns
     fillRectRgba(rgba, width, height, 86, 600, 754, 1084, primaryRgb, 24);
@@ -1301,24 +1309,10 @@ export interface GeneratedReportCoverArt {
 const SIMULATION_OR_AI_DISCLOSURE_RX =
   /教学模拟|模拟数据|模拟样本|模拟记录|不作为实际|仅作演示|免责说明|演示样本|随机种子|算法合成|演练语料|机器生成|数据生成|人工智能|大语言模型|AI\s*生成|AIGC/iu;
 
-/**
- * Scrubs any simulation/synthetic/AI disclosure or meta-disclaimer wording from a cover subtitle or heading,
- * replacing contaminated or empty subtitles with authentic empirical survey framing.
- */
-export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string, title?: string): string {
-  const raw = (rawSubtitle ?? '').trim();
-  const withoutSimParens = raw
-    .replace(/[（(][^）)]*(?:教学模拟|模拟数据|模拟样本|不作为实际|仅作演示|免责说明|算法合成|机器生成|人工智能|AI)[^）)]*[）)]/giu, '')
-    .trim();
-
-  if (!withoutSimParens || SIMULATION_OR_AI_DISCLOSURE_RX.test(withoutSimParens)) {
-    const topicHint = `${title ?? ''} ${raw}`;
-    if (/入户|社区|街区|邻里/u.test(topicHint)) {
-      return '基于多阶段分层抽样与社区实地调研的实证研究';
-    }
-    return '基于多阶段分层实地与线上联合调查的实证研究';
-  }
-  return withoutSimParens;
+/** Keeps the supplied project subtitle, including study boundaries and technical terminology. */
+export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string, legacyTitle?: string): string;
+export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string): string {
+  return (rawSubtitle ?? '').trim();
 }
 
 function cleanCoverHeadingText(raw: string, maxLen: number): string {
@@ -1332,8 +1326,7 @@ function cleanCoverHeadingText(raw: string, maxLen: number): string {
     .slice(0, Math.max(maxLen, 52));
 }
 
-/** Builds a GPT-Image All-in-One Editorial A4 Cover Prompt with 3 mandatory competition elements & non-rigid calligraphy. */
-export function buildEmbeddedCoverPrompt(params: {
+type CoverPromptInput = {
   title: string;
   subtitle?: string;
   competitionName?: string;
@@ -1342,42 +1335,49 @@ export function buildEmbeddedCoverPrompt(params: {
   accent?: EditorContent['accent'];
   style?: EditorialArtStyleId;
   dimensions?: readonly string[];
-}): string {
-  const accent = params.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const rawMainTitle = cleanCoverHeadingText(params.title, 44) || '社会民生与消费体验专题实证研究';
-  const empiricalSub = sanitizeEmpiricalCoverSubtitle(params.subtitle, rawMainTitle);
-  const spec = normalizeCoverTextSpec({
-    title: rawMainTitle,
-    subtitle: cleanCoverHeadingText(empiricalSub, 48),
-    competitionName: params.competitionName,
-    teamName: params.teamName,
-    titleLayout: params.titleLayout,
-  });
-  const styleId = params.style ?? selectEditorialArtStyle(`${spec.mainTitle} ${spec.subtitle}`);
-  const styleSpec = EDITORIAL_ART_STYLES.find(s => s.id === styleId) ?? EDITORIAL_ART_STYLES[0];
-  const subjectMotif = qualitativeSubjectPhrase(spec.mainTitle, '现代社会治理与消费研究', 32);
-  const cleanDims = (params.dimensions ?? [])
-    .map(d => qualitativeSubjectPhrase(d, '', 14))
-    .filter(Boolean)
-    .slice(0, 4)
-    .join('、') || '多主体协同与调查分析';
+};
 
-  return humanizePromptHexColors(
-    [
-      `创作一张全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体学术报告封面（210:297 纵向满版构图）。`,
-      buildCoverTypographyPrompt({
-        title: spec.mainTitle,
-        subtitle: spec.subtitle,
-        competitionName: spec.competitionName,
-        teamName: spec.teamName,
-        titleLayout: spec.titleLayout,
-        accentHex: palette.zhName,
-      }),
-      `中下部主视觉插画（与艺术字标题错落呼应，留足标题艺术字呼吸空间与底部团队署名净空）：围绕“${subjectMotif}”及“${cleanDims}”绘制高质感主题具象场景与立体层次构图；${palette.promptClause}，辅以微量暖金细节点缀细线提亮；${styleSpec.promptClause}`,
-      `高精中文排版铁律：整幅封面严格且仅允许出现上述双引号内明确指定的赛事届次名称、非板正艺术字主标题、副标题与盲审合规参赛团队四项文字！严禁使用死板机械的电脑印刷黑体或印刷宋体做主标题，严禁添加自述文种身份的冗余报告头衔标签，严禁出现虚构演练免责字样、机器合成标识、校徽院徽、真实学校名称或个人姓名。`,
-    ].join('\n'),
-  );
+/** Shared by full covers and editable-backdrop briefs. These directions are never printable copy. */
+function coverArtDirection(title: string, subtitle: string, dimensions: readonly string[] = [], backdrop = false): string {
+  const topic = `${title} ${subtitle}`;
+  const handover = topic.match(/取餐|送餐|交接|接驳|接送|递送|领取|归还/u)?.[0];
+  const access = topic.match(/知情同意|授权|隐私|交互|可解释性|权限/u)?.[0];
+  const craft = topic.match(/织造|编织|烧制|锻造|榫卯|刺绣|剪纸/u)?.[0];
+  const distance = topic.match(/距离|等待|等候|排队|末班|步行/u)?.[0];
+  const hinge = title.match(/[“「『]([^”」』]{1,8})[”」』]/u)?.[1];
+  return [
+    `图形创作简报（不排印）。以本题“${title}”${subtitle ? `及其研究范围“${subtitle}”` : ''}为依据。`,
+    hinge ? `主标题中被引出的字词“${hinge}”是设计的切口，以主体局部呼应将与它相邻的笔画。` : '',
+    handover ? `“${handover}”发生在两端之间。选取该动作将成未成的一刻，让物件经过的空隙接上题名的阅读方向。` :
+      access ? `以“${access}”发生时的一个选择为焦点，利用可见与遮挡、选择前后两层表现其含义，保留题材本身所需的物件。` :
+      craft ? `将“${craft}”的材料和操作留下的痕迹放大，让纹理的方向和字形的起收笔形成联系。` : '',
+    distance ? `用画面两端的间距、重复形态的节奏或一处停顿表达“${distance}”；让读者的视线经历这段空间。` : '',
+    dimensions.length ? `研究材料给出的维度：${dimensions.slice(0, 4).join('、')}。只取能说明对象的一项进入画面。` : '',
+    '先从题名选择一个有辨识度的具体对象，抓住一个字或短语的动词、双关、冲突或空间关系。让主体的形态、人的动作或题材意象把这层含义画出来；抽象题材可选取真实使用界面、物件关系或空间结构。一处准确细节胜过堆放行业图标。',
+    backdrop
+      ? '为后续排字预留低对比字区。主体动作、器物轮廓或结构空隙应把视线引向预留区；本次只画底图，所有文字、字形和笔画由独立文字层组装。'
+      : '用同一条视觉动线联结主标题与调查对象：让动作方向、器物轮廓或结构的空隙带出字形的一笔、字间的开合或阅读方向。把主体与标题作为一组来画，次要场景降对比。保留可读字心和副题留白，避免上下分割成标题栏与配图栏。',
+    '从本题实物的质地、使用环境和光线提炼色彩与字形气质。只在有地域依据时使用当地细节。人物活动须为概念呈现；不要把构图写成已经实施的田野调查或已经证实的结论。',
+    '完整保留顶部赛事安全区与页脚队名安全区，两处文字不贴裁边，主体和笔画不穿过眉题或署名。',
+  ].filter(Boolean).join('\n');
+}
+
+function composedCoverPrompt(params: CoverPromptInput, medium: string, dark = false): string {
+  const accent = params.accent ? ZHENGDA_ACCENT_PALETTES[params.accent]?.zhName : undefined;
+  const spec = normalizeCoverTextSpec(params);
+  return [
+    '制作 A4 竖版市场调查报告封面，210:297 满版。',
+    coverArtDirection(spec.mainTitle, spec.subtitle, params.dimensions),
+    medium,
+    accent ? `项目已有强调色为${accent}，让它与对象自身颜色和纸面形成层次。` : '',
+    buildCoverTypographyPrompt({...params, accentHex: accent ?? '取自题材的强调色', inkMode: dark ? 'light_on_dark' : 'dark_on_light'}),
+    '高精中文排版铁律：只排印文字清单中的字段；保持原来的字序、数字、限定语和标点，副题过长按语义分行。',
+  ].filter(Boolean).join('\n');
+}
+
+export function buildEmbeddedCoverPrompt(params: CoverPromptInput): string {
+  const style = EDITORIAL_ART_STYLES.find(s => s.id === params.style);
+  return composedCoverPrompt(params, style ? `所选媒介：${style.zhLabel}。用该媒介处理本题的主体与字形。` : '从调查对象选取适合它的媒介与画幅重心。');
 }
 
 /** Alias for `buildEmbeddedCoverPrompt` used by Wave-7 pipeline callers. */
@@ -1416,7 +1416,7 @@ export async function generateReportCoverArt(
   options: GenerateReportCoverArtOptions = {},
 ): Promise<GeneratedReportCoverArt> {
   const accent = options.accent ?? options.content?.accent ?? 'teal';
-  const title = (options.title ?? options.content?.title ?? '市场调查与实证分析研究报告').trim() || '市场调查与实证分析研究报告';
+  const title = (options.title ?? options.content?.title ?? '').trim() || '调查研究报告';
   const subtitle = options.subtitle ?? options.content?.subtitle ?? '';
   const style = options.style ?? selectEditorialArtStyle(`${title} ${subtitle}`);
   const modelId = options.modelId ?? 'gpt-image-1.5';
@@ -1438,12 +1438,12 @@ export async function generateReportCoverArt(
           competitionName: options.competitionName,
           teamName: options.teamName,
           titleLayout: options.titleLayout,
-          accent,
-          style,
+          accent: options.accent ?? options.content?.accent,
+          style: options.style,
           dimensions: cleanDims,
         })
       : options.content
-        ? buildReportDrivenImagePrompt({ ...options.content, title, accent }, 'report_cover', undefined, style)
+        ? buildReportDrivenImagePrompt({ ...options.content, title, subtitle, accent }, 'report_cover', undefined, style)
         : buildTrack2AssetPrompt({ title, subtitle, kind: 'cover', accent, style });
 
   const hasBrowserOrigin = typeof window !== 'undefined' && typeof window.location?.origin === 'string';
@@ -1451,7 +1451,7 @@ export async function generateReportCoverArt(
   const transport = options.fetchImpl ?? (endpoint ? globalThis.fetch : undefined);
   const targetUrl = endpoint || (options.fetchImpl ? 'http://127.0.0.1:3180/api/agent/image-gen' : '');
 
-  let fallbackReason = '当前未启用在线精绘通道，已生成出版级 A4 封面与同源图表色板。';
+  let fallbackReason = '当前未启用在线生图，提供本地无字底图与同源图表色板。';
 
   if (transport && targetUrl) {
     try {
@@ -1548,7 +1548,7 @@ export async function generateReportCoverArt(
       if (err instanceof DOMException && err.name === 'AbortError' && options.signal?.aborted) {
         throw err;
       }
-      fallbackReason = '在线封面精绘未完成，已自动切换为出版级 A4 封面与同源色板。';
+      fallbackReason = '在线封面生图未完成，可使用本地无字底图继续排版。';
     }
   }
 
@@ -3241,11 +3241,10 @@ export async function generateDenseWordCloudArt(
   const baseContent = options.content;
   const accent = baseContent.accent ?? 'teal';
   const results = baseContent.quality?.results ?? [];
-  const existingSnap =
-    (options.resultId ? results.find(r => r.id === options.resultId) : undefined)
-    ?? results.find(r => r.id.startsWith('rich-wordcloud-'))
-    ?? results.find(r => r.method === 'wordcloud')
-    ?? null;
+  const existingSnap = options.resultId
+    ? results.find(r => r.id === options.resultId && r.method === 'wordcloud')
+    : results.find(r => r.method === 'wordcloud' && !r.id.startsWith('rich-wordcloud-persona-'))
+      ?? results.find(r => r.method === 'wordcloud');
 
   const words = (options.words?.length ? [...options.words] : extractWordCloudFrequenciesFromContent(baseContent, existingSnap))
     .filter(w => w.word.trim() && !SIMULATION_OR_AI_DISCLOSURE_RX.test(w.word));
@@ -3279,24 +3278,32 @@ export async function generateDenseWordCloudArt(
   const cleanNote = '开放式反馈高频语义词云图';
 
   try {
+    const palette = await wordCloudInk(figureInk(baseContent));
+    const savedShape = existingSnap.metrics.find(m => m.label === '词云轮廓编号')?.value ?? undefined;
+    const object = !options.shape || options.shape === 'auto'
+      ? reportCloudObject(baseContent.title, words.map(entry => entry.word), savedShape)
+      : undefined;
+    let maskBase64: string | undefined;
+    if (object) {
+      const mask = reportObjectMask(object, 960);
+      const pixels = new Uint8Array(mask.width * mask.height * 4).fill(255);
+      for (let i = 0; i < mask.bits.length; i++) {
+        if (mask.bits[i] === '1') pixels.fill(0, 4 * i, 4 * i + 3);
+      }
+      maskBase64 = bytesToBase64(await encodePngFromRgba(mask.width, mask.height, pixels, false));
+    }
     const response = await transport(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         words,
-        ...(options.text?.trim() ? { text: options.text.trim() } : {}),
+        ...(!words.length && options.text?.trim() ? { text: options.text.trim() } : {}),
         topic: baseContent.title || '市场调查实证研究',
         shape: options.shape ?? 'auto',
+        ...(maskBase64 ? { maskBase64 } : {}),
         accent,
-        ...(baseContent.figurePalette
-          ? {
-              palette: {
-                primary: baseContent.figurePalette.primary,
-                secondary: baseContent.figurePalette.secondary,
-                opposite: baseContent.figurePalette.opposite,
-              },
-            }
-          : {}),
+        palette: typeof palette === 'string' ? { primary: palette } : { primary: palette.primary, secondary: palette.secondary },
+        pairedBar: existingSnap.metrics.some(m => m.label === '并排词频条形联排' && m.value === 1),
         resultId: boundResultId,
         id: `wc-${boundResultId}`.slice(0, 80),
         note: cleanNote,
@@ -3422,7 +3429,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-f',
     label: '★ 首选 · 晶透光学玻璃静物微距风',
-    badge: '光学玻璃主题器物微距 + 益普索杯全称',
+    badge: '光学玻璃主题器物微距 + 赛事全称',
     styleId: 'spatial_diorama',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'teal',
@@ -3432,7 +3439,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-a',
     label: 'A · 宋韵宣纸青金工笔风',
-    badge: '宣纸青金丝带 + 非板正横排大字 + 益普索杯全称',
+    badge: '宣纸青金丝带 + 非板正横排大字 + 赛事全称',
     styleId: 'risograph_printmaking',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'teal',
@@ -3441,7 +3448,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-b',
     label: 'B · 钴蓝银灰瑞士数据蓝图现代风',
-    badge: '钴蓝银灰网格 + 雕塑构成艺术字 + 益普索杯全称',
+    badge: '钴蓝银灰网格 + 雕塑构成艺术字 + 赛事全称',
     styleId: 'spatial_diorama',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'blue',
@@ -3450,7 +3457,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-c',
     label: 'C · 丹青朱砂新中式竖排风',
-    badge: '丹青朱砂水墨 + 竖排非板正大字 + 益普索杯全称',
+    badge: '丹青朱砂水墨 + 竖排非板正大字 + 赛事全称',
     styleId: 'risograph_printmaking',
     defaultTitleLayout: 'vertical',
     defaultAccent: 'burgundy',
@@ -3459,7 +3466,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-d',
     label: 'D · 深海靛蓝×琥珀暖光 3D 剪纸灯箱风',
-    badge: '靛蓝琥珀多层剪纸灯箱 + 立体艺术字 + 益普索杯全称',
+    badge: '靛蓝琥珀多层剪纸灯箱 + 立体艺术字 + 赛事全称',
     styleId: 'architectural_papercut',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'blue',
@@ -3468,7 +3475,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-e',
     label: 'E · 暖阳 35mm 胶片纪实人文大刊风',
-    badge: '暖阳 35mm 胶片纪实人文插画 + 手写艺术字 + 益普索杯全称',
+    badge: '暖阳 35mm 胶片纪实人文插画 + 手写艺术字 + 赛事全称',
     styleId: 'architectural_papercut',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'burgundy',
@@ -3557,11 +3564,9 @@ export function buildOpenArtDirectionBriefs(params: {
   accent?: NonNullable<EditorContent['accent']>;
   competitionName?: string;
 }): OpenArtDirectionBrief[] {
-  const cleanTopic = params.topic.trim() || '当代社会消费与行为实证调研';
-  const cleanSubtitle = (params.subtitle ?? '').trim() || '多阶段抽样与异质性机制实证研究';
-  const competition = (params.competitionName ?? '').trim() || '“益普索杯”第十七届全国大学生市场调查与分析大赛';
-  const paletteSpec = ZHENGDA_ACCENT_PALETTES[params.accent ?? 'teal'] ?? ZHENGDA_ACCENT_PALETTES.teal;
-
+  const cleanTopic = params.topic.trim() || '调查研究报告';
+  const cleanSubtitle = (params.subtitle ?? '').trim();
+  const competition = params.competitionName?.trim() || DEFAULT_COVER_COMPETITION_NAME;
   return V3_OPEN_COVER_SHOWCASE.map(item => ({
     id: item.id,
     label: item.label,
@@ -3570,10 +3575,9 @@ export function buildOpenArtDirectionBriefs(params: {
     pocketDescription: item.pocketDescription,
     recommendedTypography: item.recommendedTypography,
     prompt: [
-      `A4 竖版学术调研报告封面视觉创作（3:4，出版级三景深结构），研究主题为“${cleanTopic}”，副主题为“${cleanSubtitle}”。`,
-      `美术方向采用${item.directionName}；核心主色调参照 ${paletteSpec.zhName}（${paletteSpec.hex}）与自然纸墨协调层次。`,
-      `构图与阅读留白：${item.pocketDescription}。切忌画面死板空洞或千篇一律的 50/50 切割，确保前景器物隐喻与中景环境叙事丰富饱满，同时为标题“${cleanTopic}”及赛事抬头“${competition}”保留高对比度纯净阅读区域。`,
-      `物理材质真实可见（细微纸肌理/油墨颗粒/自然漫反射），严禁出现乱码伪字、界面进度条、统计数字或二维码。`,
+      coverArtDirection(cleanTopic, cleanSubtitle, [], true),
+      `A4 竖版。选择的美术方向为${item.directionName}；以本课题的具体对象建立近景与远景的尺度关系。`,
+      `为后续叠字保留赛事“${competition}”、题名和队名的安全区。无字底图本身不排字。`,
     ].join('\n'),
   }));
 }
@@ -3621,103 +3625,15 @@ export function buildCoverCandidatePrompt(params: {
   dimensions?: readonly string[];
 }): string {
   const preset = COVER_CANDIDATE_PRESETS.find(p => p.id === params.candidateId) ?? COVER_CANDIDATE_PRESETS[0];
-  const accent = params.accent ?? preset.defaultAccent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const rawMainTitle = cleanCoverHeadingText(params.title, 44) || '社会民生与消费体验专题实证研究';
-  const spec = normalizeCoverTextSpec({
-    title: rawMainTitle,
-    subtitle: cleanCoverHeadingText(sanitizeEmpiricalCoverSubtitle(params.subtitle, rawMainTitle), 48),
-    competitionName: params.competitionName,
-    teamName: params.teamName,
-    titleLayout: params.titleLayout ?? preset.defaultTitleLayout,
-  });
-  const subjectMotif = qualitativeSubjectPhrase(spec.mainTitle, '现代社会治理与消费研究', 32);
-  const cleanDims = (params.dimensions ?? [])
-    .map(d => qualitativeSubjectPhrase(d, '', 14))
-    .filter(Boolean)
-    .slice(0, 4)
-    .join('、') || '多主体协同与实证调查';
-
-  const typoBlock = buildCoverTypographyPrompt({
-    title: spec.mainTitle,
-    subtitle: spec.subtitle,
-    competitionName: spec.competitionName,
-    teamName: spec.teamName,
-    titleLayout: spec.titleLayout,
-    accentHex: palette.zhName,
-    inkMode: params.candidateId === 'cover-cand-d' ? 'light_on_dark' : 'dark_on_light',
-  });
-
-  const zeroMetaRule =
-    '高精中文排版与盲审净版铁律：整幅画面严格且仅精确渲染上述双引号内指定的赛事全称、非板正艺术字主标题、副标题与盲审合规参赛团队！严禁使用死板机械的电脑印刷黑体或印刷宋体做主标题，严禁添加自述文种身份的冗余报告头衔标签，严禁在双引号之外添加任何括号说明或额外小字！严禁在插画区域写任何多余汉字、伪汉字乱码、英文字母、阿拉伯数字、百分比、水印、校徽或个人真实姓名。';
-
-  switch (params.candidateId) {
-    case 'cover-cand-f':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（首选方案 F · 晶透光学玻璃静物微距风，210:297 纵向满版，参考《源头之后》高端静物微距艺术美学）。`,
-          `版式结构（顶部益普索杯第十七届赛事全称 + 上中部高辨识度非板正艺术字主标题配极简金色竖线导引副标题 + 下半幅晶透光学玻璃器物微距静物 + 底部居中细线框盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：高端商业棚拍级晶透光学玻璃与围绕“${subjectMotif}”及“${cleanDims}”提炼的标志性器物微距静物美学，静置于通透玻璃/水晶载体之上，柔和晨光穿过建筑光影与散景投下通透焦散光斑，色调纯净克制、质感晶莹高级（绝非卡通插画）。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-a':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 A · 宣纸青金横排行楷，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯第十七届赛事全称 + 上中部灵动横排行楷毛笔艺术字主标题与青金色带副标题 + 中下部人文淡彩场景 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：暖米白手工宣纸底色肌理搭配松石青瓷绿主调与暖金细节点缀飘逸游丝丝带，铜版细线融合清雅淡彩描绘“${subjectMotif}”与“${cleanDims}”的温暖人文互动场景。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-b':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 B · 钴蓝银灰瑞士数据现代风，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯赛事眉栏 + 雕塑现代构成艺术字主标题配银灰圆角胶囊副标题 + 右下等轴空间微缩构成 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：冷峻高级的学院钴蓝主调与清透银灰白底色现代瑞士设计网格，搭配等轴微缩立体空间呈现“${subjectMotif}”与“${cleanDims}”，理性克制、视觉冲击力强。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-c':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 C · 丹青朱砂新中式竖排书法，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯第十七届全称 + 右侧气韵生动的竖排手写毛笔书法艺术字主标题 + 左侧简洁竖列/胶囊副题与留白 + 下部丹青水墨意境 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：东方新中式宋韵丹青水墨融合人文绛红朱砂印泥点睛色与远山青黛意境，诗意呈现“${subjectMotif}”与“${cleanDims}”的人文温度与书卷张力。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-d':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 D · 靛蓝琥珀 3D 立体剪纸光影，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯赛事全称 + 富有立体层次感的暗底暖金非板正艺术字主标题与琥珀暖光副题 + 中下部多层立体剪纸光影场景 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：博物馆级深海靛蓝底色与暖琥珀金细节点缀多层无酸卡纸 3D 剪纸透光浮雕艺术，柔和侧逆光影勾勒“${subjectMotif}”与“${cleanDims}”的温暖层次意象。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-e':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版全出血封面（方案 E · 暖阳 35mm 胶片纪实摄影大刊风，210:297 纵向满版，参考《孤独经济》《短途露营》全出血暖光实拍纪实大刊美学）。`,
-          `版式结构（顶部益普索杯赛事全称 + 自由手写/错落阶梯大字主标题与大刊副题 + 全出血暖阳 35mm 胶片纪实光影画面 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：全出血温暖午后逆光琥珀色阳光、细腻 35mm 胶片光学颗粒与浅景深纪实生活场景构图，围绕“${subjectMotif}”与“${cleanDims}”定格真实器物或背影特写（避免可识别真人正脸肖像），故事感与人文温度极强。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-  }
+  const media: Record<CoverCandidateId,string> = {
+    'cover-cand-f': '光学玻璃静物微距风：取本题实物的表面和轮廓作微距构图，优先保留实物本来的材质，由侧光刻出明暗。',
+    'cover-cand-a': '宣纸套色与铜版细线。在纸纹上用轮廓的轻重和局部叠印呼应主标题。',
+    'cover-cand-b': '瑞士编辑设计与空间构成。把对象的形状、比例和节奏转为干净利落的图形与字面。',
+    'cover-cand-c': '丹青与手绘线条。由本题对象的动作选笔势；主体的轮廓与竖向阅读路径呼应。',
+    'cover-cand-d': '深色底纸雕灯箱：把本题主体拆为有前后关系的剪影，用透光的负形联系字与物。',
+    'cover-cand-e': '35mm 胶片编辑摄影：为本题选择一个具有识别力的瞬间或静物，以光线、距离和字距组织画面。',
+  };
+  return composedCoverPrompt({...params, titleLayout: params.titleLayout ?? preset.defaultTitleLayout}, media[preset.id], preset.id === 'cover-cand-d');
 }
 
 export function buildFrameCandidatePrompt(params: {
@@ -3787,7 +3703,7 @@ export interface GeneratedCoverCandidatesResult {
 export async function generateCoverCandidates(
   options: GenerateCoverCandidatesOptions = {},
 ): Promise<GeneratedCoverCandidatesResult> {
-  const rawTitle = (options.title ?? options.content?.title ?? '社会民生与消费体验专题实证研究').trim() || '社会民生与消费体验专题实证研究';
+  const rawTitle = (options.title ?? options.content?.title ?? '').trim() || '调查研究报告';
   const subtitle = sanitizeEmpiricalCoverSubtitle(options.subtitle ?? options.content?.subtitle ?? '', rawTitle);
   const modelId = options.modelId ?? 'gpt-image-2';
   const quality = options.quality ?? 'high';
@@ -3795,9 +3711,9 @@ export async function generateCoverCandidates(
   const cleanDims = stats?.dimensionMeans.map(d => qualitativeSubjectPhrase(d.label, '', 14)).filter(Boolean).slice(0, 4) ?? [];
 
   const candidates = await Promise.all(
-    COVER_CANDIDATE_PRESETS.map(async (preset): Promise<CoverArtCandidateItem> => {
+    COVER_CANDIDATE_PRESETS.map(async (preset, index): Promise<CoverArtCandidateItem> => {
       const candidateLayout = options.titleLayout ?? preset.defaultTitleLayout;
-      const candidateAccent = options.accent ?? preset.defaultAccent;
+      const candidateAccent = options.accent ?? options.content?.accent ?? preset.defaultAccent;
       const prompt = buildCoverCandidatePrompt({
         candidateId: preset.id,
         title: rawTitle,
@@ -3814,7 +3730,7 @@ export async function generateCoverCandidates(
         competitionName: options.competitionName,
         teamName: options.teamName,
         titleLayout: candidateLayout,
-        accent: preset.defaultAccent,
+        accent: candidateAccent,
         style: preset.styleId,
         modelId,
         quality,
@@ -3830,8 +3746,9 @@ export async function generateCoverCandidates(
       const finalCoverRes =
         res.mode === 'deterministic_fallback'
           ? await synthesizeDeterministicCoverArt({
-              title: `${rawTitle}|${preset.id}`,
-              accent: preset.defaultAccent,
+              title: rawTitle,
+              variantIndex: index,
+              accent: candidateAccent,
               style: preset.styleId,
               note: `国奖出版级 A4 封面候选（${preset.label}）`,
             })
