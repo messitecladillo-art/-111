@@ -1,7 +1,5 @@
 import { imageSize, pageArtBytes, type FrameImage, type FrameInk } from './page-art-schema.ts';
 
-
-
 /** Count the visible decoration rather than the empty centre. Antialiased pixels are weighted by opacity. */
 export function frameDecorationColors(rgba: ArrayLike<number>): FrameInk | undefined {
   const tones = new Map<number, { mass: number; red: number; green: number; blue: number }>();
@@ -35,9 +33,8 @@ export function knownFrameColors(frame: FrameImage) {
   return frame.palette ?? sampledFrames.get(frame.data)?.ink;
 }
 
-export function browserFrameColors(frame: FrameImage): Promise<FrameInk | undefined> {
+export function frameImageColors(frame: FrameImage): Promise<FrameInk | undefined> {
   if (frame.palette) return Promise.resolve(frame.palette);
-  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return Promise.resolve(undefined);
   const cached = sampledFrames.get(frame.data);
   if (cached) return cached.pending;
   if (sampledFrames.size >= 4) sampledFrames.delete(sampledFrames.keys().next().value!);
@@ -53,10 +50,21 @@ async function sampleFrame(frame: FrameImage): Promise<FrameInk | undefined> {
   const bytes = pageArtBytes(frame);
   const size = imageSize(bytes, 'image/png');
   if (!size || size.width !== frame.widthPx || size.height !== frame.heightPx || Math.max(size.width, size.height) > 6000) return;
+  const width = 192, height = Math.round(width * size.height / size.width);
+  if (height < 1 || height > 300) return;
+  if (typeof document === 'undefined') {
+    if (typeof process === 'undefined' || !process.versions?.node || !process.getBuiltinModule) return;
+    // The native decoder is a server dependency. Keep it outside browser bundles.
+    const load = process.getBuiltinModule('node:module').createRequire(import.meta.url);
+    const sharp: typeof import('sharp') = load('sharp');
+    const rgba = await sharp(bytes, { limitInputPixels: size.width * size.height })
+      .ensureAlpha().resize(width, height, { fit: 'fill' }).raw().toBuffer();
+    return frameDecorationColors(rgba);
+  }
+  if (typeof createImageBitmap !== 'function') return;
   const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = Math.round(canvas.width * size.height / size.width);
-  if (canvas.height < 1 || canvas.height > 300) return;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }), {

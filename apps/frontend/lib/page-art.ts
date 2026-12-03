@@ -32,7 +32,7 @@ import {
 } from './page-art-schema.ts';
 
 export * from './page-art-schema.ts';
-import { browserFrameColors } from './frame-cloud-palette.ts';
+import { frameImageColors } from './frame-cloud-palette.ts';
 export {
   A4_ASPECT,
   A4_PAGE_PX,
@@ -470,7 +470,7 @@ export async function frameImageFromFile(file: File, note: string): Promise<Fram
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob || blob.size > PAGE_ART_LIMITS.frame.bytes) return fail('页框图超过 600 KB，请用 150 dpi 的透明 PNG。');
   const frame = parseFrameImage({ schema: 'FrameImage/v1', mime: 'image/png', data: await base64Of(blob), widthPx: canvas.width, heightPx: canvas.height, note });
-  const palette = await browserFrameColors(frame);
+  const palette = await frameImageColors(frame);
   return palette ? { ...frame, palette } : frame;
 }
 

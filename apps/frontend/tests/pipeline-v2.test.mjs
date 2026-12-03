@@ -852,7 +852,7 @@ test('full 28-section demonstration run integrates RichDemoPack, deduplicates fo
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (body.task === 'descriptive_infographic' || body.task === 'section_illustration') {
+      if (body.task === 'descriptive_infographic' || body.task === 'research_framework') {
         return new Response(
           JSON.stringify({
             ok: true,
@@ -914,7 +914,7 @@ test('full 28-section demonstration run integrates RichDemoPack, deduplicates fo
   assert.ok(imageTasksSeen.includes('report_cover:cover:true'), 'invoked GPT-Image embedded-typography cover generator');
   assert.ok(imageTasksSeen.includes('report_frame:frame:false'), 'invoked GPT-Image thematic frame generator');
   assert.ok(imageTasksSeen.includes('descriptive_infographic:section:true'), 'invoked GPT-Image demographic silhouette+progress-bar infographic generator');
-  assert.ok(imageTasksSeen.includes('section_illustration:section:true'), 'invoked GPT-Image Chapter 9 implementation mechanism generator');
+  assert.ok(imageTasksSeen.includes('research_framework:section:true'), 'invoked GPT-Image Chapter 9 implementation mechanism generator');
 
   assert.ok(liveOverviewRes.report.coverImage?.note.includes('题名字形在图中'), 'live coverImage carries embedded title note');
   assert.ok(liveOverviewRes.report.frameImage, 'live frameImage attached');
@@ -1006,10 +1006,12 @@ test('Wave-7 empirical mode enforces zero simulation/AI disclosure leaks, skips 
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (body.task === 'section_illustration') {
+      if (body.task === 'research_framework') {
+        assert.equal(body.disableFallback, true);
+        assert.equal(body.allowDeterministicFallback, false);
         summaryCardPromptsSeen.push(String(body.prompt ?? ''));
       }
-      if (body.task === 'descriptive_infographic' || body.task === 'section_illustration') {
+      if (body.task === 'descriptive_infographic' || body.task === 'research_framework') {
         return new Response(
           JSON.stringify({
             ok: true,

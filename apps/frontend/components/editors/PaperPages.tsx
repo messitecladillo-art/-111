@@ -1,6 +1,5 @@
 'use client';
 
-import { currentSectionIllustration } from '@/lib/page-art-schema';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ADVISORS, ADVISOR_TONES, advisorForNode, exhibitAdvisor } from '@/lib/agent/advisors';
@@ -14,7 +13,7 @@ import { figureFor, type ReportFigure } from '@/lib/report-figure';
 import { DEFAULT_REPORT_OPTIONS, reportHeadingLevel, reportPart } from '@/lib/report-format';
 import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, reportLabels, type BlockLabel } from '@/lib/report-numbering';
 import { isExhibitNote, sectionNotes } from '@/lib/report-tables';
-import { coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
+import { currentSectionIllustration, coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
 import { frameSVG } from '@/lib/report-frame';
 import { figureInk } from '@/lib/figure-palette';
 import { resultFor, type ResultSnapshot } from '@/lib/research-quality';

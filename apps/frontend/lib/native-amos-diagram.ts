@@ -72,6 +72,12 @@ export function buildAmosDiagram(spec: RamSemSpec, ink: FigureInk): Uint8Array<A
         bordercolor:secondary, bordercolor2:secondary });
     }
   }
+  for (const covariance of spec.covariances ?? []) {
+    const a = nodes.get(covariance.sourceId), b = nodes.get(covariance.targetId);
+    if (!a || !b || !Number.isFinite(covariance.r)) throw Error('协方差未绑定到有效构念或估计结果。');
+    objects.push({ o_type: 8, obj1:a.index, obj2:b.index, originx:a.x, originy:a.y, termx:b.x, termy:b.y,
+      position1:0.40, position2:0.60, curvature:0.22, bordercolor:secondary, bordercolor2:secondary });
+  }
   const notes: string[] = [];
   function path(sourceId: string, targetId: string, code: string, beta: number, p: number, curvature = 0) {
     const a = nodes.get(sourceId), b = nodes.get(targetId);

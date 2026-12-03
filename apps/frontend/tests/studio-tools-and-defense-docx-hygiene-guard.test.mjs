@@ -4,6 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import JSZip from 'jszip';
 import ts from 'typescript';
+import { loadEditorComponent } from './helpers/render-editor-component.mjs';
 
 import * as corpusData from '../data/zhengda-corpus-2015-2027.ts';
 import { SURVEY_17_CATEGORY_TEMPLATES } from '../data/zhengda-corpus-2015-2027.ts';
@@ -11,6 +12,8 @@ import * as anatomyData from '../data/zhengda-empirical-anatomy.ts';
 import * as deaiMod from '../lib/agent/interview-corpus-deai.ts';
 import * as numericVerifier from '../lib/agent/numeric-verifier.ts';
 import { buildRichDemoPack } from '../lib/agent/rich-study.ts';
+import * as pageArtMod from '../lib/page-art.ts';
+import * as figurePaletteMod from '../lib/figure-palette.ts';
 import * as studioToolsMod from '../lib/agent/studio-tools.ts';
 import {
   IMAGE_PRICING_PLANS,
@@ -811,6 +814,12 @@ function loadQualityStudioVm(options = {}) {
       },
     },
   };
+
+  mocks['@/lib/page-art-schema'] = pageArtMod;
+  mocks['@/lib/page-art'] = pageArtMod;
+  mocks['@/lib/figure-palette'] = figurePaletteMod;
+  mocks['./AmosDiagramDownload'] = loadEditorComponent('AmosDiagramDownload', mocks);
+  mocks['./NativeSemImageInput'] = loadEditorComponent('NativeSemImageInput', mocks);
 
   const rawSource = fs.readFileSync(
     new URL('../components/editors/QualityStudio.tsx', import.meta.url),

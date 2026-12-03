@@ -190,8 +190,8 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
       : null;
   const id = cleanToken(x.id);
   const resultId = cleanToken(x.resultId);
-  const native = 'nativeSource' in x || 'resultHash' in x;
-  if (native && ((x.nativeSource !== 'AMOS' && x.nativeSource !== 'Stata') || typeof x.resultHash !== 'string' || !/^[a-f0-9]{64}$/u.test(x.resultHash))) return invalidIllustration();
+  if ('resultHash' in x && (typeof x.resultHash !== 'string' || !/^[a-f0-9]{64}$/u.test(x.resultHash))) return invalidIllustration();
+  if ('nativeSource' in x && ((x.nativeSource !== 'AMOS' && x.nativeSource !== 'Stata') || !x.resultHash)) return invalidIllustration();
   if (!id || !resultId) return invalidIllustration();
   if (x.mime !== 'image/png' && x.mime !== 'image/jpeg') return invalidIllustration();
   const mime = x.mime as PageArtMime;
@@ -217,12 +217,12 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
     && !/[\u0000-\u001f\u007f]/u.test(x.note)
       ? x.note.trim()
       : invalidIllustration();
-  return { schema: 'SectionIllustration/v1', id, resultId, ...(native ? { nativeSource: x.nativeSource as 'AMOS' | 'Stata', resultHash: x.resultHash as string } : {}), mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
+  return { schema: 'SectionIllustration/v1', id, resultId, ...(x.nativeSource ? { nativeSource: x.nativeSource as 'AMOS' | 'Stata' } : {}), ...(x.resultHash ? { resultHash: x.resultHash as string } : {}), mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
 }
 
 export function currentSectionIllustration(illustrations: readonly SectionIllustration[] | undefined, result?: { id: string; resultHash: string }) {
   if (!result) return undefined;
-  return illustrations?.find(item => item.resultId === result.id && (!item.nativeSource || item.resultHash === result.resultHash));
+  return illustrations?.find(item => item.resultId === result.id && (!item.resultHash || item.resultHash === result.resultHash));
 }
 
 export const sectionIllustrationDataUrl = (art: SectionIllustration): string => `data:${art.mime};base64,${art.data}`;

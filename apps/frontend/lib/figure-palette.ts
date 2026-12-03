@@ -27,8 +27,8 @@ const imageFrames = new WeakMap<object, FrameImage>();
 export async function resolveFrameInk(ink: FigureInk): Promise<FigureInk> {
   const frame = typeof ink === 'string' ? undefined : imageFrames.get(ink);
   if (!frame) return ink;
-  const { browserFrameColors } = await import('./frame-cloud-palette.ts');
-  return (await browserFrameColors(frame)) ?? ink;
+  const { frameImageColors } = await import('./frame-cloud-palette.ts');
+  return (await frameImageColors(frame)) ?? ink;
 }
 
 export const wordCloudInk = resolveFrameInk;

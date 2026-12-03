@@ -74,7 +74,7 @@ test('adopted provider pixels persist in the registered graph, Word, PPTX and La
       objects: [makeSlideObject('chart', { evidenceId: snapshot.id, x: 5, y: 10, width: 80, height: 60 })] }],
   });
   assert.equal(updated.quality.results[0].classification, 'simulated');
-  assert.deepEqual(updated.illustrations, [image]);
+  assert.deepEqual(updated.illustrations, [{ ...image, resultHash: snapshot.resultHash }]);
   const reapplied = adoptFrameworkArt(updated, snapshot, image, 'methods', true).content;
   assert.equal(reapplied.report[0].blocks.filter(b => b.evidenceId === snapshot.id && b.kind === 'chart').length, 1);
   assert.throws(() => adoptFrameworkArt(updated, { ...snapshot, resultHash: 'x' }, image, 'methods', true), /已经修改/u);

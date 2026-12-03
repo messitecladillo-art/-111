@@ -6,7 +6,7 @@ import { buildDiagramResultSnapshot, parseDiagramSpec, type DiagramGraphSpec } f
 import { IMAGE_GEN_MODELS } from '@/lib/agent/image-gen-engine';
 import { adoptFrameworkArt, frameworkArtPrompt, requestFrameworkArt } from '@/lib/agent/framework-art';
 import { sectionIllustrationDataUrl, type SectionIllustration } from '@/lib/page-art-schema';
-import { browserFrameColors } from '@/lib/frame-cloud-palette';
+import { frameImageColors } from '@/lib/frame-cloud-palette';
 import type { ResultSnapshot } from '@/lib/research-quality';
 import styles from './Studio.module.css';
 
@@ -34,7 +34,7 @@ export default function FrameworkArtPanel({ content, canvas, sectionId, onUpdate
   useEffect(() => {
     if (!legacyFrame) return;
     let current = true;
-    void browserFrameColors(legacyFrame).then(() => { if (current) setSampledFrame(legacyFrame.data); });
+    void frameImageColors(legacyFrame).then(() => { if (current) setSampledFrame(legacyFrame.data); });
     return () => { current = false; };
   }, [legacyFrame]);
   const selected = registered.find(r => r.id === choice) ?? (!canvas ? registered[0] : undefined);

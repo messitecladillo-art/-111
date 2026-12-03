@@ -259,6 +259,7 @@ export function latexFigureReferences(body:string,command='ResearchFigure'):{ind
  return refs;
 }
 export function latexCompileInput(content: EditorContent): LatexCompileInput {
+  const visualStyle = content.visualStyle ?? defaultProjectVisualStyle();
   const options = parseReportFormatOptions((content.reportFormat ?? DEFAULT_REPORT_SETTINGS).options);
   const art:{coverImage?:CoverImage;frameImage?:FrameImage;figureImages?:string[]}={...(options.includeCover&&content.coverImage?{coverImage:content.coverImage}:{}),...(content.frameImage?{frameImage:content.frameImage}:{})};
   // Embedded method figures are renumbered to the ones this body uses, as registered figures are; this runs first,
@@ -267,10 +268,10 @@ export function latexCompileInput(content: EditorContent): LatexCompileInput {
   const imageRefs=latexFigureReferences(original,'ResearchImage'),usedImages=[...new Set(imageRefs.map(r=>r.index))].sort((a,b)=>a-b),imageResults=latexChartExhibits(content);
   if(imageRefs.length&&usedImages.every(index=>imageResults[index])){let at=0,next='';for(const ref of imageRefs){next+=original.slice(at,ref.start)+usedImages.indexOf(ref.index);at=ref.end;}original=next+original.slice(at);art.figureImages=usedImages.map(i=>imageResults[i]);}
   const refs=latexFigureReferences(original),used=[...new Set(refs.map(r=>r.index))].sort((a,b)=>a-b),cover=art;
-  if(used.some(index=>!content.figures?.[index]))return {title:content.title,subtitle:content.subtitle,body:original,options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle:content.visualStyle}:{}),...cover};
+  if(used.some(index=>!content.figures?.[index]))return {title:content.title,subtitle:content.subtitle,body:original,options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle}:{}),...cover};
   let offset=0,body='';for(const ref of refs){body+=original.slice(offset,ref.start)+used.indexOf(ref.index);offset=ref.end;}body+=original.slice(offset);
-  return { title: content.title, subtitle: content.subtitle, body, options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle:content.visualStyle}:{}),...(used.length?{figures:used.map(i=>content.figures![i]),visualStyle:content.visualStyle,
-    ...(content.figurePalette || content.reportFrame || content.frameImage?.palette ? {figureColors:reportSeriesColors(content.visualStyle??defaultProjectVisualStyle(),figureInk(content))} : {})}:{}),...cover };
+  return { title: content.title, subtitle: content.subtitle, body, options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle}:{}),...(used.length?{figures:used.map(i=>content.figures![i]),visualStyle,
+    ...(content.figurePalette || content.reportFrame || content.frameImage?.palette ? {figureColors:reportSeriesColors(visualStyle,figureInk(content))} : {})}:{}),...cover };
 }
 export function latexCompileKey(input: LatexCompileInput): string {
   const o = input.options;

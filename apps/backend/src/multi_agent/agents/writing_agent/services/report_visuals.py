@@ -145,6 +145,9 @@ def _frame(value, style):
         if value['paper'] != {'widthMm': 210, 'heightMm': 297} or value['marginsMm'] != {'top': 25.4, 'right': 31.8, 'bottom': 25.4, 'left': 31.8}:
             raise ApiError()
         palette = value['palette']
+        artwork_id = 'art-' + '-'.join(palette[key][1:].lower() for key in ('primary', 'secondary', 'accent'))
+        if palette['id'] == artwork_id:
+            return
         if palette['id'] not in VISUAL_PALETTES:
             raise ApiError()
         colors = VISUAL_PALETTES[palette['id']]

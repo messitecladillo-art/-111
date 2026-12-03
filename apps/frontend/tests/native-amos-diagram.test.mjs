@@ -39,3 +39,27 @@ test('AMOS 文件含主题色、UTF-16 字符与独立的估计注释，数据�
   assert.doesNotMatch(text,/Q29|H7|NaN/u);
   assert.throws(()=>buildAmosDiagram({...spec,exogenous:[spec.exogenous[0],spec.exogenous[0]]},'#304858'));
 });
+
+test('采纳的原生图仅供匹配 id 和计算哈希的报告、演示文稿及印刷导出使用', async () => {
+  const { currentSectionIllustration, parseSectionIllustration } = await import('../lib/page-art-schema.ts');
+  const { sectionIllustrationFromBlob } = await import('../lib/page-art.ts');
+  const r = await buildRamSemResultSnapshot(spec);
+  const png = Buffer.alloc(24);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(png);
+  png.writeUInt32BE(13,8);
+  png.write('IHDR',12);
+  png.writeUInt32BE(640,16);
+  png.writeUInt32BE(400,20);
+  const image = await sectionIllustrationFromBlob(new Blob([png],{type:'image/png'}),r.id,'AMOS 原图回归占位');
+  const approved = parseSectionIllustration({...image,resultHash:r.resultHash,nativeSource:'AMOS'});
+  assert.equal(currentSectionIllustration([approved],r),approved);
+  assert.equal(currentSectionIllustration([approved],{...r,resultHash:'f'.repeat(64)}),undefined);
+  assert.equal(currentSectionIllustration([approved],{...r,id:'another-result'}),undefined);
+  assert.equal(currentSectionIllustration([approved],undefined),undefined);
+  assert.throws(()=>parseSectionIllustration({...image,nativeSource:'AMOS'}));
+  const generated = parseSectionIllustration({...image,resultHash:r.resultHash});
+  assert.equal(currentSectionIllustration([generated],r),generated);
+  assert.equal(currentSectionIllustration([generated],{...r,resultHash:'e'.repeat(64)}),undefined);
+  assert.throws(()=>parseSectionIllustration({...image,nativeSource:'unknown',resultHash:r.resultHash}));
+  assert.equal(currentSectionIllustration([image],r),image);
+});

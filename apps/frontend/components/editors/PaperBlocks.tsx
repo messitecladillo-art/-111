@@ -1,6 +1,5 @@
 'use client';
 
-import { currentSectionIllustration } from '@/lib/page-art-schema';
 import { figureInk, type FigureInk } from '@/lib/figure-palette';
 import { Fragment, memo, useEffect, useState, type ReactNode } from 'react';
 import type { EditorContent, ReportSection } from '@/lib/editor-model';
@@ -8,7 +7,7 @@ import {figureFor,reportFigureSVG,defaultProjectVisualStyle,type ReportFigure,ty
 import { resultFor, type ResultSnapshot } from '@/lib/research-quality';
 import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, type BlockLabel } from '@/lib/report-numbering';
 import { columnWeights, isExhibitNote, isLongProseColumn, isShortNumericColumn, presentResult, sectionNotes, tableSpans } from '@/lib/report-tables';
-import { sectionIllustrationDataUrl, type SectionIllustration } from '@/lib/page-art';
+import { currentSectionIllustration, sectionIllustrationDataUrl, type SectionIllustration } from '@/lib/page-art';
 import { splitInlineBold } from '@/lib/inline-emphasis';
 import { splitInlineMath } from '@/lib/inline-math';
 import { autospace } from '@/lib/paper-layout';

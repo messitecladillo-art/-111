@@ -191,15 +191,18 @@ def test_wave7_dense_wordcloud_renderer_and_http_endpoint(settings):
     from multi_agent.agents.writing_agent.services.page_art import section_illustration_bytes
     from multi_agent.agents.writing_agent.services.word_cloud_render import render_dense_wordcloud
 
+    frequencies = {"字体放大": 168, "语音播报": 152, "一键求助": 146, "血压趋势": 135, "子女远程": 128, "续航持久": 118, "社区驿站": 108}
     rendered = render_dense_wordcloud({
         "topic": "城市老年人智能健康监测设备采纳意愿",
         "resultId": "rich-wordcloud-silver",
-        "frequencies": {"字体放大": 168, "语音播报": 152, "一键求助": 146, "血压趋势": 135, "子女远程": 128, "续航持久": 118, "社区驿站": 108},
+        "frequencies": frequencies,
         "palette": {"primary": "#0F766E", "secondary": "#C99A3E", "opposite": "#A65A3A"},
     })
     assert rendered["ok"] is True and rendered["schema"] == "SectionIllustration/v1"
     assert rendered["shape"] == "elder_portrait" and rendered["widthPx"] == 1280 and rendered["heightPx"] == 720
-    assert rendered["byteLength"] <= 500_000 and rendered["wordCount"] >= 40
+    assert rendered["byteLength"] <= 500_000
+    assert rendered["wordCount"] == rendered["uniqueWordCount"] == len(frequencies)
+    assert {item["term"]: item["count"] for item in rendered["topTerms"]} == frequencies
     assert isinstance(rendered["associatedSilhouettes"], list) and len(rendered["associatedSilhouettes"]) == 2
     raw_png = section_illustration_bytes(rendered["illustration"])
     assert raw_png == base64.b64decode(rendered["data"]) and raw_png.startswith(b"\x89PNG\r\n\x1a\n")
@@ -234,42 +237,48 @@ def test_wave7_4_dual_axis_elder_portrait_and_smart_watch_silhouettes(settings):
     ]
 
     with TestClient(create_app(settings)) as client:
+        persona_terms = {
+            "子女代设": 185, "健康焦虑": 172, "老伴互助": 160, "慢病管理": 154,
+            "社区指导": 148, "独居安全": 136, "医养驿站": 130, "数字鸿沟": 126,
+            "陪伴": 70, "血压": 66, "心率": 62, "适老": 54,
+        }
         persona_res = client.post("/api/reports/wordcloud", json={
             "topic": topic,
             "axis": "persona",
             "resultId": "rich-wordcloud-persona-silver",
             "note": "银发群体代际数字反哺与社区照护诉求词云图",
-            "frequencies": {
-                "子女代设": 185, "健康焦虑": 172, "老伴互助": 160, "慢病管理": 154,
-                "社区指导": 148, "独居安全": 136, "医养驿站": 130, "数字鸿沟": 126,
-                "陪伴": 70, "血压": 66, "心率": 62, "适老": 54,
-            },
+            "frequencies": persona_terms,
         })
         assert persona_res.status_code == 200, persona_res.text
         persona_body = persona_res.json()
         assert persona_body["axis"] == "persona" and persona_body["shape"] == "elder_portrait"
         assert persona_body["widthPx"] == 1280 and persona_body["heightPx"] == 720
-        assert persona_body["byteLength"] <= 500_000 and persona_body["wordCount"] >= 40
+        assert persona_body["byteLength"] <= 500_000
+        assert persona_body["wordCount"] == persona_body["uniqueWordCount"] == len(persona_terms)
+        assert {item["term"]: item["count"] for item in persona_body["topTerms"]} == persona_terms
         assert [x["shape"] for x in persona_body["associatedSilhouettes"]] == ["elder_portrait", "smart_watch"]
         persona_png = section_illustration_bytes(persona_body["illustration"])
         assert Image.open(io.BytesIO(persona_png)).size == (1280, 720)
 
+        artifact_terms = {
+            "字体放大": 190, "语音播报": 176, "一键求助": 168, "超长续航": 158,
+            "血压校准": 150, "心率预警": 144, "磁吸充电": 138, "跌倒报警": 132,
+            "续航": 62, "表盘": 54, "蓝牙": 50, "心电": 42,
+        }
         artifact_res = client.post("/api/reports/wordcloud", json={
             "topic": topic,
             "axis": "artifact",
             "resultId": "rich-wordcloud-silver",
             "note": "智能健康监测设备交互体验与功能改进建言词云图",
-            "frequencies": {
-                "字体放大": 190, "语音播报": 176, "一键求助": 168, "超长续航": 158,
-                "血压校准": 150, "心率预警": 144, "磁吸充电": 138, "跌倒报警": 132,
-                "续航": 62, "表盘": 54, "蓝牙": 50, "心电": 42,
-            },
+            "frequencies": artifact_terms,
         })
         assert artifact_res.status_code == 200, artifact_res.text
         artifact_body = artifact_res.json()
         assert artifact_body["axis"] == "artifact" and artifact_body["shape"] == "smart_watch"
         assert artifact_body["widthPx"] == 1280 and artifact_body["heightPx"] == 720
-        assert artifact_body["byteLength"] <= 500_000 and artifact_body["wordCount"] >= 40
+        assert artifact_body["byteLength"] <= 500_000
+        assert artifact_body["wordCount"] == artifact_body["uniqueWordCount"] == len(artifact_terms)
+        assert {item["term"]: item["count"] for item in artifact_body["topTerms"]} == artifact_terms
         artifact_png = section_illustration_bytes(artifact_body["illustration"])
         assert Image.open(io.BytesIO(artifact_png)).size == (1280, 720)
 
