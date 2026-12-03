@@ -7772,6 +7772,7 @@ export async function computeRichDemoReport(
         layout: 'content',
         objects: [
           makeSlideObject('text', {
+            themeColor: 'primary',
             text: safeTitle.slice(0, 76),
             x: 5,
             y: 5,
@@ -7793,6 +7794,7 @@ export async function computeRichDemoReport(
             color: accentHex,
           }),
           makeSlideObject('shape', {
+            themeColor: 'primary',
             shape: 'rect',
             x: 65,
             y: 18,

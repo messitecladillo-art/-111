@@ -86,3 +86,13 @@ test('transparent frame decoration supplies only visible hues and keeps cover or
   const savedStyle = { schema: 'ProjectVisualStyle/v1', paletteId: 'teal', version: 1 };
   assert.deepEqual(await wordCloudInk(figureInk({ accent: 'blue', visualStyle: savedStyle, frameImage })), figureInk({ accent: 'blue', visualStyle: savedStyle }));
 });
+
+test('captions distinguish documents from terms and SEM participants from structural paths',async()=>{
+ const {readingParagraph}=await import('../lib/report-templates.ts');
+ const result=await buildWordCloudResultSnapshot({id:'caption',title:'反馈',words,documentCount:493,classification:'simulated'});
+ assert.match(readingParagraph(result),/493 条有效文本，词表收录 5 个词项/);
+ assert.doesNotMatch(readingParagraph(result),/493 个高频/);
+ const structural={...result,method:'diagram',n:504,metrics:[{label:'结构路径数',value:8}]};
+ assert.match(readingParagraph(structural),/8 条结构路径，分析样本为 504/);
+ assert.doesNotMatch(readingParagraph(structural),/504 阶/);
+});

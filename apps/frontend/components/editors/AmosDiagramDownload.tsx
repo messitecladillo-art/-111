@@ -15,7 +15,7 @@ export default function AmosDiagramDownload({ result, ink }: { result: ResultSna
       ]);
       const spec = extractRamSemSpec(result);
       if (!spec) throw Error('该快照缺少结构路径定义。');
-      const bytes = buildAmosDiagram({ ...spec, classification: result.classification }, ink);
+      const bytes = buildAmosDiagram({ ...spec, classification: result.classification }, ink, result);
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
       try {
         const anchor = document.createElement('a');

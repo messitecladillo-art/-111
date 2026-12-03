@@ -1,5 +1,5 @@
 import { currentSectionIllustration } from './page-art-schema.ts';
-import {figureInk} from './figure-palette.ts';
+import {figureInk,resolveFrameInk,slideObjectInk} from './figure-palette.ts';
 import {chartData, resultFor, verifyResearchQuality, findingNeedsReview, findingSignature, type ReportBlock, type ResultSnapshot, type SlideObject} from './research-quality.ts';
 import type {EditorContent} from './editor-model.ts';
 import {getVectorPrimitives} from './vector-assets.ts';
@@ -724,7 +724,8 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
  const evidence=new Map<string,ResultSnapshot>();
  const figureNotes=new Set<string>();
  const plainPptText=(v:string)=>buildPptxRichSpans(v).map(s=>s.text).join('');
- for(const o of objects){const box={x:o.x/100*13.333333,y:o.y/100*7.5,w:o.width/100*13.333333,h:o.height/100*7.5,rotate:o.rotation,objectName:o.id};
+ const projectInk=await resolveFrameInk(figureInk(c));
+ for(const raw of objects){const o=slideObjectInk(raw, projectInk);const box={x:o.x/100*13.333333,y:o.y/100*7.5,w:o.width/100*13.333333,h:o.height/100*7.5,rotate:o.rotation,objectName:o.id};
   if(o.kind==='text'){const rawLines=o.text.split(/\r?\n/),lineSpanMatrix=rawLines.map(l=>buildPptxRichSpans(l)),hasBold=lineSpanMatrix.some(ls=>ls.some(s=>s.bold)),visibleText=lineSpanMatrix.map(ls=>ls.map(s=>s.text).join('')).join('\n');fitText(visibleText,box.w,box.h,o.fontSize);const snippet=oneLine(visibleText.replace(/\s+/gu,' '),3.2,14);altMap?.set(o.id,sanitizeExportAltText(snippet?`幻灯片文本“${snippet}”`:'幻灯片文本内容块','幻灯片文本内容块'));const textArg=hasBold?lineSpanMatrix.flatMap((ls,lIdx)=>{const isLastLine=lIdx===lineSpanMatrix.length-1;if(!ls.length)return [{text:'',options:{bold:Boolean(o.bold),...(isLastLine?{}:{breakLine:true})}}];return ls.map((s,sIdx)=>({text:s.text,options:{bold:Boolean(o.bold||s.bold),...(!isLastLine&&sIdx===ls.length-1?{breakLine:true}:{})}}));}):visibleText;slide.addText(textArg,{...box,fontFace:'Microsoft YaHei',lang:'zh-CN',fontSize:o.fontSize,color:o.color.slice(1),align:o.align,bold:o.bold??false,valign:'top',margin:0,transparency:(1-o.opacity)*100});}
   else if(o.kind==='shape'){altMap?.set(o.id,'幻灯片版式分隔与强调图形');slide.addShape(pptx.ShapeType[o.shape],{...box,line:{color:o.color.slice(1),transparency:(1-o.opacity)*100,width:1},fill:{color:o.color.slice(1),transparency:(1-o.opacity)*100}});}
   else if(o.kind==='vector'){

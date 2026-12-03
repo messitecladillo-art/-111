@@ -30,6 +30,15 @@ test('原始估计的负载荷、边界 p 值、欠佳拟合与实际样本数�
   assert.doesNotMatch(svg,/NaN|λ=-0\.58\*|Q29|H7:/u);
 });
 
+test('用户或公开资料缺少样本时拒绝生成估计快照，显式来源不需要额外开关', async () => {
+  for (const classification of ['user_provided', 'public']) {
+    const measured = { ...spec, classification, preserveRawPaths: false };
+    const result = await buildRamSemResultSnapshot(measured);
+    assert.equal(extractRamSemSpec(result).fit.rmsea, 0.18);
+    await assert.rejects(buildRamSemResultSnapshot({ ...measured, fit: {} }), /样本数/u);
+  }
+});
+
 test('AMOS 文件含主题色、UTF-16 字符与独立的估计注释，数据不改为模型约束', () => {
   const bytes = buildAmosDiagram(spec,{primary:'#714926',secondary:'#235441',opposite:'#693342'});
   assert.deepEqual([...bytes.slice(0,2)],[0xff,0xfe]);

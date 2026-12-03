@@ -13,6 +13,13 @@ export type FigurePalette = { schema: 'FigurePalette/v1'; primary: string; secon
 /** What a figure is drawn with: the project accent alone, or a full palette. */
 export type FigureInk = string | FigurePalette | Pick<FigurePalette, 'primary' | 'secondary' | 'opposite'>;
 
+/** Only objects explicitly created with a theme role follow subsequent cover changes. */
+export function slideObjectInk<T extends { color: string; themeColor?: 'primary' }>(object: T, ink?: FigureInk): T {
+  if (object.themeColor !== 'primary' || !ink) return object;
+  return { ...object, color: typeof ink === 'string' ? ink : ink.primary };
+}
+
+
 const HEX = /^#[0-9A-F]{6}$/u;
 export function parseFigurePalette(value: unknown): FigurePalette {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('图表配色无效。');

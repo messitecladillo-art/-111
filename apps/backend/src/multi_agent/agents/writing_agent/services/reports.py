@@ -177,8 +177,10 @@ def report_block(value):
 
 
 def slide_object(value):
-    o = object_fields(value, ("id", "kind", "x", "y", "width", "height", "rotation", "opacity", "locked", "groupId", "text", "fontSize", "color", "align", "evidenceId", "valueColumn", "chartType", "assetId", "shape"), ("bold", "sourceBlockId", "sourceSectionId", "figureId"))
+    o = object_fields(value, ("id", "kind", "x", "y", "width", "height", "rotation", "opacity", "locked", "groupId", "text", "fontSize", "color", "align", "evidenceId", "valueColumn", "chartType", "assetId", "shape"), ("bold", "sourceBlockId", "sourceSectionId", "figureId", "themeColor"))
     if "bold" in o and type(o["bold"]) is not bool:
+        raise ApiError()
+    if "themeColor" in o and (o["themeColor"] != "primary" or o["kind"] not in ("text", "shape")):
         raise ApiError()
     if "sourceBlockId" in o:
         composition_reference(o["sourceBlockId"])

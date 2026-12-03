@@ -1028,7 +1028,7 @@ function normalizeMeasuredRamSem(input: RamSemSpec): NormalizedRamSemModel {
  * fit indices, and direct structural paths so endogenous `R² >= 0.15` never exhibits visual paradoxes.
  */
 export function normalizeRamSemSpec(input: RamSemSpec): NormalizedRamSemModel {
-  if (input.preserveRawPaths) return normalizeMeasuredRamSem(input);
+  if (input.preserveRawPaths || input.classification === 'user_provided' || input.classification === 'public') return normalizeMeasuredRamSem(input);
   const exoRaw = input.exogenous.slice(0, 5);
   const outRaw = input.outcomes.slice(0, 3);
   const seedKey = `${input.id}|${input.title}`;
@@ -1373,7 +1373,7 @@ export function normalizeRamSemSpec(input: RamSemSpec): NormalizedRamSemModel {
       srmr,
       gfi,
     },
-    classification: input.classification ?? 'user_provided',
+    classification: input.classification ?? 'simulated',
     sourceName: sanitizeLabelText(input.sourceName ?? 'CFA/SEM 潜变量路径结构估计模型'),
     ...(input.sourceHash ? { sourceHash: input.sourceHash } : {}),
   };
@@ -2424,7 +2424,8 @@ export function extractRamSemSpec(r: ResultSnapshot): RamSemSpec | null {
       })),
       fit: { n, chi2, df, chi2Df, rmsea, cfi, tli, srmr, gfi },
       ...(head.vt ? { visualTheme: head.vt } : {}),
-      preserveRawPaths: Boolean(head.raw),
+      // Snapshot rows already contain the frozen values, including historical records.
+      preserveRawPaths: true,
     };
   } catch {
     return null;

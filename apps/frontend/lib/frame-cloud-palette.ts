@@ -56,7 +56,7 @@ async function sampleFrame(frame: FrameImage): Promise<FrameInk | undefined> {
     if (typeof process === 'undefined' || !process.versions?.node || !process.getBuiltinModule) return;
     // The native decoder is a server dependency. Keep it outside browser bundles.
     const load = process.getBuiltinModule('node:module').createRequire(import.meta.url);
-    const sharp: typeof import('sharp') = load('sharp');
+    const sharp: typeof import('sharp').default = load('sharp');
     const rgba = await sharp(bytes, { limitInputPixels: size.width * size.height })
       .ensureAlpha().resize(width, height, { fit: 'fill' }).raw().toBuffer();
     return frameDecorationColors(rgba);

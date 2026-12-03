@@ -191,6 +191,16 @@ def illustration(raw=None, mime="image/png", width=1280, height=720, **changes):
     return value
 
 
+def test_result_bound_illustrations_accept_only_paired_native_source_and_valid_hash():
+    assert section_illustration_bytes(illustration(resultHash="a" * 64))
+    for program in ("AMOS", "Stata"):
+        assert section_illustration_bytes(illustration(nativeSource=program, resultHash="a" * 64))
+    for fields in ({"nativeSource": "AMOS"}, {"resultHash": "invalid"},
+                   {"nativeSource": "unknown", "resultHash": "0" * 64}):
+        with pytest.raises(ApiError):
+            section_illustration_bytes(illustration(**fields))
+
+
 def test_section_illustrations_validate_bounds_result_references_and_sit_outside_text_cap():
     assert MAX_SECTION_ILLUSTRATIONS == 12
     assert MAX_PAGE_ART_BYTES == 12_000_000
