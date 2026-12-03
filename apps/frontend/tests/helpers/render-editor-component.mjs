@@ -14,8 +14,8 @@ export function loadEditorComponent(name, modules = {}) {
   });
   const requireFromSource = createRequire(source);
   const resolve = id => Object.hasOwn(modules, id) ? modules[id] : requireFromSource(id);
-  const module = { exports: {} };
+  const componentModule = { exports: {} };
   const run = new vm.Script('(function(exports, require, module){' + outputText + '\n})', { filename }).runInThisContext();
-  run(module.exports, resolve, module);
-  return module.exports;
+  run(componentModule.exports, resolve, componentModule);
+  return componentModule.exports;
 }
