@@ -63,3 +63,43 @@ test('采纳的原生图仅供匹配 id 和计算哈希的报告、演示文稿�
   assert.throws(()=>parseSectionIllustration({...image,nativeSource:'unknown',resultHash:r.resultHash}));
   assert.equal(currentSectionIllustration([image],r),image);
 });
+
+test('Word、PPT 和 PDF 编译输入逐字节使用采纳原图，并同时撤下过期版本', async () => {
+  const { default: sharp } = await import('sharp');
+  const { default: JSZip } = await import('jszip');
+  const { buildDocx, buildPptx } = await import('../lib/editor-export.ts');
+  const { applySectionIllustration, createEditorContent } = await import('../lib/editor-model.ts');
+  const { latexImages } = await import('../lib/latex-images.ts');
+  const { sectionIllustrationFromBlob } = await import('../lib/page-art.ts');
+  const { makeSlideObject } = await import('../lib/research-quality.ts');
+  const png = await sharp({ create: { width: 640, height: 400, channels: 3, background: '#456151' } }).png().toBuffer();
+  const r = await buildRamSemResultSnapshot(spec);
+  const content = createEditorContent();
+  content.quality = { version: 1, results: [r], findings: [] };
+  content.report = [{ id: 'sem-section', title: '模拟路径', body: '', source: '',
+    blocks: [{ id: 'sem-chart', kind: 'chart', evidenceId: r.id, text: '路径图', valueColumn: 1 }] }];
+  content.slides = [{ ...content.slides[0], layout: 'chart', objects: [
+    makeSlideObject('chart', { id: 'sem-slide-chart', evidenceId: r.id, x: 5, y: 10, width: 90, height: 75 }),
+  ] }];
+  const art = await sectionIllustrationFromBlob(new Blob([png], { type: 'image/png' }), r.id, '测试用占位图');
+  const adopted = applySectionIllustration(content, { ...art, resultHash: r.resultHash, nativeSource: 'AMOS' });
+  const revised = await buildRamSemResultSnapshot({ ...spec, fit: { ...spec.fit, cfi: 0.55 } });
+  const stale = { ...adopted, quality: { ...adopted.quality, results: [revised] } };
+  const raster = async svg => new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
+  async function packageIncludesOriginal(blob) {
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    for (const item of Object.values(zip.files)) {
+      if (item.name.includes('/media/') && !item.dir && Buffer.from(await item.async('uint8array')).equals(png)) return true;
+    }
+    return false;
+  }
+  for (const [candidate, expected] of [[adopted, true], [stale, false]]) {
+    assert.equal(await packageIncludesOriginal(await buildDocx(candidate, undefined, raster)), expected, 'Word');
+    assert.equal(await packageIncludesOriginal(await buildPptx(candidate, raster)), expected, 'PowerPoint');
+    const [image] = await latexImages(candidate, { figureImages: [r.id + '#1'] }, async svg => {
+      const { data, info } = await sharp(Buffer.from(svg)).png().toBuffer({resolveWithObject:true});
+      return { bytes:data, width:info.width, height:info.height };
+    });
+    assert.equal(Buffer.from(image.data, 'base64').equals(png), expected, 'PDF 编译输入');
+  }
+});
