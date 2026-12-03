@@ -530,7 +530,7 @@ export default function ReportStoryboard({content,disabled,onApply,onClose}:{con
             </span>
             <span style={{color:'var(--wb-muted)'}}>评审焦点：{rubric.scoringFocus}</span>
           </div>
-          {s.objects?<QualitySlidePreview slide={s} quality={content.quality} figures={content.figures} visualStyle={content.visualStyle} label={s.title}/>:<><h4>{s.title}</h4><p>{renderSlidePreviewEmphasis(s.body)}</p>{s.aside&&<blockquote>{renderSlidePreviewEmphasis(s.aside)}</blockquote>}</>}
+          {s.objects?<QualitySlidePreview slide={s} quality={content.quality} figures={content.figures} visualStyle={content.visualStyle} content={content} label={s.title}/>:<><h4>{s.title}</h4><p>{renderSlidePreviewEmphasis(s.body)}</p>{s.aside&&<blockquote>{renderSlidePreviewEmphasis(s.aside)}</blockquote>}</>}
           <details><summary>本页文字与完整来源</summary><p>{renderSlidePreviewEmphasis(s.body)}</p>{s.aside&&<p>{renderSlidePreviewEmphasis(s.aside)}</p>}<p>{s.notes}</p></details>
         </article>;
       })}</div>

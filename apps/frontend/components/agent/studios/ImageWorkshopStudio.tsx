@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACCENT } from '@/components/editors/PaperBlocks';
 import type { EditorContent } from '@/lib/editor-model';
 import { applyCoverImage, applyFrameImage, applySectionIllustration } from '@/lib/editor-model';
-import { paletteFromPixels, parseFigurePalette, type FigurePalette } from '@/lib/figure-palette';
+import { figureInk, paletteFromPixels, parseFigurePalette, type FigurePalette } from '@/lib/figure-palette';
 import {
   coverHasEmbeddedTitle,
   coverImageFromFile,
@@ -29,6 +29,9 @@ import {
   COVER_TYPOGRAPHY_STYLE_OPTIONS,
   buildTransparentCoverTypographySvg,
   createInitialCoverLayeredState,
+  coverFields,
+  applyCoverTypography,
+  stockCoverFitsReport,
   requestBackendCoverAssembly,
   resolveCoverReferenceAnchors,
   svgToDataUrl,
@@ -72,6 +75,7 @@ import {
   type V3OpenCoverShowcaseItem,
 } from '@/lib/agent/image-gen-engine';
 import styles from './Studio.module.css';
+import FrameworkArtPanel from './FrameworkArtPanel';
 
 const MODE1_COVER_PRIORITY_IDS = [
   'cover-cand-f',
@@ -369,6 +373,7 @@ function buildStudioPromptForSelection(
   selectedTask: ReportImageTaskId,
   secId: string,
   selectedModelId: string,
+  fields?: ReturnType<typeof coverFields>,
 ): string {
   if (isGptImageTypographyCapable(selectedModelId)) {
     switch (selectedTask) {
@@ -376,12 +381,14 @@ function buildStudioPromptForSelection(
         return buildEmbeddedCoverPrompt({
           title: draft.title,
           subtitle: draft.subtitle,
+          ...fields,
           accent: draft.accent,
         });
       case 'report_frame':
         return buildArtisticFramePrompt({
           title: draft.title,
           accent: draft.accent,
+          ink: figureInk(draft),
         });
       case 'descriptive_infographic':
         return buildDemographicInfographicPrompt({
@@ -402,11 +409,13 @@ export default function ImageWorkshopStudio({
   onUpdateReport,
   onSaveArtifact,
   onJumpToSection,
+  onOpenDiagramStudio,
 }: {
   content: EditorContent;
   onUpdateReport: (next: EditorContent, message: string) => void;
   onSaveArtifact?: (title: string, svg: string) => void;
   onJumpToSection?: (sectionId: string) => void;
+  onOpenDiagramStudio?: () => void;
 }) {
   const [task, setTask] = useState<ReportImageTaskId>('report_cover');
   const [modelId, setModelId] = useState<string>('gpt-image-1.5');
@@ -499,7 +508,7 @@ export default function ImageWorkshopStudio({
   const [layeredCover, setLayeredCover] = useState<CoverLayeredState>(() =>
     sanitizeLayeredState(
       createInitialCoverLayeredState({
-        title: content.title?.trim() || '城市老年人智能健康监测服务采纳意愿实证研究',
+        title: content.title?.trim() || '调查研究报告',
         subtitle: content.subtitle,
         presetId: 'f',
         mode: 'direct_illustrated',
@@ -507,6 +516,7 @@ export default function ImageWorkshopStudio({
     ),
   );
   const [layeredTitleEdited, setLayeredTitleEdited] = useState(false);
+  const [teamNameEdited, setTeamNameEdited] = useState(false);
   const [customBackdropB64, setCustomBackdropB64] = useState<string>('');
   const [customReferenceB64, setCustomReferenceB64] = useState<string>('');
   const [customInkMode, setCustomInkMode] = useState<CoverInkMode | null>(null);
@@ -555,13 +565,14 @@ export default function ImageWorkshopStudio({
           ? defaultSecId
           : targetSectionId;
     if (nextTarget !== targetSectionId) setTargetSectionId(nextTarget);
-    setPrompt(buildStudioPromptForSelection(content, task, nextTarget || defaultSecId, modelId));
+    setPrompt(buildStudioPromptForSelection(content, task, nextTarget || defaultSecId, modelId, coverFields(layeredCover)));
     if (!layeredTitleEdited && content.title.trim()) {
       const fresh = sanitizeLayeredState(
         createInitialCoverLayeredState({
           title: content.title,
           subtitle: content.subtitle,
           competitionName: layeredCover.competitionName,
+          teamName: teamNameEdited ? layeredCover.teamName : undefined,
           presetId: layeredCover.selectedPresetId,
           typographyStyle: layeredCover.typographyStyle,
           mode: layeredCover.mode,
@@ -593,7 +604,7 @@ export default function ImageWorkshopStudio({
       try {
         const [coverBundle, frameBundle] = await Promise.all([
           synthesizeDeterministicCoverArt({ title: content.title, accent: content.accent }),
-          synthesizeDeterministicFrameArt({ accent: content.accent }),
+          synthesizeDeterministicFrameArt({ accent: content.accent, ink: figureInk(content) }),
         ]);
         if (alive) {
           setDetCoverPreview(coverBundle);
@@ -606,7 +617,7 @@ export default function ImageWorkshopStudio({
     return () => {
       alive = false;
     };
-  }, [content.title, content.accent]);
+  }, [content.title, content.accent, content.figurePalette, content.reportFrame, content.frameImage, content.visualStyle]);
 
   useEffect(() => {
     let alive = true;
@@ -656,12 +667,12 @@ export default function ImageWorkshopStudio({
       if (descSec) setTargetSectionId(descSec.id);
     }
 
-    setPrompt(buildStudioPromptForSelection(content, nextTask, targetSectionId || defaultSecId, nextModel));
+    setPrompt(buildStudioPromptForSelection(content, nextTask, targetSectionId || defaultSecId, nextModel, coverFields(layeredCover)));
     setStatus(`已切换为“${spec?.label ?? nextTask}”并按当前报告上下文构建视觉创作方案。`);
   };
 
   const refreshPromptFromReport = () => {
-    const nextPrompt = buildStudioPromptForSelection(content, task, targetSectionId || defaultSecId, modelId);
+    const nextPrompt = buildStudioPromptForSelection(content, task, targetSectionId || defaultSecId, modelId, coverFields(layeredCover));
     setStylePresetId(null);
     setPrompt(nextPrompt);
     setStatus(`已从报告《${content.title || '当前课题'}》刷新“${activeTaskSpec.label}”画面描述。`);
@@ -688,6 +699,7 @@ export default function ImageWorkshopStudio({
     try {
       const result = await generateCoverCandidates({
         content,
+        ...coverFields(layeredCover),
         modelId: 'gpt-image-2',
         quality: 'high',
         apiKey: apiKey.trim() || undefined,
@@ -745,6 +757,10 @@ export default function ImageWorkshopStudio({
   };
 
   const handleAdoptCoverCandidate = (cand: CoverArtCandidateItem) => {
+    if (cand.resolvedModel === 'preset' || cand.mode !== 'live_api' || !coverHasEmbeddedTitle(cand.coverImage)) {
+      void applyPresetCover(cand.id, cand.label);
+      return;
+    }
     setAdoptedCoverCandId(cand.id);
     setLatestCoverArt(cand.coverImage);
     setLatestCoverPalette(cand.figurePalette);
@@ -759,18 +775,12 @@ export default function ImageWorkshopStudio({
     };
 
     /** Shared helper to fetch, apply & sync any static A4 cover asset across report body + appendix */
-    const applyPresetCoverByUrl = async (id: string, label: string, staticAssetUrl: string) => {
+    const applyPresetCover = async (id: string, label: string) => {
       setApplyingPresetCoverId(id);
       setTask('report_cover');
       setStatus(`正在载入并同步“${label}”至正本与附录卷封面…`);
       try {
-        const res = await fetch(staticAssetUrl);
-        if (!res.ok) throw new Error('封面预设素材暂时未能读取，请稍后重试。');
-        const blob = await res.blob();
-        const { cover, palette } = await presetCoverImageFromBlob(
-          blob,
-          `国奖出版级 A4 图文一体封面候选（${label}，题名字形在图中）`,
-        );
+        const { cover, palette } = await applyCoverTypography(coverFields(layeredCover), id);
         setAdoptedCoverCandId(id);
         setLatestCoverArt(cover);
         setLatestCoverPalette(palette);
@@ -796,7 +806,7 @@ export default function ImageWorkshopStudio({
       handleAdoptCoverCandidate(existing);
       return;
     }
-    await applyPresetCoverByUrl(preset.id, preset.label, preset.staticAssetUrl);
+    await applyPresetCover(preset.id, preset.label);
   };
 
   const openBriefs = useMemo(
@@ -827,7 +837,7 @@ export default function ImageWorkshopStudio({
         {
           mode: 'layered_assembly',
           referenceUrl: item.staticAssetUrl,
-          backdropUrl: item.staticAssetUrl,
+          backdropUrl: (CLEAN_BACKDROP_PRESETS.find(p => p.id === prev.selectedPresetId) ?? CLEAN_BACKDROP_PRESETS[0]).backdropUrl,
           typographyStyle: item.recommendedTypography,
         },
         item.inkMode,
@@ -897,6 +907,13 @@ export default function ImageWorkshopStudio({
     val: string,
   ) => {
     if (field === 'title' || field === 'subtitle') setLayeredTitleEdited(true);
+    if (field === 'teamName') setTeamNameEdited(Boolean(val.trim()));
+    if (task === 'report_cover' && isGptImageTypographyCapable(modelId)) {
+      const prior = buildEmbeddedCoverPrompt({ ...coverFields(layeredCover), accent: content.accent });
+      const next = buildEmbeddedCoverPrompt({ ...coverFields(layeredCover), [field]: val, accent: content.accent });
+      setPrompt(current => current.includes(prior) ? current.replace(prior, next) : current);
+    }
+    setCoverCandidates([]);
     setCachedLayeredArt(null);
     setLayeredCover(prev => recomputeLayeredTypography(prev, { [field]: val }));
   };
@@ -1406,11 +1423,9 @@ export default function ImageWorkshopStudio({
       const fileName = item.url.split('/').pop() || 'showcase.png';
 
       if (item.kind === 'cover') {
-        const file = new File([blob], fileName, { type: 'image/png' });
-        const coverNote = item.embeddedTitle
-          ? `国奖精选 A4 图文一体封面“${item.title}”（题名字形在图中）`
-          : `国奖精选 A4 封面底图“${item.title}”（报告正副标题自动叠排于顶部留白负空间，同步提取全篇图表配色）。`;
-        const { cover, palette } = await coverImageFromFile(file, coverNote);
+        const { cover, palette } = await applyCoverTypography(
+          coverFields(layeredCover), item.embeddedTitle ? 'f' : layeredCover.selectedPresetId, !item.embeddedTitle && stockCoverFitsReport(layeredCover, item.url) ? blob : undefined,
+        );
         setTask('report_cover');
         setLatestCoverArt(cover);
         setLatestCoverPalette(palette);
@@ -1569,7 +1584,9 @@ export default function ImageWorkshopStudio({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           modelId,
-          prompt,
+          prompt: task === 'report_cover' && allowEmbeddedTypography
+            ? [prompt, '本次封面采用下列文字，每项排印一次。', ...Object.values(coverFields(layeredCover))].filter(Boolean).join('\n')
+            : prompt,
           task,
           aspect: activeTaskSpec.aspect,
           ...(pageArtKind ? { pageArtKind } : {}),
@@ -1665,7 +1682,7 @@ export default function ImageWorkshopStudio({
               || `已生成国奖风标准 A4 竖版封面预览（主色为${formatChineseColorName(det.figurePalette.primary)}），点击下方按钮可一键写入报告并同步图表配色。`,
           );
         } else if (task === 'report_frame') {
-          const detFrame = await synthesizeDeterministicFrameArt({ accent: content.accent });
+          const detFrame = await synthesizeDeterministicFrameArt({ accent: content.accent, ink: figureInk(content) });
           setDetFramePreview(detFrame);
           setStatus(
             json.fallbackReason
@@ -1755,6 +1772,12 @@ export default function ImageWorkshopStudio({
   };
 
   const applyAsA4PageArt = async () => {
+    const acceptedCover = async (cover: CoverImage, palette: FigurePalette) => {
+      if (coverHasEmbeddedTitle(cover)) return applyCoverImage(content, cover, palette);
+      const background = await (await fetch(pageArtDataUrl(cover))).blob();
+      const printed = await applyCoverTypography(coverFields(layeredCover), layeredCover.selectedPresetId, background);
+      return applyCoverImage(content, printed.cover, printed.palette);
+    };
     try {
       if (task === 'report_frame') {
         if (viewMode === 'live' && latestFrameArt) {
@@ -1772,7 +1795,7 @@ export default function ImageWorkshopStudio({
           setStatus(`✓ 已应用 ${frame.widthPx}×${frame.heightPx} 透明 A4 学术页框。`);
           return;
         }
-        const detFrame = detFramePreview ?? (await synthesizeDeterministicFrameArt({ accent: content.accent }));
+        const detFrame = detFramePreview ?? (await synthesizeDeterministicFrameArt({ accent: content.accent, ink: figureInk(content) }));
         setDetFramePreview(detFrame);
         const next = applyFrameImage(content, detFrame);
         onUpdateReport(next, '已应用标准透明 A4 学术页框（正文与页码保护区全透明）。');
@@ -1788,7 +1811,7 @@ export default function ImageWorkshopStudio({
           const extracted = await coverImageFromFile(file, latestCoverArt.note);
           palette = extracted.palette;
         }
-        const next = applyCoverImage(content, latestCoverArt, palette);
+        const next = await acceptedCover(latestCoverArt, palette);
         onUpdateReport(
           next,
           `已将新生成封面应用为 ${latestCoverArt.widthPx}×${latestCoverArt.heightPx} A4 报告封面（正本与附录共用），并同步全篇统计图表配色（主色为${formatChineseColorName(palette.primary)}）。`,
@@ -1846,7 +1869,7 @@ export default function ImageWorkshopStudio({
           heightPx: 1414,
           note: suffix,
         });
-        const next = applyCoverImage(content, cover, palette);
+        const next = await acceptedCover(cover, palette);
         onUpdateReport(next, `已应用 1000×1414 A4 报告封面并同步全篇图表配色（主色为${formatChineseColorName(palette.primary)}）。`);
         setStatus(`✓ 已应用 1000×1414 A4 报告封面并同步全篇图表色板（主色为${formatChineseColorName(palette.primary)}）。`);
         return;
@@ -1854,7 +1877,7 @@ export default function ImageWorkshopStudio({
 
       const det = detCoverPreview ?? (await synthesizeDeterministicCoverArt({ title: content.title, accent: content.accent }));
       setDetCoverPreview(det);
-      const next = applyCoverImage(content, det.coverImage, det.figurePalette);
+      const next = await acceptedCover(det.coverImage, det.figurePalette);
       onUpdateReport(
         next,
         `已应用标准国奖风 A4 报告封面（${det.coverImage.widthPx}×${det.coverImage.heightPx}），并同步全篇图表色板（主色为${formatChineseColorName(det.figurePalette.primary)}）。`,
@@ -1935,6 +1958,14 @@ export default function ImageWorkshopStudio({
         </span>
       </div>
 
+      <details className={styles.panel}>
+        <summary>生成报告研究框架图</summary>
+        {content.quality?.results.some(r => r.method === 'framework' && r.rows.length) ?
+          <FrameworkArtPanel content={content} onUpdateReport={onUpdateReport}/> :
+          <p className={styles.muted}>请先在框架画布中填写课题环节与关系。</p>}
+        {onOpenDiagramStudio && <button type="button" className={styles.btn} onClick={onOpenDiagramStudio}>打开研究框架画布</button>}
+      </details>
+
       {/* ★ 封面设计工作台：整页封面选型（F/E/C/B/D/A）与底图题名精调 */}
       <div className={styles.panel} role="region" aria-label="封面设计工作台">
         <div className={styles.row} style={{ justifyContent: 'space-between' }}>
@@ -1964,6 +1995,59 @@ export default function ImageWorkshopStudio({
             底图与题名精调
           </button>
         </div>
+
+        {/* 4 项封面文字实时编辑 */}
+            <div className={styles.itemCard} style={{ gap: 6 }}>
+              <div className={styles.row} style={{ justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: 11 }}>封面文字</strong>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  style={{ minHeight: 22, padding: '1px 7px', fontSize: 10.5 }}
+                  onClick={handleSyncLayeredFromReport}
+                >
+                  ↻ 同步报告题名
+                </button>
+              </div>
+              <label className={styles.field}>
+                <span>赛事届数全称</span>
+                <input
+                  className={styles.input}
+                  aria-label="封面赛事届数全称"
+                  value={layeredCover.competitionName}
+                  onChange={e => updateLayeredTextField('competitionName', e.target.value)}
+                />
+              </label>
+              <label className={styles.field}>
+                <span>艺术字主标题（支持“核心字”高亮）</span>
+                <input
+                  className={styles.input}
+                  aria-label="封面艺术字主标题"
+                  value={layeredCover.title}
+                  onChange={e => updateLayeredTextField('title', e.target.value)}
+                />
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 6 }}>
+                <label className={styles.field}>
+                  <span>实证副标题</span>
+                  <input
+                    className={styles.input}
+                    aria-label="封面实证副标题"
+                    value={layeredCover.subtitle}
+                    onChange={e => updateLayeredTextField('subtitle', e.target.value)}
+                  />
+                </label>
+                <label className={styles.field}>
+                  <span>{teamNameEdited ? '参赛队名' : '拟用队名，可编辑'}</span>
+                  <input
+                    className={styles.input}
+                    aria-label="封面盲审队名"
+                    value={layeredCover.teamName}
+                    onChange={e => updateLayeredTextField('teamName', e.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
 
         {layeredCover.mode === 'direct_illustrated' ? (
           <div style={{ display: 'grid', gap: 8 }}>
@@ -2089,8 +2173,7 @@ export default function ImageWorkshopStudio({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
                 {V3_OPEN_COVER_SHOWCASE.map(item => {
                   const matchedBrief = openBriefs.find(b => b.id === item.id);
-                  const isSelected = adoptedCoverCandId === item.id;
-                  const isBusyThis = applyingPresetCoverId === item.id;
+                  const isSelected = layeredCover.referenceUrl === item.staticAssetUrl;
                   return (
                     <div
                       key={item.id}
@@ -2127,15 +2210,6 @@ export default function ImageWorkshopStudio({
                       <strong style={{ fontSize: 10, lineHeight: 1.25 }}>{item.label}</strong>
                       <span style={{ fontSize: 9, color: '#64748b', lineHeight: 1.2 }}>{item.directionName}</span>
                       <div style={{ display: 'grid', gridTemplateColumns: matchedBrief ? '1fr 1fr' : '1fr', gap: 3 }}>
-                        <button
-                          type="button"
-                          className={`${styles.btn} ${isSelected ? '' : styles.btnPrimary}`}
-                          style={{ gridColumn: '1 / -1', minHeight: 22, padding: '2px 4px', fontSize: 9.5 }}
-                          disabled={anyBusy}
-                          onClick={() => void applyPresetCoverByUrl(item.id, item.label, item.staticAssetUrl)}
-                        >
-                          {isBusyThis ? '…' : isSelected ? '✓ 已用' : '采纳'}
-                        </button>
                         {matchedBrief && (
                           <button
                             type="button"
@@ -2303,59 +2377,6 @@ export default function ImageWorkshopStudio({
                     {opt.shortLabel}
                   </button>
                 ))}
-              </div>
-            </div>
-
-            {/* 4 项封面文字实时编辑 */}
-            <div className={styles.itemCard} style={{ gap: 6 }}>
-              <div className={styles.row} style={{ justifyContent: 'space-between' }}>
-                <strong style={{ fontSize: 11 }}>封面四要素文字实时精调（零学校/真名盲审保护）</strong>
-                <button
-                  type="button"
-                  className={styles.btn}
-                  style={{ minHeight: 22, padding: '1px 7px', fontSize: 10.5 }}
-                  onClick={handleSyncLayeredFromReport}
-                >
-                  ↻ 同步报告题名
-                </button>
-              </div>
-              <label className={styles.field}>
-                <span>赛事届数全称</span>
-                <input
-                  className={styles.input}
-                  aria-label="封面赛事届数全称"
-                  value={layeredCover.competitionName}
-                  onChange={e => updateLayeredTextField('competitionName', e.target.value)}
-                />
-              </label>
-              <label className={styles.field}>
-                <span>艺术字主标题（支持“核心字”高亮）</span>
-                <input
-                  className={styles.input}
-                  aria-label="封面艺术字主标题"
-                  value={layeredCover.title}
-                  onChange={e => updateLayeredTextField('title', e.target.value)}
-                />
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 6 }}>
-                <label className={styles.field}>
-                  <span>实证副标题</span>
-                  <input
-                    className={styles.input}
-                    aria-label="封面实证副标题"
-                    value={layeredCover.subtitle}
-                    onChange={e => updateLayeredTextField('subtitle', e.target.value)}
-                  />
-                </label>
-                <label className={styles.field}>
-                  <span>盲审队名（自动加“参赛团队：”）</span>
-                  <input
-                    className={styles.input}
-                    aria-label="封面盲审队名"
-                    value={layeredCover.teamName}
-                    onChange={e => updateLayeredTextField('teamName', e.target.value)}
-                  />
-                </label>
               </div>
             </div>
 
@@ -3067,7 +3088,7 @@ export default function ImageWorkshopStudio({
               onChange={e => {
                 const nextModel = e.target.value;
                 setModelId(nextModel);
-                setPrompt(buildStudioPromptForSelection(content, task, targetSectionId || defaultSecId, nextModel));
+                setPrompt(buildStudioPromptForSelection(content, task, targetSectionId || defaultSecId, nextModel, coverFields(layeredCover)));
               }}
             >
               {IMAGE_GEN_MODELS.map(m => (

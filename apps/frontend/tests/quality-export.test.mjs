@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import {getVectorPrimitives} from '../lib/vector-assets.ts';
+import {buildCooccurrenceResultSnapshot,buildDiagramResultSnapshot,buildWordCloudResultSnapshot} from '../lib/diagram-figures.ts';
 import {createEditorContent,parseEditorContent} from '../lib/editor-model.ts';
 import {makeSlideObject,resultPayload,digestText,confirmFinding,findingSignature} from '../lib/research-quality.ts';
 import {buildDocx,buildPptx} from '../lib/editor-export.ts';
@@ -11,6 +12,33 @@ import {assertTrueVector,chartSVG,sanitizeExportAltText} from '../lib/quality-ex
 import {inspectOfficePackage} from '../lib/office-package.ts';
 const renderSvg=async svg=>new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
 const word=c=>buildDocx(c,undefined,renderSvg);
+
+test('Word and PowerPoint distinguish terms, documents and framework nodes from respondents',async()=>{
+ const words=[{word:'送餐',weight:7},{word:'取餐',weight:4}];
+ const results=await Promise.all([
+  buildCooccurrenceResultSnapshot({id:'net',title:'模拟共现',words,documentCount:36,links:[{source:'送餐',target:'取餐',strength:3}]}),
+  buildWordCloudResultSnapshot({id:'cloud',title:'助餐词云',words}),
+  buildDiagramResultSnapshot({id:'frame',title:'研究设计',spec:{direction:'LR',nodes:[{id:'a',label:'研究问题'},{id:'b',label:'调查设计'},{id:'c',label:'实施试点'}],edges:[{source:'a',target:'b'},{source:'b',target:'c'}]}}),
+ ]);
+ const c=await fixture();
+ c.quality.results=results;
+ c.report=results.map((r,i)=>({id:'section'+i,title:r.title,body:'',source:'',blocks:[{id:'chart'+i,kind:'chart',evidenceId:r.id,valueColumn:1,text:r.title}]}));
+ c.slides=results.map((r,i)=>({...c.slides[0],id:'slide'+i,objects:[makeSlideObject('chart',{evidenceId:r.id,x:5,y:5,width:90,height:85})]}));
+ const doc=await JSZip.loadAsync(await(await word(c)).arrayBuffer());
+ const slides=await JSZip.loadAsync(await(await buildPptx(c,renderSvg)).arrayBuffer());
+ const documentXml=await doc.file('word/document.xml').async('string');
+ const labels=[/36 条语料 · 2 个词项/u,/2 个词项/u,/3 个节点/u];
+ for (const [i,expected] of labels.entries()){
+  const slide=await slides.file(`ppt/slides/slide${i+1}.xml`).async('string');
+  const notes=await slides.file(`ppt/notesSlides/notesSlide${i+1}.xml`).async('string');
+  assert.match(documentXml,expected);
+  assert.match(slide.match(/<a:t>[^<]+<\/a:t>/gu).join(' '),expected);
+  assert.match(slide.match(/descr="[^"]+"/gu).join(' '),expected);
+  assert.match(notes,expected);
+  assert.doesNotMatch(slide+notes,/有效样本|\bn\s*=/u);
+ }
+ assert.doesNotMatch(documentXml,/有效样本|\bn\s*=/u);
+});
 async function fixture(){
  const r={id:'freq',title:'公开参考结果',sourceName:'公开资料',sourceUrl:'https://example.org/data',sourceHash:'a'.repeat(64),resultHash:'0'.repeat(64),classification:'public',method:'frequency',n:8,total:10,headers:['类别','人数','比例'],rows:[['甲',3,.375],['乙',5,.625]],metrics:[],warnings:[]};r.resultHash=await digestText(JSON.stringify(resultPayload(r)));
  const c=createEditorContent();c.version=2;c.quality={version:1,results:[r],findings:[]};

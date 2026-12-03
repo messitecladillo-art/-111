@@ -13,7 +13,9 @@ export type CoverImage = {
   heightPx: number;
   note: string;
 };
+export type FrameInk = { primary: string; secondary: string; opposite: string };
 export type FrameImage = {
+  palette?: FrameInk;
   schema: 'FrameImage/v1';
   mime: 'image/png';
   data: string;
@@ -122,6 +124,15 @@ function parseArt(value: unknown, kind: 'cover' | 'frame'): PageArt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(kind);
   const x = value as Record<string, unknown>;
   const keys = ['schema', 'mime', 'data', 'widthPx', 'heightPx', 'note'];
+  let palette: FrameInk | undefined;
+  if (kind === 'frame' && Object.hasOwn(x, 'palette')) {
+    const value = x.palette as Record<string, unknown> | null;
+    const swatch = (v: unknown): v is string => typeof v === 'string' && /^#[0-9A-F]{6}$/u.test(v);
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3 ||
+        !swatch(value.primary) || !swatch(value.secondary) || !swatch(value.opposite)) return invalid(kind);
+    palette = { primary: value.primary, secondary: value.secondary, opposite: value.opposite };
+    keys.push('palette');
+  }
   if (Object.keys(x).length !== keys.length || Object.keys(x).some((k) => !keys.includes(k)) || x.schema !== schema) {
     return invalid(kind);
   }
@@ -143,7 +154,7 @@ function parseArt(value: unknown, kind: 'cover' | 'frame'): PageArt {
     && !/[\u0000-\u001f\u007f]/u.test(x.note)
       ? x.note
       : invalid(kind);
-  return { schema, mime, data: x.data, widthPx: size.width, heightPx: size.height, note } as PageArt;
+  return { schema, mime, data: x.data, widthPx: size.width, heightPx: size.height, note, ...(palette ? { palette } : {}) } as PageArt;
 }
 
 export const parseCoverImage = (value: unknown) => parseArt(value, 'cover') as CoverImage;

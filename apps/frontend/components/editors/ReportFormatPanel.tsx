@@ -6,6 +6,9 @@ import {
   COVER_TYPOGRAPHY_STYLE_OPTIONS,
   buildTransparentCoverTypographySvg,
   createInitialCoverLayeredState,
+  coverFields,
+  applyCoverTypography,
+  stockCoverFitsReport,
   requestBackendCoverAssembly,
   resolveCoverReferenceAnchors,
   svgToDataUrl,
@@ -279,6 +282,7 @@ export default function ReportFormatPanel({
   const id = useId();
   const [showcaseBusyId, setShowcaseBusyId] = useState<string | null>(null);
   const [aiCoverBusy, setAiCoverBusy] = useState(false);
+  const [uploadContainsTypography, setUploadContainsTypography] = useState(false);
   const [aiFrameBusy, setAiFrameBusy] = useState(false);
   const [coverCandidates, setCoverCandidates] = useState<CoverArtCandidateItem[]>([]);
   const [frameCandidates, setFrameCandidates] = useState<FrameArtCandidateItem[]>([]);
@@ -298,7 +302,7 @@ export default function ReportFormatPanel({
   const [layeredCover, setLayeredCover] = useState<CoverLayeredState>(() =>
     sanitizeLayeredState(
       createInitialCoverLayeredState({
-        title: reportTitle?.trim() || '城市老年人智能健康监测服务采纳意愿实证研究',
+        title: reportTitle?.trim() || '调查研究报告',
         subtitle: reportSubtitle,
         presetId: 'f',
         mode: 'direct_illustrated',
@@ -306,6 +310,7 @@ export default function ReportFormatPanel({
     ),
   );
   const [layeredTitleEdited, setLayeredTitleEdited] = useState(false);
+  const [teamNameEdited, setTeamNameEdited] = useState(false);
   const [syncedTitleSig, setSyncedTitleSig] = useState(`${reportTitle ?? ''}|${reportSubtitle ?? ''}`);
   const [customBackdropB64, setCustomBackdropB64] = useState('');
   const [customReferenceB64, setCustomReferenceB64] = useState('');
@@ -358,6 +363,7 @@ export default function ReportFormatPanel({
           title: reportTitle,
           subtitle: reportSubtitle,
           competitionName: layeredCover.competitionName,
+          teamName: teamNameEdited ? layeredCover.teamName : undefined,
           presetId: layeredCover.selectedPresetId,
           typographyStyle: layeredCover.typographyStyle,
           mode: layeredCover.mode,
@@ -400,10 +406,8 @@ export default function ReportFormatPanel({
     setShowcaseError('');
     setShowcaseStatus('正在并行生成 6 套跨色系/跨媒介“益普索杯”封面候选（首选晶透光学微距 / 宋韵宣纸青金 / 瑞士数据蓝图 / 丹青朱砂竖排 / 靛蓝琥珀剪纸 / 暖阳胶片纪实）…');
     try {
-      const activeTitle = resolveActiveTitle();
       const res = await generateCoverCandidates({
-        title: activeTitle,
-        subtitle: reportSubtitle ?? '',
+        ...coverFields(layeredCover),
         accent,
         modelId: 'gpt-image-2',
         quality: 'high',
@@ -523,10 +527,7 @@ export default function ReportFormatPanel({
       const blob = await res.blob();
       const file = new File([blob], item.url.split('/').pop() || 'showcase.png', { type: 'image/png' });
       if (item.kind === 'cover' && onCoverImage) {
-        const { cover, palette } = await coverImageFromFile(
-          file,
-          `国奖精选 A4 封面底图“${item.title}”（报告正副标题自动叠排于顶部留白负空间，正本与附录共用，同步提取图表配色）。`,
-        );
+        const { cover, palette } = await applyCoverTypography(coverFields(layeredCover), layeredCover.selectedPresetId, stockCoverFitsReport(layeredCover, item.url) ? file : undefined);
         onCoverImage(cover, palette);
         setShowcaseStatus(`已套用“${item.title}”（正本与附录共用封面），全篇图表配色已同步更新。`);
       } else if (item.kind === 'frame' && onFrameImage) {
@@ -547,7 +548,7 @@ export default function ReportFormatPanel({
   const handleAdoptDirectPreset = async (preset: (typeof COVER_CANDIDATE_PRESETS)[number]) => {
     if (!onCoverImage) return;
     const live = coverCandidates.find(c => c.id === preset.id);
-    if (live) {
+    if (live?.mode === 'live_api' && live.resolvedModel !== 'preset' && coverHasEmbeddedTitle(live.coverImage)) {
       setSelectedCoverCandId(live.id);
       onCoverImage(live.coverImage, live.figurePalette);
       setShowcaseStatus(`✓ 已采纳封面“${live.label}”（正本与附录同步，全篇图表色板已联动更新）！`);
@@ -556,13 +557,7 @@ export default function ReportFormatPanel({
     setApplyingPresetId(preset.id);
     setShowcaseError('');
     try {
-      const res = await fetch(preset.staticAssetUrl);
-      if (!res.ok) throw new Error(`候选封面加载失败 (${res.status})`);
-      const blob = await res.blob();
-      const { cover, palette } = await presetCoverImageFromBlob(
-        blob,
-        `国奖出版级 A4 图文一体封面候选（${preset.label}，题名字形在图中）`,
-      );
+      const { cover, palette } = await applyCoverTypography(coverFields(layeredCover), preset.id);
       setSelectedCoverCandId(preset.id);
       onCoverImage(cover, palette);
       setShowcaseStatus(`✓ 已采纳封面“${preset.label}”（正本与附录同步，全篇图表色板已联动更新）！`);
@@ -628,6 +623,8 @@ export default function ReportFormatPanel({
     val: string,
   ) => {
     if (field === 'title' || field === 'subtitle') setLayeredTitleEdited(true);
+    if (field === 'teamName') setTeamNameEdited(Boolean(val.trim()));
+    setCoverCandidates([]);
     setCachedLayeredArt(null);
     setLayeredCover(prev => recomputeLayeredTypography(prev, { [field]: val }));
   };
@@ -894,6 +891,10 @@ export default function ReportFormatPanel({
           <label className={styles.check} htmlFor={id + '-pages'}><input id={id + '-pages'} type="checkbox" checked={value.options.numberPages} onChange={event => update({ options: { ...value.options, numberPages: event.target.checked } })} />页码</label>
         </div>
       </div>
+      {onCoverImage && <label className={styles.check}>
+        <input type="checkbox" checked={uploadContainsTypography} onChange={event => setUploadContainsTypography(event.target.checked)} />
+        上传的封面已包含赛事、题名和队名
+      </label>}
       {onCoverImage && <ArtRow id={id + '-cover-image'} label="封面图" art={coverImage} accept="image/png,image/jpeg" onRemove={() => onCoverImage(undefined)}
         aiActionLabel="✨ 生成 6 套封面候选对比"
         presetActionLabel="📚 预置 6 套对比"
@@ -907,7 +908,17 @@ export default function ReportFormatPanel({
             : `整页铺满 A4 封面底图，报告正副标题自动叠排于顶部留白负空间（正本与附录卷共用）。${art.widthPx}×${art.heightPx} 像素。`
         }
         warning={!value.options.includeCover && coverImage ? '“标题页”未勾选，导出时不含封面。' : ''}
-        onFile={file => coverImageFromFile(file, `封面底图“${file.name.slice(0, 120)}”（A4 竖版留白构图，报告正副标题自动叠排于顶部负空间，同步提取图表配色）。`).then(({ cover, palette }) => onCoverImage(cover, palette))}
+        onFile={async file => {
+          if (uploadContainsTypography) {
+            const { cover, palette } = await coverImageFromFile(file, '用户上传的完整封面（题名字形在图中）');
+            onCoverImage(cover, palette);
+            return;
+          }
+          const { cover: background } = await coverImageFromFile(file, '用户选择的无字封面底图');
+          const blob = await (await fetch(pageArtDataUrl(background))).blob();
+          const { cover, palette } = await applyCoverTypography(coverFields(layeredCover), layeredCover.selectedPresetId, blob);
+          onCoverImage(cover, palette);
+        }}
         extra={figurePalette && <p className={styles.palette}>图表配色取自封面{([['主色', figurePalette.primary], ['辅色', figurePalette.secondary], ['反向', figurePalette.opposite]] as const).map(([name, hex]) => <span key={name} className={styles.swatch} title={name}><i style={{ background: hex }} />{name}</span>)}</p>} />}
 
       {onCoverImage && (
@@ -989,7 +1000,43 @@ export default function ReportFormatPanel({
             </div>
           </div>
 
-          {layeredCover.mode === 'direct_illustrated' ? (
+          {/* 四项封面文字实时编辑 */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+                <label htmlFor={id + '-comp-name'}>
+                  赛事届数全称
+                  <input
+                    id={id + '-comp-name'}
+                    value={layeredCover.competitionName}
+                    onChange={e => updateLayeredTextField('competitionName', e.target.value)}
+                  />
+                </label>
+                <label htmlFor={id + '-art-title'}>
+                  艺术字主标题（支持“核心字”高亮）
+                  <input
+                    id={id + '-art-title'}
+                    value={layeredCover.title}
+                    onChange={e => updateLayeredTextField('title', e.target.value)}
+                  />
+                </label>
+                <label htmlFor={id + '-art-sub'}>
+                  实证副标题
+                  <input
+                    id={id + '-art-sub'}
+                    value={layeredCover.subtitle}
+                    onChange={e => updateLayeredTextField('subtitle', e.target.value)}
+                  />
+                </label>
+                <label htmlFor={id + '-team-name'}>
+                  {teamNameEdited ? '参赛队名' : '拟用队名，可编辑'}
+                  <input
+                    id={id + '-team-name'}
+                    value={layeredCover.teamName}
+                    onChange={e => updateLayeredTextField('teamName', e.target.value)}
+                  />
+                </label>
+              </div>
+
+        {layeredCover.mode === 'direct_illustrated' ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(176px, 1fr))', gap: 10 }}>
               {MODE1_ORDERED_COVER_PRESETS.map(preset => {
                 const liveCand = coverCandidates.find(c => c.id === preset.id);
@@ -1178,42 +1225,6 @@ export default function ReportFormatPanel({
                     </button>
                   );
                 })}
-              </div>
-
-              {/* 四项封面文字实时编辑 */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-                <label htmlFor={id + '-comp-name'}>
-                  赛事届数全称
-                  <input
-                    id={id + '-comp-name'}
-                    value={layeredCover.competitionName}
-                    onChange={e => updateLayeredTextField('competitionName', e.target.value)}
-                  />
-                </label>
-                <label htmlFor={id + '-art-title'}>
-                  艺术字主标题（支持“核心字”高亮）
-                  <input
-                    id={id + '-art-title'}
-                    value={layeredCover.title}
-                    onChange={e => updateLayeredTextField('title', e.target.value)}
-                  />
-                </label>
-                <label htmlFor={id + '-art-sub'}>
-                  实证副标题
-                  <input
-                    id={id + '-art-sub'}
-                    value={layeredCover.subtitle}
-                    onChange={e => updateLayeredTextField('subtitle', e.target.value)}
-                  />
-                </label>
-                <label htmlFor={id + '-team-name'}>
-                  盲审队名（自动渲染为“参赛团队：XXX”）
-                  <input
-                    id={id + '-team-name'}
-                    value={layeredCover.teamName}
-                    onChange={e => updateLayeredTextField('teamName', e.target.value)}
-                  />
-                </label>
               </div>
 
               {/* 4 步可视化分层组装面板 */}

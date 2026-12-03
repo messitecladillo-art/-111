@@ -6,10 +6,15 @@
  * `font-size` and `font-family` styles on `<text>` elements so Word/sharp rasterization stays exact.
  */
 import dagre from '@dagrejs/dagre';
+import {renderCooccurrenceNetwork} from './cooccurrence-figure.ts';
+export {buildCooccurrenceResultSnapshot, type CooccurrenceEntry, type CooccurrenceLink} from './cooccurrence-figure.ts';
 import { digestText, parseResultSnapshot, resultPayload, type ResultSnapshot } from './research-quality.ts';
 type DataClassification = ResultSnapshot['classification'];
 import { layoutCloud, type CloudItem } from './topic-lab/wordcloud.ts';
+import { reportCloudObject, reportObjectMask, reportObjectPaths } from './report-cloud-objects.ts';
 import {
+  cloudShapePath,
+  cloudShapeFrame,
   inferAgentCloudShape,
   type CloudAppearance,
   type CloudShape,
@@ -166,19 +171,6 @@ export interface WordCloudEntry {
   word: string;
   weight: number;
   category?: string;
-}
-
-export interface CooccurrenceEntry {
-  word: string;
-  weight: number;
-  category?: string;
-  cluster?: number;
-}
-
-export interface CooccurrenceLink {
-  source: string;
-  target: string;
-  strength: number;
 }
 
 export interface MacroTrendPoint {
@@ -661,7 +653,7 @@ type ParsedNodeMeta = {
   edges?: { id?: string; target: string; label?: string; dashed?: boolean }[];
 };
 
-function parseDiagramSpec(r: ResultSnapshot): DiagramGraphSpec {
+export function parseDiagramSpec(r: ResultSnapshot): DiagramGraphSpec {
   const nodes: DiagramNodeSpec[] = [];
   const edges: DiagramEdgeSpec[] = [];
   let direction: 'TB' | 'LR' = 'TB';
@@ -1338,14 +1330,15 @@ export function wordcloudSVG(
   ink?: DiagramInkInput,
   visualTheme?: Partial<CoverFrameVisualTheme>,
 ): string {
-  const { primary, secondary, opposite } = resolveInk(ink, visualTheme, undefined, r.title);
+  const { primary, secondary } = resolveInk(ink, visualTheme, undefined, r.title);
 
   const dedupedMap = new Map<string, { label: string; weight: number }>();
   for (const row of r.rows) {
     const label = String(row[0] ?? '').trim();
     if (!label) continue;
     const norm = label.replace(/\s+/gu, '').toLowerCase();
-    const weight = typeof row[1] === 'number' && Number.isFinite(row[1]) ? Math.max(1, row[1]) : Number(row[1]) || 10;
+    const weight = Number(row[1]);
+    if (!Number.isFinite(weight) || weight <= 0) continue;
     const prev = dedupedMap.get(norm);
     if (!prev || weight > prev.weight) {
       dedupedMap.set(norm, { label: prev?.label ?? label, weight });
@@ -1357,52 +1350,62 @@ export function wordcloudSVG(
     .map((entry, idx) => ({ key: `${idx}-${entry.label}`, label: entry.label, weight: entry.weight }));
 
   if (!items.length) {
-    items.push(
-      { key: '0', label: '研究框架', weight: 28 },
-      { key: '1', label: '抽样调查', weight: 24 },
-      { key: '2', label: '满意度', weight: 20 },
-    );
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="996" height="468" viewBox="0 0 996 468"><text x="498" y="234" text-anchor="middle" fill="#475569" font-size="22">暂无可绘制的词频记录</text></svg>';
   }
 
   const width = 996;
   const totalHeight = 468;
-  const cloudW = 948;
+  const paired = r.metrics.some(metric => metric.label === '并排词频条形联排' && metric.value === 1)
+    || r.title.endsWith('词云与高频词分布联排图');
+  const cloudW = paired ? 535 : 948;
   const cloudH = 440;
-  const padX = (width - cloudW) / 2;
+  const padX = paired ? 12 : (width - cloudW) / 2;
   const padY = (totalHeight - cloudH) / 2;
-  const maxFont = items.length <= 28 ? 58 : 54;
+  const savedCode = r.metrics.find(m => m.label === '词云轮廓编号')?.value ?? undefined;
+  const savedShape = (Object.keys(CLOUD_SHAPE_CODES) as CloudShape[]).find(s=>CLOUD_SHAPE_CODES[s]===savedCode);
+  const design = savedShape ? undefined : reportCloudObject(r.title, items.map(w=>w.label), savedCode);
+  const shape = design ? 'custom' : savedShape && savedShape !== 'custom' ? savedShape : 'free';
+  const longestTopWord = Math.max(...items.slice(0, 4).map(item => Array.from(item.label).length));
+  const maxFont = Math.max(22, Math.min(items.length <= 28 ? 50 : 42, 240 / longestTopWord));
 
   const appearance: CloudAppearance = {
-    shape: 'free',
+    shape,
+    ...(design ? {customMask: reportObjectMask(design)} : {}),
     orientation: 'horizontal',
     spacing: 'compact',
     outline: false,
   };
-  const { placed } = layoutCloud(items, {
+  const options = {
     width: cloudW,
     height: cloudH,
-    minFont: 13,
+    minFont: Math.min(13, maxFont),
     maxFont,
     padding: 1.5,
     appearance,
-    ellipticalBounds: true,
-    retryScales: [0.85, 0.72, 0.60, 0.50, 0.42, 0.35],
-    measure: (text, size) => {
+    measure: (text: string, size: number) => {
       let w = 0;
       for (const ch of text) w += ch.charCodeAt(0) > 127 ? size * 1.01 : size * 0.56;
       return { w: Math.max(size * 0.9, w + 2), h: size * 1.06 };
     },
-  });
+  };
+  // Fit the entire frequency scale together so a lower-frequency term never becomes larger
+  // simply because it was easier to fit. All terms remain available in the source table.
+  let layout = layoutCloud(items, options);
+  if (layout.dropped.length > items.length * .12) {
+    const compact = layoutCloud(items, { ...options, maxFont: maxFont * .78, minFont: 12 });
+    if (compact.placed.length > layout.placed.length) layout = compact;
+  }
+  const { placed } = layout;
 
-  const palette = [
-    primary,
-    mixHex(primary, '#0F172A', 0.28),
-    secondary,
-    opposite,
-    mixHex(primary, secondary, 0.48),
-    mixHex(opposite, '#1E293B', 0.25),
-    '#334155',
-  ];
+  const palette = [primary, mixHex(primary, '#121212', .23), mixHex(primary,secondary,.42), secondary].map(color => {
+    const [red,green,blue] = parseColorToRgbTuple(color,[0,0,0]).map(v => (v/255) ** 2.2);
+    return red*.2126+green*.7152+blue*.0722>.18 ? mixHex(color,'#000000',.48) : color;
+  });
+  const tint = mixHex(primary, '#FFFFFF', .90);
+  const frame = cloudShapeFrame(appearance, cloudW, cloudH);
+  const silhouette = design
+    ? `<g transform="translate(${padX + frame.x} ${padY + frame.y}) scale(${frame.w / 100} ${frame.h / 100})">${reportObjectPaths(design, tint)}</g>`
+    : `<path d="${cloudShapePath(appearance, cloudW, cloudH)}" transform="translate(${padX} ${padY})" fill="${tint}" fill-rule="evenodd"/>`;
 
   const topThreshold = (items[0]?.weight ?? 1) * 0.70;
   const midThreshold = (items[0]?.weight ?? 1) * 0.42;
@@ -1411,14 +1414,38 @@ export function wordcloudSVG(
     const color = palette[idx % palette.length];
     const x = padX + item.x;
     const y = padY + item.y + item.size * 0.35;
-    const weight = item.weight >= topThreshold ? '800' : item.weight >= midThreshold ? '700' : '600';
-    const opacity = item.weight >= topThreshold ? '1' : item.weight >= midThreshold ? '0.95' : '0.88';
-    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" fill="${color}" fill-opacity="${opacity}" style="font-size:${item.size.toFixed(1)}px;font-family:${FONT_SANS};font-weight:${weight}">${esc(item.label)}</text>`;
+    const weight = item.weight >= midThreshold ? 'bold' : 'normal';
+    const stroke = item.weight >= topThreshold ? ` stroke="${color}" stroke-width="0.55" stroke-linejoin="round"` : '';
+    const family = "'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang SC', Arial, sans-serif";
+    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" fill="${color}"${stroke} font-family="Microsoft YaHei" font-weight="${weight}" style="font-size:${item.size.toFixed(1)}px;font-family:${family};font-weight:${weight}">${escXmlAttr(item.label)}</text>`;
   }).join('');
 
+  let ranking = '';
+  if (paired) {
+    const top = items.slice(0, 12);
+    const step = Math.min(48, 394 / top.length);
+    const firstY = (totalHeight - top.length * step) / 2 + 22;
+    const bars = top.map((item, index) => {
+      const y = firstY + index * step;
+      const barWidth = 157 * item.weight / top[0].weight;
+      const chars = Array.from(item.label);
+      const label = chars.length > 8 ? chars.slice(0, 7).join('') + '…' : item.label;
+      return `<g><title>${escXmlAttr(item.label)} · ${item.weight}</title>
+        <text x="735" y="${y+6}" text-anchor="end">${escXmlAttr(label)}</text>
+        <rect x="749" y="${y-6}" width="157" height="12" rx="4" fill="${tint}"/>
+        <rect x="749" y="${y-6}" width="${barWidth.toFixed(3)}" height="12" rx="4" fill="${palette[index===0?0:2]}"/>
+        <text x="920" y="${y+6}">${item.weight}</text></g>`;
+    }).join('');
+    ranking = `<g fill="${palette[0]}" font-family="Microsoft YaHei" font-size="17">
+      <path d="M563 20 V448" stroke="${tint}" stroke-width="2"/>
+      <text x="582" y="${firstY-23}" font-weight="bold">高频词项与权重（前 ${top.length} 项）</text>${bars}</g>`;
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
+    <title>${escXmlAttr(r.title)}${design ? ' · ' + design.label : ''}</title>
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
+    ${silhouette}
     ${wordsMarkup}
+    ${ranking}
   </svg>`;
 }
 
@@ -1571,573 +1598,13 @@ export function descriptiveInfographicSVG(
   </svg>`;
 }
 
-const DEFAULT_COOCCURRENCE_CLUSTERS = [
-  '核心场景与对象簇',
-  '理论模型与采纳簇',
-  '多维感知与阻滞簇',
-  '协同机制与对策簇',
-] as const;
-
-function pickFourthClusterColor(existing: readonly string[]): string {
-  const candidates: ReadonlyArray<readonly [number, number, number]> = [
-    [79, 70, 229],
-    [2, 132, 199],
-    [21, 128, 61],
-    [124, 58, 237],
-    [180, 83, 9],
-  ];
-  const used = existing.map(h => parseColorToRgbTuple(h, [35, 58, 82]));
-  let best = candidates[0];
-  let bestMinDist = -1;
-  for (const cand of candidates) {
-    const minDist = Math.min(
-      ...used.map(u => (cand[0] - u[0]) ** 2 + (cand[1] - u[1]) ** 2 + (cand[2] - u[2]) ** 2),
-    );
-    if (minDist > bestMinDist) {
-      bestMinDist = minDist;
-      best = cand;
-    }
-  }
-  return `rgb(${best[0]}, ${best[1]}, ${best[2]})`;
-}
-
-function classifyCooccurrenceCluster(entry: { category?: string; cluster?: number }, fallbackIdx: number): number {
-  if (typeof entry.cluster === 'number' && Number.isFinite(entry.cluster)) {
-    return ((Math.floor(entry.cluster) % 4) + 4) % 4;
-  }
-  const cat = (entry.category ?? '').trim();
-  if (/核心对象|研究领域|核心议题|调查场景|群体|主体|样本/u.test(cat)) return 0;
-  if (/理论|模型|潜变量|采纳|意愿|倾向|信任|态度/u.test(cat)) return 1;
-  if (/体验|感知|绩效|作用机制|痛点|障碍|顾虑|风险|摩擦|质量/u.test(cat)) return 2;
-  if (/协同|策略|运营|治理|政策|制度|改进|方案|路径|补贴|监管/u.test(cat)) return 3;
-  return fallbackIdx % 4;
-}
-
-function rebalanceCooccurrenceClusters(rawClusters: readonly number[]): number[] {
-  const out = [...rawClusters];
-  const n = out.length;
-  if (n < 8) return out;
-  const minPerCluster = Math.max(2, Math.floor(n / 7));
-  const counts = [0, 0, 0, 0];
-  for (const c of out) counts[c] = (counts[c] ?? 0) + 1;
-  for (let target = 0; target < 4; target++) {
-    while (counts[target] < minPerCluster) {
-      let donor = 0;
-      for (let d = 1; d < 4; d++) {
-        if (counts[d] > counts[donor]) donor = d;
-      }
-      if (counts[donor] <= minPerCluster) break;
-      let movedIdx = -1;
-      for (let i = n - 1; i >= 0; i--) {
-        if (out[i] === donor) {
-          movedIdx = i;
-          break;
-        }
-      }
-      if (movedIdx < 0) break;
-      out[movedIdx] = target;
-      counts[donor]--;
-      counts[target]++;
-    }
-  }
-  return out;
-}
-
-type InternalCooccurrenceEdge = { u: number; v: number; strength: number };
-
-function synthesizeCooccurrenceEdges(
-  nodes: ReadonlyArray<{ word: string; weight: number; cluster: number }>,
-): InternalCooccurrenceEdge[] {
-  const n = nodes.length;
-  if (n < 2) return [];
-  const maxW = Math.max(1, ...nodes.map(nd => nd.weight));
-  const pairMap = new Map<string, InternalCooccurrenceEdge>();
-  const addEdge = (a: number, b: number, strength: number) => {
-    if (a === b || a < 0 || b < 0 || a >= n || b >= n) return;
-    const u = Math.min(a, b);
-    const v = Math.max(a, b);
-    const key = `${u}:${v}`;
-    const clamped = Math.max(0.24, Math.min(0.96, strength));
-    const prev = pairMap.get(key);
-    if (!prev || clamped > prev.strength) {
-      pairMap.set(key, { u, v, strength: clamped });
-    }
-  };
-
-  const byCluster: number[][] = [[], [], [], []];
-  nodes.forEach((nd, idx) => {
-    byCluster[nd.cluster]?.push(idx);
-  });
-  for (const list of byCluster) {
-    list.sort((a, b) => nodes[b].weight - nodes[a].weight);
-  }
-
-  // Intra-cluster backbone + local triad links
-  for (let c = 0; c < 4; c++) {
-    const members = byCluster[c];
-    if (!members.length) continue;
-    const hub = members[0];
-    for (let k = 1; k < members.length; k++) {
-      const target = members[k];
-      const wNorm = Math.sqrt((nodes[hub].weight * nodes[target].weight) / (maxW * maxW));
-      addEdge(hub, target, 0.56 + 0.36 * wNorm);
-      if (k >= 2 && members[1] !== undefined && k <= 4) {
-        addEdge(members[1], target, 0.42 + 0.28 * wNorm);
-      }
-      if (k + 1 < members.length) {
-        addEdge(target, members[k + 1], 0.34 + 0.22 * wNorm);
-      }
-    }
-  }
-
-  // Cross-cluster conceptual bridge links between hubs and secondary brokers
-  const hubs = byCluster.map(m => m[0]).filter((idx): idx is number => idx !== undefined);
-  for (let i = 0; i < hubs.length; i++) {
-    for (let j = i + 1; j < hubs.length; j++) {
-      const u = hubs[i];
-      const v = hubs[j];
-      const wNorm = Math.sqrt((nodes[u].weight * nodes[v].weight) / (maxW * maxW));
-      addEdge(u, v, 0.50 + 0.30 * wNorm);
-    }
-  }
-  for (let c = 0; c < 4; c++) {
-    const hub = byCluster[c][0];
-    const nextBroker = byCluster[(c + 1) % 4][1];
-    const oppBroker = byCluster[(c + 2) % 4][1];
-    if (hub !== undefined && nextBroker !== undefined) addEdge(hub, nextBroker, 0.42);
-    if (hub !== undefined && oppBroker !== undefined) addEdge(hub, oppBroker, 0.36);
-  }
-
-  return [...pairMap.values()].sort((a, b) => a.strength - b.strength);
-}
-
-/**
- * Pure vector bibliometric literature keyword co-occurrence & clustering network diagram (width=996, height=580).
- * Deterministic 4-cluster force relaxation + 2D bounding-box label solver with zero text/node overlaps.
- */
 export function vosviewerNetworkSVG(
   r: ResultSnapshot,
   ink?: DiagramInkInput,
   visualTheme?: Partial<CoverFrameVisualTheme>,
 ): string {
   const theme = resolveInk(ink, visualTheme, undefined, r.title);
-  const { primary, secondary, opposite } = theme;
-  const fourth = pickFourthClusterColor([primary, secondary, opposite]);
-  const clusterColors = [primary, secondary, opposite, fourth] as const;
-
-  type ParsedCoNode = {
-    word: string;
-    weight: number;
-    cluster: number;
-    clusterLabel: string;
-    explicitEdges: Array<{ target: number; strength: number }>;
-  };
-
-  const rawNodes: ParsedCoNode[] = [];
-  const seenNorm = new Set<string>();
-  r.rows.forEach((row, idx) => {
-    const word = String(row[0] ?? '').trim();
-    if (!word) return;
-    const norm = word.replace(/\s+/gu, '').toLowerCase();
-    if (seenNorm.has(norm)) return;
-    seenNorm.add(norm);
-    const weight = typeof row[1] === 'number' && Number.isFinite(row[1]) ? Math.max(1, row[1]) : Number(row[1]) || 12;
-    const rawClusterLabel = String(row[3] ?? '').trim();
-    let metaCluster: number | undefined;
-    let explicitEdges: Array<{ target: number; strength: number }> = [];
-    const metaRaw = typeof row[5] === 'string' ? row[5].trim() : '';
-    if (metaRaw.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(metaRaw) as { c?: number; e?: Array<[number, number]> };
-        if (typeof parsed.c === 'number' && Number.isFinite(parsed.c)) {
-          metaCluster = ((Math.floor(parsed.c) % 4) + 4) % 4;
-        }
-        if (Array.isArray(parsed.e)) {
-          explicitEdges = parsed.e
-            .filter(pair => Array.isArray(pair) && typeof pair[0] === 'number' && typeof pair[1] === 'number')
-            .map(([t, s]) => ({ target: Math.floor(t), strength: Number(s) }));
-        }
-      } catch {
-        // ignore malformed optional metadata
-      }
-    }
-    const cluster = metaCluster ?? classifyCooccurrenceCluster({ category: rawClusterLabel }, idx);
-    rawNodes.push({
-      word,
-      weight,
-      cluster,
-      clusterLabel: rawClusterLabel || DEFAULT_COOCCURRENCE_CLUSTERS[cluster],
-      explicitEdges,
-    });
-  });
-
-  if (rawNodes.length < 4) {
-    const fallbackItems: Array<[string, number, number]> = [
-      ['核心调查对象', 92, 0],
-      ['服务供给场景', 74, 0],
-      ['技术接受机制', 86, 1],
-      ['使用采纳意愿', 78, 1],
-      ['多维感知评价', 82, 2],
-      ['信任与风险阻滞', 68, 2],
-      ['多元主体协同', 72, 3],
-      ['属地治理工具', 64, 3],
-    ];
-    rawNodes.length = 0;
-    for (const [w, wt, c] of fallbackItems) {
-      rawNodes.push({ word: w, weight: wt, cluster: c, clusterLabel: DEFAULT_COOCCURRENCE_CLUSTERS[c], explicitEdges: [] });
-    }
-  }
-
-  const nodes = rawNodes.slice(0, 26);
-  const balancedClusters = rebalanceCooccurrenceClusters(nodes.map(nd => nd.cluster));
-  nodes.forEach((nd, idx) => {
-    nd.cluster = balancedClusters[idx];
-  });
-
-  // Reconstruct or synthesize edges
-  let edges: InternalCooccurrenceEdge[] = [];
-  const pairSet = new Map<string, InternalCooccurrenceEdge>();
-  nodes.forEach((nd, u) => {
-    for (const edge of nd.explicitEdges) {
-      const v = edge.target;
-      if (v >= 0 && v < nodes.length && v !== u) {
-        const a = Math.min(u, v);
-        const b = Math.max(u, v);
-        const key = `${a}:${b}`;
-        const strength = Math.max(0.24, Math.min(0.96, edge.strength));
-        const prev = pairSet.get(key);
-        if (!prev || strength > prev.strength) pairSet.set(key, { u: a, v: b, strength });
-      }
-    }
-  });
-  edges = pairSet.size >= Math.max(4, Math.floor(nodes.length * 0.8))
-    ? [...pairSet.values()].sort((a, b) => a.strength - b.strength)
-    : synthesizeCooccurrenceEdges(nodes);
-
-  const width = 996;
-  const totalHeight = 520;
-  const px0 = 20;
-  const py0 = 14;
-  const pw = 956;
-  const ph = 492;
-  const centerX = px0 + pw / 2;
-  const centerY = py0 + ph / 2;
-
-  const anchors: ReadonlyArray<{ x: number; y: number }> = [
-    { x: 272, y: 148 },
-    { x: 724, y: 148 },
-    { x: 280, y: 376 },
-    { x: 716, y: 376 },
-  ];
-
-  const minW = Math.min(...nodes.map(nd => nd.weight));
-  const maxW = Math.max(minW + 1, ...nodes.map(nd => nd.weight));
-
-  type LayoutNode = {
-    idx: number;
-    word: string;
-    displayWord: string;
-    weight: number;
-    normW: number;
-    cluster: number;
-    r: number;
-    fontSize: number;
-    x: number;
-    y: number;
-    isHub: boolean;
-  };
-
-  const clusterRankCounter = [0, 0, 0, 0];
-  const layoutNodes: LayoutNode[] = nodes.map((nd, idx) => {
-    const normW = (nd.weight - minW) / (maxW - minW);
-    const k = clusterRankCounter[nd.cluster]++;
-    const anchor = anchors[nd.cluster];
-    const isHub = k === 0;
-    const angle = k * 2.399963 + nd.cluster * 0.92;
-    const radX = isHub ? 0 : 68 + 34 * Math.sqrt(k);
-    const radY = isHub ? 0 : 48 + 23 * Math.sqrt(k);
-    const startX = isHub
-      ? anchor.x * 0.8 + centerX * 0.2
-      : anchor.x + Math.cos(angle) * radX;
-    const startY = isHub
-      ? anchor.y * 0.82 + centerY * 0.18
-      : anchor.y + Math.sin(angle) * radY;
-    const displayWord = fitCleanPhrase(nd.word, 12);
-    return {
-      idx,
-      word: nd.word,
-      displayWord,
-      weight: nd.weight,
-      normW,
-      cluster: nd.cluster,
-      r: 9.5 + 14.5 * Math.sqrt(normW),
-      fontSize: Number((11.2 + 3.4 * normW).toFixed(2)),
-      x: startX,
-      y: startY,
-      isHub,
-    };
-  });
-
-  type Box = { x0: number; y0: number; x1: number; y1: number };
-
-  const clampNodeInCanvas = (ln: LayoutNode) => {
-    const padX = Math.max(58, ln.r + 44);
-    const padTop = Math.max(26, ln.r + 18);
-    const padBot = Math.max(30, ln.r + 22);
-    ln.x = Math.max(px0 + padX, Math.min(px0 + pw - padX, ln.x));
-    ln.y = Math.max(py0 + padTop, Math.min(py0 + ph - padBot, ln.y));
-  };
-
-  // Deterministic force-directed relaxation with anisotropic label-aware repulsion
-  for (let iter = 0; iter < 135; iter++) {
-    const cool = 1 - iter / 160;
-    const fx = new Array<number>(layoutNodes.length).fill(0);
-    const fy = new Array<number>(layoutNodes.length).fill(0);
-
-    for (let i = 0; i < layoutNodes.length; i++) {
-      for (let j = i + 1; j < layoutNodes.length; j++) {
-        const ni = layoutNodes[i];
-        const nj = layoutNodes[j];
-        let dx = nj.x - ni.x;
-        let dy = nj.y - ni.y;
-        if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
-          dx = (i % 2 === 0 ? 1 : -1) * 1.5;
-          dy = (j % 2 === 0 ? 1 : -1) * 1.5;
-        }
-        const sameCluster = ni.cluster === nj.cluster;
-        const desiredX = ni.r + nj.r + (sameCluster ? 68 : 92);
-        const desiredY = ni.r + nj.r + (sameCluster ? 36 : 48);
-        const nx = dx / desiredX;
-        const ny = dy / desiredY;
-        const ellipDist = Math.sqrt(nx * nx + ny * ny);
-        if (ellipDist < 1.35) {
-          const push = ((1.35 - ellipDist) / Math.max(0.18, ellipDist)) * 18 * cool;
-          const px = (dx / Math.max(1, Math.hypot(dx, dy))) * push * 1.28;
-          const py = (dy / Math.max(1, Math.hypot(dx, dy))) * push * 0.94;
-          fx[i] -= px;
-          fy[i] -= py;
-          fx[j] += px;
-          fy[j] += py;
-        }
-      }
-    }
-
-    for (const e of edges) {
-      const nu = layoutNodes[e.u];
-      const nv = layoutNodes[e.v];
-      const dx = nv.x - nu.x;
-      const dy = nv.y - nu.y;
-      const dist = Math.max(1, Math.hypot(dx, dy));
-      const same = nu.cluster === nv.cluster;
-      const rest = same ? 114 : 280;
-      const delta = (dist - rest) * (same ? 0.032 : 0.012) * e.strength * cool;
-      const sx = (dx / dist) * delta;
-      const sy = (dy / dist) * delta;
-      fx[e.u] += sx;
-      fy[e.u] += sy;
-      fx[e.v] -= sx;
-      fy[e.v] -= sy;
-    }
-
-    for (let i = 0; i < layoutNodes.length; i++) {
-      const ni = layoutNodes[i];
-      const anchor = anchors[ni.cluster];
-      const targetX = ni.isHub ? anchor.x * 0.8 + centerX * 0.2 : anchor.x;
-      const targetY = ni.isHub ? anchor.y * 0.82 + centerY * 0.18 : anchor.y;
-      const grav = ni.isHub ? 0.072 : 0.048;
-      fx[i] += (targetX - ni.x) * grav * cool;
-      fy[i] += (targetY - ni.y) * grav * cool;
-      ni.x += Math.max(-16, Math.min(16, fx[i]));
-      ni.y += Math.max(-14, Math.min(14, fy[i]));
-      clampNodeInCanvas(ni);
-    }
-  }
-
-  // Hard circle non-overlap guarantee pass
-  for (let pass = 0; pass < 35; pass++) {
-    for (let i = 0; i < layoutNodes.length; i++) {
-      for (let j = i + 1; j < layoutNodes.length; j++) {
-        const ni = layoutNodes[i];
-        const nj = layoutNodes[j];
-        const dx = nj.x - ni.x;
-        const dy = nj.y - ni.y;
-        const dist = Math.max(0.1, Math.hypot(dx, dy));
-        const minDist = ni.r + nj.r + 20;
-        if (dist < minDist) {
-          const push = (minDist - dist) * 0.52;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          ni.x -= ux * push;
-          ni.y -= uy * push;
-          nj.x += ux * push;
-          nj.y += uy * push;
-          clampNodeInCanvas(ni);
-          clampNodeInCanvas(nj);
-        }
-      }
-    }
-  }
-
-  // Soft glowing multi-layer concentric ellipse density clouds per cluster (no outer dashed border, no url()/filter)
-  const haloSvg = [0, 1, 2, 3]
-    .map(c => {
-      const members = layoutNodes.filter(nd => nd.cluster === c);
-      if (!members.length) return '';
-      const sumW = members.reduce((s, m) => s + m.weight, 0) || 1;
-      const cx = members.reduce((s, m) => s + m.x * m.weight, 0) / sumW;
-      const cy = members.reduce((s, m) => s + m.y * m.weight, 0) / sumW;
-      const maxDx = Math.max(66, ...members.map(m => Math.abs(m.x - cx) + m.r));
-      const maxDy = Math.max(48, ...members.map(m => Math.abs(m.y - cy) + m.r));
-      const rx = Math.min(242, maxDx + 40);
-      const ry = Math.min(146, maxDy + 32);
-      const clampedCx = Math.max(px0 + rx, Math.min(px0 + pw - rx, cx));
-      const clampedCy = Math.max(py0 + ry, Math.min(py0 + ph - ry, cy));
-      const col = clusterColors[c];
-      const rings = [
-        { s: 1.0, op: 0.022 },
-        { s: 0.82, op: 0.030 },
-        { s: 0.64, op: 0.038 },
-        { s: 0.46, op: 0.048 },
-        { s: 0.28, op: 0.058 },
-      ];
-      return `<g>${rings.map(rg => `<ellipse cx="${clampedCx.toFixed(1)}" cy="${clampedCy.toFixed(1)}" rx="${(rx * rg.s).toFixed(1)}" ry="${(ry * rg.s).toFixed(1)}" fill="${col}" fill-opacity="${rg.op}"/>`).join('')}</g>`;
-    })
-    .join('');
-
-  // Curved quadratic Bezier co-occurrence edges
-  const edgeSvg = edges
-    .map(e => {
-      const nu = layoutNodes[e.u];
-      const nv = layoutNodes[e.v];
-      const dx = nv.x - nu.x;
-      const dy = nv.y - nu.y;
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const sign = (e.u + e.v) % 2 === 0 ? 1 : -1;
-      const bend = sign * Math.min(38, len * 0.13);
-      const mx = (nu.x + nv.x) / 2 - (dy / len) * bend;
-      const my = (nu.y + nv.y) / 2 + (dx / len) * bend;
-      const same = nu.cluster === nv.cluster;
-      const stroke = same
-        ? mixHex(clusterColors[nu.cluster], '#64748B', 0.22)
-        : mixHex(clusterColors[nu.cluster], clusterColors[nv.cluster], 0.5);
-      const opacity = same ? 0.22 + e.strength * 0.40 : 0.16 + e.strength * 0.28;
-      const sw = same ? 1.0 + e.strength * 2.0 : 0.85 + e.strength * 1.45;
-      return `<path d="M ${nu.x.toFixed(1)} ${nu.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${nv.x.toFixed(1)} ${nv.y.toFixed(1)}" fill="none" stroke="${stroke}" stroke-opacity="${opacity.toFixed(2)}" stroke-width="${sw.toFixed(2)}" stroke-linecap="round"/>`;
-    })
-    .join('');
-
-  // Double-ring nodes
-  const nodeSvg = layoutNodes
-    .map(ln => {
-      const col = clusterColors[ln.cluster];
-      const fill = mixHex(col, '#FFFFFF', ln.isHub ? 0.05 : 0.18);
-      return `<g>
-        <circle cx="${ln.x.toFixed(1)}" cy="${ln.y.toFixed(1)}" r="${(ln.r + 3.6).toFixed(1)}" fill="${col}" fill-opacity="0.18"/>
-        <circle cx="${ln.x.toFixed(1)}" cy="${ln.y.toFixed(1)}" r="${ln.r.toFixed(1)}" fill="${fill}" stroke="#FFFFFF" stroke-width="1.9"/>
-        ${ln.r >= 14.5 ? `<circle cx="${(ln.x - ln.r * 0.24).toFixed(1)}" cy="${(ln.y - ln.r * 0.24).toFixed(1)}" r="${(ln.r * 0.28).toFixed(1)}" fill="#FFFFFF" fill-opacity="0.44"/>` : ''}
-      </g>`;
-    })
-    .join('');
-
-  // Deterministic 2D bounding-box label placement solver
-  const boxOverlapArea = (a: Box, b: Box): number => {
-    const ox = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
-    const oy = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
-    return ox * oy;
-  };
-
-  const circleBoxOverlap = (cx: number, cy: number, cr: number, b: Box): number => {
-    const nx = Math.max(b.x0, Math.min(cx, b.x1));
-    const ny = Math.max(b.y0, Math.min(cy, b.y1));
-    const d = Math.hypot(cx - nx, cy - ny);
-    return d < cr ? (cr - d) * 14 : 0;
-  };
-
-  const placedLabels: Box[] = [];
-  const orderedForLabels = [...layoutNodes].sort((a, b) => b.weight - a.weight);
-  const labelSvgParts: string[] = [];
-
-  for (let rank = 0; rank < orderedForLabels.length; rank++) {
-    const ln = orderedForLabels[rank];
-    const lw = cjkSpan(ln.displayWord) * ln.fontSize + 8;
-    const lh = ln.fontSize + 4;
-    const gap = 3.5;
-
-    const candidates: Array<{ cx: number; cy: number; pref: number }> = [
-      { cx: ln.x, cy: ln.y + ln.r + lh / 2 + gap, pref: 0 },
-      { cx: ln.x, cy: ln.y - ln.r - lh / 2 - gap, pref: 2 },
-      { cx: ln.x + ln.r + lw / 2 + 5, cy: ln.y, pref: 5 },
-      { cx: ln.x - ln.r - lw / 2 - 5, cy: ln.y, pref: 5 },
-      { cx: ln.x + ln.r * 0.7 + lw / 2 + 2, cy: ln.y + ln.r * 0.7 + lh / 2 + 2, pref: 9 },
-      { cx: ln.x - ln.r * 0.7 - lw / 2 - 2, cy: ln.y + ln.r * 0.7 + lh / 2 + 2, pref: 9 },
-      { cx: ln.x + ln.r * 0.7 + lw / 2 + 2, cy: ln.y - ln.r * 0.7 - lh / 2 - 2, pref: 11 },
-      { cx: ln.x - ln.r * 0.7 - lw / 2 - 2, cy: ln.y - ln.r * 0.7 - lh / 2 - 2, pref: 11 },
-    ];
-
-    const scoreCandidate = (cx: number, cy: number, pref: number): { score: number; box: Box } => {
-      const box: Box = { x0: cx - lw / 2, y0: cy - lh / 2, x1: cx + lw / 2, y1: cy + lh / 2 };
-      let score = pref;
-      const outLeft = Math.max(0, px0 + 4 - box.x0);
-      const outRight = Math.max(0, box.x1 - (px0 + pw - 4));
-      const outTop = Math.max(0, py0 + 4 - box.y0);
-      const outBot = Math.max(0, box.y1 - (py0 + ph - 4));
-      score += (outLeft + outRight + outTop + outBot) * 400;
-      for (const pb of placedLabels) {
-        score += boxOverlapArea(box, pb) * 18;
-      }
-      for (const other of layoutNodes) {
-        const pad = other.idx === ln.idx ? 1.5 : 3.5;
-        score += circleBoxOverlap(other.x, other.y, other.r + pad, box) * 12;
-      }
-      return { score, box };
-    };
-
-    let best = scoreCandidate(candidates[0].cx, candidates[0].cy, candidates[0].pref);
-    let bestCx = candidates[0].cx;
-    let bestCy = candidates[0].cy;
-    for (let k = 1; k < candidates.length; k++) {
-      const res = scoreCandidate(candidates[k].cx, candidates[k].cy, candidates[k].pref);
-      if (res.score < best.score) {
-        best = res;
-        bestCx = candidates[k].cx;
-        bestCy = candidates[k].cy;
-      }
-    }
-
-    if (best.score > 12) {
-      for (const dy of [-10, 10, -18, 18]) {
-        for (const dx of [0, -12, 12]) {
-          const res = scoreCandidate(bestCx + dx, bestCy + dy, 8);
-          if (res.score < best.score) {
-            best = res;
-            bestCx += dx;
-            bestCy += dy;
-          }
-        }
-      }
-    }
-
-    placedLabels.push(best.box);
-    const baselineY = bestCy + ln.fontSize * 0.35;
-    const fw = rank < 6 ? 700 : 600;
-    const textColor = rank < 4 ? mixHex(clusterColors[ln.cluster], INK_DARK, 0.42) : INK_DARK;
-    labelSvgParts.push(
-      `<g>` +
-        `<text x="${bestCx.toFixed(1)}" y="${baselineY.toFixed(1)}" text-anchor="middle" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="3.6" stroke-linejoin="round" style="font-size:${ln.fontSize}px;font-family:${FONT_SANS};font-weight:${fw}">${esc(ln.displayWord)}</text>` +
-        `<text x="${bestCx.toFixed(1)}" y="${baselineY.toFixed(1)}" text-anchor="middle" fill="${textColor}" style="font-size:${ln.fontSize}px;font-family:${FONT_SANS};font-weight:${fw}">${esc(ln.displayWord)}</text>` +
-      `</g>`,
-    );
-  }
-
-  const coFrameMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, inset: 7 });
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
-    <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
-    ${coFrameMotif}
-    ${haloSvg}
-    ${edgeSvg}
-    ${nodeSvg}
-    ${labelSvgParts.join('')}
-  </svg>`;
+  return renderCooccurrenceNetwork(r, theme);
 }
 
 function niceAxisCeiling(maxVal: number, ticks = 4): number {
@@ -2360,7 +1827,7 @@ export function summaryCardSVG(
   visualTheme?: Partial<CoverFrameVisualTheme>,
 ): string {
   const { primary, secondary, opposite } = resolveInk(ink, visualTheme, undefined, r.title);
-  const fourth = pickFourthClusterColor([primary, secondary, opposite]);
+  const fourth = mixColorCss(primary, secondary, 0.55);
   const cardAccents = [
     primary,
     mixHex(primary, fourth, 0.55),
@@ -2848,7 +2315,7 @@ export function questionnaireStructureSVG(
   const spec = parseDiagramSpec(r);
   const theme = resolveInk(ink, visualTheme, spec.visualTheme, r.title);
   const { primary, secondary, opposite } = theme;
-  const fourth = pickFourthClusterColor([primary, secondary, opposite]);
+  const fourth = mixColorCss(primary, secondary, 0.55);
   const deepInk = mixHex(primary, 'rgb(15, 23, 42)', 0.32);
   const tree: QuestionnaireTreeData = spec.questionnaireTree ?? {
     rootLabel: '问卷结构与路由',
@@ -3209,6 +2676,8 @@ export async function buildWordCloudResultSnapshot(params: {
   title: string;
   words: readonly WordCloudEntry[];
   shape?: CloudShape;
+  topic?: string;
+  documentCount?: number;
   classification?: DataClassification;
   sourceName?: string;
   sourceHash?: string;
@@ -3223,34 +2692,34 @@ export async function buildWordCloudResultSnapshot(params: {
       deduped.set(norm, { ...w, word: prev?.word ?? trimmed });
     }
   }
-  const clean = [...deduped.values()].slice(0, 80);
-  const totalWeight = clean.reduce((sum, w) => sum + w.weight, 0) || 1;
-  const sorted = [...clean].sort((a, b) => b.weight - a.weight);
-  const headers = ['高频关键词', '权重频次', '文献占比（%）', '主题归属'];
+  const sorted = [...deduped.values()].sort((a, b) => b.weight - a.weight).slice(0,80);
+  const totalWeight = sorted.reduce((sum, w) => sum + w.weight, 0);
+  const headers = ['高频关键词', '权重频次', '所列词权重占比（%）', '主题归属'];
   const rows = sorted.map(item => [
     item.word.trim(),
-    Math.round(item.weight),
+    item.weight,
     Number(((item.weight / totalWeight) * 100).toFixed(1)),
     item.category ?? '核心主题',
   ]);
   const recognition = inferAgentCloudShape(
     sorted.map(w => ({ label: w.word, weight: w.weight })),
-    params.title,
+    params.topic ?? params.title,
   );
-  const resolvedShape: CloudShape = params.shape && params.shape in CLOUD_SHAPE_CODES && params.shape !== 'circle'
-    ? params.shape
-    : recognition.shape;
-  const constructDimCount =
-    sorted.filter(w => w.category === '潜变量构念' || w.category === '作用机制').length ||
-    Math.min(6, Math.max(1, new Set(sorted.map(w => w.category).filter(Boolean)).size || Math.min(4, sorted.length)));
+  const resolvedShape: CloudShape = params.shape ?? (recognition.domain === '实证调研通用领域' ? 'free' : recognition.shape);
+  const object = params.shape ? undefined : reportCloudObject(params.topic ?? params.title, sorted.map(w => w.word));
+  const constructDimCount = sorted.filter(w => w.category === '潜变量构念' || w.category === '作用机制').length;
+  const documents = params.documentCount;
+  if (documents !== undefined && (!Number.isSafeInteger(documents) || documents < 0)) throw Error('语料条数无效。');
   const metrics = [
-    { label: '词云轮廓编号', value: CLOUD_SHAPE_CODES[resolvedShape] },
+    { label: '词云轮廓编号', value: object?.code ?? CLOUD_SHAPE_CODES[resolvedShape] },
     { label: '关键词总数', value: sorted.length },
-    { label: '核心构念维度数', value: constructDimCount },
+    ...(documents !== undefined ? [{ label: '语料条数', value: documents }] : []),
+    { label: '所列词权重合计', value: totalWeight },
+    ...(constructDimCount ? [{ label: '核心构念维度数', value: constructDimCount }] : []),
   ];
   const dataHash = params.sourceHash && /^[a-f0-9]{64}$/.test(params.sourceHash)
     ? params.sourceHash
-    : await digestText(JSON.stringify({ rows, shape: resolvedShape }));
+    : await digestText(JSON.stringify({ rows, documents }));
   const unsigned = parseResultSnapshot({
     id: params.id,
     title: params.title,
@@ -3260,128 +2729,8 @@ export async function buildWordCloudResultSnapshot(params: {
     resultHash: '0'.repeat(64),
     classification: params.classification ?? 'public',
     method: 'wordcloud',
-    n: sorted.length,
-    total: Math.round(totalWeight),
-    headers,
-    rows,
-    metrics,
-    warnings: [],
-    variables: sorted.slice(0, 4).map(w => w.word),
-  });
-  return { ...unsigned, resultHash: await digestText(JSON.stringify(resultPayload(unsigned))) };
-}
-
-/**
- * Package weighted literature keywords & co-occurrence links as a deterministic ResultSnapshot
- * rendered by `vosviewerNetworkSVG` (method: 'cooccurrence').
- */
-export async function buildCooccurrenceResultSnapshot(params: {
-  id: string;
-  title: string;
-  words: readonly CooccurrenceEntry[];
-  links?: readonly CooccurrenceLink[];
-  clusterLabels?: readonly string[];
-  classification?: DataClassification;
-  sourceName?: string;
-  sourceHash?: string;
-}): Promise<ResultSnapshot> {
-  const deduped = new Map<string, CooccurrenceEntry>();
-  for (const w of params.words) {
-    const trimmed = w.word.trim();
-    if (!trimmed || !Number.isFinite(w.weight) || w.weight <= 0) continue;
-    const norm = trimmed.replace(/\s+/gu, '').toLowerCase();
-    const prev = deduped.get(norm);
-    if (!prev || w.weight > prev.weight) {
-      deduped.set(norm, { ...w, word: prev?.word ?? trimmed });
-    }
-  }
-
-  const sorted = [...deduped.values()].sort((a, b) => b.weight - a.weight).slice(0, 26);
-  const totalWeight = sorted.reduce((sum, w) => sum + w.weight, 0) || 1;
-  const rawClusters = sorted.map((entry, idx) => classifyCooccurrenceCluster(entry, idx));
-  const clusters = rebalanceCooccurrenceClusters(rawClusters);
-  const labelsByCluster = [0, 1, 2, 3].map(
-    c => params.clusterLabels?.[c]?.trim() || DEFAULT_COOCCURRENCE_CLUSTERS[c],
-  );
-
-  const indexByNorm = new Map<string, number>();
-  sorted.forEach((entry, idx) => {
-    indexByNorm.set(entry.word.replace(/\s+/gu, '').toLowerCase(), idx);
-  });
-
-  let edges: InternalCooccurrenceEdge[] = [];
-  if (params.links && params.links.length > 0) {
-    const pairMap = new Map<string, InternalCooccurrenceEdge>();
-    for (const lk of params.links) {
-      const u = indexByNorm.get(lk.source.trim().replace(/\s+/gu, '').toLowerCase());
-      const v = indexByNorm.get(lk.target.trim().replace(/\s+/gu, '').toLowerCase());
-      if (u === undefined || v === undefined || u === v || !Number.isFinite(lk.strength)) continue;
-      const a = Math.min(u, v);
-      const b = Math.max(u, v);
-      const key = `${a}:${b}`;
-      const strength = Math.max(0.24, Math.min(0.96, lk.strength));
-      const prev = pairMap.get(key);
-      if (!prev || strength > prev.strength) pairMap.set(key, { u: a, v: b, strength });
-    }
-    edges = [...pairMap.values()].sort((a, b) => a.strength - b.strength);
-  }
-  if (!edges.length) {
-    edges = synthesizeCooccurrenceEdges(
-      sorted.map((entry, idx) => ({ word: entry.word, weight: entry.weight, cluster: clusters[idx] })),
-    );
-  }
-
-  const partnersByNode: Array<Array<{ other: number; strength: number }>> = sorted.map(() => []);
-  const forwardEdgesByNode: Array<Array<[number, number]>> = sorted.map(() => []);
-  for (const e of edges) {
-    partnersByNode[e.u].push({ other: e.v, strength: e.strength });
-    partnersByNode[e.v].push({ other: e.u, strength: e.strength });
-    forwardEdgesByNode[e.u].push([e.v, Number(e.strength.toFixed(3))]);
-  }
-
-  const headers = ['高频关键词', '共现频次', '中心度占比（%）', '主题聚类社区', '核心关联词', '拓扑结构'];
-  const rows = sorted.map((entry, idx) => {
-    const topPartners = [...partnersByNode[idx]]
-      .sort((a, b) => b.strength - a.strength)
-      .slice(0, 3)
-      .map(p => sorted[p.other]?.word)
-      .filter(Boolean)
-      .join(' · ') || '核心节点';
-    const meta = JSON.stringify({
-      c: clusters[idx],
-      ...(forwardEdgesByNode[idx].length ? { e: forwardEdgesByNode[idx] } : {}),
-    });
-    return [
-      entry.word.trim(),
-      Math.round(entry.weight),
-      Number(((entry.weight / totalWeight) * 100).toFixed(1)),
-      labelsByCluster[clusters[idx]],
-      topPartners,
-      meta,
-    ];
-  });
-
-  const activeClusterCount = new Set(clusters).size || 4;
-  const metrics = [
-    { label: '共现节点数', value: sorted.length },
-    { label: '共现连边数', value: edges.length },
-    { label: '主题聚类数', value: activeClusterCount },
-  ];
-  const dataHash = params.sourceHash && /^[a-f0-9]{64}$/.test(params.sourceHash)
-    ? params.sourceHash
-    : await digestText(JSON.stringify({ rows, edgesCount: edges.length }));
-
-  const unsigned = parseResultSnapshot({
-    id: params.id,
-    title: params.title,
-    sourceName: params.sourceName ?? 'EVI-X 文献计量共现引擎',
-    sourceUrl: '',
-    sourceHash: dataHash,
-    resultHash: '0'.repeat(64),
-    classification: params.classification ?? 'public',
-    method: 'cooccurrence',
-    n: sorted.length,
-    total: Math.round(totalWeight),
+    n: documents ?? sorted.length,
+    total: documents ?? sorted.length,
     headers,
     rows,
     metrics,

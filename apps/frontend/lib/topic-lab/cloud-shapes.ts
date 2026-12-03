@@ -309,6 +309,7 @@ function frame(appearance: CloudAppearance, width: number, height: number) {
   const w = Math.min(width - margin * 2, (height - margin * 2) * ratio), h = w / ratio;
   return { x: (width - w) / 2, y: (height - h) / 2, w, h };
 }
+export { frame as cloudShapeFrame };
 function toCanvas(p: Point, appearance: CloudAppearance, f: ReturnType<typeof frame>): Point {
   const [x, y] = appearance.orientation === 'vertical' ? [1 - p[1], p[0]] : p;
   return [f.x + x * f.w, f.y + y * f.h];

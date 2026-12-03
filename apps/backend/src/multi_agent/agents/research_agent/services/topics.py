@@ -17,6 +17,7 @@ from infrastructure.database.models import now
 from shared.errors import ProviderFailure
 from multi_agent.award_corpus_rag import award_method_context
 from multi_agent.agents.research_agent.services.knowledge import lookup_query, safe_result_url
+from multi_agent.agents.research_agent.services.title_skill import active_title_skill
 from multi_agent.agents.research_agent.services.topic_regions import assert_profile_region_executable, event_region_includes_profile, matches_profile_geography, profile_input_v2, region_catalog_binding, region_resolution
 
 SCOPE = "topic-advisor/v1"
@@ -211,6 +212,7 @@ def build_prompt(profile, selected, corpus, goal, lookup=None):
         "若资料含regionResolution，以其中版本化代码和当前父链确定研究地区，旧地域文字仅为自报历史；status为unset表示尚未选择地区，不从学校或旧文字补推本地范围。地区目录不是当地证据。"
         "区分已观察公开事件与待检验研究假设。不估计获奖概率、不虚构地方事实、访问权、需求规模、实地调查或结果，不预定结论。不把相关写成因果，不推荐临床试验/未经授权敏感数据。"
         "教学样例为人工编写的模拟偏好，只学习取舍方法。给每个候选一个修改提案，用户决定采用。仅引用所给sourceIds，搜索片段只能作为查证线索。"
+        + "\n" + active_title_skill().prompt() + "\n"
         "只输出JSON：{\"items\":[{\"patternId\":\"候选id\",\"title\":\"题目\",\"researchQuestion\":\"一个可调查的问题\",\"decisionOwner\":\"拟沟通的决策方\","
         "\"decision\":\"研究会改变的决策\",\"whyHere\":\"地区与团队条件如何支持此题，注明待确认条件\",\"firstWeekPlan\":[\"具体核实行动\"],\"unknowns\":[\"待核实事项\"],\"sourceIds\":[\"提供的来源id\"]}]}。"
         "标题<=160字，其他单字段<=600字，计划1至5条每条<=300字，unknowns最多8条。所有选定候选各输出一次。资料JSON：")

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type sharp from 'sharp';
-import { IMAGE_GEN_MODELS, retractFrameRgbaCrisply } from '@/lib/agent/image-gen-engine';
+import { frameDecorationColors, IMAGE_GEN_MODELS, retractFrameRgbaCrisply } from '@/lib/agent/image-gen-engine';
 import { boundedGatewayJson, localGatewayAllowed } from '@/lib/agent/local-gateway-policy';
 
 export const runtime = 'nodejs';
@@ -389,6 +389,8 @@ async function normalizeOutputPngViaSharp(params: {
     if (!chosen || chosen.byteLength > FRAME_MAX_BYTES) return null;
 
     const encoded = bytesToBase64(chosen);
+    const sample = await sharpFn(chosen).ensureAlpha().resize(192, 272, { fit: 'fill' }).raw().toBuffer();
+    const palette = frameDecorationColors(sample);
     const safeNote = '国奖出版级 A4 极简透明学术页框';
     return {
       encoded,
@@ -398,6 +400,7 @@ async function normalizeOutputPngViaSharp(params: {
       byteLength: chosen.byteLength,
       pageArt: {
         schema: 'FrameImage/v1',
+        ...(palette ? { palette } : {}),
         mime: 'image/png',
         data: encoded,
         widthPx: chosenW,
@@ -485,8 +488,15 @@ export async function GET(req: Request) {
   const allowed = localGatewayAllowed(req, process.env);
   const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
   const openAiKey = allowed ? await resolveOpenAiServerKey(process.env) : '';
+  let openAiOrigin = 'https://api.openai.com';
+  const configured = process.env.IMAGE_GEN_BASE_URL?.trim();
+  const showDestination = allowed && new URL(req.url).searchParams.get('purpose') === 'research_framework';
+  if (showDestination && configured && /^https:\/\//iu.test(configured)) {
+    try { openAiOrigin = new URL(configured).origin; } catch { openAiOrigin = ''; }
+  }
   return NextResponse.json(
     {
+      ...(showDestination ? { localGenerationEnabled: true, destinations: { openai_compatible: openAiOrigin, gemini: 'https://generativelanguage.googleapis.com' } } : {}),
       providers: {
         gemini: allowed && Boolean(geminiKey),
         imagen: allowed && Boolean(geminiKey),
@@ -611,6 +621,8 @@ export async function POST(req: Request) {
       const backdropGuardrail = body.inkMode === 'light_on_dark' ? CLEAN_BACKDROP_DARK_GUARDRAIL : CLEAN_BACKDROP_LIGHT_GUARDRAIL;
       upstreamPrompt = `${prompt.slice(0, 7400)}\n${backdropGuardrail}`;
     }
+  } else if (body.task === 'research_framework' && allowEmbeddedTypography) {
+    upstreamPrompt = prompt + '\n只排印清单中的图题、节点和关系。保留关系方向，避免标签重叠，输出边缘清晰的无署名出版插图。';
   } else if (allowEmbeddedTypography) {
     if (!/高精中文排版铁律/u.test(prompt)) {
       upstreamPrompt = `${prompt.slice(0, 7400)}\n${EMBEDDED_TYPOGRAPHY_SERVER_GUARDRAIL}`;

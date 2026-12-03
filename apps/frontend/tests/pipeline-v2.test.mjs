@@ -1095,7 +1095,11 @@ test('Wave-7 empirical mode enforces zero simulation/AI disclosure leaks, skips 
   // 3. Wave-7 visual auto-generation: cover + frame + Python dense wordcloud + 2 demographic infographics + 4 Figure-29 structured summary cards = 7 illustrations (<= 12)
   assert.ok(wcPayloadSeen, 'invoked POST /api/reports/wordcloud for Q32 open-feedback corpus');
   assert.ok(Array.isArray(wcPayloadSeen.words) && wcPayloadSeen.words.length > 0);
-  assert.ok(typeof wcPayloadSeen.text === 'string' && wcPayloadSeen.text.length > 20, 'passed Q32 raw corpus text to jieba wordcloud');
+  const q32Result = empRes.report.quality.results.find(r => r.id === wcPayloadSeen.resultId);
+  assert.equal(q32Result.method, 'wordcloud');
+  assert.ok(!q32Result.id.startsWith('rich-wordcloud-persona-'));
+  assert.deepEqual(wcPayloadSeen.words, q32Result.rows.map(([word, weight]) => ({ word, weight })));
+  assert.equal(wcPayloadSeen.text, undefined, 'registered Q32 frequencies are sent once without transmitting the raw replies');
   assert.equal(summaryCardPromptsSeen.length, 4, 'generated all 4 Figure-29 structured summary cards (significance, innovation, measures, conclusion)');
 
   const empIllIds = (empRes.report.illustrations ?? []).map(i => i.resultId);

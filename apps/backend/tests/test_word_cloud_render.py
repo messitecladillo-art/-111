@@ -9,6 +9,9 @@ from PIL import Image, ImageDraw
 from evix_api.routes.reports import WORDCLOUD_OPTIONAL, register_reports
 from multi_agent.agents.writing_agent.services.word_cloud_render import (
     BUILTIN_SHAPES,
+    _choose_shape,
+    _extract_frequencies,
+    _resolve_palette,
     associate_topic_silhouettes,
     render_dense_wordcloud,
 )
@@ -29,6 +32,19 @@ SAMPLE_FREQS = {
 }
 
 
+def test_report_project_palette_object_and_counts_are_preserved():
+    for topic, expected in (("社区老年助餐服务", "care_bowl"), ("校园夜间接驳", "transit_bus"), ("博物馆导览", "museum_arch"),
+                            ("成渝餐饮：火锅辣度选择", "hotpot")):
+        assert _choose_shape("auto", "auto", topic, ["满意度"]) == expected
+    palette = _resolve_palette({"accent": "blue", "palette": {"primary": "#315D55", "secondary": "#805433", "opposite": "#FD1344"}})
+    assert palette[0] == "#315D55" and palette[-1] == "#805433" and "#FD1344" not in palette
+    data = {"words": [{"word": "散场时间", "weight": 12.5}], "text": "散场时间 末班时间", "topic": "校园夜间接驳"}
+    assert _extract_frequencies(data) == {"散场时间": 12.5}
+    output = render_dense_wordcloud(data)
+    assert output["wordCount"] == 1
+    assert output["topTerms"] == [{"term": "散场时间", "count": 12.5}]
+
+
 def test_new_theme_silhouettes_render_clean_pngs_and_topic_association():
     new_shapes = (
         "book_scroll",
@@ -38,6 +54,7 @@ def test_new_theme_silhouettes_render_clean_pngs_and_topic_association():
         "drone_wing",
         "paw_care",
         "museum_arch",
+        "hotpot",
     )
     for shape in new_shapes:
         assert shape in BUILTIN_SHAPES

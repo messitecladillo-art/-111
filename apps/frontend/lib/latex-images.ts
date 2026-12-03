@@ -4,7 +4,7 @@
  * at print size is a formal figure (research-chart-production); its numbers come from the registered result only.
  */
 import type { EditorContent } from './editor-model.ts';
-import { figureInk } from './figure-palette.ts';
+import { figureInk, resolveFrameInk } from './figure-palette.ts';
 import { LATEX_IMAGE_LIMITS, type LatexCompileInput, type LatexImage } from './latex-report.ts';
 import { figureSVG } from './report-figures.ts';
 import { resultFor } from './research-quality.ts';
@@ -59,6 +59,7 @@ async function illustrationToLatexImage(art: SectionIllustration, toPng: SvgToPn
  * about 280 dpi; a figure too large at that size is drawn narrower rather than left out.
  */
 export async function latexImages(content: EditorContent, input: LatexCompileInput, toPng: SvgToPng): Promise<LatexImage[]> {
+  const ink = await resolveFrameInk(figureInk(content));
   const ids = input.figureImages ?? [];
   if (ids.length > LATEX_IMAGE_LIMITS.count) throw Error(`图表超过 ${LATEX_IMAGE_LIMITS.count} 幅，请拆分报告后再编译。`);
   const images: LatexImage[] = [];
@@ -70,7 +71,7 @@ export async function latexImages(content: EditorContent, input: LatexCompileInp
       images.push(await illustrationToLatexImage(illustration, toPng, r.title));
       continue;
     }
-    const svg = await figureSVG(r, column || 1, figureInk(content));
+    const svg = await figureSVG(r, column || 1, ink);
     let png = await toPng(svg, 1600);
     if (png.bytes.length > LATEX_IMAGE_LIMITS.bytes) png = await toPng(svg, 1200);
     if (png.bytes.length > LATEX_IMAGE_LIMITS.bytes) throw Error(`“${r.title}”的图过大，无法嵌入 PDF。`);

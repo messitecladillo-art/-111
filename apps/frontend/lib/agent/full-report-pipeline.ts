@@ -1152,8 +1152,8 @@ export function buildFullReportSectionPrompt(input: {
   } else if (input.nodeId === 'intro.literature') {
     specificRules.push(
       input.tokens.references.length
-        ? '结合本节文献关键词共现聚类网络图（如 {G1}）与已登记理论经典文献（如 TAM、UTAUT、SERVQUAL、TPB、创新扩散或文化反哺等 {R1}、{R2} 出处），评述四大主题聚类社区脉络及微观情境研究缺口以导出本问卷测量维度；正文中统一称“文献关键词共现聚类网络”（勿写软件商标英文名），严禁杜撰未登记文献，严禁写出“检索式与实收篇数待补”“实证全文待补核”等道歉套话。'
-        : '围绕本研究核心构念与文献关键词共现聚类网络图评述经典理论脉络及微观情境研究空白，顺势导出本调查测量框架；严禁杜撰具体文献标题与年份。',
+        ? '用已登记文献评述构念与测量维度。如果本节含实际共现图，只描述其所标语料、词对和已计算的聚类；题名样本的结果限于该参考文献表。'
+        : '说明需查证的研究构念，标明文献缺口。在登记文献与共现结果前不陈述已观测的词群或研究趋势。',
     );
   } else if (input.nodeId === 'intro.background' && input.tokens.references.length) {
     specificRules.push('在观点处用 references 里的占位符（{R1}、{R2} 等）标注出处，让文献服务于问题提出；不得杜撰文献或其结论。');
@@ -2049,7 +2049,7 @@ function methodAwareExhibitTransition(
     case 'wordcloud':
       return pick([`开放文本在“${topicLabel}”上的高频特征见${token}。`, `受访者主动建言语义焦点参见${token}。`]);
     case 'cooccurrence':
-      return pick([`文献关键词共现聚类脉络详见${token}。`, `核心构念关联网络图谱参见${token}。`]);
+      return pick([`语料中的词项共现关系详见${token}。`, `核心构念关联网络图谱参见${token}。`]);
     case 'framework':
     case 'diagram':
       return pick([`“${topicLabel}”的框架与路由关系参见${token}。`, `研究设计结构与衔接流程见${token}。`]);
@@ -4103,31 +4103,16 @@ export async function generateFullReportWithAgent(input: {
       }
     }
 
-    // 3. 后端 Python fuqiuai/wordCloud 高密度图形词云（绑定开放题 Q32 rich-wordcloud-*）
+    // Render the registered counts. A second pass over the raw answers would double-count them.
     const wordCloudSnap =
-      (repairedReport.quality?.results ?? []).find(r => r.id.startsWith('rich-wordcloud-'))
-      ?? (repairedReport.quality?.results ?? []).find(
-        r => r.method === 'wordcloud' && /Q32|主动建言|开放题/u.test(`${r.id} ${r.title}`),
-      );
+      repairedReport.quality?.results.find(r => r.method === 'wordcloud' && !r.id.startsWith('rich-wordcloud-persona-'))
+      ?? repairedReport.quality?.results.find(r => r.method === 'wordcloud');
     if (wordCloudSnap && !(repairedReport.illustrations ?? []).some(ill => ill.resultId === wordCloudSnap.id)) {
-      let openCorpusText = '';
-      if (pack.dataset?.table) {
-        const q32Idx = pack.dataset.table.headers.indexOf('Q32');
-        if (q32Idx >= 0) {
-          openCorpusText = pack.dataset.table.rows
-            .map(row => (row[q32Idx] ?? '').trim())
-            .filter(v => v && v !== '-99' && !/^(?:无|暂无|没有|暂无建议)$/u.test(v))
-            .slice(0, 220)
-            .join('\n')
-            .slice(0, 12_000);
-        }
-      }
       try {
         const wcArtResult = await generateDenseWordCloudArt({
           content: repairedReport,
           resultId: wordCloudSnap.id,
           shape: 'auto',
-          ...(openCorpusText ? { text: openCorpusText } : {}),
           ...(input.wordCloudEndpoint ? { endpoint: input.wordCloudEndpoint } : {}),
           ...(sharedImageFetch ? { fetchImpl: sharedImageFetch } : {}),
           signal,

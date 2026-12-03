@@ -967,12 +967,68 @@ function computeAveCr(indicators: readonly Required<RamSemIndicator>[]): { ave: 
   };
 }
 
+// Unknown optional estimates remain absent in the snapshot and have no significance marker.
+function reported(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : NaN;
+}
+
+function displayEstimate(value: number | undefined, decimals: number): string {
+  return Number.isFinite(value) ? value!.toFixed(decimals) : '未报告';
+}
+
+function normalizeMeasuredRamSem(input: RamSemSpec): NormalizedRamSemModel {
+  const fit = input.fit ?? {};
+  if (!Number.isInteger(fit.n) || fit.n! <= 0) throw Error('结构方程结果需要实际分析样本数。');
+  const fitValues = { n: fit.n!, chi2: reported(fit.chi2), df: reported(fit.df), chi2Df: reported(fit.chi2Df),
+    rmsea: reported(fit.rmsea), cfi: reported(fit.cfi), tli: reported(fit.tli), srmr: reported(fit.srmr), gfi: reported(fit.gfi) };
+  let seq = 0;
+  const indicators = (list: readonly RamSemIndicator[] = []) => list.map(ind => {
+    if (!ind.code || !Number.isFinite(ind.loading)) throw Error('观测指标缺少变量名或估计载荷。');
+    seq++;
+    return { ...ind, id: ind.id || ind.code, label: ind.label || ind.code,
+      p: reported(ind.p), se: reported(ind.se), errorVar: reported(ind.errorVar), errorSymbol: ind.errorSymbol || `e${seq}` };
+  });
+  const exogenous = input.exogenous.map((ex, i) => ({
+    ...ex, symbol: ex.symbol || `ξ${unicodeSubscript(i + 1)}`, stataName: `Xi${i + 1}`, rName: `xi${i + 1}`,
+    stage: ex.stage || '外生构念', ave: reported(ex.ave), cr: reported(ex.cr),
+    indicators: indicators(ex.indicators), seToMediator: reported(ex.seToMediator),
+  }));
+  const med = input.mediator;
+  const mediator = { ...med, symbol: med.symbol || 'η₁', stataName: 'EtaMed', rName: 'eta_med',
+    stage: med.stage || '中介变量', disturbanceVar: reported(med.disturbanceVar),
+    disturbanceSymbol: med.disturbanceSymbol || 'ζ₁', indicators: indicators(med.indicators) };
+  const outcomes = input.outcomes.map((out, i) => ({
+    ...out, symbol: out.symbol || `η${unicodeSubscript(i + 2)}`, stataName: `EtaOut${i + 1}`, rName: `eta_out${i + 1}`,
+    stage: out.stage || '结果变量', seFromMediator: reported(out.seFromMediator), indicators: indicators(out.indicators),
+    disturbanceVar: reported(out.disturbanceVar), disturbanceSymbol: out.disturbanceSymbol || `ζ${unicodeSubscript(i + 2)}`,
+  }));
+  const labels = new Map([...exogenous, mediator, ...outcomes].map(node => [node.id, node.label]));
+  const path = (kind: NormalizedRamSemStructuralPath['kind'], sourceId: string, targetId: string,
+    pathCode: string, beta: number, p: number, se?: number): NormalizedRamSemStructuralPath => {
+    if (!labels.has(sourceId) || !labels.has(targetId) || !Number.isFinite(beta) || !Number.isFinite(p) || p < 0 || p > 1) {
+      throw Error('结构路径缺少有效的构念、系数或检验结果。');
+    }
+    return { id: `${sourceId}_${targetId}`, kind, sourceId, targetId, sourceLabel: labels.get(sourceId)!,
+      targetLabel: labels.get(targetId)!, pathCode, beta, p, se: reported(se), significant: p < 0.05 };
+  };
+  const directPaths = (input.directPaths ?? []).map(d => path('direct_exo_to_out', d.sourceId, d.targetId, d.pathCode, d.beta, d.p, d.se));
+  const allPaths = [
+    ...exogenous.map(ex => path('exo_to_med', ex.id, med.id, ex.pathCode, ex.betaToMediator, ex.pToMediator, ex.seToMediator)),
+    ...outcomes.map(out => path('med_to_out', med.id, out.id, out.pathCode, out.betaFromMediator, out.pFromMediator, out.seFromMediator)),
+    ...directPaths,
+  ];
+  return { schema: RAM_SEM_SCHEMA, id: input.id, title: input.title, exogenous, mediator, outcomes, directPaths, allPaths,
+    covariances: (input.covariances ?? []).map(c => ({ ...c, p: reported(c.p) })), fit: fitValues,
+    classification: input.classification ?? 'user_provided', sourceName: input.sourceName || '结构方程模型', sourceHash: input.sourceHash };
+}
+
 /**
  * Normalizes any `RamSemSpec` or legacy `SemDiagramInput` into a complete McArdle-McDonald RAM model,
  * preserving explicit parameters while filling missing measurement errors, exogenous covariances,
  * fit indices, and direct structural paths so endogenous `R² >= 0.15` never exhibits visual paradoxes.
  */
 export function normalizeRamSemSpec(input: RamSemSpec): NormalizedRamSemModel {
+  if (input.preserveRawPaths) return normalizeMeasuredRamSem(input);
   const exoRaw = input.exogenous.slice(0, 5);
   const outRaw = input.outcomes.slice(0, 3);
   const seedKey = `${input.id}|${input.title}`;
@@ -1556,7 +1612,7 @@ export function renderRamSemSvg(
     r2?: number;
   }) => {
     const { svgId, ariaLabel, cx, cy, rx, ry, fill, stroke, symbol, lines, ave, cr, r2 } = opts;
-    const hasPsychBadge = ave !== undefined || cr !== undefined;
+    const hasPsychBadge = Number.isFinite(ave) || Number.isFinite(cr);
     const lineStep = 15.2;
     const blockH = lines.length * lineStep + (hasPsychBadge ? 13 : 0);
     const firstLineY = cy - blockH / 2 + 12 + (hasPsychBadge ? 2 : 4);
@@ -1574,8 +1630,8 @@ export function renderRamSemSvg(
       .join('');
 
     const badgeParts: string[] = [];
-    if (ave !== undefined) badgeParts.push(`AVE=${ave.toFixed(2)}`);
-    if (cr !== undefined) badgeParts.push(`CR=${cr.toFixed(2)}`);
+    if (ave !== undefined && Number.isFinite(ave)) badgeParts.push(`AVE=${ave.toFixed(2)}`);
+    if (cr !== undefined && Number.isFinite(cr)) badgeParts.push(`CR=${cr.toFixed(2)}`);
     const psychMarkup = badgeParts.length
       ? `<text x="${cx.toFixed(1)}" y="${(firstLineY + lines.length * lineStep + 1.5).toFixed(1)}" text-anchor="middle" fill="${inkMuted}" style="font-size:9.6px;font-family:${FONT_MATH};font-weight:600">${escXml(badgeParts.join(' · '))}</text>`
       : '';
@@ -1648,7 +1704,7 @@ export function renderRamSemSvg(
     const cy = exoCenters[i];
     pushLatentEllipse({
       svgId: safeSvgId(`ram-latent-exo-${ex.id}`),
-      ariaLabel: `外生潜变量 ${ex.symbol}: ${ex.label} (AVE=${ex.ave.toFixed(2)}, CR=${ex.cr.toFixed(2)})`,
+      ariaLabel: `外生潜变量 ${ex.symbol}: ${ex.label} (AVE=${displayEstimate(ex.ave, 2)}, CR=${displayEstimate(ex.cr, 2)})`,
       cx: exoCx,
       cy,
       rx: ex.rx,
@@ -1714,7 +1770,7 @@ export function renderRamSemSvg(
       const fmtSym = numSub ? `e${unicodeSubscript(Number(numSub) || k + 1)}` : ind.errorSymbol;
       pushTermCircle({
         svgId: safeSvgId(`ram-error-${ind.errorSymbol}`),
-        ariaLabel: `测量误差项 ${ind.errorSymbol} (θ=${ind.errorVar.toFixed(2)})`,
+        ariaLabel: `测量误差项 ${ind.errorSymbol} (θ=${displayEstimate(ind.errorVar, 2)})`,
         cx: errExoCx,
         cy: iy,
         r: errR,
@@ -1733,7 +1789,8 @@ export function renderRamSemSvg(
     const covEntry =
       model.covariances.find(
         c => (c.sourceId === a.id && c.targetId === b.id) || (c.sourceId === b.id && c.targetId === a.id),
-      ) ?? { sourceId: a.id, targetId: b.id, r: 0.38, p: 0.001 };
+      );
+    if (!covEntry) continue;
 
     const cyA = exoCenters[i];
     const cyB = exoCenters[i + 1];
@@ -1797,7 +1854,7 @@ export function renderRamSemSvg(
   const medDistTarget = ellipseRimPoint(medCx, midY, medRx, medRy, medDistCx, medDistCy);
   pushTermCircle({
     svgId: safeSvgId(`ram-disturbance-${model.mediator.id}`),
-    ariaLabel: `中介结构残差扰动项 ${model.mediator.disturbanceSymbol} (1-R²=${model.mediator.disturbanceVar.toFixed(3)})`,
+    ariaLabel: `中介结构残差扰动项 ${model.mediator.disturbanceSymbol} (1-R²=${displayEstimate(model.mediator.disturbanceVar, 3)})`,
     cx: medDistCx,
     cy: medDistCy,
     r: distR,
@@ -1874,7 +1931,7 @@ export function renderRamSemSvg(
     const dTarget = ellipseRimPoint(outCx, cy, out.rx, out.ry, dCx, dCy);
     pushTermCircle({
       svgId: safeSvgId(`ram-disturbance-${out.id}`),
-      ariaLabel: `结果结构残差扰动项 ${out.disturbanceSymbol} (1-R²=${out.disturbanceVar.toFixed(3)})`,
+      ariaLabel: `结果结构残差扰动项 ${out.disturbanceSymbol} (1-R²=${displayEstimate(out.disturbanceVar, 3)})`,
       cx: dCx,
       cy: dCy,
       r: distR,
@@ -1904,7 +1961,7 @@ export function renderRamSemSvg(
         `</g>`,
       );
 
-      const lamText = `${ind.loading.toFixed(2)}***`;
+      const lamText = `${ind.loading.toFixed(2)}${sigStars(ind.p)}`;
       const lx = (startRim.x + tipPt.x) / 2;
       const ly = (startRim.y + tipPt.y) / 2;
       const lw = Math.ceil(lamText.length * 5.5 + 8);
@@ -2170,9 +2227,9 @@ export function renderRamSemSvg(
     `</g>`;
 
   const fitSummaryLine =
-    `χ²/df = ${model.fit.chi2Df.toFixed(3)}, RMSEA = ${model.fit.rmsea.toFixed(3)}, ` +
-    `CFI = ${model.fit.cfi.toFixed(3)}, TLI = ${model.fit.tli.toFixed(3)}, SRMR = ${model.fit.srmr.toFixed(3)}` +
-    (model.fit.gfi ? `, GFI = ${model.fit.gfi.toFixed(3)}` : '');
+    `χ²/df = ${displayEstimate(model.fit.chi2Df, 3)}, RMSEA = ${displayEstimate(model.fit.rmsea, 3)}, ` +
+    `CFI = ${displayEstimate(model.fit.cfi, 3)}, TLI = ${displayEstimate(model.fit.tli, 3)}, SRMR = ${displayEstimate(model.fit.srmr, 3)}` +
+    (model.fit.gfi ? `, GFI = ${displayEstimate(model.fit.gfi, 3)}` : '');
 
   const fitBarSvg =
     `<g id="${safeSvgId('ram-fit-bar')}" role="region" aria-label="结构方程模型整体拟合优度指标栏">` +
@@ -2195,7 +2252,7 @@ export function renderRamSemSvg(
   return assertStrictOfficeVector(assertSafeSvg(svg));
 }
 
-type CompactIndTuple = [string, string, number, number, string];
+type CompactIndTuple = [string, string, number, number, string, number?, number?];
 type CompactRowRamMeta =
   | {
       k: 'exo';
@@ -2260,12 +2317,13 @@ export function hasRamSemSpec(r: ResultSnapshot): boolean {
 }
 
 function expandIndTuples(tuples: readonly CompactIndTuple[]): RamSemIndicator[] {
-  return tuples.map(([code, label, loading, p, errorSymbol]) => ({
+  return tuples.map(([code, label, loading, p, errorSymbol, errorVar, se]) => ({
     code,
     label: label || code,
     loading,
-    p,
-    errorVar: Number(Math.max(0.04, 1 - loading * loading).toFixed(3)),
+    p: Number.isFinite(p) ? p : undefined,
+    errorVar: Number.isFinite(errorVar) ? errorVar : undefined,
+    se: Number.isFinite(se) ? se : undefined,
     errorSymbol,
   }));
 }
@@ -2366,7 +2424,7 @@ export function extractRamSemSpec(r: ResultSnapshot): RamSemSpec | null {
       })),
       fit: { n, chi2, df, chi2Df, rmsea, cfi, tli, srmr, gfi },
       ...(head.vt ? { visualTheme: head.vt } : {}),
-      preserveRawPaths: true,
+      preserveRawPaths: Boolean(head.raw),
     };
   } catch {
     return null;
@@ -2390,9 +2448,11 @@ function packIndTuples(inds: readonly Required<RamSemIndicator>[]): CompactIndTu
   return inds.map(ind => [
     ind.code,
     ind.label === ind.code ? '' : ind.label,
-    Number(ind.loading.toFixed(3)),
-    Number(ind.p.toFixed(4)),
+    ind.loading,
+    ind.p,
     ind.errorSymbol,
+    ind.errorVar,
+    ind.se,
   ]);
 }
 
@@ -2410,14 +2470,14 @@ export async function buildRamSemResultSnapshot(input: RamSemSpec): Promise<Resu
       dp.pathCode,
       dp.sourceId,
       dp.targetId,
-      Number(dp.beta.toFixed(3)),
-      Number(dp.p.toFixed(4)),
+      dp.beta,
+      dp.p,
     ]),
     cov: model.covariances.map(c => [
       c.sourceId,
       c.targetId,
-      Number(c.r.toFixed(3)),
-      Number(c.p.toFixed(4)),
+      c.r,
+      c.p,
     ]),
     fit: [
       model.fit.n,
@@ -2451,7 +2511,7 @@ export async function buildRamSemResultSnapshot(input: RamSemSpec): Promise<Resu
       id: ex.id,
       stage: ex.stage,
       label: ex.label,
-      sublabel: `AVE = ${ex.ave.toFixed(3)} · CR = ${ex.cr.toFixed(3)}`,
+      sublabel: `AVE = ${displayEstimate(ex.ave, 3)} · CR = ${displayEstimate(ex.cr, 3)}`,
       role: 'stage' as const,
       x: 120,
       y: 40 + idx * 120,
@@ -2463,7 +2523,7 @@ export async function buildRamSemResultSnapshot(input: RamSemSpec): Promise<Resu
         ave: ex.ave,
         cr: ex.cr,
         b: ex.betaToMediator,
-        p: Number(ex.pToMediator.toFixed(4)),
+        p: ex.pToMediator,
         pc: ex.pathCode,
         ind: packIndTuples(ex.indicators),
       },
@@ -2508,7 +2568,7 @@ export async function buildRamSemResultSnapshot(input: RamSemSpec): Promise<Resu
         dv: out.disturbanceVar,
         ds: out.disturbanceSymbol,
         b: out.betaFromMediator,
-        p: Number(out.pFromMediator.toFixed(4)),
+        p: out.pFromMediator,
         pc: out.pathCode,
         ind: packIndTuples(out.indicators),
       },
@@ -2577,7 +2637,7 @@ export async function buildRamSemResultSnapshot(input: RamSemSpec): Promise<Resu
     total: model.fit.n,
     headers,
     rows,
-    metrics,
+    metrics: metrics.filter(metric => Number.isFinite(metric.value)),
     warnings: [],
     variables: ['潜变量结构路径', '测量载荷与适配度'],
   });
@@ -2603,7 +2663,7 @@ export function buildStataSemDoScript(input: RamSemSpec, datasetPath = 'survey_c
   for (const ex of model.exogenous) {
     const inds = ex.indicators.map((ind, idx) => toSafeVarIdent(ind.code, `x${idx + 1}`));
     measurementClauses.push(`(${ex.stataName} -> ${inds.join(' ')})`);
-    varLabels.push(`* ${ex.stataName}: ${ex.label} (${ex.symbol}, AVE=${ex.ave.toFixed(3)}, CR=${ex.cr.toFixed(3)})`);
+    varLabels.push(`* ${ex.stataName}: ${ex.label} (${ex.symbol}, AVE=${displayEstimate(ex.ave, 3)}, CR=${displayEstimate(ex.cr, 3)})`);
   }
 
   if (model.mediator.indicators.length > 1) {

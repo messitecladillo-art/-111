@@ -773,6 +773,10 @@ function loadQualityStudioVm(options = {}) {
       VECTOR_ASSETS: [{ id: 'vec-1', title: '箭头' }],
       getVectorAsset: () => '<svg viewBox="0 0 10 10"></svg>',
     },
+    './VosviewerDownload': {
+      __esModule: true,
+      default: ({ result }) => jsx('button', { type: 'button', 'data-result': result.id, children: '导出 VOSviewer 网络文件' }),
+    },
     './ReportPptCoverage': {
       __esModule: true,
       default: function ReportPptCoverageStub() {

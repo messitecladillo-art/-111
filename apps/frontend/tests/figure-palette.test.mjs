@@ -4,6 +4,19 @@ import { paletteFromPixels, parseFigurePalette, figureInk } from '../lib/figure-
 import { categoryColors, figurePlan } from '../lib/report-figures.ts';
 import { applyCoverImage, createEditorContent, parseEditorContent } from '../lib/editor-model.ts';
 import { parseCoverImage } from '../lib/page-art.ts';
+import { projectPalette } from '../lib/report-figure-schema.ts';
+
+test('the saved report theme follows method figures into exports even without a cover', () => {
+  const content = createEditorContent();
+  const visualStyle = { schema: 'ProjectVisualStyle/v1', paletteId: 'blue', version: 1 };
+  const { colors } = projectPalette(visualStyle);
+  const expected = { primary: colors[0], secondary: colors[2 % colors.length], opposite: colors[4 % colors.length] };
+  assert.deepEqual(figureInk({ ...content, visualStyle }), expected);
+  const frame = { status: 'approved', palette: { primary: '#344A3C', secondary: '#89592F', accent: '#8B402A' } };
+  assert.deepEqual(figureInk({ ...content, reportFrame: frame }), { primary: '#344A3C', secondary: '#89592F', opposite: '#8B402A' });
+  const selected = { schema: 'FigurePalette/v1', source: 'manual', primary: '#402532', secondary: '#956645', opposite: '#918696' };
+  assert.deepEqual(figureInk({ ...content, visualStyle, reportFrame: frame, figurePalette: selected }), selected);
+});
 
 // An image of a navy field, a gold band, a rust patch and a little cream, as RGBA pixels.
 function image() {

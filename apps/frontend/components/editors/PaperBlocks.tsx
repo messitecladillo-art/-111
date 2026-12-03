@@ -14,6 +14,7 @@ import { autospace } from '@/lib/paper-layout';
 import { normalizeAcademicPunctuation, normalizePaperProse } from '@/lib/typography';
 import { FormulaLazy as Formula, TexLazy as Tex } from '../math/TexLazy';
 import styles from './PaperBlocks.module.css';
+import AmosDiagramDownload from './AmosDiagramDownload';
 
 type Labels = Map<string, BlockLabel>;
 export const ACCENT: Record<EditorContent["accent"], string> = { teal: '#0F766E', blue: '#234E80', burgundy: '#8A3449' };
@@ -230,7 +231,7 @@ export const Figure = memo(function Figure({ result, column, accent, figure, vis
     if (illustration && !figure) return;
     let alive = true;
     import('@/lib/report-figures')
-      .then(({ figureSVG }) => figure ? reportFigureSVG(figure, visualStyle ?? defaultProjectVisualStyle()) : figureSVG(result, column, accent))
+      .then(({ figureSVG }) => figure ? reportFigureSVG(figure, visualStyle ?? defaultProjectVisualStyle(), accent) : figureSVG(result, column, accent))
       .then(svg => { if (alive) setState({ key, svg }); }, (error: Error) => { if (alive) setState({ key, error: error.message }); });
     return () => { alive = false; };
   }, [key, result, column, accent, figure, visualStyle, illustration]);
@@ -307,7 +308,8 @@ export function arePaperBlocksPropsEqual(prev: PaperBlocksProps, next: PaperBloc
     prev.content.visualStyle === next.content.visualStyle &&
     prev.content.accent === next.content.accent &&
     prev.content.figurePalette === next.content.figurePalette &&
-    prev.content.reportFrame === next.content.reportFrame
+    prev.content.reportFrame === next.content.reportFrame &&
+    prev.content.frameImage === next.content.frameImage
   );
 }
 
@@ -332,6 +334,7 @@ const PaperBlocks = memo(function PaperBlocks({ section, content, labels, citati
       {block.kind === 'table' && <figcaption className={styles.caption}><PaperText text={caption} labels={labels}/></figcaption>}
       {block.kind === 'chart' ? <Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title}/> : <ResultTable result={result} figure={figure}/>}
       {block.kind === 'chart' && <figcaption className={styles.caption}><PaperText text={caption} labels={labels}/></figcaption>}
+      {block.kind === 'chart' && !figure && result.method === 'diagram' && result.rows[0]?.[5]?.toString().includes('RamSemModel/v1') && <AmosDiagramDownload result={result} ink={figureInk(content)}/>}
       {block.kind==='chart'&&figure?.note&&<p className={styles.small}><PaperText text={figure.note} labels={labels} citations={citations}/></p>}
     </figure>;
   });

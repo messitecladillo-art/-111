@@ -40,6 +40,7 @@ import { sectionNotes } from '../lib/report-tables.ts';
 import { parseResultSnapshot, verifyResearchQuality } from '../lib/research-quality.ts';
 import { assessEligibility } from '../lib/row-eligibility.ts';
 import { assertTrueVector } from '../lib/svg-safety.ts';
+import { termTable } from '../lib/text-mining.ts';
 
 test('kano.ts: 5x5 matrix, structural skips vs missing separation, Better/Worse math, and ResultSnapshot + ReportInsert', async () => {
   const expectedMatrix = [
@@ -818,8 +819,17 @@ test('rich-study.ts: full 32-question DemoPack satisfies 4-factor EFA, zero non-
     assert.ok(conclusionSummary && conclusionSummary.method === 'summary-card' && conclusionSummary.rows.length === 4);
     assert.ok(profileInfo && profileInfo.method === 'infographic');
     assert.ok(behaviorInfo && behaviorInfo.method === 'infographic');
-    assert.ok(personaCloud && personaCloud.method === 'wordcloud' && personaCloud.rows.length >= 28);
-    assert.ok(q32Cloud && q32Cloud.method === 'wordcloud' && q32Cloud.rows.length >= 28);
+    for (const [cloud, sourceRows] of [
+      [personaCloud, tbl.rows.filter(row => row[col('Q1')] === pack.blueprint.groupA)],
+      [q32Cloud, tbl.rows],
+    ]) {
+      assert.equal(cloud?.method, 'wordcloud');
+      assert.ok(cloud.rows.length > 0);
+      const frequencies = termTable(sourceRows.map(row => row[col('Q32')]).filter(answer => answer !== '-99'), { top: 40 });
+      assert.equal(cloud.metrics.find(m => m.label === '语料条数').value, frequencies.n);
+      const counted = new Map(frequencies.rows.map(row => [row.term, row.count]));
+      for (const [word, weight] of cloud.rows) assert.equal(weight, counted.get(word), `unexpected term or count for ${word}`);
+    }
 
     // Wave-7.4: Roadmap & co-occurrence titles anchor on full researchSubject (never hardware-only 「stimulusNoun」)
     assert.notEqual(fwRoadmap.title, `「${pack.blueprint.stimulusNoun}」调查研究技术路线图`);
@@ -829,8 +839,8 @@ test('rich-study.ts: full 32-question DemoPack satisfies 4-factor EFA, zero non-
       assert.equal(fwRoadmap.title, '城市老年人智能健康监测采纳与代际数字反哺研究技术路线图');
       const roadmapChartBlk = blocksIn('intro.roadmap').find(b => b.kind === 'chart' && b.evidenceId === fwRoadmap.id);
       assert.equal(roadmapChartBlk?.text, '城市老年人智能健康监测采纳与代际数字反哺研究技术路线图');
-      assert.equal(personaCloud.title, '银发群体代际数字反哺与社区照护诉求词云图');
-      assert.equal(q32Cloud.title, '智能健康监测设备交互体验与功能改进建言词云图');
+      assert.ok(personaCloud.title.includes(pack.blueprint.groupA));
+      assert.match(q32Cloud.title, /全部建言者开放题/);
     }
 
     assert.ok(blocksIn('intro.background').some(b => b.kind === 'chart' && b.evidenceId === macroTrend.id));
