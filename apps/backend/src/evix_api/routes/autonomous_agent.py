@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import json
 import re
+import time
 from typing import Any
 
 from fastapi import Depends, Query, Request
@@ -40,6 +41,22 @@ _PROSE_DICT_KEYS = frozenset((
     "warning",
 ))
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+
+SSE_RETRY_MS = 1500
+SSE_RETRY_FRAME = f"retry: {SSE_RETRY_MS}\n\n"
+SSE_KEEPALIVE_FRAME = ": keepalive\n\n"
+SSE_KEEPALIVE_INTERVAL_SECONDS = 15.0
+SSE_STREAM_MAX_SECONDS = 240.0
+SSE_POLL_BACKOFF_SCHEDULE: tuple[float, float, float] = (0.15, 0.35, 0.75)
+
+
+def compute_sse_poll_delay(consecutive_empty_polls: int) -> float:
+    """Adaptive low-load SSE poll interval: 0.15s active -> 0.35s warm idle -> 0.75s steady idle."""
+    if consecutive_empty_polls <= 0:
+        return SSE_POLL_BACKOFF_SCHEDULE[0]
+    if consecutive_empty_polls <= 2:
+        return SSE_POLL_BACKOFF_SCHEDULE[1]
+    return SSE_POLL_BACKOFF_SCHEDULE[2]
 
 
 def _sanitize_outbound_payload(value: Any, *, _parent_key: str = "", _event_type: str = "") -> Any:
@@ -162,11 +179,22 @@ def register_autonomous_agent(
             service.verify_run_access(project_id=project_id, run_id=run_id, user=user, session=session)
             session.rollback()
 
+        wants_event_stream = "text/event-stream" in (request.headers.get("accept") or "").lower()
+
         async def event_stream():
             nonlocal cursor
-            max_polls = 200
+            started_mono = time.monotonic()
+            last_wire_mono = started_mono
+            empty_polls = 0
+            retry_emitted = False
+            max_safety_polls = 2400
             try:
-                for _ in range(max_polls):
+                if wants_event_stream:
+                    yield SSE_RETRY_FRAME
+                    retry_emitted = True
+                    last_wire_mono = time.monotonic()
+
+                for _ in range(max_safety_polls):
                     if await request.is_disconnected():
                         break
                     events, status = service.poll_run_events(
@@ -176,19 +204,45 @@ def register_autonomous_agent(
                         run_id=run_id,
                         after_seq=cursor,
                     )
-                    for ev in events:
-                        seq = int(ev["seq"])
-                        cursor = seq
-                        yield _format_sse_frame(
-                            seq=seq,
-                            run_id=run_id,
-                            event_type=ev["eventType"],
-                            payload=ev["payload"],
-                            created_at=ev["createdAt"],
-                        )
+                    if events:
+                        empty_polls = 0
+                        for ev in events:
+                            seq = int(ev["seq"])
+                            cursor = seq
+                            yield _format_sse_frame(
+                                seq=seq,
+                                run_id=run_id,
+                                event_type=ev["eventType"],
+                                payload=ev["payload"],
+                                created_at=ev["createdAt"],
+                            )
+                        last_wire_mono = time.monotonic()
+                    else:
+                        empty_polls += 1
+                        if status == "running" and not retry_emitted:
+                            yield SSE_RETRY_FRAME
+                            retry_emitted = True
+                            last_wire_mono = time.monotonic()
+
                     if status != "running":
                         break
-                    await asyncio.sleep(0.15)
+
+                    now_mono = time.monotonic()
+                    if (now_mono - started_mono) >= SSE_STREAM_MAX_SECONDS:
+                        break
+                    if (now_mono - last_wire_mono) >= SSE_KEEPALIVE_INTERVAL_SECONDS:
+                        yield SSE_KEEPALIVE_FRAME
+                        last_wire_mono = now_mono
+
+                    delay = compute_sse_poll_delay(empty_polls)
+                    await asyncio.sleep(delay)
+
+                    post_sleep_mono = time.monotonic()
+                    if (post_sleep_mono - started_mono) >= SSE_STREAM_MAX_SECONDS:
+                        break
+                    if (post_sleep_mono - last_wire_mono) >= SSE_KEEPALIVE_INTERVAL_SECONDS:
+                        yield SSE_KEEPALIVE_FRAME
+                        last_wire_mono = post_sleep_mono
             except Exception:
                 cursor += 1
                 yield _format_sse_frame(

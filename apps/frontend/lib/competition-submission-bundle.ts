@@ -41,6 +41,7 @@ import {
   type DefenseRehearsalPack,
 } from './defense-rehearsal-simulator.ts';
 import {
+  ACCENTS,
   EDITOR_LIMITS,
   parseEditorContent,
   sectionProseText,
@@ -87,12 +88,17 @@ import {
   reportPart,
   type ReportFormatOptions,
 } from './report-format.ts';
-import type { ResultSnapshot } from './research-quality.ts';
+import {
+  makeSlideObject,
+  type ResultSnapshot,
+  type SlideObject,
+} from './research-quality.ts';
 import {
   DEFENSE_NOTE_SECTIONS,
   ROADSHOW_SLIDE_COUNT,
   ROADSHOW_STAGE_BLUEPRINTS,
   enrichDeckDefenseNotes,
+  ensureSlideVisualObjects,
   forgeNationalAwardRoadshowSlides,
 } from './slide-deck-forger.ts';
 import { normalizeAcademicPunctuation, normalizePaperProse } from './typography.ts';
@@ -1767,6 +1773,373 @@ export function buildDefenseHandcardMarkdown(params: {
  * Asynchronously builds the complete 17th-edition 4-piece + manifest `.zip` archive using the
  * workspace's existing `jszip`, `docx`, and `pptxgenjs` pipelines with zero new npm dependencies.
  */
+async function enrichRoadshowSlidesWithVisualObjectsForPptx(
+  slides: readonly Slide[],
+  mainVolume: EditorContent,
+  hasSvgRenderer: boolean,
+): Promise<Slide[]> {
+  const results = mainVolume.quality?.results ?? [];
+  if (!slides.length || !results.length) return [...slides];
+
+  let workingSlides: Slide[] = slides.map(s => structuredClone(s));
+  let deckForgerRan = false;
+  try {
+    const maybeEnriched = ensureSlideVisualObjects(workingSlides, mainVolume);
+    if (Array.isArray(maybeEnriched) && maybeEnriched.length === workingSlides.length) {
+      workingSlides = maybeEnriched.map(s => structuredClone(s));
+      deckForgerRan = true;
+    }
+  } catch {
+    /* keep workingSlides for local lossless enrichment below */
+  }
+
+  const { carriesFigure } = await import('./method-figures.ts');
+  const resultMap = new Map<string, ResultSnapshot>(results.map(r => [r.id, r]));
+  const figureMap = new Map((mainVolume.figures ?? []).map(f => [f.id, f]));
+  const illustrationIds = new Set((mainVolume.illustrations ?? []).map(ill => ill.resultId));
+  const nativeFigKinds = new Set(['bar', 'horizontal_bar', 'grouped_bar', 'percent_stacked']);
+
+  const countCellLines = (text: string, widthInches: number, fs: number): number => {
+    const slots = Math.max(1, Math.floor((widthInches * 72) / fs));
+    return text.split(/\r?\n/u).reduce((count, line) => {
+      const w = Array.from(line).reduce(
+        (sum, ch) => sum + (/[\u3000-\uffff]/u.test(ch) ? 1 : 0.55),
+        0,
+      );
+      return count + Math.max(1, Math.ceil(w / slots));
+    }, 0);
+  };
+
+  const canRenderTableFit = (
+    r: ResultSnapshot,
+    widthPct = 46.5,
+    heightPct = 59.5,
+    fontSize = 14,
+  ): boolean => {
+    if (!r.rows.length || r.rows.length + 1 > 15 || r.headers.length < 1 || r.headers.length > 8) {
+      return false;
+    }
+    const boxW = (widthPct / 100) * 13.333333;
+    const boxH = (heightPct / 100) * 7.5;
+    const fs = Math.max(14, fontSize);
+    const cellWidth = boxW / r.headers.length - 0.1;
+    if (cellWidth <= 0.1) return false;
+    const fmtVal = (v: string | number | null) =>
+      v === null ? '—' : typeof v === 'number' ? String(Number(v.toFixed(3))) : v;
+    const rows = [r.headers, ...r.rows].map(row =>
+      row.map(cell => normalizeAcademicPunctuation(fmtVal(cell))),
+    );
+    const totalH = rows.reduce((sum, row) => {
+      const maxLines = Math.max(1, ...row.map(cell => countCellLines(cell, cellWidth, fs)));
+      return sum + Math.max(fs * 1.45, maxLines * fs * 1.22 + 4) / 72;
+    }, 0);
+    return totalH <= boxH - 0.36;
+  };
+
+  // Submission PPTX must never embed OOXML Excel packages (`ppt/embeddings/*.xlsx` via `slide.addChart`),
+  // which `submission-preflight.ts` flags as `active_content_present`. Vector SVG figures (`addSvgFigure`),
+  // raster illustrations (`addImage`), and native DrawingML Booktabs tables (`addTable`) are 100% clean.
+  const sanitizeSlideForPreflightAndEnv = (slide: Slide): Slide => {
+    if (!slide.objects || slide.objects.length === 0) return slide;
+    const nextObjects: SlideObject[] = [];
+    for (const o of slide.objects) {
+      if (o.kind === 'table') {
+        const r = resultMap.get(o.evidenceId);
+        if (!r || !canRenderTableFit(r, o.width, o.height, o.fontSize)) {
+          const { objects: _dropMissing, ...plainSlide } = slide;
+          void _dropMissing;
+          return plainSlide;
+        }
+        nextObjects.push(o);
+        continue;
+      }
+      if (o.kind !== 'chart') {
+        nextObjects.push(o);
+        continue;
+      }
+      const r = resultMap.get(o.evidenceId);
+      if (!r) {
+        const { objects: _dropMissing, ...plainSlide } = slide;
+        void _dropMissing;
+        return plainSlide;
+      }
+      const fig =
+        mainVolume.version === 3 && o.figureId ? figureMap.get(o.figureId) : undefined;
+      if (!fig && illustrationIds.has(r.id)) {
+        nextObjects.push(o);
+        continue;
+      }
+      if (fig && fig.kind !== 'table' && !nativeFigKinds.has(fig.kind)) {
+        if (hasSvgRenderer) {
+          nextObjects.push(o);
+          continue;
+        }
+      } else if (hasSvgRenderer && carriesFigure(r)) {
+        if (o.figureId) {
+          const { figureId: _dropNativeFig, ...withoutFigId } = o;
+          void _dropNativeFig;
+          nextObjects.push(withoutFigId);
+        } else {
+          nextObjects.push(o);
+        }
+        continue;
+      }
+      if (canRenderTableFit(r, o.width, o.height, o.fontSize)) {
+        nextObjects.push(
+          makeSlideObject('table', {
+            id: o.id,
+            x: o.x,
+            y: o.y,
+            width: o.width,
+            height: o.height,
+            rotation: 0,
+            opacity: 1,
+            fontSize: o.fontSize,
+            color: o.color,
+            evidenceId: o.evidenceId,
+            valueColumn: o.valueColumn,
+          }),
+        );
+        continue;
+      }
+      const { objects: _dropUnsafe, ...plainSlide } = slide;
+      void _dropUnsafe;
+      return plainSlide;
+    }
+    return { ...slide, objects: nextObjects };
+  };
+
+  if (deckForgerRan) {
+    return workingSlides.map(sanitizeSlideForPreflightAndEnv);
+  }
+
+  type VisualCandidate = {
+    kind: 'chart' | 'table';
+    evidenceId: string;
+    valueColumn: number;
+    figureId?: string;
+    sectionId?: string;
+  };
+  const candidates: VisualCandidate[] = [];
+  const seenKeys = new Set<string>();
+
+  const tryPushCandidate = (
+    res: ResultSnapshot,
+    preferredKind: 'chart' | 'table',
+    rawCol: number,
+    figId?: string,
+    secId?: string,
+  ) => {
+    const validFig =
+      mainVolume.version === 3 && figId ? figureMap.get(figId) : undefined;
+    const safeCol = Math.max(
+      0,
+      Math.min(Math.max(0, res.headers.length - 1), Number.isInteger(rawCol) ? rawCol : 1),
+    );
+    if (validFig) {
+      if (validFig.kind === 'table') {
+        if (!canRenderTableFit({ ...res, ...validFig.table })) return;
+        const key = `tbl:${res.id}:${validFig.id}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        candidates.push({
+          kind: 'table',
+          evidenceId: res.id,
+          valueColumn: safeCol,
+          figureId: validFig.id,
+          sectionId: secId,
+        });
+        return;
+      }
+      if (!nativeFigKinds.has(validFig.kind) && hasSvgRenderer) {
+        const key = `fig:${res.id}:${validFig.id}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        candidates.push({
+          kind: 'chart',
+          evidenceId: res.id,
+          valueColumn: safeCol,
+          figureId: validFig.id,
+          sectionId: secId,
+        });
+        return;
+      }
+    }
+    const canRenderPreflightSafeChart =
+      illustrationIds.has(res.id) || (hasSvgRenderer && carriesFigure(res));
+    if (preferredKind === 'chart' && canRenderPreflightSafeChart) {
+      const key = `chart:${res.id}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        candidates.push({
+          kind: 'chart',
+          evidenceId: res.id,
+          valueColumn: safeCol,
+          sectionId: secId,
+        });
+        return;
+      }
+    }
+    if (canRenderTableFit(res)) {
+      const key = `table:${res.id}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        candidates.push({
+          kind: 'table',
+          evidenceId: res.id,
+          valueColumn: safeCol,
+          sectionId: secId,
+        });
+        return;
+      }
+    }
+    if (canRenderPreflightSafeChart) {
+      const key = `chart:${res.id}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        candidates.push({
+          kind: 'chart',
+          evidenceId: res.id,
+          valueColumn: safeCol,
+          sectionId: secId,
+        });
+      }
+    }
+  };
+
+  for (const sec of mainVolume.report) {
+    for (const blk of sec.blocks ?? []) {
+      if (blk.kind !== 'chart' && blk.kind !== 'table') continue;
+      const res = resultMap.get(blk.evidenceId);
+      if (!res) continue;
+      tryPushCandidate(res, blk.kind, blk.valueColumn, blk.figureId, sec.id);
+    }
+  }
+  for (const res of results) {
+    tryPushCandidate(res, 'chart', 1);
+  }
+
+  const usedAlready = new Set<string>();
+  for (const s of workingSlides) {
+    for (const o of s.objects ?? []) {
+      if (o.kind === 'chart' || o.kind === 'table') usedAlready.add(o.evidenceId);
+    }
+  }
+
+  const hexPrefix = '\x23';
+  const accentColor = `${hexPrefix}${ACCENTS[mainVolume.accent]}`;
+  const inkColor = `${hexPrefix}263340`;
+  const clipChars = (raw: string, maxUnits: number): string => {
+    const clean = stripInlineBold(normalizePaperProse(raw)).replace(/\s+/gu, ' ').trim();
+    let used = 0;
+    let out = '';
+    for (const ch of clean) {
+      const w = /[\u3000-\uffff]/u.test(ch) ? 1 : 0.56;
+      if (used + w > maxUnits - 1) return `${out}…`;
+      used += w;
+      out += ch;
+    }
+    return out;
+  };
+
+  const pickNextCandidate = (preferredSectionId?: string): VisualCandidate | null => {
+    if (!candidates.length) return null;
+    if (preferredSectionId) {
+      const secMatch = candidates.find(
+        c => c.sectionId === preferredSectionId && !usedAlready.has(c.evidenceId),
+      );
+      if (secMatch) {
+        usedAlready.add(secMatch.evidenceId);
+        return secMatch;
+      }
+    }
+    const unused = candidates.find(c => !usedAlready.has(c.evidenceId));
+    if (unused) {
+      usedAlready.add(unused.evidenceId);
+      return unused;
+    }
+    return null;
+  };
+
+  return workingSlides.map((rawSlide, idx) => {
+    const slide = sanitizeSlideForPreflightAndEnv(rawSlide);
+    const isCoverOrClosing =
+      slide.layout === 'cover' ||
+      (workingSlides.length >= 4 && (idx === 0 || idx === workingSlides.length - 1));
+
+    if (slide.objects && slide.objects.some(o => o.kind === 'chart' || o.kind === 'table')) {
+      return slide;
+    }
+
+    if (isCoverOrClosing) return slide;
+    const cand = pickNextCandidate(slide.reportLink?.sectionId);
+    if (!cand) return slide;
+
+    const titleLine = clipChars(slide.title || `核心实证发现 ${idx}`, 32) || `核心实证发现 ${idx}`;
+    const rawBullets = [slide.body, slide.aside]
+      .filter(Boolean)
+      .join('\n')
+      .split(/\r?\n/u)
+      .map(l => clipChars(l, 22))
+      .filter(Boolean)
+      .slice(0, 5);
+    const bodyText = rawBullets.length > 0 ? rawBullets.join('\n') : clipChars(slide.title || '核心实证要点', 22);
+
+    const objPrefix = `rdshw-${idx + 1}`;
+    const builtObjects: SlideObject[] = [
+      makeSlideObject('shape', {
+        id: `${objPrefix}-bar`,
+        shape: 'rect',
+        x: 0,
+        y: 0,
+        width: 1.2,
+        height: 100,
+        color: accentColor,
+      }),
+      makeSlideObject('text', {
+        id: `${objPrefix}-title`,
+        x: 4.5,
+        y: 5.5,
+        width: 91,
+        height: 14,
+        fontSize: 21,
+        bold: true,
+        color: accentColor,
+        text: titleLine,
+      }),
+      makeSlideObject('text', {
+        id: `${objPrefix}-body`,
+        x: 4.5,
+        y: 22,
+        width: 40,
+        height: 68,
+        fontSize: 15,
+        color: inkColor,
+        text: bodyText,
+      }),
+      makeSlideObject(cand.kind, {
+        id: `${objPrefix}-vis`,
+        x: 46.5,
+        y: 22,
+        width: 49.5,
+        height: 68,
+        fontSize: 14,
+        color: accentColor,
+        evidenceId: cand.evidenceId,
+        valueColumn: cand.valueColumn,
+        chartType: 'bar',
+        ...(cand.figureId && mainVolume.version === 3 ? { figureId: cand.figureId } : {}),
+      }),
+    ];
+
+    return {
+      ...slide,
+      layout: slide.layout === 'cover' ? 'two-column' : slide.layout,
+      objects: builtObjects,
+    };
+  });
+}
+
 export async function buildCompetitionSubmissionZip(
   content: EditorContent,
   options: BuildSubmissionZipOptions = {},
@@ -1780,11 +2153,29 @@ export async function buildCompetitionSubmissionZip(
     options.renderSvg,
   );
 
-  const pptxSource: EditorContent = parseEditorContent({
+  const plainFallbackPptxSource: EditorContent = parseEditorContent({
     ...split.mainVolume,
-    slides: split.roadshowSlides,
+    slides: split.roadshowSlides.map(({ objects: _dropObjects, ...plain }) => {
+      void _dropObjects;
+      return plain;
+    }),
   });
-  const roadshowPptxBlob = await buildPptx(pptxSource, options.renderSvg);
+  const hasSvgRenderer = typeof options.renderSvg === 'function' || typeof document !== 'undefined';
+  let roadshowPptxBlob: Blob;
+  try {
+    const enrichedPptxSlides = await enrichRoadshowSlidesWithVisualObjectsForPptx(
+      split.roadshowSlides,
+      split.mainVolume,
+      hasSvgRenderer,
+    );
+    const enrichedPptxSource: EditorContent = parseEditorContent({
+      ...split.mainVolume,
+      slides: enrichedPptxSlides,
+    });
+    roadshowPptxBlob = await buildPptx(enrichedPptxSource, options.renderSvg);
+  } catch {
+    roadshowPptxBlob = await buildPptx(plainFallbackPptxSource, options.renderSvg);
+  }
 
   const handcardTextRaw = buildDefenseHandcardMarkdown({
     mainVolume: split.mainVolume,

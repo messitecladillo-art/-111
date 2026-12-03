@@ -1,3 +1,4 @@
+import ipaddress
 from pathlib import Path
 import re
 from typing import Literal
@@ -5,6 +6,14 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_TRUSTED_PROXY_CIDRS: tuple[str, ...] = (
+    "127.0.0.1/32",
+    "::1/128",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+)
 
 BASES = {
     "openai": ("https://api.openai.com/v1",),
@@ -74,6 +83,22 @@ class Settings(BaseSettings):
     managed_fallback_api_key: str = Field(default="", repr=False)
     object_store_dir: Path = Path(".local/object-store")
     libreoffice_binary: str = ""
+
+    # Reverse-proxy trust chain (Docker bridge / campus ingress) & PostgreSQL connection pool bounds.
+    trusted_proxy_cidrs: list[str] = Field(default_factory=lambda: list(DEFAULT_TRUSTED_PROXY_CIDRS))
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+    db_pool_recycle_seconds: int = 1800
+    db_pool_timeout_seconds: int = 5
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_bool_pool_ints(cls, data):
+        if isinstance(data, dict):
+            for k in ("db_pool_size", "db_max_overflow", "db_pool_recycle_seconds", "db_pool_timeout_seconds"):
+                if isinstance(data.get(k), bool):
+                    raise ValueError("Invalid database connection pool bounds")
+        return data
 
     @model_validator(mode="after")
     def valid(self):
@@ -145,6 +170,29 @@ class Settings(BaseSettings):
             or Path(self.libreoffice_binary).name.lower() not in ("soffice", "soffice.exe", "libreoffice", "libreoffice.exe")
         ):
             raise ValueError("LibreOffice requires an absolute soffice/libreoffice executable path")
+        if not isinstance(self.trusted_proxy_cidrs, list) or len(self.trusted_proxy_cidrs) > 32:
+            raise ValueError("Trusted proxy CIDRs must be a list of at most 32 networks")
+        normalized_cidrs: list[str] = []
+        for raw_cidr in self.trusted_proxy_cidrs:
+            if not isinstance(raw_cidr, str) or not raw_cidr.strip():
+                raise ValueError("Invalid trusted proxy CIDR")
+            try:
+                parsed_net = ipaddress.ip_network(raw_cidr.strip(), strict=False)
+            except ValueError as exc:
+                raise ValueError("Invalid trusted proxy CIDR") from exc
+            normalized_cidrs.append(str(parsed_net))
+        self.trusted_proxy_cidrs = list(dict.fromkeys(normalized_cidrs))
+        if (
+            type(self.db_pool_size) is not int
+            or not 1 <= self.db_pool_size <= 100
+            or type(self.db_max_overflow) is not int
+            or not 0 <= self.db_max_overflow <= 100
+            or type(self.db_pool_recycle_seconds) is not int
+            or not 60 <= self.db_pool_recycle_seconds <= 86400
+            or type(self.db_pool_timeout_seconds) is not int
+            or not 1 <= self.db_pool_timeout_seconds <= 60
+        ):
+            raise ValueError("Invalid database connection pool bounds")
         if self.managed_vllm_base_url:
             if self.managed_vllm_base_url not in self.compatible_bases:
                 self.compatible_bases = [*self.compatible_bases, self.managed_vllm_base_url]

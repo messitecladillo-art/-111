@@ -6,7 +6,7 @@ HMAC-SHA256 hashed voucher verification (`credit-redeem/v1`), per-team idempoten
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import re
 import secrets
 from typing import Any
@@ -247,12 +247,27 @@ class TeamQuotaService:
                 session.flush()
         return wallet
 
+    def _monotonic_team_ts(self, session: Any, team_id: str, candidate_ts: datetime) -> datetime:
+        latest_ts = session.execute(
+            select(CreditLedgerEntry.created_at)
+            .where(CreditLedgerEntry.team_id == team_id)
+            .order_by(CreditLedgerEntry.created_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if latest_ts is None:
+            return candidate_ts
+        if isinstance(latest_ts, str):
+            latest_ts = datetime.fromisoformat(latest_ts)
+        prev_ts = latest_ts if latest_ts.tzinfo is not None else latest_ts.replace(tzinfo=timezone.utc)
+        cur_ts = candidate_ts if candidate_ts.tzinfo is not None else candidate_ts.replace(tzinfo=timezone.utc)
+        return (prev_ts + timedelta(microseconds=1)) if cur_ts <= prev_ts else candidate_ts
+
     def _recent_entries(self, session: Any, team_id: str, limit: int = 25) -> list[dict[str, Any]]:
         rows = (
             session.execute(
                 select(CreditLedgerEntry)
                 .where(CreditLedgerEntry.team_id == team_id)
-                .order_by(CreditLedgerEntry.created_at.desc())
+                .order_by(CreditLedgerEntry.created_at.desc(), CreditLedgerEntry.id.desc())
                 .limit(limit)
             )
             .scalars()
@@ -355,7 +370,8 @@ class TeamQuotaService:
         wallet.balance_credits = int(wallet.balance_credits) + int(voucher.credits_amount)
         if PLAN_TIER_RANK.get(voucher.plan_tier, 0) > PLAN_TIER_RANK.get(wallet.plan_tier, 0):
             wallet.plan_tier = voucher.plan_tier
-        wallet.updated_at = ts
+        entry_ts = self._monotonic_team_ts(session, team_id, ts)
+        wallet.updated_at = entry_ts
 
         note_str = f"{voucher.label}（{voucher_marker}）"[:240]
         entry = CreditLedgerEntry(
@@ -369,7 +385,7 @@ class TeamQuotaService:
             completion_tokens=0,
             model_id="",
             note=note_str,
-            created_at=ts,
+            created_at=entry_ts,
         )
         session.add(entry)
         session.commit()
@@ -528,7 +544,8 @@ class TeamQuotaService:
             wallet.balance_credits = int(wallet.balance_credits) + refund_amt
             delta_credits = refund_amt
 
-        wallet.updated_at = ts
+        entry_ts = self._monotonic_team_ts(session, team_id, ts)
+        wallet.updated_at = entry_ts
         entry = CreditLedgerEntry(
             id=new_id(),
             team_id=team_id,
@@ -540,7 +557,7 @@ class TeamQuotaService:
             completion_tokens=completion_tokens,
             model_id=model_id,
             note=final_note[:240],
-            created_at=ts,
+            created_at=entry_ts,
         )
         session.add(entry)
         session.commit()

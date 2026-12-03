@@ -6,7 +6,25 @@ import "./globals.css";
 import "./workbench.css";
 import './hosted.css';
 
+const DEFAULT_SITE_URL = 'https://evix.ac.cn';
+
+function resolveMetadataBase(): URL {
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !parsed.username && !parsed.password) {
+        return new URL(parsed.origin);
+      }
+    } catch {
+      // Fall back to canonical HTTPS site origin
+    }
+  }
+  return new URL(DEFAULT_SITE_URL);
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: "证见 EVI-X｜实证调查研究工作台",
   description: "面向市场调查与统计分析团队的循证研究工作台，贯通案例检索、问卷设计、样本预测试、数据分析与报告答辩全流程。",
   applicationName: "证见 EVI-X",

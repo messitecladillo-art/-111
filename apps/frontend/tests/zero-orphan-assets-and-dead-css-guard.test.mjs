@@ -311,6 +311,10 @@ const FRONTEND_PERMANENT_CI_GUARDS = [
   'apps/frontend/tests/uplift-conjoint-citation-and-88-bijection-guard.test.mjs',
   'apps/frontend/tests/neural-presets-credit-wallet-and-edu-auth-guard.test.mjs',
   'apps/frontend/tests/wechat-fieldwork-poster-and-wps-page-guard.test.mjs',
+  'apps/frontend/tests/polymorphic-study-dsl-and-dehomogenization-guard.test.mjs',
+  'apps/frontend/tests/ram-sem-and-signature-models-guard.test.mjs',
+  'apps/frontend/tests/cover-frame-design-system-guard.test.mjs',
+  'apps/frontend/tests/go-live-performance-seo-and-resilience-guard.test.mjs',
 ];
 
 const BACKEND_PERMANENT_CI_GUARDS = [
@@ -398,6 +402,9 @@ const BACKEND_PERMANENT_CI_GUARDS = [
   'apps/backend/tests/test_report_section_cas_merge_and_advisor_comments_guard.py',
   'apps/backend/tests/test_durable_worker_object_store_and_gc_guard.py',
   'apps/backend/tests/test_wechat_fieldwork_antispam_quota_and_page_verifier_guard.py',
+  'apps/backend/tests/test_study_diversity_and_dpp_anticollision_guard.py',
+  'apps/backend/tests/test_ram_sem_and_signature_models_guard.py',
+  'apps/backend/tests/test_go_live_proxy_sse_and_readiness_guard.py',
 ];
 
 function detectFocusOnlyLeaks(relPath, sourceText) {
@@ -432,7 +439,7 @@ function detectFocusOnlyLeaks(relPath, sourceText) {
   return leaks;
 }
 
-test('144/144 permanent CI guard milestone meta-registry lock (60 Frontend + 84 Backend): all 144 suites exist, >= 1,000 bytes, and zero .only focus traps', () => {
+test('151/151 permanent CI guard milestone meta-registry lock (64 Frontend + 87 Backend): all 151 suites exist, >= 1,000 bytes, pure LF, and zero .only focus traps', () => {
   // Self-check focus-leak detector on positive and comment-safe fixtures
   assert.equal(detectFocusOnlyLeaks('sample.mjs', '// comment about focused runner\ntest("ok", () => {});').length, 0);
   assert.equal(detectFocusOnlyLeaks('trap.mjs', ['test', '.only("leak", () => {});'].join('')).length, 1);
@@ -440,39 +447,105 @@ test('144/144 permanent CI guard milestone meta-registry lock (60 Frontend + 84 
   assert.equal(detectFocusOnlyLeaks('trap3.mjs', ['it', '.only("case", () => {});'].join('')).length, 1);
   assert.equal(detectFocusOnlyLeaks('trap.py', ['@pytest.mark', '.only\ndef test_x(): pass'].join('')).length, 1);
 
-  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 60, 'Expected exact 60 Frontend Permanent CI Guards');
-  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 84, 'Expected exact 84 Backend Permanent CI Guards');
+  assert.equal(FRONTEND_PERMANENT_CI_GUARDS.length, 64, 'Expected exact 64 Frontend Permanent CI Guards');
+  assert.equal(BACKEND_PERMANENT_CI_GUARDS.length, 87, 'Expected exact 87 Backend Permanent CI Guards');
 
-  const all144Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
-  assert.equal(new Set(all144Guards).size, 144, 'Expected exact 144 unique Permanent CI Guard files');
+  const all151Guards = [...FRONTEND_PERMANENT_CI_GUARDS, ...BACKEND_PERMANENT_CI_GUARDS];
+  assert.equal(new Set(all151Guards).size, 151, 'Expected exact 151 unique Permanent CI Guard files');
 
   const missingOrUndersized = [];
+  const crlfOrBomLeaks = [];
   const focusLeaks = [];
 
-  for (const relPath of all144Guards) {
+  for (const relPath of all151Guards) {
     const fullPath = path.join(REPO_ROOT, ...relPath.split('/'));
     if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
       missingOrUndersized.push(`${relPath} (missing on disk)`);
       continue;
     }
-    const size = fs.statSync(fullPath).size;
-    if (size < 1000) {
-      missingOrUndersized.push(`${relPath} (only ${size} bytes, expected >= 1,000 bytes)`);
+    const rawBuf = fs.readFileSync(fullPath);
+    if (rawBuf.length < 1000) {
+      missingOrUndersized.push(`${relPath} (only ${rawBuf.length} bytes, expected >= 1,000 bytes)`);
     }
-    const raw = fs.readFileSync(fullPath, 'utf8');
+    if (rawBuf.includes(0x0d)) {
+      crlfOrBomLeaks.push(`${relPath} (contains CRLF)`);
+    }
+    if (rawBuf.length >= 3 && rawBuf[0] === 0xef && rawBuf[1] === 0xbb && rawBuf[2] === 0xbf) {
+      crlfOrBomLeaks.push(`${relPath} (contains UTF-8 BOM)`);
+    }
+    const raw = rawBuf.toString('utf8');
     focusLeaks.push(...detectFocusOnlyLeaks(relPath, raw));
   }
 
   assert.deepEqual(
     missingOrUndersized,
     [],
-    `All 144/144 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
+    `All 151/151 permanent CI guard suites must exist on disk and be >= 1,000 bytes: ${missingOrUndersized.join(', ')}`,
+  );
+  assert.deepEqual(
+    crlfOrBomLeaks,
+    [],
+    `All 151/151 permanent CI guard suites must enforce UTF-8 BOM-free pure LF: ${crlfOrBomLeaks.join(', ')}`,
   );
   assert.deepEqual(
     focusLeaks,
     [],
-    `Zero .only focus-leak traps allowed in any of the 144 permanent CI guard suites: ${focusLeaks.join(', ')}`,
+    `Zero .only focus-leak traps allowed in any of the 151 permanent CI guard suites: ${focusLeaks.join(', ')}`,
   );
+});
+
+test('Wave 48 GlobalAgentDockPanel, AgentShellColdOverlays, sitemap.ts, and tightened route budgets enforce zero-orphan wiring and pure LF', () => {
+  const wave48Files = [
+    'components/agent/GlobalAgentDockPanel.tsx',
+    'components/agent/AgentShellColdOverlays.tsx',
+    'app/sitemap.ts',
+  ];
+  for (const rel of wave48Files) {
+    const abs = path.join(FRONTEND_ROOT, ...rel.split('/'));
+    assert.equal(fs.existsSync(abs), true, `Missing Wave 48 file: ${rel}`);
+    const buf = fs.readFileSync(abs);
+    assert.ok(buf.length > 200, `Unexpectedly small Wave 48 file: ${rel}`);
+    assert.equal(buf.includes(0x0d), false, `${rel} must enforce pure LF without CRLF`);
+    assert.equal(
+      buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf,
+      false,
+      `${rel} must not contain UTF-8 BOM`,
+    );
+  }
+
+  const dockSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'components', 'agent', 'GlobalAgentDock.tsx'), 'utf8');
+  assert.match(dockSrc, /GlobalAgentDockPanel/u, 'GlobalAgentDock.tsx must dynamically wire GlobalAgentDockPanel');
+
+  const shellSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'components', 'agent', 'AgentShell.tsx'), 'utf8');
+  assert.match(shellSrc, /AgentShellColdOverlays/u, 'AgentShell.tsx must dynamically wire AgentShellColdOverlays');
+
+  const sitemapSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'app', 'sitemap.ts'), 'utf8');
+  assert.match(sitemapSrc, /export\s+default\s+function\s+sitemap\b/u, 'app/sitemap.ts must export default sitemap()');
+
+  const robotsSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'public', 'robots.txt'), 'utf8');
+  assert.match(robotsSrc, /^Sitemap:\s+/mu, 'public/robots.txt must advertise Sitemap directive');
+
+  const readinessAbs = path.join(REPO_ROOT, 'scripts', 'check-go-live-readiness.py');
+  assert.equal(fs.existsSync(readinessAbs), true, 'Missing scripts/check-go-live-readiness.py');
+  assert.equal(fs.readFileSync(readinessAbs).includes(0x0d), false, 'check-go-live-readiness.py must enforce pure LF');
+
+  const budgetSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'scripts', 'audit-bundle-budgets.mjs'), 'utf8');
+  const specMatch = budgetSrc.match(/const\s+ROUTE_SPECS\s*=\s*\[([\s\S]*?)\];/u);
+  assert.ok(specMatch, 'Missing ROUTE_SPECS in audit-bundle-budgets.mjs');
+  const budgets = new Map();
+  for (const objMatch of specMatch[1].matchAll(/\{([^{}]+)\}/gu)) {
+    const body = objMatch[1];
+    const r = body.match(/\broute:\s*['"]([^'"]+)['"]/u);
+    const b = body.match(/\bbudgetRawKb:\s*([0-9.]+)/u);
+    if (r && b) budgets.set(r[1], Number(b[1]));
+  }
+  assert.equal(budgets.size, 17);
+  for (const [route, kb] of budgets.entries()) {
+    assert.ok(kb <= 825.0, `Route ${route} budget ${kb} KB exceeds Wave 48 825.0 KB ceiling`);
+    if (route !== '/agent') {
+      assert.ok(kb <= 670.0, `Non-agent route ${route} budget ${kb} KB exceeds Wave 48 670.0 KB ceiling`);
+    }
+  }
 });
 
 test('editor-export buildDocx & buildDualVolumeDocx enforce WPS/Word <w:updateFields w:val="true"/>, zh-CN themeFontLang, CJK fontTable fallback, and dirty TOC/PAGE fields', async () => {

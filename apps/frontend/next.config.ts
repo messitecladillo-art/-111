@@ -9,6 +9,18 @@ if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.
 const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.resolve(process.cwd(), "../.."),
+  outputFileTracingExcludes: {
+    "*": [
+      "**/apps/backend/**",
+      "**/.pytest_cache/**",
+      "**/.venv/**",
+      "**/__pycache__/**",
+      "*apps\\\\backend*",
+      "*\\\\.pytest_cache\\\\*",
+      "*\\\\.venv\\\\*",
+      "*\\\\__pycache__\\\\*",
+    ],
+  },
   transpilePackages: ["@evix/shared"],
   productionBrowserSourceMaps: false,
   poweredByHeader: false,

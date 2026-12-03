@@ -1,5 +1,6 @@
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
-from infrastructure.database.models import Member, ReportVersion, SectionComment, User, new_id
+from infrastructure.database.models import Member, ReportVersion, SectionComment, User, new_id, now
 from shared.errors import ApiError
 from shared.contracts import integer, uuid_string, fingerprint
 from multi_agent.agents.writing_agent.services import reports as domain
@@ -222,6 +223,21 @@ class ReportService:
                 '当前项目章节批注数量已达上限，请先归档或清理历史批注。',
             )
 
+        latest_ts = session.execute(
+            select(SectionComment.created_at)
+            .where(SectionComment.project_id == project.id)
+            .order_by(SectionComment.created_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        ts = now()
+        if latest_ts is not None:
+            if isinstance(latest_ts, str):
+                latest_ts = datetime.fromisoformat(latest_ts)
+            prev_ts = latest_ts if latest_ts.tzinfo is not None else latest_ts.replace(tzinfo=timezone.utc)
+            cur_ts = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+            if cur_ts <= prev_ts:
+                ts = prev_ts + timedelta(microseconds=1)
+
         item = SectionComment(
             id=new_id(),
             project_id=project.id,
@@ -229,6 +245,7 @@ class ReportService:
             section_id=section_id,
             body=comment_text,
             resolved=False,
+            created_at=ts,
         )
         session.add(item)
         session.flush()

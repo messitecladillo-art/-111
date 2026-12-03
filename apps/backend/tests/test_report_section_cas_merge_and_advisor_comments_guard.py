@@ -1639,3 +1639,44 @@ process.stdout.write(JSON.stringify({ captured, result }));
     assert claim_out["reportRevision"] == 3
     assert claim_out["mergedSectionIds"] == ["sec-design", "sec-action"]
     assert "无冲突合并 2 节" in claim_out["message"]
+
+
+def test_comments_preserve_strict_insertion_order_under_frozen_same_millisecond_clock(
+    collab_env, monkeypatch: pytest.MonkeyPatch
+):
+    """Regression guard: frozen clock tick (identical now()) + adversarial UUIDv4 order never flips comment order."""
+    from datetime import datetime, timezone
+    import application.services.reports as reports_svc_mod
+
+    frozen_tick = datetime(2026, 12, 2, 11, 0, 0, 500000, tzinfo=timezone.utc)
+    monkeypatch.setattr(reports_svc_mod, "now", lambda: frozen_tick)
+    # Feed descending UUIDs ('ffff...', 'eeee...', ..., 'aaaa...') that would reverse if sorted by id.asc()!
+    descending_uuids = iter(
+        [
+            "ffffffff-1111-4111-8111-111111111111",
+            "eeeeeeee-1111-4111-8111-111111111111",
+            "dddddddd-1111-4111-8111-111111111111",
+            "cccccccc-1111-4111-8111-111111111111",
+            "bbbbbbbb-1111-4111-8111-111111111111",
+        ]
+    )
+    monkeypatch.setattr(reports_svc_mod, "new_id", lambda: next(descending_uuids))
+
+    client: TestClient = collab_env["client"]
+    advisor_h = _headers(*collab_env["creds"]["advisor"])
+    viewer_h = _headers(*collab_env["creds"]["viewer"])
+    base_url = f"/api/projects/{PROJECT_A1_ID}/report/comments"
+
+    created_ids: list[str] = []
+    for idx in range(5):
+        resp = client.post(
+            base_url,
+            headers=advisor_h,
+            json={"sectionId": "sec-design", "body": f"同毫秒时钟批注顺序校验第{idx + 1}条。"},
+        )
+        assert resp.status_code == 201
+        created_ids.append(resp.json()["id"])
+
+    listed = client.get(base_url, headers=viewer_h)
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()["comments"]] == created_ids

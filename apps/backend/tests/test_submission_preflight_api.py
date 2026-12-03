@@ -62,7 +62,8 @@ def test_owned_connection_wait_is_bounded_injected_engine_unchanged(settings, mo
     monkeypatch.setattr(runtime_module, "create_engine", create)
     app = app_module.create_app(settings)
     assert app.state.engine is owned
-    assert calls[0]["pool_timeout"] == 3 and calls[0]["connect_args"] == {"connect_timeout": 3}
+    expected_wait = settings.db_pool_timeout_seconds
+    assert calls[0]["pool_timeout"] == expected_wait and calls[0]["connect_args"] == {"connect_timeout": expected_wait}
     injected_app = app_module.create_app(settings, engine=injected)
     assert injected_app.state.engine is injected and len(calls) == 1
 

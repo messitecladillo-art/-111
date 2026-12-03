@@ -1,6 +1,7 @@
 from fastapi import Request, Depends
 from fastapi.responses import JSONResponse, Response
 from evix_api.requests import body
+from evix_api.security import resolve_trusted_client_ip
 from application.services.auth import AuthenticationService
 from application.services.invites import InviteService
 
@@ -20,7 +21,11 @@ def register_routes(app, *, settings, mailer, db, auth, origin, session_user):
     async def auth_code(request: Request, session=Depends(db)):
         origin(request)
         data = await body(request, ('email',), ('inviteCode',), limit=1024)
-        return await service.auth_code(session=session, client_host=request.client.host if request.client else 'unknown', data=data)
+        return await service.auth_code(
+            session=session,
+            client_host=resolve_trusted_client_ip(request, settings),
+            data=data,
+        )
 
     @app.post('/api/auth/verify')
     async def auth_verify(request: Request, session=Depends(db)):

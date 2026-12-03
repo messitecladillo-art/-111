@@ -6,17 +6,6 @@
  * `font-size` and `font-family` styles on `<text>` elements so Word/sharp rasterization stays exact.
  */
 import dagre from '@dagrejs/dagre';
-import type { FigureInk } from './figure-palette.ts';
-
-function resolveInk(ink: FigureInk): { primary: string; secondary: string; opposite: string } {
-  if (typeof ink !== 'string') return { primary: ink.primary, secondary: ink.secondary, opposite: ink.opposite };
-  const primary = /^#[0-9A-Fa-f]{6}$/.test(ink) ? ink.toUpperCase() : '#0F766E';
-  return {
-    primary,
-    secondary: mixHex(primary, '#2563EB', 0.45),
-    opposite: '#B91C1C',
-  };
-}
 import { digestText, parseResultSnapshot, resultPayload, type ResultSnapshot } from './research-quality.ts';
 type DataClassification = ResultSnapshot['classification'];
 import { layoutCloud, type CloudItem } from './topic-lab/wordcloud.ts';
@@ -25,6 +14,60 @@ import {
   type CloudAppearance,
   type CloudShape,
 } from './topic-lab/cloud-shapes.ts';
+import {
+  RAM_SEM_SCHEMA,
+  buildRLavaanSemScript,
+  buildRamSemResultSnapshot,
+  buildStataSemDoScript,
+  hasRamSemSpec,
+  mixColorCss,
+  parseColorToRgbTuple,
+  renderCoverFrameMotifSvg,
+  renderRamSemSnapshotSvg,
+  renderRamSemSvg,
+  resolveCoverFrameVisualTheme,
+  type CoverFrameCornerMotif,
+  type CoverFrameHeaderStyle,
+  type CoverFrameVisualTheme,
+  type DiagramInkInput,
+  type RamSemCovariance,
+  type RamSemDirectPath,
+  type RamSemFitIndices,
+  type RamSemIndicator,
+  type RamSemSpec,
+  type ResolvedCoverFrameVisualTheme,
+} from './ram-sem-figure.ts';
+
+export {
+  RAM_SEM_SCHEMA,
+  buildRLavaanSemScript,
+  buildRamSemResultSnapshot,
+  buildStataSemDoScript,
+  hasRamSemSpec,
+  renderCoverFrameMotifSvg,
+  renderRamSemSnapshotSvg,
+  renderRamSemSvg,
+  resolveCoverFrameVisualTheme,
+  type CoverFrameCornerMotif,
+  type CoverFrameHeaderStyle,
+  type CoverFrameVisualTheme,
+  type DiagramInkInput,
+  type RamSemCovariance,
+  type RamSemDirectPath,
+  type RamSemFitIndices,
+  type RamSemIndicator,
+  type RamSemSpec,
+  type ResolvedCoverFrameVisualTheme,
+};
+
+function resolveInk(
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+  snapshotTheme?: Partial<CoverFrameVisualTheme>,
+  titleHint?: string,
+): ResolvedCoverFrameVisualTheme {
+  return resolveCoverFrameVisualTheme(ink, visualTheme, snapshotTheme, titleHint);
+}
 
 const CLOUD_SHAPE_CODES: Readonly<Record<CloudShape, number>> = {
   free: 0,
@@ -116,6 +159,7 @@ export interface DiagramGraphSpec {
   edges: DiagramEdgeSpec[];
   roadmapMeta?: DiagramRoadmapMeta;
   questionnaireTree?: QuestionnaireTreeData;
+  visualTheme?: Partial<CoverFrameVisualTheme>;
 }
 
 export interface WordCloudEntry {
@@ -195,13 +239,7 @@ function unesc(value: string): string {
 }
 
 function mixHex(a: string, b: string, t: number): string {
-  const parse = (h: string) => {
-    const clean = /^#[0-9A-Fa-f]{6}$/.test(h) ? h : '#0F766E';
-    return [1, 3, 5].map(i => parseInt(clean.slice(i, i + 2), 16));
-  };
-  const ca = parse(a);
-  const cb = parse(b);
-  return `#${ca.map((v, i) => Math.round(v + (cb[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+  return mixColorCss(a, b, t);
 }
 
 export const isDiagramMethod = (method: string): boolean =>
@@ -611,6 +649,7 @@ export function autoLayoutDiagram(spec: DiagramGraphSpec): DiagramGraphSpec {
     edges: spec.edges.map(e => ({ ...e })),
     ...(spec.roadmapMeta ? { roadmapMeta: spec.roadmapMeta } : {}),
     ...(spec.questionnaireTree ? { questionnaireTree: spec.questionnaireTree } : {}),
+    ...(spec.visualTheme ? { visualTheme: spec.visualTheme } : {}),
   };
 }
 
@@ -618,6 +657,7 @@ type ParsedNodeMeta = {
   x?: number; y?: number; w?: number; h?: number; role?: DiagramNodeRole; dir?: 'TB' | 'LR';
   rm?: DiagramRoadmapMeta;
   qt?: QuestionnaireTreeData;
+  vt?: Partial<CoverFrameVisualTheme>;
   edges?: { id?: string; target: string; label?: string; dashed?: boolean }[];
 };
 
@@ -627,6 +667,7 @@ function parseDiagramSpec(r: ResultSnapshot): DiagramGraphSpec {
   let direction: 'TB' | 'LR' = 'TB';
   let roadmapMeta: DiagramRoadmapMeta | undefined;
   let questionnaireTree: QuestionnaireTreeData | undefined;
+  let visualTheme: Partial<CoverFrameVisualTheme> | undefined;
 
   r.rows.forEach((row, index) => {
     const id = String(row[0] ?? `n${index + 1}`).trim() || `n${index + 1}`;
@@ -645,6 +686,7 @@ function parseDiagramSpec(r: ResultSnapshot): DiagramGraphSpec {
     if (meta?.dir === 'LR') direction = 'LR';
     if (index === 0 && meta?.rm && typeof meta.rm === 'object') roadmapMeta = meta.rm;
     if (index === 0 && meta?.qt && typeof meta.qt === 'object' && Array.isArray(meta.qt.modules)) questionnaireTree = meta.qt;
+    if (index === 0 && meta?.vt && typeof meta.vt === 'object') visualTheme = meta.vt;
     nodes.push({
       id,
       stage: stage && stage !== '流程环节' ? stage : undefined,
@@ -680,6 +722,7 @@ function parseDiagramSpec(r: ResultSnapshot): DiagramGraphSpec {
         edges,
         ...(roadmapMeta ? { roadmapMeta } : {}),
         ...(questionnaireTree ? { questionnaireTree } : {}),
+        ...(visualTheme ? { visualTheme } : {}),
       }
     : DIAGRAM_PRESETS[0].spec;
 }
@@ -857,22 +900,28 @@ function resolveTopicRoadmapCopy(subject: string): DomainRoadmapCopy {
  * Soft-toned, pure-white borderless academic monograph research roadmap (`width=996, height=592`).
  * Left clean chapter spine + Top theme guide bar + 5 low-saturation translucent research bands + Right dashed verification rail.
  */
-function threeColumnRoadmapSVG(r: ResultSnapshot, spec: DiagramGraphSpec, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+function threeColumnRoadmapSVG(
+  r: ResultSnapshot,
+  spec: DiagramGraphSpec,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const theme = resolveInk(ink, visualTheme, spec.visualTheme, r.title);
+  const { primary, secondary, opposite, tintBg, ruleLine } = theme;
   const width = 996;
   const totalHeight = 592;
 
-  // Low-saturation editorial monograph palette (celadon mist, warm parchment, sage mist, blush sand)
-  const deepInk = mixHex(primary, '#0F172A', 0.35);
-  const celadonBand = mixHex(primary, '#F7FAF9', 0.92);
-  const sageBand = mixHex(primary, '#F8FAF7', 0.94);
-  const warmSandBand = mixHex(secondary, '#FCF9F2', 0.92);
-  const blushBand = mixHex(opposite, '#FCF7F5', 0.93);
-  const slateBand = mixHex(primary, '#F5F8FA', 0.91);
-  const railBg = mixHex(secondary, '#FCFBF7', 0.95);
-  const softStrokeP = mixHex(primary, '#CBD5E1', 0.55);
-  const softStrokeS = mixHex(secondary, '#CBD5E1', 0.55);
-  const softStrokeO = mixHex(opposite, '#CBD5E1', 0.58);
+  // Low-saturation editorial monograph palette harmonized with Cover × Page-Frame system
+  const deepInk = mixHex(primary, 'rgb(15, 23, 42)', 0.35);
+  const celadonBand = mixHex(primary, tintBg, 0.90);
+  const sageBand = mixHex(primary, tintBg, 0.93);
+  const warmSandBand = mixHex(secondary, tintBg, 0.91);
+  const blushBand = mixHex(opposite, tintBg, 0.92);
+  const slateBand = mixHex(primary, tintBg, 0.89);
+  const railBg = mixHex(secondary, tintBg, 0.94);
+  const softStrokeP = mixHex(primary, ruleLine, 0.55);
+  const softStrokeS = mixHex(secondary, ruleLine, 0.55);
+  const softStrokeO = mixHex(opposite, ruleLine, 0.58);
 
   const n0 = spec.nodes[0] ?? { id: 't1', label: '研究问题界定与文献脉络', sublabel: '' };
   const n1 = spec.nodes[1] ?? { id: 't2', label: '测量体系与抽样设计', sublabel: '' };
@@ -1074,8 +1123,10 @@ function threeColumnRoadmapSVG(r: ResultSnapshot, spec: DiagramGraphSpec, ink: F
     <text x="769" y="352" text-anchor="middle" fill="${opposite}" style="font-size:9px;font-family:${FONT_SANS};font-weight:700">准</text>
   </g>`;
 
+  const frameMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, inset: 5 });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
+    ${frameMotif}
     ${topThemeBar}
     ${leftSpine}
     ${centerBands}
@@ -1084,12 +1135,18 @@ function threeColumnRoadmapSVG(r: ResultSnapshot, spec: DiagramGraphSpec, ink: F
 }
 
 /** Deterministic vector renderer for research framework / draw.io diagrams (SVG width=996). */
-export function frameworkDiagramSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function frameworkDiagramSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  if (hasRamSemSpec(r)) return renderRamSemSnapshotSvg(r, ink, visualTheme);
   const rawSpec = parseDiagramSpec(r);
   if (isStandardFiveStageRoadmap(r, rawSpec)) {
-    return threeColumnRoadmapSVG(r, rawSpec, ink);
+    return threeColumnRoadmapSVG(r, rawSpec, ink, visualTheme);
   }
+  const theme = resolveInk(ink, visualTheme, rawSpec.visualTheme, r.title);
+  const { primary, secondary, opposite, tintBg, ruleLine } = theme;
   const dir = rawSpec.direction === 'LR' ? 'LR' : 'TB';
   const hasMissingCoords = rawSpec.nodes.some(n => typeof n.x !== 'number' || typeof n.y !== 'number');
   const hasLegacyOverflow = !hasMissingCoords && (
@@ -1260,11 +1317,12 @@ export function frameworkDiagramSVG(r: ResultSnapshot, ink: FigureInk): string {
   }).join('');
 
   const subtitle = `${laid.nodes.length} 个核心环节 · ${laid.edges.length} 条逻辑路径 · ${laid.direction === 'LR' ? '横向流程布局' : '纵向分层演进'}`;
+  const frameMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, headerY: headerH, inset: 8 });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
-    <rect x="0" y="0" width="${width}" height="${totalHeight}" rx="12" fill="${CARD_BG}" stroke="${RULE_LINE}" stroke-width="1"/>
-    <rect x="0" y="0" width="${width}" height="${headerH}" rx="12" fill="${SUBTLE_BG}"/>
-    <rect x="0" y="${headerH - 12}" width="${width}" height="12" fill="${SUBTLE_BG}"/>
-    <line x1="20" y1="${headerH}" x2="${width - 20}" y2="${headerH}" stroke="${RULE_LINE}" stroke-width="1"/>
+    <rect x="0" y="0" width="${width}" height="${totalHeight}" rx="12" fill="${CARD_BG}" stroke="${ruleLine}" stroke-width="1"/>
+    <rect x="0" y="0" width="${width}" height="${headerH}" rx="12" fill="${tintBg}"/>
+    <rect x="0" y="${headerH - 12}" width="${width}" height="12" fill="${tintBg}"/>
+    ${frameMotif}
     <rect x="28" y="20" width="6" height="34" rx="3" fill="${primary}"/>
     <text x="44" y="36" fill="${INK_DARK}" style="font-size:16px;font-family:${FONT_SANS};font-weight:700">${esc(r.title || '研究技术路线图')}</text>
     <text x="44" y="56" fill="${INK_MUTED}" style="font-size:12px;font-family:${FONT_SANS}">${esc(subtitle)}</text>
@@ -1275,8 +1333,12 @@ export function frameworkDiagramSVG(r: ResultSnapshot, ink: FigureInk): string {
 }
 
 /** Deterministic borderless high-density keyword word cloud SVG renderer (SVG width=996, pure white canvas). */
-export function wordcloudSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function wordcloudSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const { primary, secondary, opposite } = resolveInk(ink, visualTheme, undefined, r.title);
 
   const dedupedMap = new Map<string, { label: string; weight: number }>();
   for (const row of r.rows) {
@@ -1361,8 +1423,13 @@ export function wordcloudSVG(r: ResultSnapshot, ink: FigureInk): string {
 }
 
 /** Deterministic Swiss Bento Descriptive Statistics Composite Infographic SVG renderer (SVG width=996). */
-export function descriptiveInfographicSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function descriptiveInfographicSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const theme = resolveInk(ink, visualTheme, undefined, r.title);
+  const { primary, secondary, opposite } = theme;
   const width = 996;
   const softSecondary = mixHex(secondary, '#FFFFFF', 0.92);
   const softOpposite = mixHex(opposite, '#FFFFFF', 0.92);
@@ -1512,25 +1579,26 @@ const DEFAULT_COOCCURRENCE_CLUSTERS = [
 ] as const;
 
 function pickFourthClusterColor(existing: readonly string[]): string {
-  const candidates = ['#4F46E5', '#0284C7', '#15803D', '#7C3AED', '#B45309'];
-  const rgb = (h: string) => {
-    const clean = /^#[0-9A-Fa-f]{6}$/.test(h) ? h : '#0F766E';
-    return [1, 3, 5].map(i => parseInt(clean.slice(i, i + 2), 16));
-  };
-  const used = existing.map(rgb);
+  const candidates: ReadonlyArray<readonly [number, number, number]> = [
+    [79, 70, 229],
+    [2, 132, 199],
+    [21, 128, 61],
+    [124, 58, 237],
+    [180, 83, 9],
+  ];
+  const used = existing.map(h => parseColorToRgbTuple(h, [35, 58, 82]));
   let best = candidates[0];
   let bestMinDist = -1;
   for (const cand of candidates) {
-    const c = rgb(cand);
     const minDist = Math.min(
-      ...used.map(u => (c[0] - u[0]) ** 2 + (c[1] - u[1]) ** 2 + (c[2] - u[2]) ** 2),
+      ...used.map(u => (cand[0] - u[0]) ** 2 + (cand[1] - u[1]) ** 2 + (cand[2] - u[2]) ** 2),
     );
     if (minDist > bestMinDist) {
       bestMinDist = minDist;
       best = cand;
     }
   }
-  return best;
+  return `rgb(${best[0]}, ${best[1]}, ${best[2]})`;
 }
 
 function classifyCooccurrenceCluster(entry: { category?: string; cluster?: number }, fallbackIdx: number): number {
@@ -1647,8 +1715,13 @@ function synthesizeCooccurrenceEdges(
  * Pure vector bibliometric literature keyword co-occurrence & clustering network diagram (width=996, height=580).
  * Deterministic 4-cluster force relaxation + 2D bounding-box label solver with zero text/node overlaps.
  */
-export function vosviewerNetworkSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function vosviewerNetworkSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const theme = resolveInk(ink, visualTheme, undefined, r.title);
+  const { primary, secondary, opposite } = theme;
   const fourth = pickFourthClusterColor([primary, secondary, opposite]);
   const clusterColors = [primary, secondary, opposite, fourth] as const;
 
@@ -2056,8 +2129,10 @@ export function vosviewerNetworkSVG(r: ResultSnapshot, ink: FigureInk): string {
     );
   }
 
+  const coFrameMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, inset: 7 });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
+    ${coFrameMotif}
     ${haloSvg}
     ${edgeSvg}
     ${nodeSvg}
@@ -2078,8 +2153,13 @@ function niceAxisCeiling(maxVal: number, ticks = 4): number {
  * Pure-white dual-axis bar + line macro background trend chart (`method === 'macro-trend'`, width=996, height=428).
  * Left Y-axis: scale bars; Right Y-axis: penetration / growth rate polyline with collision-free direct labels.
  */
-export function macroTrendSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function macroTrendSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const theme = resolveInk(ink, visualTheme, undefined, r.title);
+  const { primary, secondary, opposite, ruleLine } = theme;
   const lineColor = opposite;
   const barFill = mixHex(primary, '#FFFFFF', 0.14);
   const barTop = primary;
@@ -2223,8 +2303,10 @@ export function macroTrendSVG(r: ResultSnapshot, ink: FigureInk): string {
   const totalLegW = legLeftW + 32 + legRightW;
   const legStartX = (width - totalLegW) / 2;
 
+  const trendMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, inset: 7 });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
+    ${trendMotif}
     <g>
       <rect x="${legStartX.toFixed(1)}" y="15" width="16" height="11" rx="3" fill="${barFill}"/>
       <text x="${(legStartX + 23).toFixed(1)}" y="25" fill="${INK_DARK}" style="font-size:12px;font-family:${FONT_SANS};font-weight:700">${esc(leftLegend)}</text>
@@ -2238,9 +2320,9 @@ export function macroTrendSVG(r: ResultSnapshot, ink: FigureInk): string {
     <polygon points="${areaPoints}" fill="${secondary}" fill-opacity="0.06"/>
     ${barsSvg}
     <polyline points="${polyPoints}" fill="none" stroke="${lineColor}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="${gx0}" y1="${gy0}" x2="${gx0}" y2="${gy1}" stroke="#CBD5E1" stroke-width="1.2"/>
-    <line x1="${gx1}" y1="${gy0}" x2="${gx1}" y2="${gy1}" stroke="${mixHex(lineColor, '#CBD5E1', 0.65)}" stroke-width="1.2"/>
-    <line x1="${gx0}" y1="${gy1}" x2="${gx1}" y2="${gy1}" stroke="#334155" stroke-width="1.5"/>
+    <line x1="${gx0}" y1="${gy0}" x2="${gx0}" y2="${gy1}" stroke="${ruleLine}" stroke-width="1.2"/>
+    <line x1="${gx1}" y1="${gy0}" x2="${gx1}" y2="${gy1}" stroke="${mixHex(lineColor, ruleLine, 0.65)}" stroke-width="1.2"/>
+    <line x1="${gx0}" y1="${gy1}" x2="${gx1}" y2="${gy1}" stroke="${mixHex(primary, 'rgb(30, 41, 59)', 0.55)}" stroke-width="1.5"/>
     ${markersAndLabelsSvg}
   </svg>`;
 }
@@ -2272,8 +2354,12 @@ function renderSummaryCardIcon(icon: SummaryCardIcon, cx: number, cy: number, co
  * Modeled after National First-Prize multi-pillar structured framework cards:
  * Top title & subtitle -> Central dark framework capsule -> Tree branch into 2..4 equal-height icon+bullet cards -> Bottom goal banner.
  */
-export function summaryCardSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
+export function summaryCardSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  const { primary, secondary, opposite } = resolveInk(ink, visualTheme, undefined, r.title);
   const fourth = pickFourthClusterColor([primary, secondary, opposite]);
   const cardAccents = [
     primary,
@@ -2754,12 +2840,16 @@ export function buildQuestionnaireStructureSpec(input: QuestionnaireStructureInp
  * Pure-white borderless horizontal academic《问卷结构树图》renderer (`width=996, height=dynamic`).
  * Left root node -> smooth cubic Bezier tree spine -> Middle module capsules -> Right indicator chips & routing rules.
  */
-export function questionnaireStructureSVG(r: ResultSnapshot, ink: FigureInk): string {
-  const { primary, secondary, opposite } = resolveInk(ink);
-  const fourth = pickFourthClusterColor([primary, secondary, opposite]);
-  const deepInk = mixHex(primary, '#0F172A', 0.32);
-
+export function questionnaireStructureSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
   const spec = parseDiagramSpec(r);
+  const theme = resolveInk(ink, visualTheme, spec.visualTheme, r.title);
+  const { primary, secondary, opposite } = theme;
+  const fourth = pickFourthClusterColor([primary, secondary, opposite]);
+  const deepInk = mixHex(primary, 'rgb(15, 23, 42)', 0.32);
   const tree: QuestionnaireTreeData = spec.questionnaireTree ?? {
     rootLabel: '问卷结构与路由',
     totalQuestions: Math.max(1, r.n),
@@ -2905,25 +2995,49 @@ export function questionnaireStructureSVG(r: ResultSnapshot, ink: FigureInk): st
     })
     .join('');
 
+  const qTreeMotif = renderCoverFrameMotifSvg({ width, height: totalHeight, theme, inset: 6 });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
+    ${qTreeMotif}
     ${rootSvg}
     ${branchesAndRowsSvg}
   </svg>`;
 }
 
-export function diagramSnapshotSVG(r: ResultSnapshot, ink: FigureInk): string {
-  if (hasQuestionnaireTree(r)) return questionnaireStructureSVG(r, ink);
-  if (r.method === 'macro-trend') return macroTrendSVG(r, ink);
-  if (r.method === 'summary-card') return summaryCardSVG(r, ink);
-  if (r.method === 'cooccurrence') return vosviewerNetworkSVG(r, ink);
-  if (r.method === 'wordcloud') return wordcloudSVG(r, ink);
-  if (r.method === 'infographic') return descriptiveInfographicSVG(r, ink);
-  return frameworkDiagramSVG(r, ink);
+export function diagramSnapshotSVG(
+  r: ResultSnapshot,
+  ink?: DiagramInkInput,
+  visualTheme?: Partial<CoverFrameVisualTheme>,
+): string {
+  if (hasRamSemSpec(r)) return renderRamSemSnapshotSvg(r, ink, visualTheme);
+  if (hasQuestionnaireTree(r)) return questionnaireStructureSVG(r, ink, visualTheme);
+  if (r.method === 'macro-trend') return macroTrendSVG(r, ink, visualTheme);
+  if (r.method === 'summary-card') return summaryCardSVG(r, ink, visualTheme);
+  if (r.method === 'cooccurrence') return vosviewerNetworkSVG(r, ink, visualTheme);
+  if (r.method === 'wordcloud') return wordcloudSVG(r, ink, visualTheme);
+  if (r.method === 'infographic') return descriptiveInfographicSVG(r, ink, visualTheme);
+  return frameworkDiagramSVG(r, ink, visualTheme);
+}
+
+function rgbTupleToHex(rgb: readonly [number, number, number]): string {
+  const h = [rgb[0], rgb[1], rgb[2]]
+    .map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0'))
+    .join('');
+  return `${String.fromCharCode(35)}${h}`;
 }
 
 /** Serialize a DiagramGraphSpec into draw.io / mxGraph XML for desktop & web interoperability. */
-export function toDrawioXml(spec: DiagramGraphSpec, diagramName = 'EVI-X 研究流程图'): string {
+export function toDrawioXml(
+  spec: DiagramGraphSpec,
+  diagramName = 'EVI-X 研究流程图',
+  ink?: DiagramInkInput,
+): string {
+  const theme = resolveInk(ink, spec.visualTheme, undefined, diagramName);
+  const strokePrimaryHex = rgbTupleToHex(theme.primaryRgb);
+  const strokeOppositeHex = rgbTupleToHex(theme.oppositeRgb);
+  const fillPrimaryHex = rgbTupleToHex(parseColorToRgbTuple(mixHex(theme.primary, '#FFFFFF', 0.92), [248, 250, 252]));
+  const fillOppositeHex = rgbTupleToHex(parseColorToRgbTuple(mixHex(theme.opposite, '#FFFFFF', 0.92), [254, 242, 242]));
+  const fillTintHex = rgbTupleToHex(theme.tintBgRgb);
   const laid = spec.nodes.some(n => typeof n.x !== 'number' || typeof n.y !== 'number') ? autoLayoutDiagram(spec) : spec;
   const cells: string[] = [
     '<mxCell id="0"/>',
@@ -2931,8 +3045,8 @@ export function toDrawioXml(spec: DiagramGraphSpec, diagramName = 'EVI-X 研究�
   ];
   for (const node of laid.nodes) {
     const label = node.sublabel ? `${node.label}\n(${node.sublabel})` : node.label;
-    const fill = node.role === 'decision' ? '#fef2f2' : node.role === 'output' ? '#ecfdf5' : '#f8fafc';
-    const stroke = node.role === 'decision' ? '#b91c1c' : '#0f766e';
+    const fill = node.role === 'decision' ? fillOppositeHex : node.role === 'output' ? fillPrimaryHex : fillTintHex;
+    const stroke = node.role === 'decision' ? strokeOppositeHex : strokePrimaryHex;
     const style = `rounded=1;whiteSpace=wrap;html=1;fillColor=${fill};strokeColor=${stroke};strokeWidth=2;evixStage=${encodeURIComponent(node.stage ?? '')};evixRole=${node.role ?? 'process'};`;
     cells.push(
       `<mxCell id="${escXmlAttr(node.id)}" value="${escXmlAttr(label)}" style="${style}" vertex="1" parent="1">` +
@@ -3028,12 +3142,14 @@ export async function buildDiagramResultSnapshot(params: {
   id: string;
   title: string;
   spec: DiagramGraphSpec;
+  visualTheme?: Partial<CoverFrameVisualTheme>;
   classification?: DataClassification;
   sourceName?: string;
   sourceHash?: string;
 }): Promise<ResultSnapshot> {
   const hasPositions = params.spec.nodes.every(n => typeof n.x === 'number' && typeof n.y === 'number');
   const laid = hasPositions ? params.spec : autoLayoutDiagram(params.spec);
+  const resolvedVt = params.visualTheme ?? laid.visualTheme;
   const edgesBySource = new Map<string, DiagramEdgeSpec[]>();
   for (const e of laid.edges) {
     edgesBySource.set(e.source, [...(edgesBySource.get(e.source) ?? []), e]);
@@ -3053,6 +3169,7 @@ export async function buildDiagramResultSnapshot(params: {
             dir: laid.direction ?? 'TB',
             ...(laid.roadmapMeta ? { rm: laid.roadmapMeta } : {}),
             ...(laid.questionnaireTree ? { qt: laid.questionnaireTree } : {}),
+            ...(resolvedVt ? { vt: resolvedVt } : {}),
           }
         : {}),
       ...(outEdges.length ? { edges: outEdges.map(e => ({ id: e.id, target: e.target, ...(e.label ? { label: e.label } : {}), ...(e.dashed ? { dashed: true } : {}) })) } : {}),
@@ -3474,121 +3591,63 @@ export interface SemDiagramInput {
   title: string;
   exogenous: readonly {
     id: string;
+    symbol?: string;
     stage: string;
     label: string;
-    sublabel: string;
+    sublabel?: string;
+    ave?: number;
+    cr?: number;
+    indicators?: readonly RamSemIndicator[];
     betaToMediator: number;
     pToMediator: number;
+    seToMediator?: number;
     pathCode: string;
   }[];
   mediator: {
     id: string;
+    symbol?: string;
     stage: string;
     label: string;
     r2: number;
     ave?: number;
+    cr?: number;
+    disturbanceVar?: number;
+    disturbanceSymbol?: string;
+    indicators?: readonly RamSemIndicator[];
   };
   outcomes: readonly {
     id: string;
+    symbol?: string;
     stage: string;
     label: string;
     r2: number;
+    ave?: number;
+    cr?: number;
+    disturbanceVar?: number;
+    disturbanceSymbol?: string;
+    indicators?: readonly RamSemIndicator[];
     betaFromMediator: number;
     pFromMediator: number;
+    seFromMediator?: number;
     pathCode: string;
   }[];
+  directPaths?: readonly RamSemDirectPath[];
+  covariances?: readonly RamSemCovariance[];
+  fit?: Partial<RamSemFitIndices>;
+  visualTheme?: Partial<CoverFrameVisualTheme>;
+  preserveRawPaths?: boolean;
   classification?: DataClassification;
   sourceName?: string;
   sourceHash?: string;
 }
 
 /**
- * Builds a true-vector left-to-right CFA/SEM structural path diagram ResultSnapshot (`method: 'diagram'`)
- * with non-overlapping exogenous -> mediator -> outcome node lanes and standardized β path labels.
+ * Builds a publication-grade McArdle-McDonald RAM (Reticular Action Model) / LISREL structural
+ * equation path diagram `ResultSnapshot` (`method: 'diagram'`) with `<ellipse>` latent constructs,
+ * sharp `<rect rx="0">` manifest indicators, `<circle>` error & disturbance terms, bidirectional
+ * exogenous covariance arcs, full mediation + direct effect paths, zero-crossing white-masked
+ * coefficient capsules, and a full-width goodness-of-fit footer.
  */
 export async function buildSemDiagramResultSnapshot(params: SemDiagramInput): Promise<ResultSnapshot> {
-  const exoList = params.exogenous.slice(0, 4);
-  const outList = params.outcomes.slice(0, 2);
-  const rowStep = 104;
-  const exoStartY = 18;
-  const exoSpanH = Math.max(1, exoList.length - 1) * rowStep + 88;
-  const midY = Math.round(exoStartY + (exoSpanH - 96) / 2);
-
-  const outRowStep = 132;
-  const outSpanH = Math.max(1, outList.length - 1) * outRowStep + 94;
-  const outStartY = Math.round(exoStartY + (exoSpanH - outSpanH) / 2);
-
-  const stars = (p: number) => (p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : ' (n.s.)');
-  const nodes: DiagramNodeSpec[] = [
-    ...exoList.map((ex, i) => ({
-      id: ex.id,
-      stage: ex.stage,
-      label: ex.label,
-      sublabel: ex.sublabel,
-      role: 'stage' as const,
-      x: 20,
-      y: exoStartY + i * rowStep,
-      width: 226,
-      height: 88,
-    })),
-    {
-      id: params.mediator.id,
-      stage: params.mediator.stage,
-      label: params.mediator.label,
-      sublabel: `R² = ${params.mediator.r2.toFixed(3)}${params.mediator.ave !== undefined ? `｜AVE = ${params.mediator.ave.toFixed(3)}` : ''}`,
-      role: 'decision' as const,
-      x: 392,
-      y: midY,
-      width: 214,
-      height: 96,
-    },
-    ...outList.map((out, j) => ({
-      id: out.id,
-      stage: out.stage,
-      label: out.label,
-      sublabel: `R² = ${out.r2.toFixed(3)}`,
-      role: 'output' as const,
-      x: 742,
-      y: outStartY + j * outRowStep,
-      width: 224,
-      height: 94,
-    })),
-  ];
-
-  const edges: DiagramEdgeSpec[] = [
-    ...exoList.map(ex => ({
-      id: `e_${ex.id}_${params.mediator.id}`,
-      source: ex.id,
-      target: params.mediator.id,
-      label: `${ex.pathCode}: β=${ex.betaToMediator.toFixed(3)}${stars(ex.pToMediator)}`,
-      dashed: ex.pToMediator >= 0.05,
-    })),
-    ...outList.map(out => ({
-      id: `e_${params.mediator.id}_${out.id}`,
-      source: params.mediator.id,
-      target: out.id,
-      label: `${out.pathCode}: β=${out.betaFromMediator.toFixed(3)}${stars(out.pFromMediator)}`,
-      dashed: out.pFromMediator >= 0.05,
-    })),
-  ];
-
-  const base = await buildDiagramResultSnapshot({
-    id: params.id,
-    title: params.title,
-    spec: {
-      direction: 'LR',
-      nodes,
-      edges,
-    },
-    classification: params.classification ?? 'user_provided',
-    sourceName: params.sourceName ?? 'CFA/SEM 潜变量路径结构估计模型',
-    sourceHash: params.sourceHash,
-  });
-
-  const unsigned = parseResultSnapshot({
-    ...base,
-    method: 'diagram',
-    resultHash: '0'.repeat(64),
-  });
-  return { ...unsigned, resultHash: await digestText(JSON.stringify(resultPayload(unsigned))) };
+  return buildRamSemResultSnapshot(params);
 }

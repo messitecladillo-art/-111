@@ -3,7 +3,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import re
+import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text as sql_text
@@ -18,6 +21,25 @@ from shared.boundary_prose import sanitize_boundary_error_message
 SCHEMA_REVISION = "0014_productization_saas"
 
 _SAFE_INTERNAL_MESSAGE = "当前操作暂未完成，请稍后手动核查状态，勿自动重复提交。"
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+
+
+def resolve_safe_request_id(raw_value: str | None) -> str:
+    """Validate inbound X-Request-Id or mint a fresh zero-PII opaque request identifier."""
+    candidate = (raw_value or "").strip()
+    if candidate and _SAFE_REQUEST_ID_RE.fullmatch(candidate):
+        return candidate
+    return f"req-{uuid4().hex[:24]}"
+
+
+def _extract_inbound_request_id(raw_headers: list[tuple[bytes, bytes]] | tuple[tuple[bytes, bytes], ...]) -> str:
+    for k, v in raw_headers:
+        if k.lower() == b"x-request-id":
+            try:
+                return resolve_safe_request_id(v.decode("latin-1"))
+            except Exception:
+                break
+    return resolve_safe_request_id(None)
 
 
 def _required_security_headers(path: str) -> dict[str, str]:
@@ -33,7 +55,7 @@ def _required_security_headers(path: str) -> dict[str, str]:
 
 
 class BoundaryErrorHygieneMiddleware:
-    """Pure ASGI boundary ensuring all 4xx/5xx JSON responses carry security headers and zero internal leaks."""
+    """Pure ASGI boundary ensuring all responses carry zero-PII observability & security headers and zero leaks."""
 
     def __init__(self, app):
         self.app = app
@@ -43,7 +65,9 @@ class BoundaryErrorHygieneMiddleware:
             await self.app(scope, receive, send)
             return
 
+        start_ns = time.perf_counter_ns()
         path = str(scope.get("path") or "")
+        request_id = _extract_inbound_request_id(scope.get("headers") or ())
         started_msg = None
         body_chunks: list[bytes] = []
         passthrough = True
@@ -58,6 +82,11 @@ class BoundaryErrorHygieneMiddleware:
                 for hk, hv in _required_security_headers(path).items():
                     if hk not in seen_lower:
                         raw_headers.append((hk.encode("latin-1"), hv.encode("latin-1")))
+                if "x-request-id" not in seen_lower:
+                    raw_headers.append((b"x-request-id", request_id.encode("latin-1")))
+                if "server-timing" not in seen_lower:
+                    dur_ms = max(0.0, (time.perf_counter_ns() - start_ns) / 1_000_000.0)
+                    raw_headers.append((b"server-timing", f"app;dur={dur_ms:.2f}".encode("latin-1")))
                 message = {**message, "headers": raw_headers}
                 ctype = seen_lower.get("content-type", "").lower()
                 if status >= 400 and "application/json" in ctype:
@@ -88,8 +117,10 @@ class BoundaryErrorHygieneMiddleware:
                 updated_headers = [
                     (k, v)
                     for k, v in started_msg.get("headers", [])
-                    if k.decode("latin-1").lower() != "content-length"
+                    if k.decode("latin-1").lower() not in ("content-length", "server-timing")
                 ]
+                dur_ms = max(0.0, (time.perf_counter_ns() - start_ns) / 1_000_000.0)
+                updated_headers.append((b"server-timing", f"app;dur={dur_ms:.2f}".encode("latin-1")))
                 updated_headers.append((b"content-length", str(len(out_bytes)).encode("latin-1")))
                 await send({**started_msg, "headers": updated_headers})
                 await send({"type": "http.response.body", "body": out_bytes, "more_body": False})
@@ -113,21 +144,39 @@ def install_boundary_guard(app) -> None:
         )
 
 
+def _build_managed_engine(settings):
+    db_url = str(settings.database_url)
+    if db_url.startswith("sqlite"):
+        return create_engine(
+            db_url,
+            pool_pre_ping=True,
+            echo=False,
+            hide_parameters=True,
+        )
+    pool_size = max(1, int(getattr(settings, "db_pool_size", 10)))
+    max_overflow = max(0, int(getattr(settings, "db_max_overflow", 10)))
+    pool_recycle = max(60, int(getattr(settings, "db_pool_recycle_seconds", 1800)))
+    pool_timeout = max(1, int(getattr(settings, "db_pool_timeout_seconds", 5)))
+    connect_timeout = min(max(1, pool_timeout), 10)
+    return create_engine(
+        db_url,
+        pool_pre_ping=True,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+        pool_recycle=pool_recycle,
+        pool_timeout=pool_timeout,
+        connect_args={"connect_timeout": connect_timeout},
+        echo=False,
+        hide_parameters=True,
+    )
+
+
 def create_runtime(settings=None, mail=None, provider=None, engine=None):
     settings = settings or Settings()
     if settings.mode == "production" and (mail is not None or provider is not None or engine is not None):
         raise ValueError("Production rejects injected fixtures")
     owns_engine = engine is None
-    engine = engine or create_engine(
-        settings.database_url,
-        pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=5,
-        pool_timeout=3,
-        connect_args={"connect_timeout": 3},
-        echo=False,
-        hide_parameters=True,
-    )
+    engine = engine or _build_managed_engine(settings)
     mailer = mail or (FixtureMail(settings.mailbox_dir) if settings.mail_mode == "fixture" else ResendMail(settings))
     generator = provider or (FixtureProvider() if settings.provider_mode == "fixture" else LiveProvider())
     # Local-test only: serve report sections authored offline by the coding agent (see AuthoredProvider).

@@ -1,25 +1,25 @@
-import { validateQuality, wordBlocks, addQualityObjects, assertFindingReferences, ensureXmlDescr, insertMath, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
+import { validateQuality, wordBlocks, addQualityObjects, assertFindingReferences, buildMarkdownBooktabsWordTable, buildPptxRichSpans, ensureXmlDescr, insertMath, parseMarkdownFlowSegments, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
 import { blockLabel, reportLabels } from "./report-numbering.ts";
 import { ACCENTS, EDITOR_LIMITS, parseEditorContent, type EditorContent } from "./editor-model.ts";
 import {addFrameToWord} from './report-frame-export.ts';
 import { DEFAULT_REPORT_OPTIONS, parseReportFormatOptions, reportExportOptions, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
 import { formatReference, referenceNumbers, unfinishedCited, unfinishedReference } from './references.ts';
 import { A4_PAGE_PX, coverHasEmbeddedTitle, pageArtBytes } from './page-art.ts';
-import { splitInlineBold, stripInlineBold } from './inline-emphasis.ts';
-import { normalizeAcademicPunctuation, normalizePaperProse } from './typography.ts';
+import { normalizeAcademicPunctuation } from './typography.ts';
 
-function pptxSlideRichText(
+export function pptxSlideRichText(
   rawText: string,
   baseRun: { fontFace: string; lang: string; fontSize: number; color: string },
 ) {
-  const clean = normalizePaperProse(rawText);
-  const probe = splitInlineBold(clean);
-  if (!probe.some(s => s.bold)) return clean;
-  const lines = clean.split("\n");
+  const lines = rawText.split(/\r?\n/);
+  const lineSpansMatrix = lines.map(line => buildPptxRichSpans(line));
+  const hasBold = lineSpansMatrix.some(spans => spans.some(s => s.bold));
+  if (!hasBold) {
+    return lineSpansMatrix.map(spans => spans.map(s => s.text).join("")).join("\n");
+  }
   const runs: Array<{ text: string; options: Record<string, unknown> }> = [];
-  lines.forEach((line, lineIdx) => {
-    const lineSpans = splitInlineBold(line);
-    const isLastLine = lineIdx === lines.length - 1;
+  lineSpansMatrix.forEach((lineSpans, lineIdx) => {
+    const isLastLine = lineIdx === lineSpansMatrix.length - 1;
     if (!lineSpans.length) {
       runs.push({
         text: "",
@@ -40,6 +40,13 @@ function pptxSlideRichText(
     });
   });
   return runs;
+}
+
+function cleanPptxPlainMultiline(rawText: string): string {
+  return rawText
+    .split(/\r?\n/)
+    .map(line => buildPptxRichSpans(line).map(s => s.text).join(""))
+    .join("\n");
 }
 
 export function downloadBlob(blob: Blob, name: string) {
@@ -165,7 +172,10 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     const headingStyle=part==='abstract'||part==='references'?'ReportSpecialHeading':`Heading${reportHeadingLevel(section.title)||1}`;
     const children:Array<ConstructorParameters<typeof Document>[0]["sections"][number]["children"][number]>=[...(!options.includeCover&&!sections.length?[title()]:[]),new Paragraph({style:headingStyle,children:textRuns(TextRun,normalizeAcademicPunctuation(section.title||'未命名章节'))})];
     // A chapter heading followed directly by its first section has no body; do not emit a blank paragraph.
-    const generatedAppendix=part==='appendix'&&!section.blocks?.length&&/^appendix-(?:data|ai|claims)-[a-f0-9]{64}$/.test(section.id);
+    const rawBodyLines=section.body?section.body.split(/\r\n|\r|\n/):[];
+    const flowSegments=parseMarkdownFlowSegments(rawBodyLines);
+    const hasMarkdownTableOrHeading=flowSegments.some(seg=>seg.kind==='table'||seg.kind==='heading');
+    const generatedAppendix=part==='appendix'&&!section.blocks?.length&&/^appendix-(?:data|ai|claims)-[a-f0-9]{64}$/.test(section.id)&&!hasMarkdownTableOrHeading;
     if(generatedAppendix){
       const records=section.body.split('\n\n');
       for(const [index,record] of records.entries()){
@@ -178,17 +188,25 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
         children.push(new Paragraph({style:'ReportReference',children:runs}));
       }
     }else{
-    const lines=section.body?section.body.split('\n'):[];
-    const lastWritten=lines.findLastIndex(line=>line.trim().length>0);
-    const attachSource=part==='appendix'&&!!section.source&&!section.blocks?.length&&lastWritten>=0&&lines[lastWritten].length<=500;
-    for(const [i,line] of lines.entries()){
-      const heading=part==='body'&&line.length<=100?reportHeadingLevel(line):null;
-      // "关键词：" opens the keyword line in bold, as abstracts set it.
-      const keywords=part==='abstract'?/^(关键词[:：])\s*/.exec(line):null;
-      const bodyLine=part==='body'&&!heading&&!/写作提示/u.test(line)?smoothBodyMethodLead(line):line;
-      // A questionnaire item stays on the page of the options printed under it.
-      children.push(new Paragraph({style:heading?`Heading${heading}`:part==='references'?'ReportReference':'Normal',...(/^[○□]/.test(lines[i+1]??'')||attachSource&&i>=lastWritten?{keepNext:true}:{}),children:keywords?[new TextRun({text:keywords[1],bold:true,font:font('黑体')}),...await richRuns(line.slice(keywords[0].length),ctx)]:await richRuns(bodyLine,ctx)}));
-    }
+      const lastWritten=rawBodyLines.findLastIndex(line=>line.trim().length>0);
+      const attachSource=part==='appendix'&&!!section.source&&!section.blocks?.length&&lastWritten>=0&&rawBodyLines[lastWritten].length<=500;
+      const defaultProseStyle=part==='references'||(part==='appendix'&&/^appendix-(?:data|ai|claims)-[a-f0-9]{64}$/.test(section.id))?'ReportReference':'Normal';
+      for(const seg of flowSegments){
+        if(seg.kind==='heading'){
+          children.push(new Paragraph({style:`Heading${seg.level}`,keepNext:true,keepLines:true,children:await richRuns(seg.text,ctx)}));
+        }else if(seg.kind==='table'){
+          children.push(await buildMarkdownBooktabsWordTable(seg,ctx));
+        }else{
+          const i=seg.lineIndex;
+          const line=seg.line;
+          const heading=part==='body'&&line.length<=100?reportHeadingLevel(line):null;
+          // "关键词：" opens the keyword line in bold, as abstracts set it.
+          const keywords=part==='abstract'?/^(关键词[:：])\s*/.exec(line):null;
+          const bodyLine=part==='body'&&!heading&&!/写作提示/u.test(line)?smoothBodyMethodLead(line):line;
+          // A questionnaire item stays on the page of the options printed under it.
+          children.push(new Paragraph({style:heading?`Heading${heading}`:defaultProseStyle,...(/^[○□]/.test(rawBodyLines[i+1]??'')||attachSource&&i>=lastWritten?{keepNext:true}:{}),children:keywords?[new TextRun({text:keywords[1],bold:true,font:font('黑体')}),...await richRuns(line.slice(keywords[0].length),ctx)]:await richRuns(bodyLine,ctx)}));
+        }
+      }
     }
     if(part==='references')cited.order.forEach((entry,i)=>children.push(new Paragraph({style:'ReportReferenceItem',children:[new TextRun(`[${i+1}]\t`),...textRuns(TextRun,normalizeAcademicPunctuation(formatReference(entry)))]})));
     if(section.blocks?.length)children.push(...await wordBlocks(section.blocks,content,renderSvg,ctx));
@@ -353,9 +371,11 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
   const { default: JSZip } = await import("jszip");
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
-  pptx.author = ""; pptx.company = ""; pptx.subject = ""; pptx.title = normalizeAcademicPunctuation(content.title);
+  pptx.author = ""; pptx.company = ""; pptx.subject = ""; pptx.title = cleanPptxPlainMultiline(normalizeAcademicPunctuation(content.title));
   pptx.theme = { headFontFace: "Microsoft YaHei", bodyFontFace: "Microsoft YaHei" };
-  const accent = ACCENTS[content.accent];
+  const accent = content.figurePalette?.primary
+    ? content.figurePalette.primary.slice(1)
+    : ACCENTS[content.accent];
   // PowerPoint uses the run language for Chinese punctuation and line breaking.
   const chineseText = { fontFace: "Microsoft YaHei", lang: "zh-CN" };
   const slideAltMaps: Map<string, string>[] = [];
@@ -366,7 +386,7 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
     slide.background = { color: "FFFFFF" };
     if(item.objects!==undefined){
       const sources=await addQualityObjects(slide,pptx,item.objects,content,renderSvg,altMap);
-      if(item.notes||sources)slide.addNotes(stripInlineBold(normalizePaperProse([item.notes,sources].filter(Boolean).join("\n\n"))));
+      if(item.notes||sources)slide.addNotes(cleanPptxPlainMultiline([item.notes,sources].filter(Boolean).join("\n\n")));
       continue;
     }
     const accentName = `slide-${index + 1}-accent`;
@@ -374,7 +394,7 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
     slide.addShape(pptx.ShapeType.rect, { objectName: accentName, x: 0, y: 0, w: 0.15, h: 7.5, line: { transparency: 100 }, fill: { color: accent } });
     const cover = item.layout === "cover";
     const two = item.layout === "two-column";
-    const cleanTitle = normalizeAcademicPunctuation(stripInlineBold(item.title));
+    const cleanTitle = cleanPptxPlainMultiline(normalizeAcademicPunctuation(item.title));
     const titleName = `slide-${index + 1}-title`;
     altMap.set(titleName, sanitizeExportAltText(cleanTitle ? `幻灯片标题“${cleanTitle}”` : "幻灯片页面标题", "幻灯片页面标题"));
     slide.addText(cleanTitle, { ...chineseText, objectName: titleName, x: .65, y: cover ? 1.8 : .55, w: 12, h: cover ? 1.8 : 1.25, fontSize: cover ? 34 : 28, bold: true, color: accent, margin: 0, breakLine: false, fit: "shrink" });
@@ -395,7 +415,7 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
     const pageNumName = `slide-${index + 1}-pagenum`;
     altMap.set(pageNumName, `第 ${index + 1} 页页码标识`);
     slide.addText(String(index + 1).padStart(2, "0"), { ...chineseText, objectName: pageNumName, x: 12, y: 7.02, w: .6, h: .22, fontSize: 10, color: "64748B", margin: 0, align: "right" });
-    if (item.notes) slide.addNotes(stripInlineBold(normalizePaperProse(item.notes)));
+    if (item.notes) slide.addNotes(cleanPptxPlainMultiline(item.notes));
   }
   const rawBuffer = await pptx.write({ outputType: "arraybuffer", compression: true }) as ArrayBuffer;
   const archive = await JSZip.loadAsync(rawBuffer);

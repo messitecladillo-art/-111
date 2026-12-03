@@ -1,23 +1,8 @@
 from fastapi import Depends, Request, Response
 from evix_api.requests import body
-from evix_api.security import safe_content_disposition
+from evix_api.security import resolve_trusted_client_ip, safe_content_disposition
 from multi_agent.agents.survey_agent.services import surveys as domain
 from application.services.surveys import SurveyService
-
-
-def _survey_client_host(request: Request, settings) -> str:
-    host = request.client.host if request.client else 'unknown'
-    trusted_proxy = host in ('127.0.0.1', '::1', 'localhost') or (
-        getattr(settings, 'mode', 'production') == 'local_test' and host == 'testclient'
-    )
-    if trusted_proxy:
-        real_ip = request.headers.get('x-real-ip', '').strip()
-        forwarded = request.headers.get('x-forwarded-for', '').split(',')[0].strip()
-        if real_ip:
-            return real_ip
-        if forwarded:
-            return forwarded
-    return host
 
 
 def install_routes(app, *, settings, db, auth, origin, owned_project, operation):
@@ -89,5 +74,5 @@ def install_routes(app, *, settings, db, auth, origin, owned_project, operation)
             token=token,
             session=session,
             data=data,
-            client_host=_survey_client_host(request, settings),
+            client_host=resolve_trusted_client_ip(request, settings),
         )

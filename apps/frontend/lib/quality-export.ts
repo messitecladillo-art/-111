@@ -80,6 +80,239 @@ export type WordContext={labels:Map<string,BlockLabel>;math:MathSlot[];where:str
 export const TEXT_WIDTH={twips:8300,px:553} as const;
 export {splitInlineMath, splitInlineBold};
 const BOLD_BODY_FONT={ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia:'宋体',cs:'Times New Roman',hint:'eastAsia'} as const;
+
+const PPTX_SUPERSCRIPTS:Record<string,string>={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾',n:'ⁿ',i:'ⁱ',T:'ᵀ','*':'*'};
+const PPTX_SUBSCRIPTS:Record<string,string>={'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'⁶','7':'⁷','8':'⁸','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎',a:'ₐ',e:'ₑ',h:'ₕ',i:'ᵢ',j:'ⱼ',k:'ₖ',l:'ₗ',m:'ₘ',n:'ₙ',o:'ₒ',p:'ₚ',r:'ᵣ',s:'ₛ',t:'ₜ',u:'ᵤ',v:'ᵥ',x:'ₓ'};
+const PPTX_GREEK_RULES:ReadonlyArray<[RegExp,string]>=[
+ [/\\alpha\b/gu,'α'],[/\\beta\b/gu,'β'],[/\\gamma\b/gu,'γ'],[/\\Gamma\b/gu,'Γ'],
+ [/\\delta\b/gu,'δ'],[/\\Delta\b/gu,'Δ'],[/\\varepsilon\b|\\epsilon\b/gu,'ε'],[/\\zeta\b/gu,'ζ'],
+ [/\\eta\b/gu,'η'],[/\\vartheta\b|\\theta\b/gu,'θ'],[/\\Theta\b/gu,'Θ'],[/\\iota\b/gu,'ι'],
+ [/\\kappa\b/gu,'κ'],[/\\lambda\b/gu,'λ'],[/\\Lambda\b/gu,'Λ'],[/\\mu\b/gu,'μ'],
+ [/\\nu\b/gu,'ν'],[/\\xi\b/gu,'ξ'],[/\\Xi\b/gu,'Ξ'],[/\\pi\b/gu,'π'],[/\\Pi\b/gu,'Π'],
+ [/\\varrho\b|\\rho\b/gu,'ρ'],[/\\varsigma\b|\\sigma\b/gu,'σ'],[/\\Sigma\b/gu,'Σ'],
+ [/\\tau\b/gu,'τ'],[/\\upsilon\b/gu,'υ'],[/\\varphi\b|\\phi\b/gu,'φ'],[/\\Phi\b/gu,'Φ'],
+ [/\\chi\b/gu,'χ'],[/\\psi\b/gu,'ψ'],[/\\Psi\b/gu,'Ψ'],[/\\omega\b/gu,'ω'],[/\\Omega\b/gu,'Ω'],
+ [/\\ell\b/gu,'ℓ'],
+];
+const PPTX_OP_RULES:ReadonlyArray<[RegExp,string]>=[
+ [/\\leqslant\b|\\leq?\b/gu,'≤'],[/\\geqslant\b|\\geq?\b/gu,'≥'],[/\\neq?\b/gu,'≠'],
+ [/\\approx\b/gu,'≈'],[/\\equiv\b/gu,'≡'],[/\\thicksim\b|\\sim\b/gu,'~'],
+ [/\\pm\b/gu,'±'],[/\\mp\b/gu,'∓'],[/\\times\b/gu,'×'],[/\\div\b/gu,'÷'],
+ [/\\cdot\b/gu,'·'],[/\\ast\b/gu,'*'],[/\\notin\b/gu,'∉'],[/\\in\b/gu,'∈'],
+ [/\\subseteq\b/gu,'⊆'],[/\\subset\b/gu,'⊂'],
+ [/\\longrightarrow\b|\\rightarrow\b|\\to\b/gu,'→'],[/\\leftarrow\b/gu,'←'],
+ [/\\Leftrightarrow\b|\\leftrightarrow\b/gu,'↔'],[/\\Rightarrow\b/gu,'⇒'],
+ [/\\infty\b/gu,'∞'],[/\\partial\b/gu,'∂'],[/\\nabla\b/gu,'∇'],
+ [/\\sum\b/gu,'∑'],[/\\prod\b/gu,'∏'],[/\\mid\b/gu,'|'],
+ [/\\%/gu,'%'],[/\\‰/gu,'‰'],[/\\_/gu,'_'],
+ [/\\(?:,|;|:|!|quad\b|qquad\b)/gu,' '],
+];
+
+export function texToSlideUnicode(tex:string):string{
+ let out=tex.trim().replace(/\\(?:left|right|[bB]igl|[bB]igr|[bB]ig)\b/gu,'');
+ const wrapperRe=/\\(?:text|mathrm|mathbf|mathit|mathsf|mathcal|operatorname|boldsymbol)\{([^{}]*)\}/gu;
+ while(wrapperRe.test(out)){wrapperRe.lastIndex=0;out=out.replace(wrapperRe,'$1');}
+ for(const [re,rep] of PPTX_GREEK_RULES)out=out.replace(re,rep);
+ out=out.replace(/\\(?:widehat|hat)\{\s*([A-Za-z\u0370-\u03ffℓ])\s*\}/gu,'$1\u0302');
+ out=out.replace(/\\(?:overline|bar)\{\s*([A-Za-z\u0370-\u03ffℓ])\s*\}/gu,'$1\u0304');
+ out=out.replace(/\\(?:widetilde|tilde)\{\s*([A-Za-z\u0370-\u03ffℓ])\s*\}/gu,'$1\u0303');
+ out=out.replace(/\\sqrt\{([^{}]+)\}/gu,(_,inner:string)=>{const t=inner.trim();return /^[A-Za-z0-9\u0370-\u03ff]+$/u.test(t)?`√${t}`:`√(${t})`;});
+ const fracRe=/\\frac\{([^{}]+)\}\{([^{}]+)\}/gu;
+ while(fracRe.test(out)){
+  fracRe.lastIndex=0;
+  out=out.replace(fracRe,(_,a:string,b:string)=>/^[A-Za-z0-9.\u0370-\u03ff]+$/u.test(a.trim())&&/^[A-Za-z0-9.\u0370-\u03ff]+$/u.test(b.trim())?`${a.trim()}/${b.trim()}`:`(${a.trim()})/(${b.trim()})`);
+ }
+ for(const [re,rep] of PPTX_OP_RULES)out=out.replace(re,rep);
+ out=out.replace(/\^\{\s*([0-9+\-=()niT*]+)\s*\}/gu,(_,s:string)=>[...s].map(ch=>PPTX_SUPERSCRIPTS[ch]??ch).join(''));
+ out=out.replace(/\^([0-9+\-=niT*])/gu,(_,ch:string)=>PPTX_SUPERSCRIPTS[ch]??`^${ch}`);
+ out=out.replace(/_\{\s*([0-9+\-=()aehijklmnoprstuvx]+)\s*\}/gu,(_,s:string)=>[...s].map(ch=>PPTX_SUBSCRIPTS[ch]??ch).join(''));
+ out=out.replace(/_\{\s*([^{}]+?)\s*\}/gu,'($1)');
+ out=out.replace(/_([0-9aehijklmnoprstuvx])/gu,(_,ch:string)=>PPTX_SUBSCRIPTS[ch]??`_${ch}`);
+ out=out.replace(/[{}]/gu,'').replace(/\\([A-Za-z]+)/gu,'$1');
+ out=out.replace(/\s*(<=|>=|!=|[=≤≥≠≈<>])\s*/gu,(_,op:string)=>{
+  const mapped=op==='<='?'≤':op==='>='?'≥':op==='!='?'≠':op;
+  return ` ${mapped} `;
+ });
+ return out.replace(/\$/gu,'').replace(/\s+/gu,' ').trim();
+}
+
+export function formatPptxInlineMath(raw:string):string{
+ if(!raw)return '';
+ const displayCleaned=raw.replace(/\$\$([\s\S]+?)\$\$/gu,(_,tex:string)=>texToSlideUnicode(tex));
+ const parts=splitInlineMath(displayCleaned);
+ return parts.map(p=>p.math?texToSlideUnicode(p.text):p.text.replace(/\$/gu,'')).join('');
+}
+
+const STAT_LEADING_SEP_RE=/^[,，;；。:：!！?？、)）\]｝》”’]/u;
+const STAT_P_SIG_RE=/^[pP]\s*(?:[<≤=＜]|&lt;|值\s*[<≤=＜])/u;
+const STAT_TRAILING_DEC_RE=/\d\.\d+%?$/u;
+const STAT_TRAILING_NUM_RE=/\d%?$/u;
+const MEANINGFUL_BOLD_CHAR_RE=/[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u4E00-\u9FFF]/u;
+
+function stripNonStatisticalOrphanDoubleStars(plain:string):string{
+ if(!plain.includes('**'))return plain;
+ let out='',i=0;
+ while(i<plain.length){
+  if(plain[i]!=='*'){out+=plain[i++];continue;}
+  let end=i;while(end<plain.length&&plain[end]==='*')end++;
+  const count=end-i;
+  if(count===2){
+   const before=plain.slice(Math.max(0,i-16),i);
+   const after=plain.slice(end,end+16).trimStart();
+   if(STAT_TRAILING_NUM_RE.test(before)||STAT_P_SIG_RE.test(after)){out+='**';}
+  }else{
+   out+=plain.slice(i,end);
+  }
+  i=end;
+ }
+ return out;
+}
+
+export type CrossMathBoldToken=
+ |{kind:'plain';text:string;bold:boolean}
+ |{kind:'math';tex:string;bold:boolean}
+ |{kind:'cite';text:string;bold:boolean};
+
+type StreamAtom=
+ |{type:'char';ch:string}
+ |{type:'math';tex:string}
+ |{type:'cite';text:string};
+
+/**
+ * State-machine tokenizer tracking balanced `**...**` emphasis across `$...$` inline math
+ * and `[[引:...]]` citation tokens while preserving regression significance stars (`0.362***`, `0.158**`, `**p < 0.01`).
+ */
+export function splitCrossMathBoldTokens(segments:readonly {text:string;cite?:boolean}[]):CrossMathBoldToken[]{
+ const items:StreamAtom[]=[];
+ for(const seg of segments){
+  if(seg.cite){items.push({type:'cite',text:seg.text});continue;}
+  const displayCleaned=seg.text.replace(/\$\$([^\n]+?)\$\$/gu,'$$$1$$');
+  for(const part of splitInlineMath(displayCleaned)){
+   if(part.math)items.push({type:'math',tex:part.text});
+   else for(const ch of part.text)items.push({type:'char',ch});
+  }
+ }
+
+ const plainBefore=(idx:number):string=>{
+  let acc='';
+  for(let k=idx-1;k>=0&&acc.length<16;k--){
+   const it=items[k];
+   if(it.type!=='char'||it.ch==='\n'||it.ch==='\r')break;
+   acc=it.ch+acc;
+  }
+  return acc;
+ };
+ const plainAfter=(idx:number):string=>{
+  let acc='';
+  for(let k=idx;k<items.length&&acc.length<16;k++){
+   const it=items[k];
+   if(it.type!=='char'||it.ch==='\n'||it.ch==='\r')break;
+   acc+=it.ch;
+  }
+  return acc;
+ };
+
+ const rawOut:CrossMathBoldToken[]=[];
+ const pushPlain=(txt:string,bold:boolean)=>{
+  const cleaned=stripNonStatisticalOrphanDoubleStars(txt);
+  if(!cleaned)return;
+  const last=rawOut.at(-1);
+  if(last&&last.kind==='plain'&&last.bold===bold){last.text+=cleaned;return;}
+  rawOut.push({kind:'plain',text:cleaned,bold});
+ };
+ const emitRange=(from:number,to:number,bold:boolean)=>{
+  let buf='';
+  for(let k=from;k<to;k++){
+   const it=items[k];
+   if(it.type==='char'){buf+=it.ch;}
+   else{
+    if(buf){pushPlain(buf,bold);buf='';}
+    if(it.type==='math')rawOut.push({kind:'math',tex:it.tex,bold});
+    else rawOut.push({kind:'cite',text:it.text,bold});
+   }
+  }
+  if(buf)pushPlain(buf,bold);
+ };
+
+ let plainStart=0,i=0;
+ while(i<items.length){
+  const cur=items[i];
+  if(cur.type!=='char'||cur.ch!=='*'){i++;continue;}
+  let starEnd=i;
+  while(starEnd<items.length&&items[starEnd].type==='char'&&(items[starEnd] as {type:'char';ch:string}).ch==='*')starEnd++;
+  const starCount=starEnd-i;
+  if(starCount!==2){i=starEnd;continue;}
+
+  const nextItem=items[i+2];
+  const beforeStr=plainBefore(i);
+  const afterStr=plainAfter(i+2);
+  const invalidOpener=
+   !nextItem||
+   (nextItem.type==='char'&&(/^[\s\r\n]/u.test(nextItem.ch)||STAT_LEADING_SEP_RE.test(nextItem.ch)))||
+   (nextItem.type==='char'&&STAT_P_SIG_RE.test(afterStr))||
+   STAT_TRAILING_DEC_RE.test(beforeStr)||
+   (STAT_TRAILING_NUM_RE.test(beforeStr)&&nextItem.type==='char'&&/^[（(]/u.test(nextItem.ch));
+
+  if(invalidOpener){i+=2;continue;}
+
+  const contentStart=i+2;
+  const maxEnd=Math.min(items.length,contentStart+120);
+  let j=contentStart,matchedClose=-1,hasMeaningful=false;
+
+  while(j<maxEnd){
+   const it=items[j];
+   if(it.type==='char'&&(it.ch==='\r'||it.ch==='\n'))break;
+   if(it.type==='math'||it.type==='cite'){hasMeaningful=true;j++;continue;}
+   if(it.ch==='*'){
+    let closeEnd=j;
+    while(closeEnd<items.length&&items[closeEnd].type==='char'&&(items[closeEnd] as {type:'char';ch:string}).ch==='*')closeEnd++;
+    const cCount=closeEnd-j;
+    if(cCount!==2){
+     const prevBeforeStar=plainBefore(j);
+     if(STAT_TRAILING_NUM_RE.test(prevBeforeStar)){j=closeEnd;continue;}
+     break;
+    }
+    const prevItem=items[j-1];
+    const prevIsWs=prevItem.type==='char'&&/\s/u.test(prevItem.ch);
+    const afterCloseStr=plainAfter(closeEnd);
+    if(!prevIsWs&&hasMeaningful&&!STAT_P_SIG_RE.test(afterCloseStr)){
+     matchedClose=j;
+    }
+    break;
+   }
+   if(MEANINGFUL_BOLD_CHAR_RE.test(it.ch))hasMeaningful=true;
+   j++;
+  }
+
+  if(matchedClose!==-1){
+   if(i>plainStart)emitRange(plainStart,i,false);
+   emitRange(contentStart,matchedClose,true);
+   i=matchedClose+2;
+   plainStart=i;
+  }else{
+   i+=2;
+  }
+ }
+ if(plainStart<items.length)emitRange(plainStart,items.length,false);
+ return rawOut;
+}
+
+export function buildPptxRichSpans(rawText:string):{text:string;bold:boolean}[]{
+ const normalized=normalizePaperProse(rawText);
+ const tokens=splitCrossMathBoldTokens([{text:normalized}]);
+ const spans:{text:string;bold:boolean}[]=[];
+ const append=(txt:string,bold:boolean)=>{
+  if(!txt)return;
+  const last=spans.at(-1);
+  if(last&&last.bold===bold){last.text+=txt;return;}
+  spans.push({text:txt,bold});
+ };
+ for(const tok of tokens){
+  if(tok.kind==='math')append(texToSlideUnicode(tok.tex),tok.bold);
+  else append(tok.text.replace(/\$/gu,''),tok.bold);
+ }
+ return spans;
+}
 /**
  * Characters that Word, under the East Asian font hint Chinese text carries, would set in the Chinese face although they
  * belong to Latin type: accented letters, Greek, superscripts, °, ±, ×, ÷, the en dash, the minus and comparison signs.
@@ -98,38 +331,250 @@ export function textRuns(TextRun:typeof import('docx').TextRun,text:string,run:R
  const font=run.font&&typeof run.font==='object'?run.font:{};
  return fontSegments(text).map(s=>new TextRun({...run,text:s.text,...(s.latin?{font:{...font,eastAsia:'Times New Roman',hint:'default'}}:{})}));
 }
-/** Text runs with figure references resolved, citations as superscript marks, `**…**` scan anchors bolded, and `$…$` turned into inline equations. */
+/** Text runs with figure references resolved, citations as superscript marks, `**…**` scan anchors bolded (including across `$…$`), and `$…$` turned into inline equations. */
 export async function richRuns(text:string,ctx:WordContext,run:Record<string,unknown>={}){
- const {TextRun}=await import('docx');const {texToOmml}=await import('./omml.ts');
+ const {TextRun}=await import('docx');const {texProblem,texToOmml}=await import('./omml.ts');
  resolveReferences(text,ctx.labels,ctx.where,ctx.citations);
- // Plain text and resolved figure references stay one run; only a citation mark breaks it, to be set as a superscript.
  const groups:{text:string;cite?:boolean}[]=[];
  for(const segment of referenceSegments(text,ctx.labels,ctx.citations)){const last=groups.at(-1);if(last&&!last.cite&&!segment.cite)last.text+=segment.text;else groups.push({text:segment.text,cite:segment.cite});}
- return groups.flatMap(segment=>segment.cite?[new TextRun({...run,text:segment.text,superScript:true})]:splitInlineMath(segment.text).flatMap(part=>{
-  if(!part.math){
-   const spans=splitInlineBold(normalizePaperProse(part.text));
-   if(!spans.length)return textRuns(TextRun,'',run);
-   return spans.flatMap(span=>textRuns(TextRun,span.text,span.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run));
+ const normalizedGroups=groups.map(g=>g.cite?g:{text:normalizePaperProse(g.text)});
+ const tokens=splitCrossMathBoldTokens(normalizedGroups);
+ if(!tokens.length)return textRuns(TextRun,'',run);
+ return tokens.flatMap(tok=>{
+  if(tok.kind==='cite'){
+   return [new TextRun({...run,...(tok.bold?{bold:true}:{}),text:tok.text,superScript:true})];
   }
-  ctx.math.push({omml:texToOmml(part.text,false),display:false});
-  return new TextRun({...run,text:mathPlaceholder(ctx.math.length-1)});
- }));
+  if(tok.kind==='math'){
+   if(texProblem(tok.tex)!==null){
+    return textRuns(TextRun,texToSlideUnicode(tok.tex),tok.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run);
+   }
+   ctx.math.push({omml:texToOmml(tok.tex,false),display:false});
+   return [new TextRun({...run,...(tok.bold?{bold:true}:{}),text:mathPlaceholder(ctx.math.length-1)})];
+  }
+  return textRuns(TextRun,tok.text,tok.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run);
+ });
 }
-/** Caption runs: resolves references, bolds `**…**` anchors, and typesets valid `$…$` inline equations, stripping unsupported `$` cleanly. */
+/** Caption runs: resolves references, bolds `**…**` anchors (including across `$…$`), and typesets valid `$…$` inline equations, stripping unsupported `$` cleanly. */
 async function captionRuns(text:string,ctx:WordContext,run:Record<string,unknown>={}){
  const {TextRun}=await import('docx');const {texProblem,texToOmml}=await import('./omml.ts');
  resolveReferences(text,ctx.labels,ctx.where,ctx.citations);
  const groups:{text:string;cite?:boolean}[]=[];
  for(const segment of referenceSegments(text,ctx.labels,ctx.citations)){const last=groups.at(-1);if(last&&!last.cite&&!segment.cite)last.text+=segment.text;else groups.push({text:segment.text,cite:segment.cite});}
- return groups.flatMap(segment=>segment.cite?[new TextRun({...run,text:segment.text,superScript:true})]:splitInlineMath(segment.text).flatMap(part=>{
-  if(!part.math||texProblem(part.text)!==null){
-   const spans=splitInlineBold(normalizeAcademicPunctuation(part.text));
-   if(!spans.length)return textRuns(TextRun,'',run);
-   return spans.flatMap(span=>textRuns(TextRun,span.text,span.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run));
+ const normalizedGroups=groups.map(g=>g.cite?g:{text:normalizeAcademicPunctuation(g.text)});
+ const tokens=splitCrossMathBoldTokens(normalizedGroups);
+ if(!tokens.length)return textRuns(TextRun,'',run);
+ return tokens.flatMap(tok=>{
+  if(tok.kind==='cite'){
+   return [new TextRun({...run,...(tok.bold?{bold:true}:{}),text:tok.text,superScript:true})];
   }
-  ctx.math.push({omml:texToOmml(part.text,false),display:false});
-  return new TextRun({...run,text:mathPlaceholder(ctx.math.length-1)});
+  if(tok.kind==='math'){
+   if(texProblem(tok.tex)!==null){
+    return textRuns(TextRun,texToSlideUnicode(tok.tex),tok.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run);
+   }
+   ctx.math.push({omml:texToOmml(tok.tex,false),display:false});
+   return [new TextRun({...run,...(tok.bold?{bold:true}:{}),text:mathPlaceholder(ctx.math.length-1)})];
+  }
+  return textRuns(TextRun,tok.text,tok.bold?{font:BOLD_BODY_FONT,...run,bold:true}:run);
+ });
+}
+
+export type GfmColAlignment='left'|'center'|'right'|null;
+export type MarkdownFlowSegment=
+ |{kind:'line';line:string;lineIndex:number}
+ |{kind:'heading';level:2|3|4;text:string;lineIndex:number}
+ |{kind:'table';headers:string[];alignments:GfmColAlignment[];rows:string[][];startLineIndex:number;endLineIndex:number};
+
+export function splitGfmTableRowCells(rawLine:string):string[]{
+ let s=rawLine.trim();
+ if(s.startsWith('|'))s=s.slice(1);
+ if(s.endsWith('|')&&!s.endsWith('\\|'))s=s.slice(0,-1);
+ const cells:string[]=[];
+ let buf='',inMath=false;
+ for(let i=0;i<s.length;i++){
+  const ch=s[i];
+  if(ch==='\\'&&i+1<s.length){
+   const nx=s[i+1];
+   if(nx==='|'){buf+='|';i++;continue;}
+   buf+=ch+nx;i++;continue;
+  }
+  if(ch==='$'){inMath=!inMath;buf+=ch;continue;}
+  if(ch==='|'&&!inMath){cells.push(buf.trim());buf='';continue;}
+  buf+=ch;
+ }
+ cells.push(buf.trim());
+ return cells;
+}
+
+function parseGfmDelimiterAlignments(rawLine:string,expectedCols:number):GfmColAlignment[]|null{
+ const trimmed=rawLine.trim();
+ if(!trimmed.includes('|'))return null;
+ const cells=splitGfmTableRowCells(trimmed);
+ if(cells.length!==expectedCols||(expectedCols<2&&!/^\|.*\|$/u.test(trimmed)))return null;
+ if(!cells.every(c=>/^:?-{2,}:?$/u.test(c)))return null;
+ return cells.map(c=>c.startsWith(':')&&c.endsWith(':')?'center':c.endsWith(':')?'right':c.startsWith(':')?'left':null);
+}
+
+export function parseMarkdownFlowSegments(rawLines:readonly string[]):MarkdownFlowSegment[]{
+ const out:MarkdownFlowSegment[]=[];
+ const hasMarkdownStructure=rawLines.some((l,idx)=>{
+  const t=l.trim();
+  if(/^#{1,4}\s+\S/u.test(t))return true;
+  if(!t.includes('|')||idx+1>=rawLines.length)return false;
+  const hCells=splitGfmTableRowCells(t);
+  return hCells.length>=1&&parseGfmDelimiterAlignments(rawLines[idx+1],hCells.length)!==null;
+ });
+
+ let i=0;
+ while(i<rawLines.length){
+  const line=rawLines[i];
+  const trimmed=line.trim();
+
+  if(!trimmed){
+   if(!hasMarkdownStructure)out.push({kind:'line',line,lineIndex:i});
+   i++;
+   continue;
+  }
+
+  const headingMatch=/^\s*(#{1,4})\s+(.+?)\s*#*$/u.exec(line);
+  if(headingMatch){
+   const hashes=headingMatch[1].length;
+   const level=(hashes<=2?2:hashes===3?3:4) as 2|3|4;
+   out.push({kind:'heading',level,text:headingMatch[2].trim(),lineIndex:i});
+   i++;
+   continue;
+  }
+
+  if(trimmed.includes('|')&&i+1<rawLines.length){
+   const headerCells=splitGfmTableRowCells(trimmed);
+   const alignments=headerCells.length>=1?parseGfmDelimiterAlignments(rawLines[i+1],headerCells.length):null;
+   if(alignments&&headerCells.some(c=>c.length>0)){
+    const colCount=headerCells.length;
+    const dataRows:string[][]=[];
+    let k=i+2;
+    while(k<rawLines.length){
+     const rowTrim=rawLines[k].trim();
+     if(!rowTrim||/^#{1,6}\s+/u.test(rowTrim))break;
+     if(!rowTrim.includes('|'))break;
+     if(!rowTrim.startsWith('|')&&splitGfmTableRowCells(rowTrim).length!==colCount)break;
+     if(parseGfmDelimiterAlignments(rowTrim,colCount)!==null){k++;continue;}
+     const rawCells=splitGfmTableRowCells(rowTrim);
+     const normalizedRow=
+      rawCells.length===colCount
+       ?rawCells
+       :rawCells.length<colCount
+        ?[...rawCells,...Array.from({length:colCount-rawCells.length},()=>'')]
+        :[...rawCells.slice(0,colCount-1),rawCells.slice(colCount-1).join(' ｜ ')];
+     dataRows.push(normalizedRow);
+     k++;
+    }
+    out.push({
+     kind:'table',
+     headers:headerCells,
+     alignments,
+     rows:dataRows,
+     startLineIndex:i,
+     endLineIndex:k-1,
+    });
+    i=k;
+    continue;
+   }
+  }
+
+  out.push({kind:'line',line,lineIndex:i});
+  i++;
+ }
+ return out;
+}
+
+export async function buildMarkdownBooktabsWordTable(
+ seg:Extract<MarkdownFlowSegment,{kind:'table'}>,
+ ctx:WordContext,
+){
+ const {Table,TableRow,TableCell,Paragraph,AlignmentType,BorderStyle,WidthType,VerticalAlign}=await import('docx');
+ const cols=seg.headers.length;
+ const wideTable=cols>=6;
+ const tableLike={headers:seg.headers,rows:seg.rows,note:''};
+ const numericCol=seg.headers.map((_,c)=>isShortNumericColumn(tableLike,c));
+ const proseCol=seg.headers.map((_,c)=>isLongProseColumn(tableLike,c));
+ const weights=columnWeights(tableLike);
+ const totalWeight=weights.reduce((a,v)=>a+v,0)||cols;
+ const minColWidth=Math.max(420,Math.min(620,Math.floor(TEXT_WIDTH.twips/Math.max(cols,1)*0.55)));
+ const widths=weights.map((w,c)=>{
+  const raw=Math.round(TEXT_WIDTH.twips*w/totalWeight);
+  return numericCol[c]?Math.max(minColWidth,raw):Math.max(420,raw);
+ });
+ const sumW=widths.reduce((a,v)=>a+v,0);
+ if(sumW!==TEXT_WIDTH.twips){
+  const flexIdx=widths.reduce((best,w,idx)=>(!numericCol[idx]&&w>widths[best]?idx:w>widths[best]?idx:best),0);
+  widths[flexIdx]=Math.max(380,widths[flexIdx]+(TEXT_WIDTH.twips-sumW));
+ }
+
+ const cellMargins=wideTable?{top:36,bottom:36,left:42,right:42}:{top:48,bottom:48,left:64,right:64};
+ const cellRunBase=wideTable?{size:18,sizeComplexScript:18}:{size:21,sizeComplexScript:21};
+ const none={style:BorderStyle.NONE,size:0,color:'FFFFFF'};
+ const rule=(sz:number)=>({style:BorderStyle.SINGLE,size:sz,color:'000000'});
+
+ const allRows=[seg.headers,...seg.rows];
+ const small=allRows.length<=16;
+ const wordRows=await Promise.all(allRows.map(async(row,rowIdx)=>{
+  const isHeader=rowIdx===0;
+  const isLast=rowIdx===allRows.length-1;
+  const cells=await Promise.all(row.map(async(cellText,colIdx)=>{
+   const explicitAlign=seg.alignments[colIdx];
+   const alignment=isHeader
+    ?AlignmentType.CENTER
+    :explicitAlign==='left'
+     ?AlignmentType.LEFT
+     :explicitAlign==='right'
+      ?AlignmentType.RIGHT
+      :explicitAlign==='center'
+       ?AlignmentType.CENTER
+       :proseCol[colIdx]
+        ?AlignmentType.LEFT
+        :AlignmentType.CENTER;
+   const runs=await richRuns(cellText,ctx,{...cellRunBase,...(isHeader?{bold:true}:{})});
+   return new TableCell({
+    width:{size:widths[colIdx],type:WidthType.DXA},
+    margins:cellMargins,
+    verticalAlign:VerticalAlign.CENTER,
+    borders:{
+     top:isHeader?rule(12):none,
+     bottom:isHeader?(isLast?rule(12):rule(6)):isLast?rule(12):none,
+     left:none,
+     right:none,
+    },
+    children:[
+     new Paragraph({
+      style:'ReportTableText',
+      alignment,
+      keepNext:small?rowIdx<allRows.length-1:isHeader,
+      keepLines:true,
+      children:runs,
+     }),
+    ],
+   });
+  }));
+  return new TableRow({
+   tableHeader:isHeader,
+   cantSplit:true,
+   children:cells,
+  });
  }));
+
+ return new Table({
+  width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},
+  columnWidths:widths,
+  margins:cellMargins,
+  rows:wordRows,
+  borders:{
+   top:none,
+   bottom:none,
+   left:none,
+   right:none,
+   insideHorizontal:none,
+   insideVertical:none,
+  },
+ });
 }
 /** Swaps every math placeholder run in document.xml for its equation. */
 export function insertMath(documentXml:string,math:readonly MathSlot[]):string{
@@ -175,11 +620,21 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
   if(b.kind!=='chart'&&b.kind!=='table'){
    const style=b.kind==='citation'?'ReportReference':'Normal';
    const isBodySection=ownerSection?reportPart(ownerSection.title)==='body':true;
-   for(const line of splitBlockLines(b.text)){
-    const kw=b.kind==='paragraph'?(isAbstract||/^关键词[:：]/u.test(line.trimStart()))?/^(关键词[:：])\s*/u.exec(line.trimStart()):null:null;
-    const cleanedLine=b.kind==='paragraph'&&isBodySection&&!kw&&!/写作提示/u.test(line)?smoothBodyMethodLead(line):line;
-    const runs=kw?[new TextRun({text:kw[1],bold:true,font:{ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia:'黑体',cs:'Times New Roman',hint:'eastAsia'}}),...await richRuns(line.trimStart().slice(kw[0].length),ctx)]:await richRuns(cleanedLine,ctx);
-    out.push(new Paragraph({style,children:runs}));
+   const rawLines=b.text.split(/\r\n|\r|\n/);
+   const flow=b.kind==='paragraph'?parseMarkdownFlowSegments(rawLines):splitBlockLines(b.text).map((line,lineIndex)=>({kind:'line' as const,line,lineIndex}));
+   const effectiveFlow=flow.length?flow:[{kind:'line' as const,line:rawLines[0]??'',lineIndex:0}];
+   for(const seg of effectiveFlow){
+    if(seg.kind==='heading'){
+     out.push(new Paragraph({style:`Heading${seg.level}`,keepNext:true,keepLines:true,children:await richRuns(seg.text,ctx)}));
+    }else if(seg.kind==='table'){
+     out.push(await buildMarkdownBooktabsWordTable(seg,ctx));
+    }else{
+     const line=seg.line;
+     const kw=b.kind==='paragraph'?(isAbstract||/^关键词[:：]/u.test(line.trimStart()))?/^(关键词[:：])\s*/u.exec(line.trimStart()):null:null;
+     const cleanedLine=b.kind==='paragraph'&&isBodySection&&!kw&&!/写作提示/u.test(line)?smoothBodyMethodLead(line):line;
+     const runs=kw?[new TextRun({text:kw[1],bold:true,font:{ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia:'黑体',cs:'Times New Roman',hint:'eastAsia'}}),...await richRuns(line.trimStart().slice(kw[0].length),ctx)]:await richRuns(cleanedLine,ctx);
+     out.push(new Paragraph({style,children:runs}));
+    }
    }
    continue;
   }
@@ -267,8 +722,9 @@ async function addSvgFigure(slide:PptxGenJS.Slide,svg:string,box:{x:number;y:num
 export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,objects:SlideObject[],c:EditorContent,renderSvg:SvgPreviewRenderer=preview,altMap?:Map<string,string>){
  const evidence=new Map<string,ResultSnapshot>();
  const figureNotes=new Set<string>();
+ const plainPptText=(v:string)=>buildPptxRichSpans(v).map(s=>s.text).join('');
  for(const o of objects){const box={x:o.x/100*13.333333,y:o.y/100*7.5,w:o.width/100*13.333333,h:o.height/100*7.5,rotate:o.rotation,objectName:o.id};
-  if(o.kind==='text'){const cleanText=normalizePaperProse(o.text),spans=splitInlineBold(cleanText),hasBold=spans.some(s=>s.bold),visibleText=hasBold?spans.map(s=>s.text).join(''):cleanText;fitText(visibleText,box.w,box.h,o.fontSize);const snippet=oneLine(visibleText.replace(/\s+/gu,' '),3.2,14);altMap?.set(o.id,sanitizeExportAltText(snippet?`幻灯片文本“${snippet}”`:'幻灯片文本内容块','幻灯片文本内容块'));const textArg=hasBold?spans.map(s=>({text:s.text,options:{bold:Boolean(o.bold||s.bold)}})):cleanText;slide.addText(textArg,{...box,fontFace:'Microsoft YaHei',lang:'zh-CN',fontSize:o.fontSize,color:o.color.slice(1),align:o.align,bold:o.bold??false,valign:'top',margin:0,transparency:(1-o.opacity)*100});}
+  if(o.kind==='text'){const rawLines=o.text.split(/\r?\n/),lineSpanMatrix=rawLines.map(l=>buildPptxRichSpans(l)),hasBold=lineSpanMatrix.some(ls=>ls.some(s=>s.bold)),visibleText=lineSpanMatrix.map(ls=>ls.map(s=>s.text).join('')).join('\n');fitText(visibleText,box.w,box.h,o.fontSize);const snippet=oneLine(visibleText.replace(/\s+/gu,' '),3.2,14);altMap?.set(o.id,sanitizeExportAltText(snippet?`幻灯片文本“${snippet}”`:'幻灯片文本内容块','幻灯片文本内容块'));const textArg=hasBold?lineSpanMatrix.flatMap((ls,lIdx)=>{const isLastLine=lIdx===lineSpanMatrix.length-1;if(!ls.length)return [{text:'',options:{bold:Boolean(o.bold),...(isLastLine?{}:{breakLine:true})}}];return ls.map((s,sIdx)=>({text:s.text,options:{bold:Boolean(o.bold||s.bold),...(!isLastLine&&sIdx===ls.length-1?{breakLine:true}:{})}}));}):visibleText;slide.addText(textArg,{...box,fontFace:'Microsoft YaHei',lang:'zh-CN',fontSize:o.fontSize,color:o.color.slice(1),align:o.align,bold:o.bold??false,valign:'top',margin:0,transparency:(1-o.opacity)*100});}
   else if(o.kind==='shape'){altMap?.set(o.id,'幻灯片版式分隔与强调图形');slide.addShape(pptx.ShapeType[o.shape],{...box,line:{color:o.color.slice(1),transparency:(1-o.opacity)*100,width:1},fill:{color:o.color.slice(1),transparency:(1-o.opacity)*100}});}
   else if(o.kind==='vector'){
    const scale=Math.min(box.w/320,box.h/240),dx=box.x+(box.w-320*scale)/2,dy=box.y+(box.h-240*scale)/2,angle=o.rotation*Math.PI/180,cx=box.x+box.w/2,cy=box.y+box.h/2;
@@ -281,34 +737,34 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
    });
   }
   else{if(o.rotation!==0||o.opacity!==1)throw Error('原生图表和表格暂不支持旋转或透明度，请恢复为 0° 和完全不透明。');const sourceResult=resultFor(c.quality,o.evidenceId),figure=o.figureId?figureFor(c,o.figureId,o.evidenceId):null;const r=figure?.kind==='table'?{...sourceResult,...figure.table}:sourceResult;evidence.set(sourceResult.id,sourceResult);
-   if(figure&&((o.kind==='table')!==(figure.kind==='table')))throw Error('图形与对象类型不一致，请重新选择。');if(figure?.note)figureNotes.add(normalizeAcademicPunctuation(`关于“${figure.title}”，${figure.note}`));
+   if(figure&&((o.kind==='table')!==(figure.kind==='table')))throw Error('图形与对象类型不一致，请重新选择。');if(figure?.note)figureNotes.add(plainPptText(normalizeAcademicPunctuation(`关于“${figure.title}”，${figure.note}`)));
    if(figure)assertFormalFigureCapacity(figure);
    if(o.kind==='chart'&&figure){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
-    const figAlt=sanitizeExportAltText(`统计图表“${figure.title}”，有效样本 n=${figure.n}`,'统计图表');altMap?.set(o.id,figAlt);
+    const figAlt=sanitizeExportAltText(`统计图表“${plainPptText(figure.title)}”，有效样本 n=${figure.n}`,'统计图表');altMap?.set(o.id,figAlt);
     const palette=projectPalette(c.visualStyle??defaultProjectVisualStyle()),native=['bar','horizontal_bar','grouped_bar','percent_stacked'].includes(figure.kind)&&figure.series.every(s=>s.values.every(v=>v!==null));
-    if(native){const series=figure.kind==='percent_stacked'?percentSeries(figure):figure.series;const format=figure.kind==='percent_stacked'?'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'')+'"%"':'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'');const cleanLabels=figure.labels.map(normalizeAcademicPunctuation);
-     slide.addChart(pptx.ChartType.bar,series.map(s=>({name:normalizeAcademicPunctuation(s.name),labels:cleanLabels,values:s.values as number[]})),{...box,h:box.h-.4,altText:figAlt,barDir:figure.kind==='horizontal_bar'?'bar':'col',barGrouping:figure.kind==='percent_stacked'?'stacked':'clustered',showLegend:series.length>1,showValue:figure.style.showLabels,showTitle:false,chartColors:palette.colors.map(color=>color.slice(1)),catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:16,valAxisLabelFontSize:16,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:'263D4D',legendFontSize:16,dataLabelFormatCode:format,dataLabelPosition:figure.kind==='percent_stacked'?'ctr':'outEnd',catAxisLabelPos:'low',valAxisLabelFormatCode:figure.kind==='percent_stacked'?'0"%"':undefined,valAxisMinVal:figure.kind==='percent_stacked'?0:undefined,valAxisMaxVal:figure.kind==='percent_stacked'?100:undefined,catAxisTitle:figure.xLabel?normalizeAcademicPunctuation(figure.xLabel):figure.xLabel,valAxisTitle:figure.yLabel?normalizeAcademicPunctuation(figure.yLabel):figure.yLabel,catAxisLineShow:figure.style.showBorder,valAxisLineShow:figure.style.showBorder,valGridLine:{style:figure.style.showGrid?'solid':'none',color:'E4E9EC',size:1}});
+    if(native){const series=figure.kind==='percent_stacked'?percentSeries(figure):figure.series;const format=figure.kind==='percent_stacked'?'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'')+'"%"':'0'+(figure.style.decimals?'.'+'0'.repeat(figure.style.decimals):'');const cleanLabels=figure.labels.map(l=>plainPptText(normalizeAcademicPunctuation(l)));
+     slide.addChart(pptx.ChartType.bar,series.map(s=>({name:plainPptText(normalizeAcademicPunctuation(s.name)),labels:cleanLabels,values:s.values as number[]})),{...box,h:box.h-.4,altText:figAlt,barDir:figure.kind==='horizontal_bar'?'bar':'col',barGrouping:figure.kind==='percent_stacked'?'stacked':'clustered',showLegend:series.length>1,showValue:figure.style.showLabels,showTitle:false,chartColors:palette.colors.map(color=>color.slice(1)),catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:16,valAxisLabelFontSize:16,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:'263D4D',legendFontSize:16,dataLabelFormatCode:format,dataLabelPosition:figure.kind==='percent_stacked'?'ctr':'outEnd',catAxisLabelPos:'low',valAxisLabelFormatCode:figure.kind==='percent_stacked'?'0"%"':undefined,valAxisMinVal:figure.kind==='percent_stacked'?0:undefined,valAxisMaxVal:figure.kind==='percent_stacked'?100:undefined,catAxisTitle:figure.xLabel?plainPptText(normalizeAcademicPunctuation(figure.xLabel)):figure.xLabel,valAxisTitle:figure.yLabel?plainPptText(normalizeAcademicPunctuation(figure.yLabel)):figure.yLabel,catAxisLineShow:figure.style.showBorder,valAxisLineShow:figure.style.showBorder,valGridLine:{style:figure.style.showGrid?'solid':'none',color:'E4E9EC',size:1}});
     }else await addSvgFigure(slide,reportFigureSVG(figure,c.visualStyle??defaultProjectVisualStyle()),{...box,h:box.h-.4},renderSvg,figAlt);
    }
    else if(o.kind==='chart'&&c.illustrations?.some(x=>x.resultId===sourceResult.id)){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
     const ill=c.illustrations.find(x=>x.resultId===sourceResult.id)!;
-    const illAlt=sanitizeExportAltText(`统计配图“${r.title}”，有效样本 n=${r.n}，${ill.note.replace(/[：:]/gu,'，')}`,'统计配图');altMap?.set(o.id,illAlt);
+    const illAlt=sanitizeExportAltText(`统计配图“${plainPptText(r.title)}”，有效样本 n=${r.n}，${ill.note.replace(/[：:]/gu,'，')}`,'统计配图');altMap?.set(o.id,illAlt);
     slide.addImage({...box,h:box.h-.4,data:sectionIllustrationDataUrl(ill),altText:illAlt});
    }
    else if(o.kind==='chart'&&(await import('./method-figures.ts')).carriesFigure(r)){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
-    const methodAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计图“${r.title}”`:r.method==='ahp'?`层次分析权重图“${r.title}”（${r.n} 项准则）`:`统计图表“${r.title}”，数据源自${r.sourceName}，有效样本 n=${r.n}`,'统计矢量图表');altMap?.set(o.id,methodAlt);
+    const methodAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计图“${plainPptText(r.title)}”`:r.method==='ahp'?`层次分析权重图“${plainPptText(r.title)}”（${r.n} 项准则）`:`统计图表“${plainPptText(r.title)}”，数据源自${r.sourceName}，有效样本 n=${r.n}`,'统计矢量图表');altMap?.set(o.id,methodAlt);
     const {figureSVG}=await import('./report-figures.ts');
     await addSvgFigure(slide,await figureSVG(r,o.valueColumn,c.figurePalette??(/^#[0-9a-fA-F]{6}$/.test(o.color)?o.color:'#2F6B4F')),{...box,h:box.h-.4},renderSvg,methodAlt);
    }
    else if(o.kind==='chart'&&!(await import('./method-figures.ts')).canChart(r))throw Error(`“${normalizeAcademicPunctuation(r.title)}”没有可画的图，请在幻灯片中改用表格。`);
-   else if(o.kind==='chart'){const {labels,values}=chartData(r,o.valueColumn);if(o.chartType==='pie'&&(values.some(v=>v<0)||values.reduce((a,b)=>a+b,0)<=0))throw Error('饼图需要非负且总和大于零的数值。');if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');const chartAlt=sanitizeExportAltText(`统计图表“${r.title}”，数据源自${r.sourceName}，有效样本 n=${r.n}（共 ${r.total}）`,'统计图表');altMap?.set(o.id,chartAlt);const categoryColors=c.figurePalette?(await import('./report-figures.ts')).categoryColors:null;slide.addChart(pptx.ChartType[o.chartType],[{name:normalizeAcademicPunctuation(r.headers[o.valueColumn]),labels:labels.map(normalizeAcademicPunctuation),values}],{...box,h:box.h-.4,altText:chartAlt,barDir:'col',showLegend:o.chartType==='pie',showValue:true,showTitle:false,chartColors:c.figurePalette&&categoryColors?categoryColors(c.figurePalette,5,false).map(h=>h.slice(1)):[o.color.slice(1),'4C83A8','78A8B9','B6CED6','E0EBEE'],catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:14,valAxisLabelFontSize:14,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:o.chartType==='bar'?'FFFFFF':'243849',legendFontSize:16,dataLabelFormatCode:chartNumberFormat(values),dataLabelPosition:o.chartType==='bar'?'ctr':o.chartType==='line'?'t':'bestFit',catAxisLabelPos:'low'});}
+   else if(o.kind==='chart'){const {labels,values}=chartData(r,o.valueColumn);if(o.chartType==='pie'&&(values.some(v=>v<0)||values.reduce((a,b)=>a+b,0)<=0))throw Error('饼图需要非负且总和大于零的数值。');if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');const chartAlt=sanitizeExportAltText(`统计图表“${plainPptText(r.title)}”，数据源自${r.sourceName}，有效样本 n=${r.n}（共 ${r.total}）`,'统计图表');altMap?.set(o.id,chartAlt);const categoryColors=c.figurePalette?(await import('./report-figures.ts')).categoryColors:null;slide.addChart(pptx.ChartType[o.chartType],[{name:plainPptText(normalizeAcademicPunctuation(r.headers[o.valueColumn])),labels:labels.map(l=>plainPptText(normalizeAcademicPunctuation(l))),values}],{...box,h:box.h-.4,altText:chartAlt,barDir:'col',showLegend:o.chartType==='pie',showValue:true,showTitle:false,chartColors:c.figurePalette&&categoryColors?categoryColors(c.figurePalette,5,false).map(h=>h.slice(1)):[o.color.slice(1),'4C83A8','78A8B9','B6CED6','E0EBEE'],catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:14,valAxisLabelFontSize:14,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:o.chartType==='bar'?'FFFFFF':'243849',legendFontSize:16,dataLabelFormatCode:chartNumberFormat(values),dataLabelPosition:o.chartType==='bar'?'ctr':o.chartType==='line'?'t':'bestFit',catAxisLabelPos:'low'});}
    else {
     assertTableRows(r);
-    const tblAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计三线表“${r.title}”`:`统计三线表“${r.title}”，共 ${r.rows.length} 行数据，有效样本 n=${r.n}`,'统计数据表');altMap?.set(o.id,tblAlt);
-    const rows=[r.headers,...r.rows].map(row=>row.map(cell=>normalizeAcademicPunctuation(figureCell(cell,figure))));
+    const tblAlt=sanitizeExportAltText(r.method==='sampling-frame'?`抽样设计三线表“${plainPptText(r.title)}”`:`统计三线表“${plainPptText(r.title)}”，共 ${r.rows.length} 行数据，有效样本 n=${r.n}`,'统计数据表');altMap?.set(o.id,tblAlt);
+    const rows=[r.headers,...r.rows].map(row=>row.map(cell=>plainPptText(normalizeAcademicPunctuation(figureCell(cell,figure)))));
     const fs=Math.max(14,o.fontSize), cellWidth=box.w/r.headers.length-.1;
     const rowH=rows.map(row=>Math.max(fs*1.45,Math.max(...row.map(cell=>textLines(cell,cellWidth,fs)))*fs*1.22+4)/72);
     if(rows.length>15||r.headers.length>8||cellWidth<=0||rowH.reduce((sum,height)=>sum+height,0)>box.h-.35)throw Error('表格容量超出幻灯片，请分拆表格或扩大对象。');
@@ -318,7 +774,7 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
       border:[i===0?rule(1.5):none,none,i===0?rule(.75):i===rows.length-1?rule(1.5):none,none] as [PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps]}})));
     slide.addTable(cells,{...box,h:box.h-.35,fontSize:fs,fontFace:'Microsoft YaHei',color:o.color.slice(1),align:'center',valign:'middle',margin:2,autoPage:false,rowH,border:none});
    }
-   const caption=oneLine(r.method==='sampling-frame'?`${normalizeAcademicPunctuation(r.title)} · 本研究抽样设计`:r.method==='ahp'?`${normalizeAcademicPunctuation(r.title)} · ${normalizeAcademicPunctuation(r.sourceName)}`:`n=${r.n} / ${r.total} · ${normalizeAcademicPunctuation(r.sourceName)}`,box.w,13);fitText(caption,box.w,.27,13);
+   const caption=oneLine(plainPptText(r.method==='sampling-frame'?`${normalizeAcademicPunctuation(r.title)} · 本研究抽样设计`:r.method==='ahp'?`${normalizeAcademicPunctuation(r.title)} · ${normalizeAcademicPunctuation(r.sourceName)}`:`n=${r.n} / ${r.total} · ${normalizeAcademicPunctuation(r.sourceName)}`),box.w,13);fitText(caption,box.w,.27,13);
    const capName=`${o.id}.caption`;altMap?.set(capName,sanitizeExportAltText(`图表题注“${caption}”`,'幻灯片图表题注'));
    slide.addText(caption,{objectName:capName,x:box.x,y:box.y+box.h-.28,w:box.w,h:.27,fontFace:'Microsoft YaHei',fontSize:13,color:'64748B',margin:0});
   }

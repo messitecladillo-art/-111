@@ -19456,3 +19456,2186 @@ def test_wave46_hundred_forty_four_permanent_ci_guards_and_sub635kb_preflight_lo
     assert len(self_bytes) >= 840000
     only_tok = "@pytest.mark." + "only"
     assert only_tok not in self_bytes.decode("utf-8")
+
+
+# ==============================================================================
+# Wave 47 (Phase 66): 149/149 Permanent CI Guardrails (63 FE + 86 BE),
+# Polymorphic Study-Plan DSL & DPP Anti-Collision (`POST /api/topics/diversity-plan`),
+# McArdle-McDonald RAM-SEM Vector/Stata/lavaan Verifier, Sampling-Frame Coherence,
+# Six Domain Signature Models & Cover-Frame Design System Cross-Stack Parity
+# (+40 -> 917 collected tests)
+# ==============================================================================
+
+WAVE47_EXPECTED_63_FRONTEND_SUITES: tuple[str, ...] = (
+    *WAVE46_EXPECTED_60_FRONTEND_SUITES,
+    "polymorphic-study-dsl-and-dehomogenization-guard.test.mjs",
+    "ram-sem-and-signature-models-guard.test.mjs",
+    "cover-frame-design-system-guard.test.mjs",
+)
+
+WAVE47_EXPECTED_86_BACKEND_SUITES: tuple[str, ...] = (
+    *WAVE46_EXPECTED_84_BACKEND_SUITES,
+    "test_study_diversity_and_dpp_anticollision_guard.py",
+    "test_ram_sem_and_signature_models_guard.py",
+)
+
+WAVE47_NEW_5_PERMANENT_GUARDS: tuple[tuple[str, str], ...] = (
+    ("frontend", "polymorphic-study-dsl-and-dehomogenization-guard.test.mjs"),
+    ("frontend", "ram-sem-and-signature-models-guard.test.mjs"),
+    ("frontend", "cover-frame-design-system-guard.test.mjs"),
+    ("backend", "test_study_diversity_and_dpp_anticollision_guard.py"),
+    ("backend", "test_ram_sem_and_signature_models_guard.py"),
+)
+
+WAVE47_SIX_CANONICAL_TOPICS: tuple[tuple[str, str], ...] = (
+    ("新中式现制茶饮控糖标签认知与青年消费者复购溢价意愿调查", "M1_consumer_funnel"),
+    ("杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查", "M2_policy_public_service"),
+    ("即时配送平台派单规则下骑手与餐饮商户双边协同治理调查", "M3_bgc_dual_stakeholder"),
+    ("苏州马拉松赛事跑者城市空间体验与过夜文旅消费转化研究", "M4_spatial_tourism"),
+    ("武汉市居民生成式人工智能健康咨询采纳边界与医患信任校准研究", "M5_digital_ai_retention"),
+    ("网络舆情与公域评论热议下青年返乡就业社会心态与现实落差调查", "M6_opinion_triangulation"),
+)
+
+_WAVE47_RAW_HEX_COLOR_RE = re.compile(rf"{chr(35)}[0-9A-Fa-f]{{3,8}}\b")
+
+
+@lru_cache(maxsize=1)
+def _run_wave47_dehomogenization_ram_sem_and_signature_bridge_ts() -> dict[str, Any]:
+    """Execute live Node TS bridge across study-plan-dsl.ts, ram-sem-figure.ts, domain-signature-models.ts & cover-frame-design-system.ts."""
+    node_bin = shutil.which("node")
+    assert node_bin, "Node.js binary is required for Wave 47 cross-stack TS parity verification"
+
+    node_script = r"""
+import zlib from 'node:zlib';
+import {
+  OPTIONAL_SURVEY_MODULES,
+  SCIENTIFIC_PLOT_KERNELS,
+  STRUCTURAL_ARCHETYPES,
+  STUDY_PLAN_DSL_SCHEMA,
+  compileCustomChapterTopology,
+  compilePolymorphicQuestionnaire,
+  computeDppSetDiversityScore,
+  extractCoreSubjectNoun,
+  selectAntiCollidingStudyPlan,
+} from './lib/agent/study-plan-dsl.ts';
+import {
+  COVER_FRAME_DESIGN_SYSTEM_SCHEMA,
+  COVER_FRAME_FAMILIES,
+  COVER_FRAME_FAMILY_IDS,
+  buildMatchedApprovedReportFrameSync,
+  harmonizeSvgWithCoverFrameSystem,
+  lockCoverAndFrameDesignSystem,
+  renderMatchedPageFrameSvg,
+  toSignatureModelPalette,
+} from './lib/cover-frame-design-system.ts';
+import {
+  DOMAIN_SIGNATURE_MODELS_SCHEMA,
+  SIGNATURE_MODEL_IDS,
+  analyzeConjointWtp,
+  analyzeShapleyDerivedIpa,
+  analyzeSubsidyBreakEven,
+  analyzeTwoPartHurdleSpend,
+  analyzeVanWestendorpPsm,
+  buildConjointWtpResultSnapshot,
+  buildQfdHouseOfQuality,
+  buildQfdHouseOfQualityResultSnapshot,
+  buildShapleyIpaResultSnapshot,
+  buildSubsidyBreakEvenResultSnapshot,
+  buildTwoPartHurdleResultSnapshot,
+  buildVanWestendorpResultSnapshot,
+  generateOrthogonalConjointCards,
+} from './lib/domain-signature-models.ts';
+import { parseCoverImage } from './lib/page-art-schema.ts';
+import { parseReportFrame } from './lib/report-frame.ts';
+import {
+  RAM_SEM_SCHEMA,
+  buildRLavaanSemScript,
+  buildRamSemResultSnapshot,
+  buildStataSemDoScript,
+  normalizeRamSemSpec,
+  renderRamSemSnapshotSvg,
+  renderRamSemSvg,
+} from './lib/ram-sem-figure.ts';
+
+// --- Helper: deterministic minimal valid A4 PNG CoverImage/v1 ---
+const CRC32_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    tbl[i] = c >>> 0;
+  }
+  return tbl;
+})();
+
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) crc = CRC32_TABLE[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(typeAscii, dataBuf) {
+  const typeBuf = Buffer.from(typeAscii, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(dataBuf.length, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, dataBuf])), 0);
+  return Buffer.concat([lenBuf, typeBuf, dataBuf, crcBuf]);
+}
+
+function makeA4Cover(seedByte, note) {
+  const widthPx = 840;
+  const heightPx = 1188;
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(widthPx, 0);
+  ihdr.writeUInt32BE(heightPx, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const idatPayload = zlib.deflateSync(Buffer.from([0, seedByte, (seedByte * 7) & 0xff, (seedByte * 13) & 0xff]));
+  const pngBytes = Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idatPayload),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+  return parseCoverImage({
+    schema: 'CoverImage/v1',
+    mime: 'image/png',
+    data: pngBytes.toString('base64'),
+    widthPx,
+    heightPx,
+    note,
+  });
+}
+
+// 1. Polymorphic Study-Plan DSL across 6 canonical topics + 5-team same-topic DPP cohort
+const sixTopics = [
+  '新中式现制茶饮控糖标签认知与青年消费者复购溢价意愿调查',
+  '杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查',
+  '即时配送平台派单规则下骑手与餐饮商户双边协同治理调查',
+  '苏州马拉松赛事跑者城市空间体验与过夜文旅消费转化研究',
+  '武汉市居民生成式人工智能健康咨询采纳边界与医患信任校准研究',
+  '网络舆情与公域评论热议下青年返乡就业社会心态与现实落差调查',
+];
+
+const topicPlans = sixTopics.map(topic => {
+  const plan = selectAntiCollidingStudyPlan(topic);
+  const qBundle = compilePolymorphicQuestionnaire(plan);
+  const topo = compileCustomChapterTopology(plan);
+  return {
+    topic,
+    archetype: plan.archetype,
+    plotKernel: plan.plotKernel,
+    cleanCoreSubject: plan.cleanCoreSubject,
+    chapterCount: topo.chapterCount,
+    banDecorativeSummaryCards: topo.banDecorativeSummaryCards,
+    hardCeilingPages: topo.pageBudget.hardCeilingPages,
+    chapterTitles: topo.chapters.map(c => c.numberedTitle),
+    totalQuestions: qBundle.totalQuestions,
+    latentBlockSizes: qBundle.latentBlockSizes,
+    enabledModules: qBundle.enabledModules,
+    attentionMode: qBundle.attentionCheckMeta.mode,
+    blockerCount: qBundle.blockerCount,
+    structureFingerprint: plan.structureFingerprint,
+  };
+});
+
+const cohortFingerprints = [];
+for (let i = 0; i < 5; i++) {
+  const p = selectAntiCollidingStudyPlan(
+    { topic: '杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查', seed: 1001 + i * 17 },
+    cohortFingerprints,
+  );
+  cohortFingerprints.push(p.structureFingerprint);
+}
+const cohortDppScore = computeDppSetDiversityScore(cohortFingerprints);
+
+const disyllabicSubjects = [
+  extractCoreSubjectNoun('杭州市上城区社区食堂老年助餐与慢病适配可持续机制调查'),
+  extractCoreSubjectNoun('金鸡湖半程马拉松异地跑者赛后文旅消费转化路径研究'),
+  extractCoreSubjectNoun('生成式人工智能健康咨询采纳边界与医患信任校准研究'),
+];
+
+// 2. Cover x Page-Frame Design System Lock across 3 Flagship Families + Temporal Gatekeeper
+const lockedFamilies = {};
+for (let idx = 0; idx < COVER_FRAME_FAMILY_IDS.length; idx++) {
+  const famId = COVER_FRAME_FAMILY_IDS[idx];
+  const cover = makeA4Cover(0x21 + idx * 11, `${famId}-艺术封面`);
+  const approvedFrame = buildMatchedApprovedReportFrameSync(famId);
+  const locked = lockCoverAndFrameDesignSystem({
+    coverImage: cover,
+    reportFrame: approvedFrame,
+    systemId: famId,
+  });
+  const frameSvg = renderMatchedPageFrameSvg(approvedFrame, locked);
+  lockedFamilies[famId] = {
+    schema: locked.schema,
+    systemId: locked.systemId,
+    lockedOrderVerified: locked.lockedOrderVerified,
+    coverSha256: locked.coverSha256,
+    frameDefinitionSha256: locked.frameDefinitionSha256,
+    designSystemHash: locked.designSystemHash,
+    visualTheme: locked.visualTheme,
+    signaturePalette: toSignatureModelPalette(locked),
+    frameSvg,
+  };
+}
+
+let unapprovedGateBlockedMsg = '';
+try {
+  const draftFrame = parseReportFrame({
+    ...buildMatchedApprovedReportFrameSync('song_celadon_hearth'),
+    status: 'vector_draft',
+    review: null,
+  });
+  lockCoverAndFrameDesignSystem({
+    coverImage: makeA4Cover(0x55, '未审定页框测试'),
+    reportFrame: draftFrame,
+  });
+} catch (err) {
+  unapprovedGateBlockedMsg = err instanceof Error ? err.message : String(err);
+}
+
+// 3. McArdle-McDonald RAM-SEM SVG (default + 3 locked families + snapshot roundtrip + non-sig auto-heal + Stata/R)
+const ramSpec = {
+  id: 'sem-w47-cross-stack',
+  title: '生成式健康咨询助手多维感知、信任校准与持续采纳意愿 RAM 结构方程路径图',
+  exogenous: [
+    {
+      id: 'exo_translate',
+      symbol: 'ξ1',
+      label: '多模态识别与通俗转译感知',
+      ave: 0.684,
+      cr: 0.866,
+      betaToMediator: 0.284,
+      pToMediator: 0.0002,
+      pathCode: 'H1',
+    },
+    {
+      id: 'exo_evidence',
+      symbol: 'ξ2',
+      label: '循证临床路径溯源与风险提示',
+      ave: 0.708,
+      cr: 0.879,
+      betaToMediator: 0.362,
+      pToMediator: 0.0001,
+      pathCode: 'H2',
+    },
+    {
+      id: 'exo_privacy',
+      symbol: 'ξ3',
+      label: '本地端侧脱敏与人工转诊衔接',
+      ave: 0.692,
+      cr: 0.871,
+      betaToMediator: 0.246,
+      pToMediator: 0.0015,
+      pathCode: 'H3',
+    },
+  ],
+  mediator: {
+    id: 'med_trust',
+    symbol: 'η1',
+    label: '信任校准与协同认同',
+    r2: 0.492,
+    ave: 0.695,
+    cr: 0.872,
+  },
+  outcomes: [
+    {
+      id: 'out_reuse',
+      symbol: 'η2',
+      label: '问诊复用与推荐倾向',
+      r2: 0.548,
+      ave: 0.701,
+      cr: 0.875,
+      betaFromMediator: 0.381,
+      pFromMediator: 0.0001,
+      pathCode: 'H4',
+    },
+  ],
+  directPaths: [
+    { pathCode: 'H5', sourceId: 'exo_evidence', targetId: 'out_reuse', beta: 0.268, p: 0.0004 },
+    { pathCode: 'H6', sourceId: 'exo_privacy', targetId: 'out_reuse', beta: 0.215, p: 0.0021 },
+  ],
+  covariances: [
+    { sourceId: 'exo_translate', targetId: 'exo_evidence', r: 0.42, p: 0.001 },
+    { sourceId: 'exo_evidence', targetId: 'exo_privacy', r: 0.38, p: 0.001 },
+    { sourceId: 'exo_translate', targetId: 'exo_privacy', r: 0.35, p: 0.002 },
+  ],
+  fit: {
+    n: 498,
+    chi2: 122.76,
+    df: 66,
+    chi2Df: 1.86,
+    rmsea: 0.042,
+    cfi: 0.978,
+    tli: 0.971,
+    srmr: 0.028,
+  },
+};
+
+const normRam = normalizeRamSemSpec(ramSpec);
+const ramDefaultSvg = renderRamSemSvg(ramSpec);
+const ramThemedSvgs = {};
+for (const famId of COVER_FRAME_FAMILY_IDS) {
+  ramThemedSvgs[famId] = renderRamSemSvg(ramSpec, undefined, lockedFamilies[famId].visualTheme);
+}
+const ramSnapshot = await buildRamSemResultSnapshot(ramSpec);
+const ramRoundtripSvg = renderRamSemSnapshotSvg(ramSnapshot);
+
+const autoHealedNonsigMedSvg = renderRamSemSvg({
+  ...ramSpec,
+  outcomes: [
+    {
+      id: 'out_reuse',
+      symbol: 'η2',
+      label: '问诊复用与推荐倾向',
+      r2: 0.53,
+      ave: 0.701,
+      cr: 0.875,
+      betaFromMediator: 0.039,
+      pFromMediator: 0.58,
+      pathCode: 'H4',
+    },
+  ],
+  directPaths: undefined,
+});
+
+const stataDoScript = buildStataSemDoScript(ramSpec, 'wuhan_ai_health_n498.csv');
+const rLavaanScript = buildRLavaanSemScript(ramSpec, 'wuhan_ai_health_n498.csv');
+const expectedStataLatents = [
+  ...normRam.exogenous.map(e => e.stataName),
+  normRam.mediator.stataName,
+  ...normRam.outcomes.map(o => o.stataName),
+];
+const expectedRLatents = [
+  ...normRam.exogenous.map(e => e.rName),
+  normRam.mediator.rName,
+  ...normRam.outcomes.map(o => o.rName),
+];
+const expectedIndicators = [
+  ...normRam.exogenous.flatMap(e => e.indicators.map(i => i.code.toLowerCase())),
+  ...normRam.mediator.indicators.map(i => i.code.toLowerCase()),
+  ...normRam.outcomes.flatMap(o => o.indicators.map(i => i.code.toLowerCase())),
+];
+
+// 4. Six Domain Signature Econometric/Engineering Models + ResultSnapshots + Harmonized SVG
+const psmRecords = Array.from({ length: 60 }, (_, idx) => {
+  const shift = (idx % 5) * 0.5 - 1.0;
+  return {
+    tooCheap: 6.5 + shift * 0.6,
+    cheap: 9.0 + shift * 0.8,
+    expensive: 12.5 + shift * 0.9,
+    tooExpensive: 15.5 + shift * 1.0,
+  };
+});
+const psmRes = analyzeVanWestendorpPsm({
+  records: psmRecords,
+  currencyUnit: '元/餐',
+  subjectLabel: '杭州社区老年食堂一荤两素标准套餐',
+  palette: lockedFamilies.song_celadon_hearth.signaturePalette,
+});
+const psmSnap = await buildVanWestendorpResultSnapshot(psmRes, { id: 'w47-psm' });
+
+const bepRes = analyzeSubsidyBreakEven({
+  kitchenDepreciationDaily: 145,
+  staffWageDaily: 420,
+  utilitiesRentDaily: 175,
+  variableIngredientCost: 6.1,
+  thermalChainLossRate: 0.08,
+  packagingDeliveryUnitCost: 1.412,
+  elderOutOfPocketPrice: 10.0,
+  baseSubsidyPerMeal: 2.0,
+  currentDailyVolume: 210,
+  maxDailyCapacity: 320,
+  facilityLabel: '杭州上城区社区老年食堂',
+  palette: lockedFamilies.song_celadon_hearth.signaturePalette,
+});
+const bepSnap = await buildSubsidyBreakEvenResultSnapshot(bepRes, { id: 'w47-bep' });
+
+const dceAttrs = [
+  { name: 'evidence', label: '循证临床指南溯源', levels: ['无出处摘要', '三甲临床路径卡'] },
+  { name: 'privacy', label: '健康档案脱敏方式', levels: ['云端默认留存', '本地端侧加密'] },
+  { name: 'triage', label: '急危重症转诊衔接', levels: ['普通文字提示', '红线强拦直连挂号'] },
+];
+const dceCards = generateOrthogonalConjointCards(dceAttrs, { priceLevels: [5, 15, 25, 35] });
+const dceTasks = Array.from({ length: 96 }, (_, i) => {
+  const c1 = dceCards[i % dceCards.length];
+  const c2 = dceCards[(i * 3 + 1) % dceCards.length];
+  const p1 = 6 + (i % 4) * 6;
+  const p2 = 10 + ((i + 2) % 4) * 6;
+  const u1 =
+    (c1.attributes.evidence === '三甲临床路径卡' ? 1.4 : 0) +
+    (c1.attributes.privacy === '本地端侧加密' ? 1.1 : 0) +
+    (c1.attributes.triage === '红线强拦直连挂号' ? 0.9 : 0) -
+    0.12 * p1;
+  const u2 =
+    (c2.attributes.evidence === '三甲临床路径卡' ? 1.4 : 0) +
+    (c2.attributes.privacy === '本地端侧加密' ? 1.1 : 0) +
+    (c2.attributes.triage === '红线强拦直连挂号' ? 0.9 : 0) -
+    0.12 * p2;
+  const prob1 = 1 / (1 + Math.exp(-(u1 - u2)));
+  const chooseFirst = ((i * 17 + 5) % 100) / 100 < prob1;
+  return {
+    taskId: `T-${i + 1}`,
+    alternatives: [
+      { attributes: c1.attributes, price: p1, chosen: chooseFirst ? 1 : 0 },
+      { attributes: c2.attributes, price: p2, chosen: chooseFirst ? 0 : 1 },
+    ],
+  };
+});
+const conjointRes = analyzeConjointWtp({
+  attributes: dceAttrs,
+  choiceTasks: dceTasks,
+  priceUnit: '元/月',
+  palette: lockedFamilies.swiss_optical_prism.signaturePalette,
+});
+const conjointSnap = await buildConjointWtpResultSnapshot(conjointRes, { id: 'w47-conjoint' });
+
+const hurdleObs = Array.from({ length: 80 }, (_, idx) => {
+  const distanceKm = (idx % 5) * 80 + 30;
+  const withFamily = idx % 3 === 0 ? 1 : 0;
+  const shuttleScore = 2.5 + (idx % 4) * 0.6;
+  const stayed = -1.6 + 0.008 * distanceKm + 0.9 * withFamily + 0.35 * shuttleScore > 0.2 ? 1 : 0;
+  return stayed === 1
+    ? {
+        participated: 1,
+        features: [distanceKm / 100, withFamily, shuttleScore],
+        breakdown: {
+          dining: 260 + distanceKm * 0.3 + withFamily * 120,
+          lodging: 480 + distanceKm * 0.4 + withFamily * 180,
+          transport: 220 + distanceKm * 0.5,
+          sightseeing: 160 + shuttleScore * 30,
+          shopping: 140 + withFamily * 80,
+        },
+      }
+    : {
+        participated: 0,
+        features: [distanceKm / 100, withFamily, shuttleScore],
+        breakdown: {
+          dining: 95 + (idx % 4) * 12,
+          lodging: 0,
+          transport: 110 + distanceKm * 0.25,
+          sightseeing: 35,
+          shopping: 40,
+        },
+      };
+});
+const hurdleRes = analyzeTwoPartHurdleSpend({
+  observations: hurdleObs,
+  featureLabels: ['客源地百公里距离', '携亲友同行', '赛后接驳与延迟退房便利度'],
+  participantScale: 25000,
+  companionPerParticipant: 0.72,
+  ioMultiplier: 1.92,
+  eventLabel: '苏州马拉松赛事文旅转化',
+  palette: lockedFamilies.jiangnan_arch_ribbon.visualTheme,
+});
+const hurdleSnap = await buildTwoPartHurdleResultSnapshot(hurdleRes, { id: 'w47-hurdle' });
+
+const shapleyX1 = [];
+const shapleyX2 = [];
+const shapleyX3 = [];
+const shapleyX4 = [];
+const shapleyY = [];
+for (let i = 0; i < 100; i++) {
+  const v1 = 1.8 + ((i * 7) % 17) * 0.1;
+  const v2 = 3.5 + 0.25 * (v1 - 2.6) + ((i * 11) % 13) * 0.1;
+  const v3 = 2.1 + ((i * 5) % 15) * 0.1;
+  const v4 = 3.8 + ((i * 3) % 11) * 0.1;
+  const noise = (((i * 19) % 23) - 11) * 0.02;
+  shapleyX1.push(v1);
+  shapleyX2.push(v2);
+  shapleyX3.push(v3);
+  shapleyX4.push(v4);
+  shapleyY.push(0.5 + 0.65 * v1 + 0.55 * v2 + 0.08 * v3 + 0.04 * v4 + noise);
+}
+const shapleyRes = analyzeShapleyDerivedIpa({
+  behavioralOutcome: shapleyY,
+  predictors: [
+    { id: 'dim_shuttle', label: '延迟退房与赛后接驳协同', values: shapleyX1 },
+    { id: 'dim_track', label: '赛道补给与安全医疗保障', values: shapleyX2 },
+    { id: 'dim_expo', label: '赛前博览会衍生展位丰富度', values: shapleyX3 },
+    { id: 'dim_decor', label: '起跑拱门灯光视觉装饰', values: shapleyX4 },
+  ],
+  outcomeLabel: '下届重游参赛与亲友推荐持续倾向',
+  palette: lockedFamilies.jiangnan_arch_ribbon.visualTheme,
+});
+const shapleySnap = await buildShapleyIpaResultSnapshot(shapleyRes, { id: 'w47-shapley' });
+
+const qfdRes = buildQfdHouseOfQuality({
+  whats: shapleyRes.dimensions.map(d => ({
+    id: d.id,
+    label: d.label,
+    weight: d.shapleySharePct,
+    currentScore: d.performanceMean,
+    targetScore: Math.max(d.performanceMean + 0.3, 4.3),
+  })),
+  hows: [
+    { id: 'eng_checkout', label: '官方合作酒店分波次延迟退房激励', direction: 'maximize', targetSpec: '覆盖率>=85%' },
+    { id: 'eng_medical', label: '赛道AED与移动医疗补给站配置', direction: 'maximize', targetSpec: '每1.5km一处' },
+    { id: 'eng_stage', label: '起跑区景观灯光桁架布置', direction: 'target', targetSpec: '标准节俭配置' },
+  ],
+  relationships: [
+    [9, 1, 0],
+    [1, 9, 1],
+    [3, 0, 1],
+    [0, 0, 9],
+  ],
+  roofCorrelations: [{ howIdA: 'eng_checkout', howIdB: 'eng_medical', correlation: '+' }],
+  palette: lockedFamilies.jiangnan_arch_ribbon.visualTheme,
+});
+const qfdSnap = await buildQfdHouseOfQualityResultSnapshot(qfdRes, { id: 'w47-qfd' });
+
+// Whole-report SVG harmonizer idempotence & text preservation check
+const rawPsmDefaultSvg = analyzeVanWestendorpPsm({ records: psmRecords }).svg;
+const harmonizedOnce = harmonizeSvgWithCoverFrameSystem(rawPsmDefaultSvg, 'swiss_optical_prism');
+const harmonizedTwice = harmonizeSvgWithCoverFrameSystem(harmonizedOnce, 'swiss_optical_prism');
+const extractTexts = svg => [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/gu)].map(m => m[1]);
+
+process.stdout.write(
+  JSON.stringify({
+    dsl: {
+      schema: STUDY_PLAN_DSL_SCHEMA,
+      archetypeIds: Object.keys(STRUCTURAL_ARCHETYPES),
+      plotKernelIds: Object.keys(SCIENTIFIC_PLOT_KERNELS),
+      optionalModuleIds: Object.keys(OPTIONAL_SURVEY_MODULES),
+      topicPlans,
+      cohortFingerprints,
+      cohortDppScore,
+      disyllabicSubjects,
+    },
+    coverFrame: {
+      schema: COVER_FRAME_DESIGN_SYSTEM_SCHEMA,
+      familyIds: [...COVER_FRAME_FAMILY_IDS],
+      lockedFamilies,
+      unapprovedGateBlockedMsg,
+      harmonizedIdempotent: harmonizedOnce === harmonizedTwice,
+      harmonizedTextsIdentical: JSON.stringify(extractTexts(rawPsmDefaultSvg)) === JSON.stringify(extractTexts(harmonizedOnce)),
+      harmonizedSvg: harmonizedOnce,
+    },
+    ramSem: {
+      schema: RAM_SEM_SCHEMA,
+      defaultSvg: ramDefaultSvg,
+      themedSvgs: ramThemedSvgs,
+      roundtripSvg: ramRoundtripSvg,
+      autoHealedNonsigMedSvg,
+      snapshotResultHash: ramSnapshot.resultHash,
+      stataDoScript,
+      rLavaanScript,
+      expectedStataLatents,
+      expectedRLatents,
+      expectedIndicators,
+    },
+    signatureModels: {
+      schema: DOMAIN_SIGNATURE_MODELS_SCHEMA,
+      modelIds: [...SIGNATURE_MODEL_IDS],
+      van_westendorp_psm: { result: psmRes, resultHash: psmSnap.resultHash },
+      subsidy_break_even: { result: bepRes, resultHash: bepSnap.resultHash },
+      conjoint_wtp: { result: conjointRes, resultHash: conjointSnap.resultHash },
+      two_part_hurdle_spend: { result: hurdleRes, resultHash: hurdleSnap.resultHash },
+      shapley_derived_ipa: { result: shapleyRes, resultHash: shapleySnap.resultHash },
+      qfd_house_of_quality: { result: qfdRes, resultHash: qfdSnap.resultHash },
+    },
+  }),
+);
+"""
+    proc = subprocess.run(
+        [node_bin, "--experimental-strip-types", "--input-type=module", "-e", node_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(FRONTEND_DIR),
+        timeout=95,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Wave 47 TS parity bridge failed ({proc.returncode}):\n{proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+import contextlib  # noqa: E402
+
+
+@contextlib.contextmanager
+def _wave47_diversity_http_clients(tmp_path: Path):
+    """Build isolated in-memory SQLite FastAPI guest & authenticated TestClients for `POST /api/topics/diversity-plan`."""
+    from datetime import timedelta
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.pool import StaticPool
+    from evix_api.app import create_app
+    import evix_api.dependencies as deps_mod
+    from infrastructure.database.models import Base, Session as DbSessionModel, User, now
+    from infrastructure.security import keyed
+    from infrastructure.settings import Settings
+
+    trusted_origin = "http://localhost:3180"
+    user_id = "88888888-8888-4888-8888-888888888888"
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    def _on_connect(dbapi_conn, _rec):
+        dbapi_conn.create_function("set_config", 3, lambda _k, val, _l: val)
+        dbapi_conn.create_function("pg_advisory_xact_lock", 1, lambda _lock_id: 1)
+
+    event.listen(engine, "connect", _on_connect)
+    Base.metadata.create_all(engine)
+
+    settings = Settings(
+        mode="local_test",
+        database_url="postgresql+psycopg://unused:synthetic@127.0.0.1:55432/evix_w47_test",
+        allowed_origins=[trusted_origin],
+        invited_emails=["researcher@example.test"],
+        auth_secret="2b3c4d5e6f708192a3b4c5d6e7f8091a" * 2,
+        keyring={"v1": "807f6e5d4c3b2a1908f7e6d5c4b3a291" * 2},
+        mail_mode="fixture",
+        provider_mode="fixture",
+        sav_temp_dir=tmp_path / "sav-w47",
+        preflight_temp_dir=tmp_path / "pf-w47",
+    )
+
+    raw_cookie = "wave47-parity-session-cookie-abcdef0123"
+    csrf_token = "wave47-parity-csrf-token"
+    fixed_ts = now().replace(tzinfo=None)
+    orig_now = deps_mod.now
+    deps_mod.now = lambda: fixed_ts
+    try:
+        with engine.begin() as conn:
+            conn.execute(User.__table__.insert().values(id=user_id, email="researcher@example.test", created_at=fixed_ts))
+            conn.execute(
+                DbSessionModel.__table__.insert().values(
+                    user_id=user_id,
+                    token_hash=keyed(settings, "session/v1", raw_cookie),
+                    csrf=csrf_token,
+                    expires_at=fixed_ts + timedelta(days=15),
+                    revoked_at=None,
+                )
+            )
+
+        app = create_app(settings=settings, engine=engine)
+        with TestClient(app, raise_server_exceptions=False) as guest_client, TestClient(
+            app, raise_server_exceptions=False
+        ) as authed_client:
+            authed_client.cookies.set(settings.cookie_name, raw_cookie)
+            yield {
+                "guest": guest_client,
+                "authed": authed_client,
+                "csrf": csrf_token,
+                "origin": trusted_origin,
+            }
+    finally:
+        deps_mod.now = orig_now
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "guard149_case",
+    (
+        "sixty_three_frontend_permanent_ci_guards_present_lf_and_no_only",
+        "eighty_six_backend_permanent_ci_guards_present_lf_and_no_only",
+        "wave47_five_new_guards_non_trivial_depth_and_hygiene",
+        "hundred_forty_nine_combined_guard_set_exact_partition_63_plus_86",
+        "protected_92_assets_and_locked_skills_zero_drift_wave47",
+        "ci_be_12_wave47_self_lf_size_and_purity_lock",
+    ),
+    ids=[
+        "w47_149_63fe_guards",
+        "w47_149_86be_guards",
+        "w47_149_5new_depth",
+        "w47_149_partition_lock",
+        "w47_149_92_frozen_assets",
+        "w47_149_be12_self_lf",
+    ],
+)
+def test_wave47_hundred_forty_nine_permanent_ci_guards_and_hygiene_lock(guard149_case: str) -> None:
+    """Lock 149/149 (63 Frontend + 86 Backend) permanent CI guardrails, pure LF, zero .only, and 92 frozen assets."""
+    assert len(WAVE47_EXPECTED_63_FRONTEND_SUITES) == len(set(WAVE47_EXPECTED_63_FRONTEND_SUITES)) == 63
+    assert len(WAVE47_EXPECTED_86_BACKEND_SUITES) == len(set(WAVE47_EXPECTED_86_BACKEND_SUITES)) == 86
+
+    if guard149_case == "sixty_three_frontend_permanent_ci_guards_present_lf_and_no_only":
+        for fn in WAVE47_EXPECTED_63_FRONTEND_SUITES:
+            p = FRONTEND_DIR / "tests" / fn
+            assert p.is_file(), f"Missing frontend permanent CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized frontend CI guardrail: {p}"
+            assert not raw.startswith(b"\xef\xbb\xbf"), f"BOM forbidden in {p}"
+            assert b"\r\n" not in raw, f"CRLF forbidden in {p}"
+            assert re.search(r"\b(?:test|it|describe)\.only\s*\(", raw.decode("utf-8")) is None
+        return
+
+    if guard149_case == "eighty_six_backend_permanent_ci_guards_present_lf_and_no_only":
+        only_tok = "@pytest.mark." + "only"
+        for fn in WAVE47_EXPECTED_86_BACKEND_SUITES:
+            p = REPO_ROOT / "apps" / "backend" / "tests" / fn
+            assert p.is_file(), f"Missing backend permanent CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized backend CI guardrail: {p}"
+            assert not raw.startswith(b"\xef\xbb\xbf"), f"BOM forbidden in {p}"
+            assert b"\r\n" not in raw, f"CRLF forbidden in {p}"
+            assert only_tok not in raw.decode("utf-8")
+        return
+
+    if guard149_case == "wave47_five_new_guards_non_trivial_depth_and_hygiene":
+        for stack_kind, fn in WAVE47_NEW_5_PERMANENT_GUARDS:
+            p = (FRONTEND_DIR / "tests" / fn) if stack_kind == "frontend" else (REPO_ROOT / "apps" / "backend" / "tests" / fn)
+            assert p.is_file(), f"Missing Wave 47 new CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 15000, f"Wave 47 guardrail {fn} too small ({len(raw)} B)"
+            assert not raw.startswith(b"\xef\xbb\xbf")
+            assert b"\r\n" not in raw
+        return
+
+    if guard149_case == "hundred_forty_nine_combined_guard_set_exact_partition_63_plus_86":
+        fe_rel = {f"apps/frontend/tests/{fn}" for fn in WAVE47_EXPECTED_63_FRONTEND_SUITES}
+        be_rel = {f"apps/backend/tests/{fn}" for fn in WAVE47_EXPECTED_86_BACKEND_SUITES}
+        combined = fe_rel | be_rel
+        assert len(combined) == 149
+        on_disk_be_all = {
+            f"apps/backend/tests/{p.name}"
+            for p in (REPO_ROOT / "apps" / "backend" / "tests").glob("test_*.py")
+        }
+        assert be_rel.issubset(on_disk_be_all), f"Missing backend guard files: {sorted(be_rel - on_disk_be_all)}"
+        on_disk_fe_all = {
+            f"apps/frontend/tests/{p.name}"
+            for p in (FRONTEND_DIR / "tests").glob("*.test.mjs")
+        }
+        assert fe_rel.issubset(on_disk_fe_all), f"Missing frontend guard files: {sorted(fe_rel - on_disk_fe_all)}"
+        fe11_src = (FRONTEND_DIR / "tests" / "zero-orphan-assets-and-dead-css-guard.test.mjs").read_text(encoding="utf-8")
+        reg_src = (FRONTEND_DIR / "tests" / "cross-stack-guard-registry.test.mjs").read_text(encoding="utf-8")
+        for _stack_kind, new_fn in WAVE47_NEW_5_PERMANENT_GUARDS:
+            assert new_fn in fe11_src, f"CI-FE-11 missing Wave 47 suite {new_fn}"
+            assert new_fn in reg_src, f"cross-stack-guard-registry.test.mjs missing Wave 47 suite {new_fn}"
+        return
+
+    if guard149_case == "protected_92_assets_and_locked_skills_zero_drift_wave47":
+        from tests.test_protected_assets_sha256_guard import (
+            ALL_92_PROTECTED_SHA256,
+            LOCKED_SKILL_DIRS,
+            verify_sha256_manifest,
+        )
+
+        rep = verify_sha256_manifest(
+            REPO_ROOT,
+            ALL_92_PROTECTED_SHA256,
+            exhaustive_dirs=("packages/evi-x-shared", *LOCKED_SKILL_DIRS),
+        )
+        assert rep == {"missing": [], "drifted": [], "unexpected": []}
+        return
+
+    self_bytes = Path(__file__).read_bytes()
+    assert not self_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r\n" not in self_bytes
+    assert len(self_bytes) >= 865000
+    only_tok = "@pytest.mark." + "only"
+    assert only_tok not in self_bytes.decode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "div_case",
+    (
+        "six_archetypes_six_plot_kernels_and_four_optional_modules_exact_bijection",
+        "six_canonical_topics_route_to_identical_archetype_across_ts_and_py",
+        "polymorphic_questionnaire_uneven_latents_24_to_38_items_and_zero_blockers_parity",
+        "custom_chapter_topology_6_7_8_chapters_and_ban_summary_cards_parity",
+        "dpp_repulsion_five_same_topic_campus_teams_produce_five_distinct_fingerprints_across_stacks",
+        "disyllabic_compound_stem_preservation_across_ts_and_py",
+        "topics_diversity_plan_http_guest_same_origin_200_and_fingerprint_repulsion",
+        "topics_diversity_plan_http_authenticated_csrf_enforced_and_200_when_valid",
+        "topics_diversity_plan_http_cross_site_and_untrusted_origin_403_blocked",
+        "topics_diversity_plan_http_invalid_archetype_kernel_topk_and_short_topic_422_blocked",
+    ),
+    ids=[
+        "w47_div_bijection_enums",
+        "w47_div_6topics_routing",
+        "w47_div_uneven_questionnaire",
+        "w47_div_chapter_topology",
+        "w47_div_5team_dpp_repulsion",
+        "w47_div_disyllabic_stems",
+        "w47_div_http_guest_200",
+        "w47_div_http_auth_csrf",
+        "w47_div_http_403_origin",
+        "w47_div_http_422_validation",
+    ],
+)
+def test_wave47_study_diversity_dpp_and_polymorphic_dsl_cross_stack_parity(
+    div_case: str,
+    tmp_path: Path,
+) -> None:
+    """Lock cross-stack parity across `study_diversity.py`, `POST /api/topics/diversity-plan`, and `study-plan-dsl.ts`."""
+    sd = importlib.import_module("multi_agent.study_diversity")
+    rsv = importlib.import_module("multi_agent.ram_sem_and_signature_verifier")
+
+    if div_case in (
+        "topics_diversity_plan_http_guest_same_origin_200_and_fingerprint_repulsion",
+        "topics_diversity_plan_http_authenticated_csrf_enforced_and_200_when_valid",
+        "topics_diversity_plan_http_cross_site_and_untrusted_origin_403_blocked",
+        "topics_diversity_plan_http_invalid_archetype_kernel_topk_and_short_topic_422_blocked",
+    ):
+        route_paths = _wave46_api_route_paths()
+        assert "/api/topics/diversity-plan" in route_paths
+
+        with _wave47_diversity_http_clients(tmp_path) as env:
+            guest = env["guest"]
+            authed = env["authed"]
+            csrf = env["csrf"]
+            origin = env["origin"]
+
+            if div_case == "topics_diversity_plan_http_guest_same_origin_200_and_fingerprint_repulsion":
+                r1 = guest.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": origin},
+                    json={
+                        "topic": "杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查",
+                        "campusScope": "浙江赛区",
+                    },
+                )
+                assert r1.status_code == 200, r1.text
+                assert r1.headers.get("cache-control") == "no-store"
+                b1 = r1.json()
+                assert b1["schema"] == sd.STUDY_DIVERSITY_SCHEMA == "StudyDiversityPlan/v1"
+                assert b1["authMode"] == "guest"
+                assert b1["archetype"] == "M2_policy_public_service"
+                assert b1["structureFingerprint"].startswith(f"{sd.FINGERPRINT_PREFIX}|")
+                assert 4 <= len(b1["recommendedModels"]) <= 5
+                assert 2 <= len(b1["corpusBlueprints"]) <= 3
+                assert all(bp["zeroVerbatimVerified"] is True for bp in b1["corpusBlueprints"])
+
+                r2 = guest.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": origin},
+                    json={
+                        "topic": "杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查",
+                        "existingFingerprints": [b1["structureFingerprint"]],
+                        "topKCorpus": 2,
+                    },
+                )
+                assert r2.status_code == 200, r2.text
+                b2 = r2.json()
+                assert b2["structureFingerprint"] != b1["structureFingerprint"]
+                assert b2["dppDiagnostics"]["minAxisHammingDistance"] >= 3
+                assert len(b2["corpusBlueprints"]) == 2
+                return
+
+            if div_case == "topics_diversity_plan_http_authenticated_csrf_enforced_and_200_when_valid":
+                no_csrf = authed.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": origin},
+                    json={"topic": "武汉市居民生成式人工智能健康咨询采纳边界与医患信任校准研究"},
+                )
+                assert no_csrf.status_code == 403
+                assert no_csrf.json()["error"]["code"] == "csrf_required"
+
+                ok_res = authed.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": origin, "X-CSRF-Token": csrf},
+                    json={"topic": "武汉市居民生成式人工智能健康咨询采纳边界与医患信任校准研究"},
+                )
+                assert ok_res.status_code == 200, ok_res.text
+                ok_body = ok_res.json()
+                assert ok_body["authMode"] == "authenticated"
+                assert ok_body["archetype"] == "M5_digital_ai_retention"
+                return
+
+            if div_case == "topics_diversity_plan_http_cross_site_and_untrusted_origin_403_blocked":
+                bad_origin = guest.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": "https://evil.attacker.example"},
+                    json={"topic": "苏州马拉松赛事跑者城市空间体验与过夜文旅消费转化研究"},
+                )
+                assert bad_origin.status_code == 403
+                err1 = bad_origin.json()["error"]
+                assert err1["code"] == "origin_forbidden"
+                assert CJK_RE.search(err1["message"]) is not None
+                assert FORBIDDEN_BRACKETS_RE.search(err1["message"]) is None
+
+                cross_site = guest.post(
+                    "/api/topics/diversity-plan",
+                    headers={"Origin": origin, "Sec-Fetch-Site": "cross-site"},
+                    json={"topic": "苏州马拉松赛事跑者城市空间体验与过夜文旅消费转化研究"},
+                )
+                assert cross_site.status_code == 403
+                assert cross_site.json()["error"]["code"] == "origin_forbidden"
+                return
+
+            # 422 validation matrix
+            for bad_payload in (
+                {"topic": "短"},
+                {"topic": "杭州市社区老年助餐服务调查", "preferredArchetype": "M99_invalid"},
+                {"topic": "杭州市社区老年助餐服务调查", "preferredPlotKernel": "magic_kernel"},
+                {"topic": "杭州市社区老年助餐服务调查", "topKCorpus": 9},
+            ):
+                resp = guest.post("/api/topics/diversity-plan", headers={"Origin": origin}, json=bad_payload)
+                assert resp.status_code == 422, f"Expected 422 for {bad_payload}, got {resp.status_code}"
+                err_obj = resp.json()["error"]
+                assert err_obj["code"] == "invalid_input"
+                assert CJK_RE.search(err_obj["message"]) is not None
+                assert FORBIDDEN_BRACKETS_RE.search(err_obj["message"]) is None
+            return
+
+    ts_dsl = _run_wave47_dehomogenization_ram_sem_and_signature_bridge_ts()["dsl"]
+
+    if div_case == "six_archetypes_six_plot_kernels_and_four_optional_modules_exact_bijection":
+        assert ts_dsl["schema"] == "StudyPlanDSL/v1"
+        assert sd.STUDY_DIVERSITY_SCHEMA == "StudyDiversityPlan/v1"
+        assert tuple(ts_dsl["archetypeIds"]) == sd.STUDY_ARCHETYPE_IDS
+        assert set(ts_dsl["plotKernelIds"]) == set(sd.PLOT_KERNEL_IDS)
+        assert len(sd.PLOT_KERNEL_IDS) == 6
+        assert set(ts_dsl["optionalModuleIds"]) == set(sd.OPTIONAL_QUESTIONNAIRE_MODULES)
+        assert len(sd.OPTIONAL_QUESTIONNAIRE_MODULES) == 4
+        return
+
+    if div_case == "six_canonical_topics_route_to_identical_archetype_across_ts_and_py":
+        planner = sd.StudyDiversityPlanner()
+        ts_by_topic = {item["topic"]: item for item in ts_dsl["topicPlans"]}
+        for topic_str, expected_arch in WAVE47_SIX_CANONICAL_TOPICS:
+            py_plan = planner.plan(topic_str).to_dict()
+            ts_plan = ts_by_topic[topic_str]
+            assert py_plan["archetype"] == ts_plan["archetype"] == expected_arch
+            assert 4 <= len(py_plan["recommendedModelIds"]) <= 5
+        return
+
+    if div_case == "polymorphic_questionnaire_uneven_latents_24_to_38_items_and_zero_blockers_parity":
+        planner = sd.StudyDiversityPlanner()
+        for ts_item in ts_dsl["topicPlans"]:
+            py_q = planner.plan(ts_item["topic"]).to_dict()["questionnaireSpec"]
+            assert 24 <= ts_item["totalQuestions"] <= 38
+            assert 24 <= py_q["totalQuestionCount"] <= 38
+            assert len(set(ts_item["latentBlockSizes"])) >= 2, f"TS latent blocks must be uneven: {ts_item['latentBlockSizes']}"
+            assert len(set(py_q["constructItemSplits"])) >= 2, f"PY latent blocks must be uneven: {py_q['constructItemSplits']}"
+            assert ts_item["blockerCount"] == 0
+            assert set(ts_item["enabledModules"]).issubset(set(sd.OPTIONAL_QUESTIONNAIRE_MODULES))
+            assert set(py_q["optionalModules"]).issubset(set(sd.OPTIONAL_QUESTIONNAIRE_MODULES))
+        return
+
+    if div_case == "custom_chapter_topology_6_7_8_chapters_and_ban_summary_cards_parity":
+        planner = sd.StudyDiversityPlanner()
+        for ts_item in ts_dsl["topicPlans"]:
+            py_topo = planner.plan(ts_item["topic"]).to_dict()["chapterTopology"]
+            assert ts_item["chapterCount"] in (6, 7, 8)
+            assert py_topo["chapterCount"] in (6, 7, 8)
+            assert ts_item["banDecorativeSummaryCards"] is True
+            assert py_topo["banDecorativeSummaryCards"] is True
+            assert ts_item["hardCeilingPages"] == 65
+            for title in [*ts_item["chapterTitles"], *(c["title"] for c in py_topo["chapters"])]:
+                assert FORBIDDEN_BRACKETS_RE.search(title) is None
+        return
+
+    if div_case == "dpp_repulsion_five_same_topic_campus_teams_produce_five_distinct_fingerprints_across_stacks":
+        assert len(set(ts_dsl["cohortFingerprints"])) == 5
+        assert 0.0 < float(ts_dsl["cohortDppScore"]) < 1.0
+        planner = sd.StudyDiversityPlanner()
+        py_cohort = planner.plan_cohort(
+            ["杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查"] * 5,
+            campus_scope="华东赛区同校五队",
+        )
+        py_fps = [p.structure_fingerprint for p in py_cohort]
+        assert len(set(py_fps)) == 5
+        for p in py_cohort[1:]:
+            assert p.dpp_diagnostics["minAxisHammingDistance"] >= 2
+        return
+
+    # disyllabic_compound_stem_preservation_across_ts_and_py
+    py_subjects = [
+        sd.extract_topic_subject("杭州市上城区社区食堂老年助餐与慢病适配可持续机制调查"),
+        sd.extract_topic_subject("金鸡湖半程马拉松异地跑者赛后文旅消费转化路径研究"),
+        sd.extract_topic_subject("生成式人工智能健康咨询采纳边界与医患信任校准研究"),
+    ]
+    all_subjects = [*ts_dsl["disyllabicSubjects"], *py_subjects]
+    assert all(4 <= len(s) <= 24 for s in all_subjects)
+    assert rsv.detect_truncated_chinese_labels(all_subjects) == []
+
+
+@pytest.mark.parametrize(
+    "ram_case",
+    (
+        "frontend_default_ram_sem_svg_passes_backend_mcardle_mcdonald_verifier",
+        "frontend_ram_sem_three_locked_cover_frame_families_all_pass_backend_verifier",
+        "frontend_ram_sem_snapshot_roundtrip_svg_passes_backend_verifier",
+        "frontend_nonsig_mediator_with_high_r2_auto_heals_direct_path_and_paradox_tamper_blocked",
+        "adversarial_rounded_flowchart_boxes_and_missing_error_circles_blocked_by_backend_verifier",
+        "adversarial_half_truncated_disyllabic_labels_and_ellipses_blocked_by_backend_verifier",
+        "frontend_build_stata_sem_do_script_passes_backend_stata_verifier_and_tamper_blocked",
+        "frontend_build_r_lavaan_sem_script_passes_backend_r_verifier_and_tamper_blocked",
+        "sampling_coherence_hangzhou_elderly_pps_frame_passes_backend_verifier",
+        "sampling_coherence_elderly_topic_contaminated_with_youth_apartment_or_campus_blocked",
+        "sampling_coherence_cross_city_strata_and_sample_sum_imbalance_blocked",
+        "ram_sem_and_signature_verifier_pure_stdlib_and_zero_forbidden_layer_imports",
+    ),
+    ids=[
+        "w47_ram_default_svg_pass",
+        "w47_ram_3families_svg_pass",
+        "w47_ram_snapshot_roundtrip",
+        "w47_ram_high_r2_paradox_gate",
+        "w47_ram_rounded_and_err_block",
+        "w47_ram_truncated_label_block",
+        "w47_ram_stata_do_parity",
+        "w47_ram_r_lavaan_parity",
+        "w47_samp_hangzhou_pps_pass",
+        "w47_samp_venue_mismatch_block",
+        "w47_samp_cross_city_block",
+        "w47_verifier_stdlib_layering",
+    ],
+)
+def test_wave47_ram_sem_svg_repro_scripts_and_sampling_coherence_cross_stack_parity(ram_case: str) -> None:
+    """Verify real `ram-sem-figure.ts` SVG/Stata/lavaan outputs and sampling frames against `ram_sem_and_signature_verifier.py`."""
+    rsv = importlib.import_module("multi_agent.ram_sem_and_signature_verifier")
+
+    if ram_case == "ram_sem_and_signature_verifier_pure_stdlib_and_zero_forbidden_layer_imports":
+        import ast
+
+        for rel_mod in ("ram_sem_and_signature_verifier.py", "study_diversity.py"):
+            mod_path = REPO_ROOT / "apps" / "backend" / "src" / "multi_agent" / rel_mod
+            raw = mod_path.read_bytes()
+            assert not raw.startswith(b"\xef\xbb\xbf")
+            assert b"\r\n" not in raw
+            src = raw.decode("utf-8")
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    assert not node.module.startswith("multi_agent.agents.")
+                    assert not node.module.startswith("evix_api")
+                    assert not node.module.startswith("fastapi")
+        return
+
+    if ram_case == "sampling_coherence_hangzhou_elderly_pps_frame_passes_backend_verifier":
+        strata = [
+            {"district": "上城区", "sampledPsuSites": ["小营街道长者食堂", "清波街道助餐服务站"], "elderly60PlusPopWan": 24.5, "mosSharePct": 22.0, "validSampleQuota": 113},
+            {"district": "拱墅区", "sampledPsuSites": ["米市巷街道阳光老人家", "朝晖街道老年食堂"], "elderly60PlusPopWan": 26.8, "mosSharePct": 24.0, "validSampleQuota": 123},
+            {"district": "西湖区", "sampledPsuSites": ["翠苑街道社区老年食堂", "古荡街道助餐点"], "elderly60PlusPopWan": 21.2, "mosSharePct": 19.0, "validSampleQuota": 97},
+            {"district": "萧山区", "sampledPsuSites": ["城厢街道社区助餐中心", "北干街道老年食堂"], "elderly60PlusPopWan": 22.4, "mosSharePct": 20.0, "validSampleQuota": 102},
+            {"district": "余杭区", "sampledPsuSites": ["仓前街道长者助餐点", "良渚街道老年助餐室"], "elderly60PlusPopWan": 16.7, "mosSharePct": 15.0, "validSampleQuota": 77},
+        ]
+        audit = rsv.verify_sampling_frame_population_coherence(
+            "杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查",
+            strata,
+            total_sample_target=512,
+        )
+        assert audit["schema"] == rsv.SAMPLING_COHERENCE_SCHEMA
+        assert audit["passed"] is True, f"Valid Hangzhou PPS elderly frame failed coherence check: {audit}"
+        assert audit["stratumCount"] == 5
+        assert audit["totalAllocatedSample"] == 512
+        assert audit["errorCodes"] == []
+        return
+
+    if ram_case == "sampling_coherence_elderly_topic_contaminated_with_youth_apartment_or_campus_blocked":
+        bad_strata = [
+            {"district": "上城区", "venues": "小营街道社区老年助餐点", "population": 22.0, "sharePct": 50.0, "sampleSize": 250},
+            {"district": "滨江区", "venues": "科创园单身白领公寓与高校学生宿舍", "population": 22.0, "sharePct": 50.0, "sampleSize": 250},
+        ]
+        audit = rsv.verify_sampling_frame_population_coherence(
+            "杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查",
+            bad_strata,
+            total_sample_target=500,
+        )
+        assert audit["passed"] is False
+        assert rsv.ERROR_POPULATION_VENUE_MISMATCH in audit["errorCodes"]
+        assert len(audit["mismatchFindings"]) >= 1
+        return
+
+    if ram_case == "sampling_coherence_cross_city_strata_and_sample_sum_imbalance_blocked":
+        cross_city_strata = [
+            {"district": "上城区", "venues": "小营街道老年助餐点", "population": 25.0, "sharePct": 55.0, "sampleSize": 260},
+            {"district": "洪山区", "venues": "街道社区老年食堂", "population": 20.0, "sharePct": 45.0, "sampleSize": 210},
+        ]
+        audit = rsv.verify_sampling_frame_population_coherence(
+            "杭州市社区老年助餐服务供需适配与财政补贴可持续机制调查",
+            cross_city_strata,
+            total_sample_target=512,
+        )
+        assert audit["passed"] is False
+        assert rsv.ERROR_GEOGRAPHIC_CITY_MISMATCH in audit["errorCodes"]
+        assert rsv.ERROR_SAMPLE_SUM_MISMATCH in audit["errorCodes"]
+        return
+
+    bridge = _run_wave47_dehomogenization_ram_sem_and_signature_bridge_ts()
+    ram = bridge["ramSem"]
+    cf = bridge["coverFrame"]
+
+    if ram_case == "frontend_default_ram_sem_svg_passes_backend_mcardle_mcdonald_verifier":
+        svg = ram["defaultSvg"]
+        assert _WAVE47_RAW_HEX_COLOR_RE.search(svg) is None
+        assert FORBIDDEN_BRACKETS_RE.search(svg) is None
+        rep = rsv.verify_ram_sem_svg(svg)
+        assert rep["schema"] == rsv.RAM_SEM_VERIFIER_SCHEMA
+        assert rep["passed"] is True, f"Frontend renderRamSemSvg failed backend RAM verifier: {rep}"
+        assert rep["latentEllipseCount"] == 5
+        assert rep["manifestRectCount"] >= 11
+        assert rep["roundedFlowchartBoxCount"] == 0
+        assert rep["errorCircleCount"] >= 13
+        assert rep["covarianceArcCount"] >= 2
+        assert rep["gofFooterComplete"] is True
+        assert rep["aveOrCrReported"] is True
+        assert rep["truncatedLabels"] == []
+        return
+
+    if ram_case == "frontend_ram_sem_three_locked_cover_frame_families_all_pass_backend_verifier":
+        svgs_seen: set[str] = set()
+        for fam_id in cf["familyIds"]:
+            svg = ram["themedSvgs"][fam_id]
+            theme = cf["lockedFamilies"][fam_id]["visualTheme"]
+            assert _WAVE47_RAW_HEX_COLOR_RE.search(svg) is None
+            assert theme["primary"] in svg
+            assert theme["secondary"] in svg
+            rep = rsv.verify_ram_sem_svg(svg)
+            assert rep["passed"] is True, f"Themed RAM-SEM [{fam_id}] failed backend verifier: {rep}"
+            svgs_seen.add(svg)
+        assert len(svgs_seen) == 3
+        return
+
+    if ram_case == "frontend_ram_sem_snapshot_roundtrip_svg_passes_backend_verifier":
+        assert re.fullmatch(r"[0-9a-f]{64}", ram["snapshotResultHash"]) is not None
+        rep = rsv.verify_ram_sem_svg(ram["roundtripSvg"])
+        assert rep["passed"] is True, f"Roundtrip renderRamSemSnapshotSvg failed backend verifier: {rep}"
+        assert rep["latentEllipseCount"] == 5
+        assert rep["gofFooterComplete"] is True
+        return
+
+    if ram_case == "frontend_nonsig_mediator_with_high_r2_auto_heals_direct_path_and_paradox_tamper_blocked":
+        healed_rep = rsv.verify_ram_sem_svg(ram["autoHealedNonsigMedSvg"])
+        assert healed_rep["passed"] is True, f"Auto-healed RAM-SEM failed backend verifier: {healed_rep}"
+        assert all(not n["paradoxTriggered"] for n in healed_rep["endogenousR2Nodes"])
+
+        # Force every path and line in SVG to be dashed -> must trigger R^2 >= 0.15 visual paradox!
+        forced_all_dashed = re.sub(
+            r"<(line|path)\b(?![^>]*stroke-dasharray=)",
+            r'<\1 stroke-dasharray="5,4"',
+            ram["defaultSvg"],
+        )
+        paradox_rep = rsv.verify_ram_sem_svg(forced_all_dashed)
+        assert paradox_rep["passed"] is False
+        assert rsv.ERROR_ENDOGENOUS_R2_VISUAL_PARADOX in paradox_rep["errorCodes"]
+        return
+
+    if ram_case == "adversarial_rounded_flowchart_boxes_and_missing_error_circles_blocked_by_backend_verifier":
+        rounded_svg = ram["defaultSvg"].replace('rx="0" ry="0"', 'rx="10" ry="10"')
+        rep_round = rsv.verify_ram_sem_svg(rounded_svg)
+        assert rep_round["passed"] is False
+        assert rsv.ERROR_ROUNDED_FLOWCHART_MANIFEST_RECT in rep_round["errorCodes"]
+
+        no_circles_svg = re.sub(r"<circle\b[^>]*/>", "", ram["defaultSvg"])
+        rep_nocirc = rsv.verify_ram_sem_svg(no_circles_svg)
+        assert rep_nocirc["passed"] is False
+        assert rsv.ERROR_MISSING_ERROR_CIRCLES in rep_nocirc["errorCodes"]
+        return
+
+    if ram_case == "adversarial_half_truncated_disyllabic_labels_and_ellipses_blocked_by_backend_verifier":
+        chopped_svg = ram["defaultSvg"].replace("信任校准与协同认同", "慢病适均值").replace("问诊复用与推荐倾向", "养老服…")
+        rep_chop = rsv.verify_ram_sem_svg(chopped_svg)
+        assert rep_chop["passed"] is False
+        assert rsv.ERROR_TRUNCATED_CHINESE_LABEL in rep_chop["errorCodes"]
+        assert len(rep_chop["truncatedLabels"]) >= 2
+        return
+
+    if ram_case == "frontend_build_stata_sem_do_script_passes_backend_stata_verifier_and_tamper_blocked":
+        do_text = ram["stataDoScript"]
+        rep_do = rsv.verify_stata_sem_do_script(
+            do_text,
+            expected_latents=ram["expectedStataLatents"],
+            expected_indicators=ram["expectedIndicators"],
+        )
+        assert rep_do["schema"] == rsv.STATA_SEM_DO_AUDIT_SCHEMA
+        assert rep_do["passed"] is True, f"Frontend buildStataSemDoScript failed backend verifier: {rep_do}"
+        assert rep_do["hasEstatGofAll"] is True
+        assert rep_do["directedPathSpecCount"] >= 6
+        assert rsv.verify_sem_repro_script(do_text, language="auto")["passed"] is True
+
+        no_gof = do_text.replace("estat gof, stats(all)", "* stripped gof")
+        rep_bad = rsv.verify_stata_sem_do_script(no_gof)
+        assert rep_bad["passed"] is False
+        assert rsv.ERROR_MISSING_STATA_ESTAT_GOF in rep_bad["errorCodes"]
+        return
+
+    # frontend_build_r_lavaan_sem_script_passes_backend_r_verifier_and_tamper_blocked
+    r_text = ram["rLavaanScript"]
+    rep_r = rsv.verify_r_lavaan_sem_script(
+        r_text,
+        expected_latents=ram["expectedRLatents"],
+        expected_indicators=ram["expectedIndicators"],
+    )
+    assert rep_r["schema"] == rsv.R_LAVAAN_AUDIT_SCHEMA
+    assert rep_r["passed"] is True, f"Frontend buildRLavaanSemScript failed backend verifier: {rep_r}"
+    assert rep_r["hasSemPlotRam"] is True
+    assert rep_r["measurementCount"] == 5
+    assert rep_r["structuralRegressionCount"] == 2
+    assert rep_r["covarianceCount"] >= 2
+    assert rsv.verify_sem_repro_script(r_text, language="auto")["passed"] is True
+
+    no_ram_style = r_text.replace('style = "ram"', 'style = "lisrel"')
+    rep_no_ram = rsv.verify_r_lavaan_sem_script(no_ram_style)
+    assert rep_no_ram["passed"] is False
+    assert rsv.ERROR_MISSING_SEMPLOT_RAM_STYLE in rep_no_ram["errorCodes"]
+
+    unbalanced_r = r_text + "\nfitMeasures(fit_ram\n"
+    rep_unbal = rsv.verify_r_lavaan_sem_script(unbalanced_r)
+    assert rep_unbal["passed"] is False
+    assert rsv.ERROR_UNBALANCED_SYNTAX_DELIMITERS in rep_unbal["errorCodes"]
+
+
+@pytest.mark.parametrize(
+    "sig_case",
+    (
+        "van_westendorp_psm_frontend_result_passes_backend_reconciliation",
+        "subsidy_break_even_frontend_result_passes_backend_reconciliation",
+        "conjoint_wtp_frontend_result_passes_backend_reconciliation",
+        "two_part_hurdle_spend_frontend_result_passes_backend_reconciliation",
+        "shapley_derived_ipa_frontend_result_passes_backend_reconciliation",
+        "qfd_house_of_quality_frontend_result_passes_backend_reconciliation",
+        "adversarial_psm_inversion_and_subsidy_bep_mismatch_blocked",
+        "adversarial_conjoint_positive_price_slope_and_wtp_drift_blocked",
+        "adversarial_hurdle_invalid_prob_and_shapley_top_driver_overkill_paradox_blocked",
+        "adversarial_qfd_nonstandard_scale_and_weight_inner_product_drift_blocked",
+        "cover_frame_temporal_gatekeeper_blocks_unapproved_frame_and_locks_three_families",
+        "harmonize_svg_with_cover_frame_system_idempotent_preserves_text_and_passes_backend_verifier",
+    ),
+    ids=[
+        "w47_sig_psm_pass",
+        "w47_sig_subsidy_bep_pass",
+        "w47_sig_conjoint_wtp_pass",
+        "w47_sig_hurdle_spend_pass",
+        "w47_sig_shapley_ipa_pass",
+        "w47_sig_qfd_hoq_pass",
+        "w47_sig_psm_bep_tamper_block",
+        "w47_sig_conjoint_tamper_block",
+        "w47_sig_hurdle_shapley_block",
+        "w47_sig_qfd_tamper_block",
+        "w47_cf_temporal_gatekeeper",
+        "w47_cf_svg_harmonizer_parity",
+    ],
+)
+def test_wave47_six_domain_signature_models_and_cover_frame_system_cross_stack_parity(sig_case: str) -> None:
+    """Verify all 6 `domain-signature-models.ts` outputs & `cover-frame-design-system.ts` locks against `ram_sem_and_signature_verifier.py`."""
+    rsv = importlib.import_module("multi_agent.ram_sem_and_signature_verifier")
+    bridge = _run_wave47_dehomogenization_ram_sem_and_signature_bridge_ts()
+    sig = bridge["signatureModels"]
+    cf = bridge["coverFrame"]
+
+    model_case_map = {
+        "van_westendorp_psm_frontend_result_passes_backend_reconciliation": "van_westendorp_psm",
+        "subsidy_break_even_frontend_result_passes_backend_reconciliation": "subsidy_break_even",
+        "conjoint_wtp_frontend_result_passes_backend_reconciliation": "conjoint_wtp",
+        "two_part_hurdle_spend_frontend_result_passes_backend_reconciliation": "two_part_hurdle_spend",
+        "shapley_derived_ipa_frontend_result_passes_backend_reconciliation": "shapley_derived_ipa",
+        "qfd_house_of_quality_frontend_result_passes_backend_reconciliation": "qfd_house_of_quality",
+    }
+
+    if sig_case in model_case_map:
+        model_id = model_case_map[sig_case]
+        assert sig["schema"] == "DomainSignatureModels/v1"
+        assert model_id in sig["modelIds"]
+        entry = sig[model_id]
+        res_payload = entry["result"]
+        assert re.fullmatch(r"[0-9a-f]{64}", entry["resultHash"]) is not None
+        assert _WAVE47_RAW_HEX_COLOR_RE.search(res_payload["svg"]) is None
+        assert FORBIDDEN_BRACKETS_RE.search(res_payload["svg"]) is None
+        assert FORBIDDEN_BRACKETS_RE.search(res_payload["academicSummary"]) is None
+
+        audit = rsv.verify_domain_signature_model(model_id, res_payload)
+        assert audit["schema"] == rsv.SIGNATURE_MODEL_AUDIT_SCHEMA
+        assert audit["modelKind"] == model_id
+        assert audit["passed"] is True, f"Frontend signature model {model_id} failed backend verifier: {audit}"
+        assert audit["errorCodes"] == []
+        return
+
+    if sig_case == "adversarial_psm_inversion_and_subsidy_bep_mismatch_blocked":
+        bad_psm = {**sig["van_westendorp_psm"]["result"], "opp": 29.5, "pme": 15.0}
+        rep_psm = rsv.verify_domain_signature_model("van_westendorp_psm", bad_psm)
+        assert rep_psm["passed"] is False
+        assert rsv.ERROR_PSM_ORDERING_VIOLATION in rep_psm["errorCodes"]
+
+        bad_bep = {**sig["subsidy_break_even"]["result"], "bepExactMeals": 310, "bepMeals": 310}
+        rep_bep = rsv.verify_domain_signature_model("subsidy_break_even", bad_bep)
+        assert rep_bep["passed"] is False
+        assert rsv.ERROR_SUBSIDY_BEP_ACCOUNTING_MISMATCH in rep_bep["errorCodes"]
+        return
+
+    if sig_case == "adversarial_conjoint_positive_price_slope_and_wtp_drift_blocked":
+        pos_slope = {**sig["conjoint_wtp"]["result"], "priceBeta": 0.08}
+        rep_pos = rsv.verify_domain_signature_model("conjoint_wtp", pos_slope)
+        assert rep_pos["passed"] is False
+        assert rsv.ERROR_CONJOINT_WTP_MISMATCH in rep_pos["errorCodes"]
+
+        drifted_wtp = json.loads(json.dumps(sig["conjoint_wtp"]["result"]))
+        drifted_wtp["wtpEstimates"][0]["wtp"] = float(drifted_wtp["wtpEstimates"][0]["wtp"]) + 45.0
+        rep_drift = rsv.verify_domain_signature_model("conjoint_wtp", drifted_wtp)
+        assert rep_drift["passed"] is False
+        assert rsv.ERROR_CONJOINT_WTP_MISMATCH in rep_drift["errorCodes"]
+        return
+
+    if sig_case == "adversarial_hurdle_invalid_prob_and_shapley_top_driver_overkill_paradox_blocked":
+        bad_hurdle = {**sig["two_part_hurdle_spend"]["result"], "stayRatePct": 125.0, "overnightStayProb": 1.25}
+        rep_hurdle = rsv.verify_domain_signature_model("two_part_hurdle_spend", bad_hurdle)
+        assert rep_hurdle["passed"] is False
+        assert rsv.ERROR_HURDLE_EXPENDITURE_MISMATCH in rep_hurdle["errorCodes"]
+
+        bad_shapley = json.loads(json.dumps(sig["shapley_derived_ipa"]["result"]))
+        top_dim = max(bad_shapley["dimensions"], key=lambda d: d["shapleyR2"])
+        top_dim["quadrant"] = "Q4_possible_overkill"
+        top_dim["quadrantLabel"] = "过度投入调配区"
+        rep_shapley = rsv.verify_domain_signature_model("shapley_derived_ipa", bad_shapley)
+        assert rep_shapley["passed"] is False
+        assert rsv.ERROR_SHAPLEY_IPA_PARADOX in rep_shapley["errorCodes"]
+        return
+
+    if sig_case == "adversarial_qfd_nonstandard_scale_and_weight_inner_product_drift_blocked":
+        bad_scale = json.loads(json.dumps(sig["qfd_house_of_quality"]["result"]))
+        bad_scale["matrix"][0][0] = 5
+        rep_scale = rsv.verify_domain_signature_model("qfd_house_of_quality", bad_scale)
+        assert rep_scale["passed"] is False
+        assert rsv.ERROR_QFD_MATRIX_MISMATCH in rep_scale["errorCodes"]
+
+        bad_score = json.loads(json.dumps(sig["qfd_house_of_quality"]["result"]))
+        bad_score["hows"][0]["absoluteImportance"] = float(bad_score["hows"][0]["absoluteImportance"]) + 9.0
+        rep_score = rsv.verify_domain_signature_model("qfd_house_of_quality", bad_score)
+        assert rep_score["passed"] is False
+        assert rsv.ERROR_QFD_MATRIX_MISMATCH in rep_score["errorCodes"]
+        return
+
+    if sig_case == "cover_frame_temporal_gatekeeper_blocks_unapproved_frame_and_locks_three_families":
+        assert cf["schema"] == "CoverFrameDesignSystem/v1"
+        assert cf["familyIds"] == ["song_celadon_hearth", "swiss_optical_prism", "jiangnan_arch_ribbon"]
+        assert "审定" in cf["unapprovedGateBlockedMsg"]
+        hashes: set[str] = set()
+        for fam_id in cf["familyIds"]:
+            locked = cf["lockedFamilies"][fam_id]
+            assert locked["lockedOrderVerified"] is True
+            assert re.fullmatch(r"[0-9a-f]{64}", locked["coverSha256"]) is not None
+            assert re.fullmatch(r"[0-9a-f]{64}", locked["frameDefinitionSha256"]) is not None
+            assert re.fullmatch(r"[0-9a-f]{64}", locked["designSystemHash"]) is not None
+            assert _WAVE47_RAW_HEX_COLOR_RE.search(locked["frameSvg"]) is None
+            hashes.add(locked["designSystemHash"])
+        assert len(hashes) == 3
+        return
+
+    # harmonize_svg_with_cover_frame_system_idempotent_preserves_text_and_passes_backend_verifier
+    assert cf["harmonizedIdempotent"] is True
+    assert cf["harmonizedTextsIdentical"] is True
+    assert _WAVE47_RAW_HEX_COLOR_RE.search(cf["harmonizedSvg"]) is None
+    assert "cover-frame-harmonized-chrome" in cf["harmonizedSvg"]
+    harmonized_psm_payload = {**sig["van_westendorp_psm"]["result"], "svg": cf["harmonizedSvg"]}
+    rep_harm = rsv.verify_domain_signature_model("van_westendorp_psm", harmonized_psm_payload)
+    assert rep_harm["passed"] is True
+
+
+# ==============================================================================
+# Wave 48 (Phase 67): 151/151 Permanent CI Guardrails (64 FE + 87 BE),
+# `GET /api/health/ready`, `resolve_trusted_client_ip`, Adaptive SSE Backoff,
+# `scripts/check-go-live-readiness.py`, `app/sitemap.ts` / `public/robots.txt`,
+# Resilient `hostedRequest` & Tightened Sub-825KB/Sub-670KB Bundle Budgets
+# (+28 -> 945 collected tests)
+# ==============================================================================
+
+WAVE48_EXPECTED_64_FRONTEND_SUITES: tuple[str, ...] = (
+    *WAVE47_EXPECTED_63_FRONTEND_SUITES,
+    "go-live-performance-seo-and-resilience-guard.test.mjs",
+)
+
+WAVE48_EXPECTED_87_BACKEND_SUITES: tuple[str, ...] = (
+    *WAVE47_EXPECTED_86_BACKEND_SUITES,
+    "test_go_live_proxy_sse_and_readiness_guard.py",
+)
+
+WAVE48_NEW_2_PERMANENT_GUARDS: tuple[tuple[str, str], ...] = (
+    ("frontend", "go-live-performance-seo-and-resilience-guard.test.mjs"),
+    ("backend", "test_go_live_proxy_sse_and_readiness_guard.py"),
+)
+
+
+@lru_cache(maxsize=1)
+def _run_wave48_go_live_seo_and_resilience_bridge_ts() -> dict[str, Any]:
+    """Execute live Node TS bridge across app/sitemap.ts, components/hosted/api-client.ts, dock.ts, and next.config.ts."""
+    node_bin = shutil.which("node")
+    assert node_bin, "Node.js binary is required for Wave 48 cross-stack TS parity verification"
+
+    node_script = r"""
+import sitemap from './app/sitemap.ts';
+import {
+  HostedApiError,
+  hostedRequest,
+  parseRetryAfterSeconds,
+} from './components/hosted/api-client.ts';
+import { shouldShowGlobalDock } from './lib/agent/dock.ts';
+import nextConfig from './next.config.ts';
+
+// 1. Evaluate app/sitemap.ts across default, custom HTTPS, loopback, and credentialed NEXT_PUBLIC_SITE_URL
+const origSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+delete process.env.NEXT_PUBLIC_SITE_URL;
+const defaultSitemap = sitemap();
+
+process.env.NEXT_PUBLIC_SITE_URL = 'https://survey.campus.edu.cn';
+const customHttpsSitemap = sitemap();
+
+process.env.NEXT_PUBLIC_SITE_URL = 'http://localhost:3180';
+const loopbackFallbackSitemap = sitemap();
+
+process.env.NEXT_PUBLIC_SITE_URL = 'https://admin:secret@evil.example';
+const credentialFallbackSitemap = sitemap();
+
+if (origSiteUrl === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+else process.env.NEXT_PUBLIC_SITE_URL = origSiteUrl;
+
+// 2. Evaluate hostedRequest GET transient retry vs POST zero-retry & 429 Retry-After parsing
+const origFetch = globalThis.fetch;
+let getAttempts = 0;
+globalThis.fetch = async (_url, _init) => {
+  getAttempts += 1;
+  if (getAttempts === 1) {
+    throw new TypeError('network socket hang up');
+  }
+  return new Response(JSON.stringify({ ok: true, recoveredOnAttempt: getAttempts }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+};
+const getRecovered = await hostedRequest('/api/health');
+
+let postAttempts = 0;
+globalThis.fetch = async (_url, _init) => {
+  postAttempts += 1;
+  throw new TypeError('network socket hang up');
+};
+let postFailedOnce = false;
+try {
+  await hostedRequest('/api/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name: '测试项目' }),
+  });
+} catch {
+  postFailedOnce = true;
+}
+
+globalThis.fetch = async () =>
+  new Response(JSON.stringify({ error: { code: 'rate_limited', message: '请求过于频繁，请稍后再试。' } }), {
+    status: 429,
+    headers: { 'content-type': 'application/json', 'retry-after': '12' },
+  });
+let rateLimitRetrySec = null;
+let rateLimitMsg = '';
+try {
+  await hostedRequest('/api/session');
+} catch (err) {
+  if (err instanceof HostedApiError) {
+    rateLimitRetrySec = err.retryAfterSeconds ?? null;
+    rateLimitMsg = err.message;
+  }
+}
+globalThis.fetch = origFetch;
+
+const retryNumeric = parseRetryAfterSeconds('45');
+const retryClamped = parseRetryAfterSeconds('999999');
+const retryInvalid = parseRetryAfterSeconds('not-a-date');
+
+// 3. GlobalAgentDock route boundary & next.config.ts standalone tracing excludes
+const dockChecks = {
+  homeShown: shouldShowGlobalDock('/'),
+  servicesShown: shouldShowGlobalDock('/services'),
+  agentHidden: shouldShowGlobalDock('/agent'),
+  publicSurveyHidden: shouldShowGlobalDock('/s/tok123'),
+};
+
+process.stdout.write(
+  JSON.stringify({
+    sitemap: {
+      defaultEntries: defaultSitemap,
+      customHttpsUrls: customHttpsSitemap.map(e => e.url),
+      loopbackUrls: loopbackFallbackSitemap.map(e => e.url),
+      credentialUrls: credentialFallbackSitemap.map(e => e.url),
+    },
+    apiClient: {
+      getAttempts,
+      getRecovered,
+      postAttempts,
+      postFailedOnce,
+      rateLimitRetrySec,
+      rateLimitMsg,
+      retryNumeric,
+      retryClamped,
+      retryInvalid,
+    },
+    dockChecks,
+    tracingExcludes: nextConfig.outputFileTracingExcludes ?? null,
+  }),
+);
+"""
+    proc = subprocess.run(
+        [node_bin, "--experimental-strip-types", "--input-type=module", "-e", node_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(FRONTEND_DIR),
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Wave 48 TS go-live bridge failed ({proc.returncode}):\n{proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.parametrize(
+    "guard151_case",
+    (
+        "sixty_four_frontend_permanent_ci_guards_present_lf_and_no_only",
+        "eighty_seven_backend_permanent_ci_guards_present_lf_and_no_only",
+        "wave48_two_new_go_live_guards_depth_and_new_cold_islands_present",
+        "hundred_fifty_one_combined_guard_set_exact_partition_64_plus_87",
+        "all_17_ui_routes_sub825kb_and_16_sub670kb_tightened_wave48_budget_lock",
+        "ci_be_12_wave48_self_lf_size_92_frozen_assets_and_purity_lock",
+    ),
+    ids=[
+        "w48_151_64fe_guards",
+        "w48_151_87be_guards",
+        "w48_151_2new_and_islands",
+        "w48_151_partition_lock",
+        "w48_151_sub825kb_budgets",
+        "w48_151_be12_self_and_92",
+    ],
+)
+def test_wave48_hundred_fifty_one_permanent_ci_guards_and_sub825kb_lock(guard151_case: str) -> None:
+    """Lock 151/151 (64 Frontend + 87 Backend) permanent CI guardrails, Wave 48 sub-825KB/sub-670KB budgets, and 92 frozen assets."""
+    assert len(WAVE48_EXPECTED_64_FRONTEND_SUITES) == len(set(WAVE48_EXPECTED_64_FRONTEND_SUITES)) == 64
+    assert len(WAVE48_EXPECTED_87_BACKEND_SUITES) == len(set(WAVE48_EXPECTED_87_BACKEND_SUITES)) == 87
+
+    if guard151_case == "sixty_four_frontend_permanent_ci_guards_present_lf_and_no_only":
+        for fn in WAVE48_EXPECTED_64_FRONTEND_SUITES:
+            p = FRONTEND_DIR / "tests" / fn
+            assert p.is_file(), f"Missing frontend permanent CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized frontend CI guardrail: {p}"
+            assert not raw.startswith(b"\xef\xbb\xbf"), f"BOM forbidden in {p}"
+            assert b"\r\n" not in raw, f"CRLF forbidden in {p}"
+            assert re.search(r"\b(?:test|it|describe)\.only\s*\(", raw.decode("utf-8")) is None
+        return
+
+    if guard151_case == "eighty_seven_backend_permanent_ci_guards_present_lf_and_no_only":
+        only_tok = "@pytest.mark." + "only"
+        for fn in WAVE48_EXPECTED_87_BACKEND_SUITES:
+            p = REPO_ROOT / "apps" / "backend" / "tests" / fn
+            assert p.is_file(), f"Missing backend permanent CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 1000, f"Undersized backend CI guardrail: {p}"
+            assert not raw.startswith(b"\xef\xbb\xbf"), f"BOM forbidden in {p}"
+            assert b"\r\n" not in raw, f"CRLF forbidden in {p}"
+            assert only_tok not in raw.decode("utf-8")
+        return
+
+    if guard151_case == "wave48_two_new_go_live_guards_depth_and_new_cold_islands_present":
+        for stack_kind, fn in WAVE48_NEW_2_PERMANENT_GUARDS:
+            p = (FRONTEND_DIR / "tests" / fn) if stack_kind == "frontend" else (REPO_ROOT / "apps" / "backend" / "tests" / fn)
+            assert p.is_file(), f"Missing Wave 48 new CI guardrail: {p}"
+            raw = p.read_bytes()
+            assert len(raw) >= 35000, f"Wave 48 guardrail {fn} too small ({len(raw)} B)"
+            assert not raw.startswith(b"\xef\xbb\xbf")
+            assert b"\r\n" not in raw
+
+        for rel_file in (
+            FRONTEND_DIR / "components" / "agent" / "GlobalAgentDockPanel.tsx",
+            FRONTEND_DIR / "components" / "agent" / "AgentShellColdOverlays.tsx",
+            FRONTEND_DIR / "app" / "sitemap.ts",
+            FRONTEND_DIR / "public" / "robots.txt",
+            REPO_ROOT / "scripts" / "check-go-live-readiness.py",
+        ):
+            assert rel_file.is_file(), f"Missing Wave 48 go-live artifact: {rel_file}"
+            b_data = rel_file.read_bytes()
+            assert not b_data.startswith(b"\xef\xbb\xbf"), f"BOM forbidden in {rel_file}"
+            assert b"\r\n" not in b_data, f"CRLF forbidden in {rel_file}"
+        return
+
+    if guard151_case == "hundred_fifty_one_combined_guard_set_exact_partition_64_plus_87":
+        fe_rel = {f"apps/frontend/tests/{fn}" for fn in WAVE48_EXPECTED_64_FRONTEND_SUITES}
+        be_rel = {f"apps/backend/tests/{fn}" for fn in WAVE48_EXPECTED_87_BACKEND_SUITES}
+        combined = fe_rel | be_rel
+        assert len(combined) == 151
+
+        on_disk_be_guards = {
+            f"apps/backend/tests/{p.name}"
+            for p in (REPO_ROOT / "apps" / "backend" / "tests").glob("test_*_guard.py")
+        }
+        assert on_disk_be_guards.issubset(be_rel), f"Unregistered backend *_guard.py files: {sorted(on_disk_be_guards - be_rel)}"
+
+        on_disk_fe_guards = {
+            f"apps/frontend/tests/{p.name}"
+            for p in (FRONTEND_DIR / "tests").glob("*-guard.test.mjs")
+        }
+        assert on_disk_fe_guards.issubset(fe_rel), f"Unregistered frontend *-guard.test.mjs files: {sorted(on_disk_fe_guards - fe_rel)}"
+        fe11_src = (FRONTEND_DIR / "tests" / "zero-orphan-assets-and-dead-css-guard.test.mjs").read_text(encoding="utf-8")
+        reg_src = (FRONTEND_DIR / "tests" / "cross-stack-guard-registry.test.mjs").read_text(encoding="utf-8")
+        for _stack_kind, new_fn in WAVE48_NEW_2_PERMANENT_GUARDS:
+            assert new_fn in fe11_src, f"CI-FE-11 missing Wave 48 suite {new_fn}"
+            assert new_fn in reg_src, f"cross-stack-guard-registry.test.mjs missing Wave 48 suite {new_fn}"
+        return
+
+    if guard151_case == "all_17_ui_routes_sub825kb_and_16_sub670kb_tightened_wave48_budget_lock":
+        budget_src = (FRONTEND_DIR / "scripts" / "audit-bundle-budgets.mjs").read_text(encoding="utf-8")
+        m = re.search(r"const\s+ROUTE_SPECS\s*=\s*\[([\s\S]*?)\];", budget_src)
+        assert m is not None
+        budgets: dict[str, float] = {}
+        w48_baselines: dict[str, float] = {}
+        for obj in re.finditer(r"\{([^{}]+)\}", m.group(1)):
+            body = obj.group(1)
+            rm = re.search(r"\broute:\s*['\"]([^'\"]+)['\"]", body)
+            bm = re.search(r"\bbudgetRawKb:\s*([0-9.]+)", body)
+            wm = re.search(r"\bwave48BaselineRawKb:\s*([0-9.]+)", body)
+            if rm and bm:
+                budgets[rm.group(1)] = float(bm.group(1))
+            if rm and wm:
+                w48_baselines[rm.group(1)] = float(wm.group(1))
+        assert len(budgets) == 17
+        assert len(w48_baselines) == 17
+        for r, ceil_kb in budgets.items():
+            assert ceil_kb <= 825.0, f"Route {r} budget {ceil_kb} exceeds 825.0 KB"
+            assert w48_baselines[r] < ceil_kb
+            if r != "/agent":
+                assert ceil_kb <= 670.0, f"Non-agent route {r} budget {ceil_kb} exceeds 670.0 KB"
+        assert budgets["/"] <= 645.0
+        assert budgets["/preflight"] <= 620.0
+        assert budgets["/agent/workspace"] <= 620.0
+
+        ts_bridge = _run_wave48_go_live_seo_and_resilience_bridge_ts()
+        excludes = ts_bridge["tracingExcludes"]
+        assert isinstance(excludes, dict) and "*" in excludes
+        assert any("apps/backend" in pat for pat in excludes["*"])
+        return
+
+    from tests.test_protected_assets_sha256_guard import (
+        ALL_92_PROTECTED_SHA256,
+        LOCKED_SKILL_DIRS,
+        verify_sha256_manifest,
+    )
+
+    rep = verify_sha256_manifest(
+        REPO_ROOT,
+        ALL_92_PROTECTED_SHA256,
+        exhaustive_dirs=("packages/evi-x-shared", *LOCKED_SKILL_DIRS),
+    )
+    assert rep == {"missing": [], "drifted": [], "unexpected": []}
+
+    self_bytes = Path(__file__).read_bytes()
+    assert not self_bytes.startswith(b"\xef\xbb\xbf")
+    assert b"\r\n" not in self_bytes
+    assert len(self_bytes) >= 945000
+    only_tok = "@pytest.mark." + "only"
+    assert only_tok not in self_bytes.decode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "golive_case",
+    (
+        "health_ready_route_mounted_and_returns_200_ready_with_no_store",
+        "health_ready_production_schema_aligned_200_vs_mismatch_503_degraded",
+        "health_ready_unwritable_object_store_returns_503_degraded",
+        "trusted_proxy_ip_untrusted_direct_peer_ignores_spoofed_xff_and_x_real_ip",
+        "trusted_proxy_ip_caddy_bridge_extracts_rightmost_non_trusted_hop_defeating_prepend_spoof",
+        "trusted_proxy_ip_caddy_x_real_ip_and_ipv6_mapped_v4_canonicalization",
+        "settings_trusted_proxy_cidrs_default_and_wildcard_0_0_0_0_rejection_parity",
+        "caddyfile_header_up_x_real_ip_and_split_x_frame_options_parity_with_backend",
+        "adaptive_sse_poll_backoff_schedule_and_retry_keepalive_frames_parity",
+        "frontend_api_client_idempotent_get_retry_non_idempotent_zero_retry_and_retry_after_parity",
+        "worker_loop_cli_healthcheck_and_compose_prod_self_healing_contract_parity",
+        "sqlalchemy_pool_tuning_settings_and_compose_env_passthrough_parity",
+    ),
+    ids=[
+        "w48_ready_200_no_store",
+        "w48_ready_prod_schema_check",
+        "w48_ready_503_unwritable_store",
+        "w48_ip_untrusted_peer_anti_spoof",
+        "w48_ip_rightmost_nontrusted_xff",
+        "w48_ip_x_real_ip_v6_mapped",
+        "w48_ip_cidr_wildcard_rejected",
+        "w48_caddy_headers_frame_split",
+        "w48_sse_adaptive_backoff_parity",
+        "w48_fe_api_client_retry_parity",
+        "w48_worker_healthcheck_compose",
+        "w48_db_pool_settings_compose",
+    ],
+)
+def test_wave48_health_ready_trusted_proxy_ip_and_adaptive_sse_parity(
+    golive_case: str,
+    tmp_path: Path,
+) -> None:
+    """Lock Wave 48 runtime parity: `GET /api/health/ready`, `resolve_trusted_client_ip`, SSE backoff, and `api-client.ts`."""
+    from types import SimpleNamespace
+    from fastapi import Request
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine, event, text as sql_text
+    from sqlalchemy.pool import StaticPool
+    from evix_api import runtime as runtime_mod
+    from evix_api import security as security_mod
+    from evix_api.app import create_app
+    from evix_api.routes import autonomous_agent as auto_mod
+    from infrastructure.database.models import Base
+    from infrastructure.settings import DEFAULT_TRUSTED_PROXY_CIDRS, Settings
+
+    def _make_mock_req(peer_host: str | None, headers: dict[str, str], settings_obj: Any = None) -> Request:
+        raw_hdrs = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in headers.items()]
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/session",
+            "headers": raw_hdrs,
+            "client": (peer_host, 53100) if peer_host is not None else None,
+            "app": SimpleNamespace(state=SimpleNamespace(settings=settings_obj)),
+        }
+        return Request(scope)
+
+    def _make_mem_engine():
+        eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        event.listen(eng, "connect", lambda c, _r: c.create_function("set_config", 3, lambda _k, v, _l: v))
+        event.listen(eng, "connect", lambda c, _r: c.create_function("pg_advisory_xact_lock", 1, lambda _id: 1))
+        Base.metadata.create_all(eng)
+        return eng
+
+    if golive_case == "health_ready_route_mounted_and_returns_200_ready_with_no_store":
+        assert "/api/health/ready" in _wave46_api_route_paths()
+        eng = _make_mem_engine()
+        try:
+            s = Settings(
+                mode="local_test",
+                database_url="postgresql+psycopg://unused:pw@127.0.0.1:55432/evix_w48",
+                allowed_origins=["http://localhost:3180"],
+                invited_emails=["a@example.test"],
+                auth_secret="3c4d5e6f708192a3b4c5d6e7f8091a2b" * 2,
+                keyring={"v1": "7f6e5d4c3b2a1908f7e6d5c4b3a29180" * 2},
+                mail_mode="fixture",
+                provider_mode="fixture",
+                object_store_dir=tmp_path / "obj-ready-ok",
+            )
+            with TestClient(create_app(settings=s, engine=eng), raise_server_exceptions=False) as client:
+                r = client.get("/api/health/ready")
+                assert r.status_code == 200, r.text
+                assert r.headers.get("cache-control") == "no-store"
+                body = r.json()
+                assert body["status"] == "ready"
+                assert body["database"] == "ok"
+                assert body["objectStore"] == "ok"
+                assert body["schema"] == "skipped"
+                assert isinstance(body["databaseLatencyMs"], (int, float)) and body["databaseLatencyMs"] >= 0.0
+        finally:
+            eng.dispose()
+        return
+
+    if golive_case == "health_ready_production_schema_aligned_200_vs_mismatch_503_degraded":
+        eng = _make_mem_engine()
+        try:
+            with eng.begin() as conn:
+                conn.execute(sql_text("CREATE TABLE alembic_version (version_num VARCHAR(64) NOT NULL)"))
+                conn.execute(
+                    sql_text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+                    {"rev": runtime_mod.SCHEMA_REVISION},
+                )
+            s_prod_guard = Settings(
+                mode="production",
+                database_url="postgresql+psycopg://evix_app:strong_pw_w48@db.internal:5432/evix_prod",
+                allowed_origins=["https://evix.ac.cn"],
+                invited_emails=["captain@ruc.edu.cn"],
+                cookie_name="__Host-evix_session",
+                auth_secret="a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+                keyring={"v1": "00ffeeddccbbaa998877665544332211908f7e6d5c4b3a291807f6e5d4c3b2a1"},
+                mail_mode="resend",
+                mail_api_key="re_live_9876543210abcdef",
+                mail_from="noreply@evix.ac.cn",
+                provider_mode="live",
+                object_store_dir=tmp_path / "obj-prod-ready",
+            )
+            with pytest.raises(ValueError, match="Production rejects injected fixtures"):
+                create_app(settings=s_prod_guard, engine=eng)
+
+            s_probe = Settings(
+                mode="local_test",
+                database_url="postgresql+psycopg://unused:pw@127.0.0.1:55432/evix_w48",
+                allowed_origins=["http://localhost:3180"],
+                invited_emails=["a@example.test"],
+                auth_secret="3c4d5e6f708192a3b4c5d6e7f8091a2b" * 2,
+                keyring={"v1": "7f6e5d4c3b2a1908f7e6d5c4b3a29180" * 2},
+                mail_mode="fixture",
+                provider_mode="fixture",
+                object_store_dir=tmp_path / "obj-prod-ready",
+            )
+            probe_app = create_app(settings=s_probe, engine=eng)
+            with TestClient(probe_app, raise_server_exceptions=False) as client:
+                object.__setattr__(s_probe, "mode", "production")
+                r_ok = client.get("/api/health/ready")
+                assert r_ok.status_code == 200, r_ok.text
+                b_ok = r_ok.json()
+                assert b_ok["status"] == "ready"
+                assert b_ok["schema"] == "aligned"
+
+                with eng.begin() as conn:
+                    conn.execute(sql_text("UPDATE alembic_version SET version_num = '0001_stale'"))
+                r_mis = client.get("/api/health/ready")
+                assert r_mis.status_code == 503
+                b_mis = r_mis.json()
+                assert b_mis["status"] == "degraded"
+                assert b_mis["schema"] == "mismatch"
+                assert TRACE_OR_PATH_RE.search(r_mis.text) is None
+        finally:
+            eng.dispose()
+        return
+
+    if golive_case == "health_ready_unwritable_object_store_returns_503_degraded":
+        eng = _make_mem_engine()
+        try:
+            blocker_file = tmp_path / "not_a_directory_file"
+            blocker_file.write_text("occupied", encoding="utf-8")
+            s = Settings(
+                mode="local_test",
+                database_url="postgresql+psycopg://unused:pw@127.0.0.1:55432/evix_w48",
+                allowed_origins=["http://localhost:3180"],
+                invited_emails=["a@example.test"],
+                auth_secret="3c4d5e6f708192a3b4c5d6e7f8091a2b" * 2,
+                keyring={"v1": "7f6e5d4c3b2a1908f7e6d5c4b3a29180" * 2},
+                mail_mode="fixture",
+                provider_mode="fixture",
+                object_store_dir=blocker_file / "nested_impossible",
+            )
+            with TestClient(create_app(settings=s, engine=eng), raise_server_exceptions=False) as client:
+                r_deg = client.get("/api/health/ready")
+                assert r_deg.status_code == 503
+                b_deg = r_deg.json()
+                assert b_deg["status"] == "degraded"
+                assert b_deg["objectStore"] == "unavailable"
+        finally:
+            eng.dispose()
+        return
+
+    if golive_case == "trusted_proxy_ip_untrusted_direct_peer_ignores_spoofed_xff_and_x_real_ip":
+        req = _make_mock_req(
+            "203.0.113.9",
+            {"X-Forwarded-For": "198.51.100.77, 172.18.0.5", "X-Real-IP": "198.51.100.88"},
+        )
+        assert security_mod.resolve_trusted_client_ip(req) == "203.0.113.9"
+        return
+
+    if golive_case == "trusted_proxy_ip_caddy_bridge_extracts_rightmost_non_trusted_hop_defeating_prepend_spoof":
+        req = _make_mock_req(
+            "172.18.0.5",
+            {"X-Forwarded-For": "1.2.3.4, 198.51.100.42, 10.0.0.8", "X-Real-IP": "198.51.100.42"},
+        )
+        assert security_mod.resolve_trusted_client_ip(req) == "198.51.100.42"
+        return
+
+    if golive_case == "trusted_proxy_ip_caddy_x_real_ip_and_ipv6_mapped_v4_canonicalization":
+        req_v6 = _make_mock_req("172.18.0.5", {"X-Real-IP": "::ffff:198.51.100.55"})
+        assert security_mod.resolve_trusted_client_ip(req_v6) == "198.51.100.55"
+        req_lan = _make_mock_req("172.18.0.5", {"X-Forwarded-For": "10.20.30.40"})
+        assert security_mod.resolve_trusted_client_ip(req_lan) == "10.20.30.40"
+        return
+
+    if golive_case == "settings_trusted_proxy_cidrs_default_and_wildcard_0_0_0_0_rejection_parity":
+        assert tuple(DEFAULT_TRUSTED_PROXY_CIDRS) == security_mod.DEFAULT_TRUSTED_PROXY_CIDRS
+        for bad_cidr in (["not-an-ip-network"], [""], [f"10.0.{i}.0/24" for i in range(35)]):
+            with pytest.raises(Exception):
+                Settings(
+                    mode="local_test",
+                    database_url="postgresql+psycopg://unused:pw@127.0.0.1:55432/evix_w48",
+                    allowed_origins=["http://localhost:3180"],
+                    invited_emails=["a@example.test"],
+                    auth_secret="3c4d5e6f708192a3b4c5d6e7f8091a2b" * 2,
+                    keyring={"v1": "7f6e5d4c3b2a1908f7e6d5c4b3a29180" * 2},
+                    mail_mode="fixture",
+                    provider_mode="fixture",
+                    trusted_proxy_cidrs=bad_cidr,
+                )
+        return
+
+    if golive_case == "caddyfile_header_up_x_real_ip_and_split_x_frame_options_parity_with_backend":
+        caddy_src = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+        assert caddy_src.count("header_up X-Real-IP {remote_host}") >= 3
+        assert caddy_src.count("header_up X-Forwarded-Proto {scheme}") >= 3
+        assert "flush_interval -1" in caddy_src
+        assert "public, max-age=31536000, immutable" in caddy_src
+        assert "Permissions-Policy" in caddy_src
+        assert "SAMEORIGIN" in caddy_src and "DENY" in caddy_src
+        return
+
+    if golive_case == "adaptive_sse_poll_backoff_schedule_and_retry_keepalive_frames_parity":
+        assert auto_mod.SSE_RETRY_MS == 1500
+        assert auto_mod.SSE_RETRY_FRAME == "retry: 1500\n\n"
+        assert auto_mod.SSE_KEEPALIVE_FRAME == ": keepalive\n\n"
+        assert auto_mod.SSE_POLL_BACKOFF_SCHEDULE == (0.15, 0.35, 0.75)
+        assert auto_mod.compute_sse_poll_delay(0) == 0.15
+        assert auto_mod.compute_sse_poll_delay(1) == 0.35
+        assert auto_mod.compute_sse_poll_delay(2) == 0.35
+        assert auto_mod.compute_sse_poll_delay(3) == 0.75
+        assert auto_mod.compute_sse_poll_delay(25) == 0.75
+        return
+
+    if golive_case == "frontend_api_client_idempotent_get_retry_non_idempotent_zero_retry_and_retry_after_parity":
+        ac = _run_wave48_go_live_seo_and_resilience_bridge_ts()["apiClient"]
+        assert ac["getAttempts"] == 2
+        assert ac["getRecovered"]["ok"] is True and ac["getRecovered"]["recoveredOnAttempt"] == 2
+        assert ac["postAttempts"] == 1 and ac["postFailedOnce"] is True
+        assert ac["rateLimitRetrySec"] == 12
+        assert CJK_RE.search(ac["rateLimitMsg"]) is not None
+        assert ac["retryNumeric"] == 45
+        assert ac["retryClamped"] == 86400
+        assert ac["retryInvalid"] is None
+        return
+
+    if golive_case == "worker_loop_cli_healthcheck_and_compose_prod_self_healing_contract_parity":
+        wl_src = (REPO_ROOT / "apps" / "backend" / "src" / "application" / "worker_loop.py").read_text(encoding="utf-8")
+        cp_src = (REPO_ROOT / "deploy" / "compose.prod.yaml").read_text(encoding="utf-8")
+        assert "--healthcheck" in wl_src
+        assert '"--healthcheck"' in cp_src or "--healthcheck" in cp_src
+        assert "--forwarded-allow-ips=*" in cp_src
+        assert "NEXT_PUBLIC_SITE_URL" in cp_src
+        return
+
+    # sqlalchemy_pool_tuning_settings_and_compose_env_passthrough_parity
+    env_ex = (REPO_ROOT / "deploy" / "api.env.example").read_text(encoding="utf-8")
+    cp_src = (REPO_ROOT / "deploy" / "compose.prod.yaml").read_text(encoding="utf-8")
+    for env_key in (
+        "EVIX_TRUSTED_PROXY_CIDRS",
+        "EVIX_DB_POOL_SIZE",
+        "EVIX_DB_MAX_OVERFLOW",
+        "EVIX_DB_POOL_RECYCLE_SECONDS",
+        "EVIX_DB_POOL_TIMEOUT_SECONDS",
+    ):
+        assert env_key in env_ex, f"Missing {env_key} in deploy/api.env.example"
+    for pool_key in ("EVIX_DB_POOL_SIZE", "EVIX_DB_MAX_OVERFLOW", "EVIX_DB_POOL_RECYCLE_SECONDS", "EVIX_DB_POOL_TIMEOUT_SECONDS"):
+        assert pool_key in cp_src, f"Missing {pool_key} in deploy/compose.prod.yaml"
+
+
+@pytest.mark.parametrize(
+    "seo_ready_case",
+    (
+        "check_go_live_readiness_cli_json_pass_zero_errors_on_live_repo",
+        "check_go_live_readiness_cli_self_test_12_of_12_pass",
+        "check_go_live_readiness_rejects_weak_secret_owner_db_and_wildcard_proxy_without_echoing_secret",
+        "check_go_live_readiness_accepts_hardened_production_env_file",
+        "frontend_sitemap_ts_default_origin_returns_exact_5_public_routes_and_zero_private_leaks",
+        "frontend_sitemap_ts_custom_https_origin_respected_and_loopback_or_credential_url_rejected",
+        "public_robots_txt_allow_disallow_and_sitemap_url_exact_bijection_with_sitemap_ts_and_readiness_script",
+        "caddy_web_local_api_9_routes_exact_bijection_with_nextjs_app_api_routes_and_zero_fastapi_hijack",
+        "global_agent_dock_and_cold_overlays_dynamic_split_zero_sync_reachability_parity",
+        "schema_revision_0014_single_head_alembic_chain_bijection_with_readiness_auditor",
+    ),
+    ids=[
+        "w48_cli_readiness_json_pass",
+        "w48_cli_readiness_selftest",
+        "w48_cli_readiness_bad_env_redacted",
+        "w48_cli_readiness_good_env_pass",
+        "w48_seo_sitemap_5_public",
+        "w48_seo_sitemap_origin_guard",
+        "w48_seo_robots_txt_bijection",
+        "w48_caddy_9_local_api_bijection",
+        "w48_dock_and_cold_overlays_lazy",
+        "w48_schema_0014_alembic_head",
+    ],
+)
+def test_wave48_go_live_readiness_auditor_sitemap_and_robots_cross_stack_parity(
+    seo_ready_case: str,
+    tmp_path: Path,
+) -> None:
+    """Lock cross-stack parity across `scripts/check-go-live-readiness.py`, `app/sitemap.ts`, `public/robots.txt`, and Caddy."""
+    readiness_script = REPO_ROOT / "scripts" / "check-go-live-readiness.py"
+
+    if seo_ready_case == "check_go_live_readiness_cli_json_pass_zero_errors_on_live_repo":
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(readiness_script), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=str(REPO_ROOT),
+            timeout=30,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        report = json.loads(proc.stdout)
+        assert report["schema"] == "evix-go-live-readiness/v1"
+        assert report["status"] == "pass"
+        assert report["summary"]["error_count"] == 0
+        assert report["summary"]["passed_checks"] >= 6
+        return
+
+    if seo_ready_case == "check_go_live_readiness_cli_self_test_12_of_12_pass":
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(readiness_script), "--self-test"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=str(REPO_ROOT),
+            timeout=45,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "PASS" in proc.stdout
+        return
+
+    if seo_ready_case == "check_go_live_readiness_rejects_weak_secret_owner_db_and_wildcard_proxy_without_echoing_secret":
+        canary_weak = "aaaa1111bbbb2222" * 4
+        bad_env = tmp_path / "bad-prod.env"
+        bad_env.write_text(
+            "\n".join(
+                [
+                    "EVIX_MODE=production",
+                    "EVIX_DATABASE_URL=postgresql+psycopg://evix_owner:pw123@db.internal:5432/evix",
+                    'EVIX_ALLOWED_ORIGINS=["http://evix.ac.cn"]',
+                    'EVIX_INVITED_EMAILS=["chair@zju.edu.cn"]',
+                    f"EVIX_AUTH_SECRET={canary_weak}",
+                    f'EVIX_KEYRING={{"v1":"{canary_weak}"}}',
+                    "EVIX_ACTIVE_KEY_ID=v1",
+                    "EVIX_COOKIE_NAME=evix_session",
+                    "EVIX_MAIL_MODE=resend",
+                    "EVIX_MAIL_API_KEY=re_live_9876543210abcdef",
+                    "EVIX_MAIL_FROM=noreply@evix.ac.cn",
+                    "EVIX_PROVIDER_MODE=live",
+                    'EVIX_TRUSTED_PROXY_CIDRS=["0.0.0.0/0"]',
+                ]
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(readiness_script), "--env-file", str(bad_env), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=str(REPO_ROOT),
+            timeout=30,
+            check=False,
+        )
+        assert proc.returncode != 0
+        combined_out = proc.stdout + proc.stderr
+        assert canary_weak not in combined_out, "Readiness auditor MUST NEVER echo secret values!"
+        assert "pw123" not in combined_out
+        rep = json.loads(proc.stdout)
+        assert rep["status"] == "fail"
+        assert rep["summary"]["error_count"] >= 3
+        finding_codes = {f["code"] for f in rep["findings"]}
+        assert "env_trusted_proxy_cidrs" in finding_codes
+        assert "env_database_privileged_role" in finding_codes
+        return
+
+    if seo_ready_case == "check_go_live_readiness_accepts_hardened_production_env_file":
+        good_auth = "".join(f"{(i * 7 + 13) % 256:02x}" for i in range(32))
+        good_ring = "".join(f"{(i * 11 + 29) % 256:02x}" for i in range(32))
+        good_env = tmp_path / "good-prod.env"
+        good_env.write_text(
+            "\n".join(
+                [
+                    "EVIX_MODE=production",
+                    "EVIX_DATABASE_URL=postgresql+psycopg://evix_app:StrongDbSecret_2026!@postgres:5432/evix_prod",
+                    'EVIX_ALLOWED_ORIGINS=["https://evix.ac.cn"]',
+                    'EVIX_INVITED_EMAILS=["chair@zju.edu.cn"]',
+                    f"EVIX_AUTH_SECRET={good_auth}",
+                    f'EVIX_KEYRING={{"v1":"{good_ring}"}}',
+                    "EVIX_ACTIVE_KEY_ID=v1",
+                    "EVIX_COOKIE_NAME=__Host-evix_session",
+                    "EVIX_MAIL_MODE=resend",
+                    "EVIX_MAIL_API_KEY=re_live_9876543210abcdef",
+                    "EVIX_MAIL_FROM=noreply@evix.ac.cn",
+                    "EVIX_PROVIDER_MODE=live",
+                    'EVIX_TRUSTED_PROXY_CIDRS=["127.0.0.1/32","172.16.0.0/12"]',
+                    "EVIX_DB_POOL_SIZE=12",
+                    "EVIX_DB_MAX_OVERFLOW=12",
+                    "EVIX_DB_POOL_RECYCLE_SECONDS=1800",
+                    "EVIX_DB_POOL_TIMEOUT_SECONDS=5",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(readiness_script), "--env-file", str(good_env), "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            cwd=str(REPO_ROOT),
+            timeout=30,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert good_auth not in proc.stdout and good_ring not in proc.stdout
+        rep = json.loads(proc.stdout)
+        assert rep["status"] == "pass"
+        assert rep["summary"]["error_count"] == 0
+        return
+
+    ts_bridge = _run_wave48_go_live_seo_and_resilience_bridge_ts()
+
+    if seo_ready_case == "frontend_sitemap_ts_default_origin_returns_exact_5_public_routes_and_zero_private_leaks":
+        entries = ts_bridge["sitemap"]["defaultEntries"]
+        urls = [e["url"] for e in entries]
+        assert urls == [
+            "https://evix.ac.cn/",
+            "https://evix.ac.cn/explore",
+            "https://evix.ac.cn/knowledge",
+            "https://evix.ac.cn/chronicle",
+            "https://evix.ac.cn/examples/bank-marketing",
+        ]
+        private_prefixes = ("/api/", "/agent", "/workspace", "/projects", "/services", "/preflight", "/invites", "/s/", "/login")
+        for u in urls:
+            path_part = u.removeprefix("https://evix.ac.cn")
+            assert not any(path_part.startswith(pref) for pref in private_prefixes), f"Private route leaked into sitemap: {u}"
+        return
+
+    if seo_ready_case == "frontend_sitemap_ts_custom_https_origin_respected_and_loopback_or_credential_url_rejected":
+        sm = ts_bridge["sitemap"]
+        assert sm["customHttpsUrls"][0] == "https://survey.campus.edu.cn/"
+        assert sm["customHttpsUrls"][1] == "https://survey.campus.edu.cn/explore"
+        assert all(u.startswith("https://evix.ac.cn") for u in sm["loopbackUrls"])
+        assert all(u.startswith("https://evix.ac.cn") for u in sm["credentialUrls"])
+        return
+
+    if seo_ready_case == "public_robots_txt_allow_disallow_and_sitemap_url_exact_bijection_with_sitemap_ts_and_readiness_script":
+        robots_txt = (FRONTEND_DIR / "public" / "robots.txt").read_text(encoding="utf-8")
+        assert "Sitemap: https://evix.ac.cn/sitemap.xml" in robots_txt
+        for req_disallow in (
+            "/api/",
+            "/agent/",
+            "/workspace/",
+            "/projects/",
+            "/services/",
+            "/preflight/",
+            "/invites/",
+            "/s/",
+            "/login/",
+            "/_next/",
+        ):
+            assert f"Disallow: {req_disallow}" in robots_txt, f"Missing Disallow: {req_disallow} in public/robots.txt"
+        for conflict_cand in ("robots.ts", "robots.tsx", "robots.js", "robots.txt"):
+            assert not (FRONTEND_DIR / "app" / conflict_cand).exists()
+        return
+
+    if seo_ready_case == "caddy_web_local_api_9_routes_exact_bijection_with_nextjs_app_api_routes_and_zero_fastapi_hijack":
+        app_api_dir = FRONTEND_DIR / "app" / "api"
+        next_api_routes = sorted(
+            "/" + p.parent.relative_to(FRONTEND_DIR / "app").as_posix()
+            for p in app_api_dir.rglob("route.ts")
+        )
+        assert len(next_api_routes) == 9
+        caddy_src = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+        for r_path in next_api_routes:
+            caddy_pattern = re.sub(r"/\[[^\]]+\]", "/*", r_path)
+            assert caddy_pattern in caddy_src, f"Next.js local route {r_path} ({caddy_pattern}) missing in Caddyfile @web_local_api"
+        for fastapi_only in (
+            "/api/agent/tools",
+            "/api/agent/turns",
+            "/api/agent/drafts",
+            "/api/agent/report-sections",
+            "/api/agent/report-runs",
+        ):
+            assert fastapi_only not in next_api_routes
+        return
+
+    if seo_ready_case == "global_agent_dock_and_cold_overlays_dynamic_split_zero_sync_reachability_parity":
+        dc = ts_bridge["dockChecks"]
+        assert dc["homeShown"] is True
+        assert dc["servicesShown"] is True
+        assert dc["agentHidden"] is False
+        assert dc["publicSurveyHidden"] is False
+        dock_src = (FRONTEND_DIR / "components" / "agent" / "GlobalAgentDock.tsx").read_text(encoding="utf-8")
+        shell_src = (FRONTEND_DIR / "components" / "agent" / "AgentShell.tsx").read_text(encoding="utf-8")
+        assert "GlobalAgentDockPanel" in dock_src and "dynamic(" in dock_src
+        assert "AgentShellColdOverlays" in shell_src
+        return
+
+    # schema_revision_0014_single_head_alembic_chain_bijection_with_readiness_auditor
+    from evix_api import runtime as runtime_mod
+
+    assert runtime_mod.SCHEMA_REVISION == "0014_productization_saas"
+    mig_files = list((REPO_ROOT / "apps" / "backend" / "migrations" / "versions").glob("*.py"))
+    assert len(mig_files) == 14
+    assert any(runtime_mod.SCHEMA_REVISION in f.read_text(encoding="utf-8") for f in mig_files)
+
+

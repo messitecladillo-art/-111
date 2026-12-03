@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 import inspect
 import json
 import os
+from pathlib import Path
 import signal
 import socket
 from typing import Any
@@ -48,12 +49,14 @@ from infrastructure.database.models import (
 )
 
 WORKER_LOOP_SCHEMA = "EvixDurableWorkerLoop/v1"
+WORKER_HEARTBEAT_SCHEMA = "EvixWorkerHeartbeat/v1"
 DEFAULT_LEASE_SECONDS = 90
 DEFAULT_HEARTBEAT_SECONDS = 25.0
 DEFAULT_ORPHAN_STALE_SECONDS = 180
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_RATE_EVENT_TTL_HOURS = 24.0
 DEFAULT_MAX_WORKER_ATTEMPTS = 3
+DEFAULT_HEALTHCHECK_MAX_AGE_SECONDS = 180.0
 
 _SAFE_LEASE_EXHAUSTED_MESSAGE = "后台任务多次重试后租约仍超时中断，已安全终止，请核查检查点后重新发起。"
 _SAFE_ORPHAN_RECLAIMED_MESSAGE = "检测到原服务实例重启遗留的未结运行，已安全回收租约，请从最新检查点继续。"
@@ -96,6 +99,129 @@ def _set_rls_actor(session: OrmSession, actor_id: str) -> None:
             sql_text("SELECT set_config('evix.user_id', :uid, true)"),
             {"uid": actor_id},
         )
+
+
+def resolve_worker_heartbeat_path(explicit_path: str | Path | None = None) -> Path:
+    """Resolve the atomic worker heartbeat JSON path without exposing host paths on output."""
+    if explicit_path is not None and str(explicit_path).strip():
+        return Path(explicit_path)
+    env_hb = os.environ.get("EVIX_WORKER_HEARTBEAT_PATH", "").strip()
+    if env_hb:
+        return Path(env_hb)
+    store_root = os.environ.get("EVIX_OBJECT_STORE_DIR", "").strip() or ".local/object-store"
+    return Path(store_root) / ".worker-heartbeat.json"
+
+
+def write_worker_heartbeat(
+    *,
+    worker_id: str,
+    sweep_count: int,
+    summary: WorkerSweepSummary | None = None,
+    heartbeat_path: str | Path | None = None,
+    now_ts: datetime | None = None,
+) -> bool:
+    """Atomically persist the latest worker liveness heartbeat via sibling temp file + os.replace."""
+    ref_now = _as_utc(now_ts) or _as_utc(now())
+    assert ref_now is not None
+    target = resolve_worker_heartbeat_path(heartbeat_path)
+    payload: dict[str, Any] = {
+        "schema": WORKER_HEARTBEAT_SCHEMA,
+        "status": "alive",
+        "workerId": worker_id,
+        "sweepCount": int(sweep_count),
+        "updatedAt": _iso_utc(ref_now),
+        "epochSeconds": round(ref_now.timestamp(), 3),
+    }
+    if summary is not None:
+        payload["lastSweep"] = {
+            "claimedAutonomousRuns": summary.claimed_autonomous_runs,
+            "completedAutonomousRuns": summary.completed_autonomous_runs,
+            "failedAutonomousRuns": summary.failed_autonomous_runs,
+            "requeuedAutonomousRuns": summary.requeued_autonomous_runs,
+            "reclaimedTaskExecutions": summary.reclaimed_task_executions,
+            "reclaimedOrphanRuns": summary.reclaimed_orphan_runs,
+        }
+    encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    tmp_file: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = target.parent / f".{target.name}.{os.getpid()}.{uuid4().hex[:10]}.tmp"
+        tmp_file.write_bytes(encoded)
+        os.replace(tmp_file, target)
+        return True
+    except OSError:
+        if tmp_file is not None:
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return False
+
+
+def check_worker_health(
+    engine: Engine,
+    *,
+    heartbeat_path: str | Path | None = None,
+    max_age_seconds: float = DEFAULT_HEALTHCHECK_MAX_AGE_SECONDS,
+    now_ts: datetime | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Verify worker heartbeat JSON freshness and live database connectivity (`SELECT 1`)."""
+    if max_age_seconds <= 0 or max_age_seconds > 86400:
+        return False, {"status": "unhealthy", "code": "invalid_max_age", "database": "unknown", "heartbeat": "invalid"}
+
+    ref_now = _as_utc(now_ts) or _as_utc(now())
+    assert ref_now is not None
+    target = resolve_worker_heartbeat_path(heartbeat_path)
+
+    try:
+        raw_bytes = target.read_bytes()
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except FileNotFoundError:
+        return False, {"status": "unhealthy", "code": "heartbeat_missing", "heartbeat": "missing", "database": "unknown"}
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False, {"status": "unhealthy", "code": "heartbeat_corrupted", "heartbeat": "corrupted", "database": "unknown"}
+
+    if not isinstance(parsed, Mapping):
+        return False, {"status": "unhealthy", "code": "heartbeat_corrupted", "heartbeat": "corrupted", "database": "unknown"}
+
+    hb_ts = _parse_iso_utc(parsed.get("updatedAt"))
+    if hb_ts is None:
+        return False, {"status": "unhealthy", "code": "heartbeat_invalid_timestamp", "heartbeat": "invalid", "database": "unknown"}
+
+    age_seconds = round((ref_now - hb_ts).total_seconds(), 3)
+    if age_seconds > float(max_age_seconds):
+        return False, {
+            "status": "unhealthy",
+            "code": "heartbeat_stale",
+            "heartbeat": "stale",
+            "ageSeconds": age_seconds,
+            "maxAgeSeconds": float(max_age_seconds),
+            "database": "unknown",
+        }
+
+    try:
+        with OrmSession(engine, expire_on_commit=False) as session:
+            probe = session.execute(sql_text("SELECT 1")).scalar_one()
+            if int(probe) != 1:
+                raise RuntimeError("Unexpected probe result")
+    except Exception:
+        return False, {
+            "status": "unhealthy",
+            "code": "database_unavailable",
+            "heartbeat": "fresh",
+            "ageSeconds": max(0.0, age_seconds),
+            "database": "unavailable",
+        }
+
+    return True, {
+        "status": "healthy",
+        "heartbeat": "fresh",
+        "ageSeconds": max(0.0, age_seconds),
+        "maxAgeSeconds": float(max_age_seconds),
+        "database": "ok",
+        "workerId": str(parsed.get("workerId") or ""),
+        "sweepCount": int(parsed.get("sweepCount") or 0),
+    }
 
 
 @dataclass(frozen=True)
@@ -367,6 +493,7 @@ class DurableWorkerLoop:
         requeue_on_shutdown: bool = True,
         autonomous_handler: AutonomousRunHandler | None = None,
         clock: Callable[[], datetime] | None = None,
+        heartbeat_path: str | Path | None = None,
     ) -> None:
         if lease_seconds < 5 or lease_seconds > 7200:
             raise ValueError("工作进程租约时长必须介于 5 至 7200 秒之间。")
@@ -388,6 +515,7 @@ class DurableWorkerLoop:
         self.requeue_on_shutdown = bool(requeue_on_shutdown)
         self.autonomous_handler: AutonomousRunHandler = autonomous_handler or _default_autonomous_handler
         self._clock: Callable[[], datetime] = clock or now
+        self.heartbeat_path: Path | None = Path(heartbeat_path) if heartbeat_path is not None else None
         self._stop_requested = False
         self._stop_event: asyncio.Event | None = None
         self._sweep_counter = 0
@@ -1018,7 +1146,7 @@ class DurableWorkerLoop:
 
             gc_report = await asyncio.to_thread(_run_gc)
 
-        return WorkerSweepSummary(
+        summary = WorkerSweepSummary(
             worker_id=self.worker_id,
             reclaimed_task_executions=task_rec["reclaimedExecutions"],
             blocked_tasks=task_rec["blockedTasks"],
@@ -1029,6 +1157,15 @@ class DurableWorkerLoop:
             requeued_autonomous_runs=requeued_count,
             gc_report=gc_report,
         )
+        await asyncio.to_thread(
+            write_worker_heartbeat,
+            worker_id=self.worker_id,
+            sweep_count=self._sweep_counter,
+            summary=summary,
+            heartbeat_path=self.heartbeat_path,
+            now_ts=self._now(now_ts),
+        )
+        return summary
 
     def run_once_sync(
         self,
@@ -1090,6 +1227,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="仅执行一次过期会话、未消费验证码与超期速率事件清理后退出",
     )
+    mode.add_argument(
+        "--healthcheck",
+        action="store_true",
+        help="核验工作进程心跳新鲜度与数据库连通性（健康返回 0，异常返回 1）",
+    )
+    parser.add_argument(
+        "--max-age-seconds",
+        type=float,
+        default=DEFAULT_HEALTHCHECK_MAX_AGE_SECONDS,
+        help="健康检查允许的最大心跳陈旧秒数（默认 180 秒）",
+    )
+    parser.add_argument(
+        "--heartbeat-path",
+        default="",
+        help="工作进程心跳 JSON 文件路径（默认读取 EVIX_WORKER_HEARTBEAT_PATH 或对象存储目录）",
+    )
     parser.add_argument(
         "--include-gc",
         action="store_true",
@@ -1149,14 +1302,36 @@ def main(argv: Sequence[str] | None = None, *, engine: Engine | None = None) -> 
                     ensure_ascii=False,
                 )
             )
-            return 2
-        active_engine = create_engine(
-            db_url,
-            pool_pre_ping=True,
-            hide_parameters=True,
-        )
+            return 1 if args.healthcheck else 2
+        try:
+            active_engine = create_engine(
+                db_url,
+                pool_pre_ping=True,
+                hide_parameters=True,
+            )
+        except Exception:
+            if args.healthcheck:
+                print(
+                    json.dumps(
+                        {"status": "unhealthy", "code": "database_unavailable", "database": "unavailable"},
+                        ensure_ascii=False,
+                    )
+                )
+                return 1
+            raise
+
+    hb_override = args.heartbeat_path.strip() or None
 
     try:
+        if args.healthcheck:
+            healthy, report = check_worker_health(
+                active_engine,
+                heartbeat_path=hb_override,
+                max_age_seconds=args.max_age_seconds,
+            )
+            print(json.dumps(report, ensure_ascii=False))
+            return 0 if healthy else 1
+
         if args.gc_only:
             with OrmSession(active_engine, expire_on_commit=False) as session:
                 report = purge_expired_runtime_records(
@@ -1174,6 +1349,7 @@ def main(argv: Sequence[str] | None = None, *, engine: Engine | None = None) -> 
             orphan_stale_seconds=args.stale_seconds,
             poll_seconds=args.poll_seconds,
             rate_event_ttl_hours=args.rate_ttl_hours,
+            heartbeat_path=hb_override,
         )
         worker.install_signal_handlers()
 

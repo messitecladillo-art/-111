@@ -19,7 +19,7 @@ function resolveBackendPython(backendRoot: string): string {
 }
 
 function buildPythonLaunchConfig() {
-  const frontendRoot = process.cwd();
+  const frontendRoot = Reflect.apply(process.cwd, process, []);
   const appsDir = path.dirname(frontendRoot);
   const repoRoot = path.dirname(appsDir);
   const backendRoot = path.join(appsDir, ['back', 'end'].join(''));

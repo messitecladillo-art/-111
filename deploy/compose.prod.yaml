@@ -49,6 +49,8 @@ services:
         INSTALL_LIBREOFFICE: "true"
     image: evix-backend:prod
     restart: unless-stopped
+    stop_grace_period: 30s
+    pids_limit: 512
     depends_on:
       postgres:
         condition: service_healthy
@@ -59,6 +61,10 @@ services:
     environment:
       EVIX_ALLOW_EDU_CN_SELF_SIGNUP: ${EVIX_ALLOW_EDU_CN_SELF_SIGNUP:-true}
       EVIX_DEFAULT_TEAM_TRIAL_CREDITS: ${EVIX_DEFAULT_TEAM_TRIAL_CREDITS:-200}
+      EVIX_DB_POOL_SIZE: ${EVIX_DB_POOL_SIZE:-10}
+      EVIX_DB_MAX_OVERFLOW: ${EVIX_DB_MAX_OVERFLOW:-10}
+      EVIX_DB_POOL_RECYCLE_SECONDS: ${EVIX_DB_POOL_RECYCLE_SECONDS:-1800}
+      EVIX_DB_POOL_TIMEOUT_SECONDS: ${EVIX_DB_POOL_TIMEOUT_SECONDS:-5}
       EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
       EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
       EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
@@ -78,6 +84,7 @@ services:
       - --workers
       - "2"
       - --proxy-headers
+      - --forwarded-allow-ips=*
     healthcheck:
       test:
         - CMD
@@ -98,6 +105,7 @@ services:
     image: evix-backend:prod
     restart: unless-stopped
     stop_grace_period: 60s
+    pids_limit: 512
     depends_on:
       postgres:
         condition: service_healthy
@@ -108,6 +116,10 @@ services:
     environment:
       EVIX_ALLOW_EDU_CN_SELF_SIGNUP: ${EVIX_ALLOW_EDU_CN_SELF_SIGNUP:-true}
       EVIX_DEFAULT_TEAM_TRIAL_CREDITS: ${EVIX_DEFAULT_TEAM_TRIAL_CREDITS:-200}
+      EVIX_DB_POOL_SIZE: ${EVIX_DB_POOL_SIZE:-10}
+      EVIX_DB_MAX_OVERFLOW: ${EVIX_DB_MAX_OVERFLOW:-10}
+      EVIX_DB_POOL_RECYCLE_SECONDS: ${EVIX_DB_POOL_RECYCLE_SECONDS:-1800}
+      EVIX_DB_POOL_TIMEOUT_SECONDS: ${EVIX_DB_POOL_TIMEOUT_SECONDS:-5}
       EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
       EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
       EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
@@ -117,6 +129,12 @@ services:
       - object_store:/var/lib/evix/object-store
       - ${EVIX_AWARD_RAG_HOST_DIR:-../corpus-source/award-rag}:/srv/evix/award-rag:ro
     command: ["python", "-m", "application.worker_loop"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "application.worker_loop", "--healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
     security_opt:
       - no-new-privileges:true
     networks:
@@ -155,6 +173,8 @@ services:
         EVIX_API_ORIGIN: http://evix-api:8180
     image: evix-web:prod
     restart: unless-stopped
+    stop_grace_period: 20s
+    pids_limit: 512
     depends_on:
       evix-api:
         condition: service_healthy
@@ -163,6 +183,7 @@ services:
       PORT: "3180"
       HOSTNAME: 0.0.0.0
       EVIX_API_ORIGIN: http://evix-api:8180
+      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://evix.ac.cn}
     healthcheck:
       test:
         - CMD

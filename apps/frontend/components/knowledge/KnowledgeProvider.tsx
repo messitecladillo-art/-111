@@ -143,7 +143,30 @@ export default function KnowledgeProvider({ children }: { children: ReactNode })
   }, [loadBundle]);
 
   useEffect(() => {
-    if (visible) void ensureSearchClient();
+    if (!visible || searchClient.current) return;
+    let cancelled = false;
+    const warmOnIdle = () => {
+      if (!cancelled && !searchClient.current) {
+        void ensureSearchClient();
+      }
+    };
+    type IdleWindow = Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const idleHost = window as IdleWindow;
+    if (typeof idleHost.requestIdleCallback === 'function') {
+      const handle = idleHost.requestIdleCallback(warmOnIdle, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        idleHost.cancelIdleCallback?.(handle);
+      };
+    }
+    const timer = window.setTimeout(warmOnIdle, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [visible, ensureSearchClient]);
 
   useEffect(() => () => {

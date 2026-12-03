@@ -10,11 +10,23 @@ import type { Service } from '@evix/shared';
 import { HostedApiError, errorMessage } from '../../components/hosted/api-client.ts';
 import type { JourneyModelRoute } from '../../components/agent/ResearchJourney.tsx';
 import { stamp, threads, type Message } from '../../components/agent/threads.ts';
+import type {
+  CoverFrameFamilyId,
+  LockedCoverFrameDesignSystem,
+} from '../cover-frame-design-system.ts';
+import type {
+  AnySignatureModelResult,
+  SignatureModelId as DomainSignatureModelKey,
+  SignatureSnapshotBuildOptions,
+} from '../domain-signature-models.ts';
 import type { EditorContent } from '../editor-model.ts';
+import type { FigureInk } from '../figure-palette.ts';
 import type { KnowledgeSearchHit } from '../knowledge/types.ts';
 import type { Questionnaire } from '../questionnaire.ts';
+import type { RamSemSpec } from '../ram-sem-figure.ts';
 import { blueprintNode } from '../report-blueprint.ts';
 import type { InsertItem } from '../report-insert.ts';
+import type { ResultSnapshot } from '../research-quality.ts';
 import type { ApplyReportCandidateFn } from './agent-shell-deferred.ts';
 import type { AutonomousRunView } from './autonomous-agent.ts';
 import type { BrainPresetId, BrainStatus, CustomBrainOverride } from './brain-client.ts';
@@ -27,6 +39,12 @@ import type { ReportRunSource } from './report-run.ts';
 import { MODEL_CALL_IDS, type ModelCallId } from './research-stages.ts';
 import type { AgentAction, AgentTurn, Line, Mark, Routed, Span } from './router.ts';
 import type { SiliconTemplateKey } from './studios-topic-seed.ts';
+import type {
+  CompiledChapterTopology,
+  CompiledPolymorphicQuestionnaire,
+  StudyPlanDSL,
+  StudyTopicInput,
+} from './study-plan-dsl.ts';
 
 export {
   EMPTY_BENCHMARK_RESULT,
@@ -969,4 +987,264 @@ export async function executeShellCloudProjectClaimCold(params: {
     threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[mkSpan(msg, 'error')]] } }]);
     return null;
   }
+}
+
+// ============================================================================
+// Wave 47 Lazy Cold-Path Bridges: StudyPlanDSL / RAM-SEM / Domain Signature Models
+// Strictly dynamic `await import(...)` — 0.0 KB synchronous impact on `/agent`.
+// ============================================================================
+
+let studyPlanDslPromise: Promise<typeof import('./study-plan-dsl.ts')> | null = null;
+let ramSemFigurePromise: Promise<typeof import('../ram-sem-figure.ts')> | null = null;
+let domainSignatureModelsPromise: Promise<typeof import('../domain-signature-models.ts')> | null = null;
+let coverFrameDesignSystemPromise: Promise<typeof import('../cover-frame-design-system.ts')> | null = null;
+
+export function loadCoverFrameDesignSystemCold(): Promise<typeof import('../cover-frame-design-system.ts')> {
+  if (!coverFrameDesignSystemPromise) {
+    coverFrameDesignSystemPromise = import('../cover-frame-design-system.ts').catch(err => {
+      coverFrameDesignSystemPromise = null;
+      throw err;
+    });
+  }
+  return coverFrameDesignSystemPromise;
+}
+
+export function loadStudyPlanDslCold(): Promise<typeof import('./study-plan-dsl.ts')> {
+  if (!studyPlanDslPromise) {
+    studyPlanDslPromise = import('./study-plan-dsl.ts').catch(err => {
+      studyPlanDslPromise = null;
+      throw err;
+    });
+  }
+  return studyPlanDslPromise;
+}
+
+export function loadRamSemFigureCold(): Promise<typeof import('../ram-sem-figure.ts')> {
+  if (!ramSemFigurePromise) {
+    ramSemFigurePromise = import('../ram-sem-figure.ts').catch(err => {
+      ramSemFigurePromise = null;
+      throw err;
+    });
+  }
+  return ramSemFigurePromise;
+}
+
+export function loadDomainSignatureModelsCold(): Promise<typeof import('../domain-signature-models.ts')> {
+  if (!domainSignatureModelsPromise) {
+    domainSignatureModelsPromise = import('../domain-signature-models.ts').catch(err => {
+      domainSignatureModelsPromise = null;
+      throw err;
+    });
+  }
+  return domainSignatureModelsPromise;
+}
+
+export async function compilePolymorphicStudyPlanCold(params: {
+  topicInput: string | StudyTopicInput;
+  existingFingerprints?: readonly string[];
+  baseReport?: EditorContent | null;
+}): Promise<{
+  plan: StudyPlanDSL;
+  questionnaire: CompiledPolymorphicQuestionnaire;
+  topology: CompiledChapterTopology;
+  promptDirective: string;
+  upgradedReport?: EditorContent;
+}> {
+  const dsl = await loadStudyPlanDslCold();
+  const normalizedTopic: StudyTopicInput =
+    typeof params.topicInput === 'string'
+      ? { topic: params.topicInput }
+      : params.topicInput;
+  const plan = dsl.selectAntiCollidingStudyPlan(
+    normalizedTopic,
+    params.existingFingerprints ?? [],
+  );
+  const questionnaire = dsl.compilePolymorphicQuestionnaire(plan);
+  const topology = dsl.compileCustomChapterTopology(plan);
+  const promptDirective = dsl.formatStudyPlanPromptDirective(plan, topology);
+  const upgradedReport = params.baseReport
+    ? dsl.applyPolymorphicTopologyToReport(params.baseReport, plan)
+    : undefined;
+  return {
+    plan,
+    questionnaire,
+    topology,
+    promptDirective,
+    ...(upgradedReport ? { upgradedReport } : {}),
+  };
+}
+
+export async function executePolymorphicStudyPlanTurnCold(params: {
+  topic: string;
+  existingFingerprints?: readonly string[];
+  onApplyDesign?: (
+    questionnaire: Questionnaire,
+    plan: StudyPlanDSL,
+    topology: CompiledChapterTopology,
+  ) => void;
+}): Promise<{
+  plan: StudyPlanDSL;
+  questionnaire: CompiledPolymorphicQuestionnaire;
+  topology: CompiledChapterTopology;
+  turn: AgentTurn;
+}> {
+  const dsl = await loadStudyPlanDslCold();
+  const plan = dsl.selectAntiCollidingStudyPlan(
+    { topic: params.topic },
+    params.existingFingerprints ?? [],
+  );
+  const questionnaire = dsl.compilePolymorphicQuestionnaire(plan);
+  const topology = dsl.compileCustomChapterTopology(plan);
+  const archSpec = dsl.STRUCTURAL_ARCHETYPES[plan.archetype];
+  const kernelSpec = dsl.SCIENTIFIC_PLOT_KERNELS[plan.plotKernel];
+  params.onApplyDesign?.(questionnaire.questionnaire, plan, topology);
+
+  const turn: AgentTurn = {
+    lines: [
+      [
+        mkSpan('已编译反同质化研究方案（母型 '),
+        mkSpan(`${archSpec.code} ${archSpec.label}`, 'strong'),
+        mkSpan(' · 剧情核 '),
+        mkSpan(kernelSpec.label, 'teal'),
+        mkSpan('）。'),
+      ],
+      [
+        mkSpan(
+          `动态装配 ${questionnaire.questionnaire.questions.length} 道异构题项与 ${topology.chapterCount} 章业务张力目录，指纹签名 ${plan.structureFingerprint}。`,
+          'dim',
+        ),
+      ],
+    ],
+  };
+
+  return { plan, questionnaire, topology, turn };
+}
+
+export async function buildRamSemExhibitAndScriptsCold(params: {
+  spec: RamSemSpec;
+  ink?: FigureInk;
+  datasetPath?: string;
+}): Promise<{
+  snapshot: ResultSnapshot;
+  svg: string;
+  stataDoScript: string;
+  rLavaanScript: string;
+}> {
+  const ram = await loadRamSemFigureCold();
+  const snapshot = await ram.buildRamSemResultSnapshot(params.spec);
+  const svg = ram.renderRamSemSvg(params.spec, params.ink);
+  const stataDoScript = ram.buildStataSemDoScript(params.spec, params.datasetPath);
+  const rLavaanScript = ram.buildRLavaanSemScript(params.spec, params.datasetPath);
+  return { snapshot, svg, stataDoScript, rLavaanScript };
+}
+
+export async function exportReportRamSemScriptsCold(
+  report: EditorContent,
+  datasetPath = 'survey_clean_valid.csv',
+): Promise<
+  {
+    resultId: string;
+    title: string;
+    stataDoScript: string;
+    rLavaanScript: string;
+  }[]
+> {
+  const results = report.quality?.results ?? [];
+  if (!results.length) return [];
+  const ram = await loadRamSemFigureCold();
+  const out: {
+    resultId: string;
+    title: string;
+    stataDoScript: string;
+    rLavaanScript: string;
+  }[] = [];
+  for (const r of results) {
+    if (!ram.hasRamSemSpec(r)) continue;
+    const spec = ram.extractRamSemSpec(r);
+    if (!spec) continue;
+    out.push({
+      resultId: r.id,
+      title: r.title,
+      stataDoScript: ram.buildStataSemDoScript(spec, datasetPath),
+      rLavaanScript: ram.buildRLavaanSemScript(spec, datasetPath),
+    });
+  }
+  return out;
+}
+
+export async function buildDomainSignatureSnapshotCold(params: {
+  analysis: AnySignatureModelResult;
+  options?: SignatureSnapshotBuildOptions;
+}): Promise<{
+  modelId: DomainSignatureModelKey;
+  snapshot: ResultSnapshot;
+  svg: string;
+  markdownTable: string;
+  academicSummary: string;
+}> {
+  const sigMod = await loadDomainSignatureModelsCold();
+  const snapshot = await sigMod.buildSignatureModelResultSnapshot(
+    params.analysis,
+    params.options,
+  );
+  return {
+    modelId: params.analysis.modelId,
+    snapshot,
+    svg: params.analysis.svg,
+    markdownTable: params.analysis.markdownTable,
+    academicSummary: params.analysis.academicSummary,
+  };
+}
+
+export async function polishReportDraftCold(params: {
+  report: EditorContent;
+  mode?: import('./full-report-pipeline.ts').ProjectResearchMode;
+  preferredAbstractBand?: 'auto' | 'single_page' | 'double_page';
+}): Promise<import('./full-report-pipeline.ts').RedTeamPolishResult> {
+  const { polishReportAgainstRedTeamRules } = await import('./full-report-pipeline.ts');
+  return polishReportAgainstRedTeamRules(params.report, {
+    ...(params.mode ? { mode: params.mode } : {}),
+    ...(params.preferredAbstractBand
+      ? { preferredAbstractBand: params.preferredAbstractBand }
+      : {}),
+  });
+}
+
+export async function lockReportCoverFrameSystemCold(params: {
+  report: EditorContent;
+  topicText?: string;
+  preferredFamilyId?: CoverFrameFamilyId;
+}): Promise<{
+  report: EditorContent;
+  system: LockedCoverFrameDesignSystem | null;
+}> {
+  if (!params.report.coverImage) {
+    return { report: params.report, system: null };
+  }
+  const cfs = await loadCoverFrameDesignSystemCold();
+  const seedFamily =
+    params.preferredFamilyId ??
+    cfs.inferCoverFrameFamilyFromTopic(params.topicText || params.report.title || '');
+  const approvedFrame =
+    params.report.reportFrame &&
+    params.report.reportFrame.status === 'approved' &&
+    params.report.reportFrame.layout !== 'none'
+      ? params.report.reportFrame
+      : await cfs.buildMatchedApprovedReportFrame(
+          params.report.figurePalette ?? seedFamily,
+        );
+  const system = cfs.lockCoverAndFrameDesignSystem({
+    coverImage: params.report.coverImage,
+    reportFrame: approvedFrame,
+    ...(params.preferredFamilyId ? { systemId: params.preferredFamilyId } : {}),
+    ...(params.report.figurePalette ? { figurePalette: params.report.figurePalette } : {}),
+  });
+  const nextReport: EditorContent = {
+    ...params.report,
+    figurePalette: system.figurePalette,
+    ...(!params.report.frameImage && !params.report.reportFrame
+      ? { reportFrame: approvedFrame }
+      : {}),
+  };
+  return { report: nextReport, system };
 }
