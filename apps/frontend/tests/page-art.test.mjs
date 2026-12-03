@@ -1,3 +1,4 @@
+import { figureInk } from '../lib/figure-palette.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
@@ -232,4 +233,20 @@ test('frame perimeter clause locks 4%-6% outer band and retractFrameRgbaCrisply 
   for (let i = 3; i < outRetracted.length; i += 4) {
     assert.ok(outRetracted[i] === 0 || outRetracted[i] === 255, 'zero blurry semi-transparent feather pixels');
   }
+});
+
+test('replacing and removing a PNG frame updates its saved colours, retaining any explicit cover or manual choice', () => {
+  const palette = { primary: '#486420', secondary: '#CCAA55', opposite: '#75509A' };
+  const updated = { primary: '#AA2244', secondary: '#803353', opposite: '#CA8375' };
+  const content = applyFrameImage(createEditorContent(), parseFrameImage(frame({ palette })));
+  assert.deepEqual(figureInk(parseEditorContent(JSON.parse(JSON.stringify(content)))), palette);
+  const replaced = applyFrameImage(content, parseFrameImage(frame({ palette: updated })));
+  assert.deepEqual(figureInk(replaced), updated);
+  assert.deepEqual(figureInk(applyFrameImage(replaced, undefined)), figureInk(createEditorContent()));
+  for (const source of ['manual', 'cover']) {
+    const explicit = { ...palette, schema: 'FigurePalette/v1', source };
+    assert.deepEqual(figureInk(applyFrameImage({ ...content, figurePalette: explicit }, replaced.frameImage)), explicit);
+  }
+  assert.throws(() => parseFrameImage(frame({ palette: { ...palette, secondary: 'red' } })));
+  assert.throws(() => parseFrameImage(frame({ palette: { ...palette, extra: true } })));
 });

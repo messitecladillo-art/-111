@@ -1334,24 +1334,10 @@ export interface GeneratedReportCoverArt {
   fallbackReason?: string;
 }
 
-const SIMULATION_OR_AI_DISCLOSURE_RX =
-  /教学模拟|模拟数据|模拟样本|模拟记录|不作为实际|仅作演示|免责说明|演示样本|随机种子|算法合成|演练语料|机器生成|数据生成|人工智能|大语言模型|AI\s*生成|AIGC/iu;
-
 /** Keeps the supplied project subtitle, including study boundaries and technical terminology. */
 export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string, legacyTitle?: string): string;
 export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string): string {
   return (rawSubtitle ?? '').trim();
-}
-
-function cleanCoverHeadingText(raw: string, maxLen: number): string {
-  return (raw || '')
-    .replace(/【[^】]*】/gu, '')
-    .replace(/\[\[(?:图|表|式|引):[^\]]+\]\]/gu, '')
-    .replace(/教学模拟|模拟数据|模拟样本|模拟记录|不作为实际调查结论|不作为实际|仅作演示|免责说明|AI\s*生成|人工智能|大语言模型|AIGC/giu, '')
-    .replace(/[【】「」『』"“”]/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .slice(0, Math.max(maxLen, 52));
 }
 
 type CoverPromptInput = {

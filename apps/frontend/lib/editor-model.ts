@@ -64,6 +64,9 @@ export function applyFrameImage(content: EditorContent, frame: FrameImage | unde
 
 export function applySectionIllustration(content: EditorContent, illustration: SectionIllustration): EditorContent {
   const valid = parseSectionIllustration(illustration);
+  if (valid.nativeSource && !content.quality?.results.some(r => r.id === valid.resultId && r.resultHash === valid.resultHash && r.method === 'diagram')) {
+    throw Error('统计结果已更改，请先核对原生图与当前结果。');
+  }
   const kept = (content.illustrations ?? []).filter(item => item.resultId !== valid.resultId && item.id !== valid.id);
   if (kept.length >= SECTION_ILLUSTRATION_LIMITS.maxCount) throw Error(`每份报告最多保存 ${SECTION_ILLUSTRATION_LIMITS.maxCount} 幅章节配图。`);
   return parseEditorContent({ ...content, version: 3 as const, illustrations: [...kept, valid] });

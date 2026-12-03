@@ -6,7 +6,7 @@ from application.services.latex import LatexService
 # The compile request as the browser sends it (lib/latex-images.ts latexCompilePayload): the report's text and format,
 # its optional page frame or registered figures, its cover and frame images, and the rendered chart images.
 COMPILE_REQUIRED = ('title', 'subtitle', 'body', 'options')
-COMPILE_OPTIONAL = ('frame', 'figures', 'visualStyle', 'coverImage', 'frameImage', 'images')
+COMPILE_OPTIONAL = ('frame', 'figures', 'visualStyle', 'figureColors', 'coverImage', 'frameImage', 'images')
 COMPILE_LIMIT = 15_000_000
 
 

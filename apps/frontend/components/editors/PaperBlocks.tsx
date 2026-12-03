@@ -1,5 +1,6 @@
 'use client';
 
+import { currentSectionIllustration } from '@/lib/page-art-schema';
 import { figureInk, type FigureInk } from '@/lib/figure-palette';
 import { Fragment, memo, useEffect, useState, type ReactNode } from 'react';
 import type { EditorContent, ReportSection } from '@/lib/editor-model';
@@ -329,7 +330,7 @@ const PaperBlocks = memo(function PaperBlocks({ section, content, labels, citati
     try { result = resultFor(content.quality, block.evidenceId);if(block.figureId){figure=figureFor(content,block.figureId,block.evidenceId);if((block.kind==='table')!==(figure.kind==='table'))throw Error('图形与内容块类型不一致。');} } catch (error) { return <p key={block.id} className={styles.error}>{(error as Error).message}</p>; }
     if (!used.includes(result)) used.push(result);
     const caption = numberedCaption(bLabel, block.text || result.title);
-    const illustration = !figure ? content.illustrations?.find(x => x.resultId === block.evidenceId) : undefined;
+    const illustration = !figure ? currentSectionIllustration(content.illustrations, result) : undefined;
     return <figure key={block.id} className={styles.block} data-xref-target={block.id} data-xref-label={bLabel?.reference ?? ''} data-xref-caption={caption}>
       {block.kind === 'table' && <figcaption className={styles.caption}><PaperText text={caption} labels={labels}/></figcaption>}
       {block.kind === 'chart' ? <Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title}/> : <ResultTable result={result} figure={figure}/>}

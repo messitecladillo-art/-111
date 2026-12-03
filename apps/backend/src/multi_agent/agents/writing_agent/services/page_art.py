@@ -483,7 +483,13 @@ def frame_image_bytes(value):
 def section_illustration_bytes(value):
     """Validates a SectionIllustration/v1 image and returns its decoded bytes."""
     limits = SECTION_ILLUSTRATION_LIMITS
-    if not isinstance(value, dict) or set(value) != SECTION_ILLUSTRATION_KEYS or value['schema'] != limits['schema']:
+    native_keys = {'nativeSource', 'resultHash'}
+    if not isinstance(value, dict) or set(value) not in (SECTION_ILLUSTRATION_KEYS, SECTION_ILLUSTRATION_KEYS | native_keys) or value['schema'] != limits['schema']:
+        raise ApiError()
+    if 'nativeSource' in value and (
+        value['nativeSource'] not in ('AMOS', 'Stata') or not isinstance(value['resultHash'], str)
+        or not re.fullmatch(r'[0-9a-f]{64}', value['resultHash'])
+    ):
         raise ApiError()
     for field in ('id', 'resultId'):
         ident = text(value[field], 80, 1)

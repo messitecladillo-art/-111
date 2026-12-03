@@ -3,6 +3,7 @@
  * figure — the same SVG the Word export embeds — rasterized to a PNG for XeLaTeX, which cannot read SVG. A clear PNG
  * at print size is a formal figure (research-chart-production); its numbers come from the registered result only.
  */
+import { currentSectionIllustration } from './page-art-schema.ts';
 import type { EditorContent } from './editor-model.ts';
 import { figureInk, resolveFrameInk } from './figure-palette.ts';
 import { LATEX_IMAGE_LIMITS, type LatexCompileInput, type LatexImage } from './latex-report.ts';
@@ -66,7 +67,7 @@ export async function latexImages(content: EditorContent, input: LatexCompileInp
   for (const key of ids) {
     // A key is "result id#plotted column" (see latexChartExhibits); the figure is the one the Word export draws.
     const at = key.lastIndexOf('#'), r = resultFor(content.quality, key.slice(0, at)), column = Number(key.slice(at + 1));
-    const illustration = content.illustrations?.find(x => x.resultId === r.id);
+    const illustration = currentSectionIllustration(content.illustrations, r);
     if (illustration) {
       images.push(await illustrationToLatexImage(illustration, toPng, r.title));
       continue;

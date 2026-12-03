@@ -1,10 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ACCENT } from '@/components/editors/PaperBlocks';
 import type { EditorContent } from '@/lib/editor-model';
 import { applyCoverImage, applyFrameImage, applySectionIllustration } from '@/lib/editor-model';
-import { figureInk, paletteFromPixels, parseFigurePalette, type FigurePalette } from '@/lib/figure-palette';
+import { figureInk, paletteFromPixels, parseFigurePalette, resolveFrameInk, type FigurePalette } from '@/lib/figure-palette';
 import {
   coverHasEmbeddedTitle,
   coverImageFromFile,
@@ -50,7 +49,6 @@ import {
   buildInfographicResultSnapshot,
   buildReportDrivenImagePrompt,
   buildStructuredSummaryCardPrompt,
-  buildTopicOverviewAcademicTitle,
   COVER_CANDIDATE_PRESETS,
   extractDescriptivePanelsFromReport,
   FRAME_CANDIDATE_PRESETS,
@@ -547,7 +545,6 @@ export default function ImageWorkshopStudio({
     return () => ctrl.abort();
   }, []);
 
-  const accentHex = `#${(ACCENT[content.accent] || '0F766E').replace('#', '')}`;
   const stats = useMemo(() => extractDescriptivePanelsFromReport(content), [content]);
   const activeTaskSpec = REPORT_IMAGE_TASKS.find(t => t.id === task) ?? REPORT_IMAGE_TASKS[0];
   const activeModelSpec = IMAGE_GEN_MODELS.find(m => m.id === modelId) ?? IMAGE_GEN_MODELS[0];
@@ -592,19 +589,20 @@ export default function ImageWorkshopStudio({
       return '受访者群体构成、接触状态与年龄分布画像图';
     }
     if (task === 'section_illustration') {
-      return '多方协同治理与三十天试点实施机制路径图';
+      return `${content.title || '调查研究'}实施路径图`;
     }
     const baseTitle = (content.title || '研究报告').replace(/[（(].*?[）)]/gu, '').trim().slice(0, 20) || '研究报告';
     return `${baseTitle}${activeTaskSpec.label}`;
   }, [content.title, activeTaskSpec.label, task]);
 
+  const { title, accent, figurePalette, reportFrame, frameImage, visualStyle } = content;
   useEffect(() => {
     let alive = true;
     void (async () => {
       try {
         const [coverBundle, frameBundle] = await Promise.all([
-          synthesizeDeterministicCoverArt({ title: content.title, accent: content.accent }),
-          synthesizeDeterministicFrameArt({ accent: content.accent, ink: figureInk(content) }),
+          synthesizeDeterministicCoverArt({ title, accent }),
+          synthesizeDeterministicFrameArt({ accent, ink: figureInk({ accent, figurePalette, reportFrame, frameImage, visualStyle }) }),
         ]);
         if (alive) {
           setDetCoverPreview(coverBundle);
@@ -617,7 +615,7 @@ export default function ImageWorkshopStudio({
     return () => {
       alive = false;
     };
-  }, [content.title, content.accent, content.figurePalette, content.reportFrame, content.frameImage, content.visualStyle]);
+  }, [title, accent, figurePalette, reportFrame, frameImage, visualStyle]);
 
   useEffect(() => {
     let alive = true;
@@ -628,7 +626,7 @@ export default function ImageWorkshopStudio({
           title: semanticFigureTitle,
           prompt,
         });
-        const svg = assertTrueVector(descriptiveInfographicSVG(snap, content.figurePalette ?? accentHex));
+        const svg = assertTrueVector(descriptiveInfographicSVG(snap, await resolveFrameInk(figureInk(content))));
         if (alive) {
           setPreviewSvg(svg);
         }
@@ -639,7 +637,7 @@ export default function ImageWorkshopStudio({
     return () => {
       alive = false;
     };
-  }, [content, content.figurePalette, accentHex, semanticFigureTitle, prompt]);
+  }, [content, semanticFigureTitle, prompt]);
 
   const resolvePreferredOpenAiModel = () =>
     modelId && IMAGE_GEN_MODELS.some(m => m.id === modelId && m.provider === 'openai_compatible')
@@ -1285,7 +1283,7 @@ export default function ImageWorkshopStudio({
     const roadmapPrompt = buildActionRoadmapPrompt({ content });
     setPrompt(roadmapPrompt);
 
-    setStatus('正在绘制第九章多方协同治理与试点实施机制图（绑定图 9-1）…');
+    setStatus('正在按本课题登记的行动路径绘图…');
     try {
       const measuresSec = content.report.find(s => /对策|措施|方案|落地/u.test(s.title));
       const result = await generateActionRoadmapArt({
@@ -1307,17 +1305,21 @@ export default function ImageWorkshopStudio({
       } else {
         setViewMode('vector');
       }
+      if (!result.sectionIllustration) {
+        setStatus(result.fallbackReason || '在线生图未完成，已保留当前图稿。');
+        return;
+      }
       const secTitle = result.content.report.find(s => s.id === result.sectionId)?.title ?? '对策方案章节';
       onUpdateReport(
         result.content,
         result.mode === 'live_api'
-          ? `已生成第九章协同治理与试点实施机制图并绑定“${secTitle}”。`
+          ? `已生成本课题的实施路径图并绑定“${secTitle}”。`
           : `已更新“${secTitle}”实施路径图（${result.fallbackReason || '保留矢量流程图'}）。`,
       );
       if (result.sectionId) onJumpToSection?.(result.sectionId);
       setStatus(
         result.mode === 'live_api'
-          ? `✓ 已生成协同治理与试点实施路径图并绑定“${secTitle}”！`
+          ? `✓ 已生成本课题的实施路径图并绑定“${secTitle}”！`
           : `✓ ${result.fallbackReason || '已写入对策章节'}`,
       );
     } catch (err) {
@@ -1414,6 +1416,11 @@ export default function ImageWorkshopStudio({
   };
 
   const handleApplyShowcaseItem = async (item: ShowcaseGalleryItem) => {
+    if (item.kind !== 'cover' && item.kind !== 'frame') {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+      setStatus('已打开版式参考图。请在对应工坊按本课题的图源与色板生成配图。');
+      return;
+    }
     setApplyingShowcaseId(item.id);
     setStatus(`正在载入国奖精选资产“${item.title}”并写入当前报告…`);
     try {
@@ -1450,110 +1457,6 @@ export default function ImageWorkshopStudio({
         const next = applyFrameImage(content, frame);
         onUpdateReport(next, `已套用精选透明艺术页框“${item.title}”，正文版心与页码保护区保持全透明。`);
         setStatus(`✓ 已套用“${item.title}”（1000×1414 透明 A4 页框）。`);
-      } else if (item.kind === 'roadmap' || item.kind === 'summary') {
-        setTask('section_illustration');
-        const results = content.quality?.results ?? [];
-        const measuresSec = content.report.find(s => /对策|措施|方案|落地/u.test(s.title));
-        const existingRoadmap =
-          results.find(r => r.id.startsWith('rich-action-roadmap-') || r.id.startsWith('demo-action-roadmap-'))
-          ?? results.find(
-            r =>
-              (r.method === 'diagram' || r.method === 'framework')
-              && measuresSec?.blocks?.some(b => b.kind === 'chart' && b.evidenceId === r.id),
-          );
-
-        let workingContent = content;
-        let boundId = existingRoadmap?.id ?? '';
-        let boundSecId = measuresSec?.id ?? '';
-
-        if (!existingRoadmap) {
-          const snap = await buildInfographicResultSnapshot({
-            content,
-            title: item.kind === 'summary' ? '受访群体分类支持与精准施策路径图' : '多方协同治理与三十天试点实施机制路径图',
-            prompt,
-          });
-          const appended = appendRegisteredResult(content, { result: snap });
-          const resolved = targetSection(appended, 'plan.measures', measuresSec?.id);
-          const placed = placeResult(resolved.content, snap.id, {
-            sectionId: resolved.sectionId,
-            exhibits: ['chart'],
-          });
-          workingContent = placed.content;
-          boundId = snap.id;
-          boundSecId = placed.sectionId;
-        }
-
-        const illustration = await sectionIllustrationFromBlob(
-          blob,
-          boundId,
-          `国奖精选对策路径与分类支持总结图“${item.title}”`,
-          `ill-${boundId}`.slice(0, 80),
-        );
-        const withArt = applySectionIllustration(workingContent, illustration);
-        setLatestSectionArt({
-          mime: illustration.mime,
-          data: illustration.data,
-          widthPx: illustration.widthPx,
-          heightPx: illustration.heightPx,
-        });
-        setLiveImageUrl(sectionIllustrationDataUrl(illustration));
-        setViewMode('live');
-        const secTitle = withArt.report.find(s => s.id === boundSecId)?.title ?? '对策方案章节';
-        onUpdateReport(withArt, `已将精选实施机制图“${item.title}”绑定至“${secTitle}”。`);
-        if (boundSecId) onJumpToSection?.(boundSecId);
-        setStatus(`✓ 已将“${item.title}”绑定至“${secTitle}”！`);
-      } else {
-        setTask('descriptive_infographic');
-        const results = content.quality?.results ?? [];
-        const existingProfile = results.find(r => r.id.startsWith('rich-profile-infographic-'));
-        let workingContent = content;
-        let boundId = existingProfile?.id ?? '';
-        let boundSecId =
-          content.report.find(s => s.blocks?.some(b => b.kind === 'chart' && b.evidenceId === boundId))?.id ?? '';
-
-        if (!existingProfile) {
-          const snap = await buildInfographicResultSnapshot({
-            content,
-            title:
-              item.kind === 'demographic'
-                ? '受访者群体构成、接触状态与年龄分布画像图'
-                : buildTopicOverviewAcademicTitle(content.title),
-            prompt,
-          });
-          const appended = appendRegisteredResult(content, { result: snap });
-          const explicitSec =
-            targetSectionId && appended.report.some(s => s.id === targetSectionId && !/^(?:摘要|目录)/u.test(s.title))
-              ? targetSectionId
-              : undefined;
-          const resolvedTarget = targetSection(appended, 'sample.profile', explicitSec);
-          const placed = placeResult(resolvedTarget.content, snap.id, {
-            sectionId: resolvedTarget.sectionId,
-            exhibits: ['chart'],
-          });
-          workingContent = placed.content;
-          boundId = snap.id;
-          boundSecId = placed.sectionId;
-        }
-
-        const illustration = await sectionIllustrationFromBlob(
-          blob,
-          boundId,
-          `国奖精选受访者人物画像与小人占比图“${item.title}”`,
-          `ill-${boundId}`.slice(0, 80),
-        );
-        const withArt = applySectionIllustration(workingContent, illustration);
-        setLatestSectionArt({
-          mime: illustration.mime,
-          data: illustration.data,
-          widthPx: illustration.widthPx,
-          heightPx: illustration.heightPx,
-        });
-        setLiveImageUrl(sectionIllustrationDataUrl(illustration));
-        setViewMode('live');
-        const secTitle = withArt.report.find(s => s.id === boundSecId)?.title ?? '样本特征章节';
-        onUpdateReport(withArt, `已将精选人物画像图“${item.title}”写入“${secTitle}”，纸面预览、可编辑文档、演示文稿与学术排版稿同步显示。`);
-        if (boundSecId) onJumpToSection?.(boundSecId);
-        setStatus(`✓ 已将“${item.title}”（${illustration.widthPx}×${illustration.heightPx}）写入“${secTitle}”！`);
       }
     } catch (err) {
       setStatus(err instanceof Error ? err.message : '套用精选画廊资产失败。');
@@ -1571,7 +1474,7 @@ export default function ImageWorkshopStudio({
         title: semanticFigureTitle,
         prompt,
       });
-      const vectorSvg = assertTrueVector(descriptiveInfographicSVG(snap, content.figurePalette ?? accentHex));
+      const vectorSvg = assertTrueVector(descriptiveInfographicSVG(snap, await resolveFrameInk(figureInk(content))));
       setPreviewSvg(vectorSvg);
 
       const pageArtKind = task === 'report_cover' ? 'cover' : task === 'report_frame' ? 'frame' : undefined;
@@ -2973,10 +2876,10 @@ export default function ImageWorkshopStudio({
         </div>
       )}
 
-      {/* 1. 国奖精选封面、艺术页框、人物画像与实施机制图画廊（真图一键套用） */}
+      {/* Covers and frames can be applied. Section figures open as references. */}
       <div className={styles.panel}>
         <div className={styles.row} style={{ justifyContent: 'space-between' }}>
-          <strong style={{ fontSize: 12 }}>国奖精选封面、页框与信息图画廊（一键套用）</strong>
+          <strong style={{ fontSize: 12 }}>封面、页框与报告配图范例</strong>
           <div className={styles.row} style={{ gap: 4 }}>
             {content.coverImage && (
               <button
@@ -3039,7 +2942,7 @@ export default function ImageWorkshopStudio({
                   }}
                 />
                 <span className={styles.showcaseCardMeta}>
-                  <strong>{busy ? '正在套用…' : item.title}</strong>
+                  <strong>{busy ? '正在套用…' : isWide ? `查看范例 · ${item.title}` : item.title}</strong>
                   <small>
                     <i
                       aria-hidden="true"

@@ -10,13 +10,14 @@ import { formatReference, referenceNumbers, unfinishedCited, unfinishedReference
 import {frameTexPreamble} from './report-frame-export.ts';
 import {parseReportFrame,assertApprovedFrame,type ReportFrameStyle} from './report-frame.ts';
 import {figureTexPreamble} from './report-figure-tex.ts';
-import {figureFor,type ReportFigure,type ProjectVisualStyle} from './report-figure.ts';
+import {figureInk} from './figure-palette.ts';
+import {figureFor,reportSeriesColors,defaultProjectVisualStyle,type ReportFigure,type ProjectVisualStyle} from './report-figure.ts';
 import {carriesFigure} from './method-figures.ts';
 import {coverImageFile,coverImageTitlepage,frameImagePreamble,parseCoverImage,parseFrameImage,type CoverImage,type FrameImage} from './page-art.ts';
 import { normalizeAcademicPunctuationKeepingBraces, normalizePaperProseKeepingBraces } from './typography.ts';
 
 export const LATEX_LIMITS = { body: 120000, pdfBytes: 8 * 1024 * 1024, responseBytes: 12 * 1024 * 1024, timeoutMs: 65000 } as const;
-export type LatexCompileInput = { title: string; subtitle: string; body: string; options: ReportFormatOptions; frame?:ReportFrameStyle; figures?:ReportFigure[];visualStyle?:ProjectVisualStyle;coverImage?:CoverImage;frameImage?:FrameImage;
+export type LatexCompileInput = { title: string; subtitle: string; body: string; options: ReportFormatOptions; frame?:ReportFrameStyle; figures?:ReportFigure[];visualStyle?:ProjectVisualStyle;figureColors?:readonly string[];coverImage?:CoverImage;frameImage?:FrameImage;
   /** The results whose method figures the body embeds (never sent: the compile request carries their rendered images). */
   figureImages?:string[];
   /** The rendered PNGs of figureImages, attached at compile time. */
@@ -268,13 +269,14 @@ export function latexCompileInput(content: EditorContent): LatexCompileInput {
   const refs=latexFigureReferences(original),used=[...new Set(refs.map(r=>r.index))].sort((a,b)=>a-b),cover=art;
   if(used.some(index=>!content.figures?.[index]))return {title:content.title,subtitle:content.subtitle,body:original,options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle:content.visualStyle}:{}),...cover};
   let offset=0,body='';for(const ref of refs){body+=original.slice(offset,ref.start)+used.indexOf(ref.index);offset=ref.end;}body+=original.slice(offset);
-  return { title: content.title, subtitle: content.subtitle, body, options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle:content.visualStyle}:{}),...(used.length?{figures:used.map(i=>content.figures![i]),visualStyle:content.visualStyle}:{}),...cover };
+  return { title: content.title, subtitle: content.subtitle, body, options,...(content.reportFrame?{frame:parseReportFrame(content.reportFrame),visualStyle:content.visualStyle}:{}),...(used.length?{figures:used.map(i=>content.figures![i]),visualStyle:content.visualStyle,
+    ...(content.figurePalette || content.reportFrame || content.frameImage?.palette ? {figureColors:reportSeriesColors(content.visualStyle??defaultProjectVisualStyle(),figureInk(content))} : {})}:{}),...cover };
 }
 export function latexCompileKey(input: LatexCompileInput): string {
   const o = input.options;
   return JSON.stringify({ title: input.title, subtitle: input.subtitle, body: input.body,
     ...(input.frame?{frame:input.frame}:{}),
-    ...(input.figures?.length?{figures:input.figures}:{}),...(input.visualStyle?{visualStyle:input.visualStyle}:{}),...(input.coverImage?{coverImage:input.coverImage}:{}),...(input.frameImage?{frameImage:input.frameImage}:{}),...(input.figureImages?.length?{figureImages:input.figureImages}:{}),
+    ...(input.figures?.length?{figures:input.figures}:{}),...(input.visualStyle?{visualStyle:input.visualStyle}:{}),...(input.figureColors?{figureColors:input.figureColors}:{}),...(input.coverImage?{coverImage:input.coverImage}:{}),...(input.frameImage?{frameImage:input.frameImage}:{}),...(input.figureImages?.length?{figureImages:input.figureImages}:{}),
     options: { part: o.part, includeCover: o.includeCover, includeToc: o.includeToc, firstLineChars: o.firstLineChars, numberPages: o.numberPages } });
 }
 
@@ -319,7 +321,7 @@ export function buildLatexSource(input: LatexCompileInput): string {
   ];
   if(input.body.includes('\\begin{longtable}'))lines.splice(3,0,'\\usepackage{longtable}');
   if(input.body.includes('\\begin{tikzpicture}'))lines.splice(3,0,'\\usepackage{pgfplots}','\\pgfplotsset{compat=1.18}');
-  if(input.figures?.length){if(!input.visualStyle)throw Error('图形缺少配色版本。');lines.splice(3,0,'\\usepackage{tikz}');lines.splice(lines.indexOf('\\begin{document}'),0,...figureTexPreamble(input.figures,input.visualStyle));}
+  if(input.figures?.length){if(!input.visualStyle)throw Error('图形缺少配色版本。');lines.splice(3,0,'\\usepackage{tikz}');lines.splice(lines.indexOf('\\begin{document}'),0,...figureTexPreamble(input.figures,input.visualStyle,input.figureColors));}
   // A cover image fills the page; textless Track-2 AI/showcase covers receive an editorial title overlay in the top clear space.
   const cover=o.includeCover&&input.coverImage?parseCoverImage(input.coverImage):null;
   // A frame image lies behind every page after the cover, its ornaments only in the page perimeter.

@@ -27,6 +27,8 @@ export type SectionIllustration = {
   schema: 'SectionIllustration/v1';
   id: string;
   resultId: string;
+  nativeSource?: 'AMOS' | 'Stata';
+  resultHash?: string;
   mime: PageArtMime;
   data: string;
   widthPx: number;
@@ -176,8 +178,8 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
   const x = value as Record<string, unknown>;
   const keys = ['schema', 'id', 'resultId', 'mime', 'data', 'widthPx', 'heightPx', 'note'];
   if (
-    Object.keys(x).length !== keys.length
-    || Object.keys(x).some((k) => !keys.includes(k))
+    keys.some((key) => !(key in x))
+    || Object.keys(x).some((k) => !keys.includes(k) && k !== 'nativeSource' && k !== 'resultHash')
     || x.schema !== 'SectionIllustration/v1'
   ) {
     return invalidIllustration();
@@ -188,6 +190,8 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
       : null;
   const id = cleanToken(x.id);
   const resultId = cleanToken(x.resultId);
+  const native = 'nativeSource' in x || 'resultHash' in x;
+  if (native && ((x.nativeSource !== 'AMOS' && x.nativeSource !== 'Stata') || typeof x.resultHash !== 'string' || !/^[a-f0-9]{64}$/u.test(x.resultHash))) return invalidIllustration();
   if (!id || !resultId) return invalidIllustration();
   if (x.mime !== 'image/png' && x.mime !== 'image/jpeg') return invalidIllustration();
   const mime = x.mime as PageArtMime;
@@ -213,7 +217,12 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
     && !/[\u0000-\u001f\u007f]/u.test(x.note)
       ? x.note.trim()
       : invalidIllustration();
-  return { schema: 'SectionIllustration/v1', id, resultId, mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
+  return { schema: 'SectionIllustration/v1', id, resultId, ...(native ? { nativeSource: x.nativeSource as 'AMOS' | 'Stata', resultHash: x.resultHash as string } : {}), mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
+}
+
+export function currentSectionIllustration(illustrations: readonly SectionIllustration[] | undefined, result?: { id: string; resultHash: string }) {
+  if (!result) return undefined;
+  return illustrations?.find(item => item.resultId === result.id && (!item.nativeSource || item.resultHash === result.resultHash));
 }
 
 export const sectionIllustrationDataUrl = (art: SectionIllustration): string => `data:${art.mime};base64,${art.data}`;

@@ -6,6 +6,7 @@ import { buildDiagramResultSnapshot, parseDiagramSpec, type DiagramGraphSpec } f
 import { IMAGE_GEN_MODELS } from '@/lib/agent/image-gen-engine';
 import { adoptFrameworkArt, frameworkArtPrompt, requestFrameworkArt } from '@/lib/agent/framework-art';
 import { sectionIllustrationDataUrl, type SectionIllustration } from '@/lib/page-art-schema';
+import { browserFrameColors } from '@/lib/frame-cloud-palette';
 import type { ResultSnapshot } from '@/lib/research-quality';
 import styles from './Studio.module.css';
 
@@ -28,6 +29,14 @@ export default function FrameworkArtPanel({ content, canvas, sectionId, onUpdate
       .catch(() => { if (!check.signal.aborted) setDestinations({}); });
     return () => check.abort();
   }, []);
+  const legacyFrame = !content.figurePalette && !content.frameImage?.palette ? content.frameImage : undefined;
+  const [sampledFrame, setSampledFrame] = useState<string>();
+  useEffect(() => {
+    if (!legacyFrame) return;
+    let current = true;
+    void browserFrameColors(legacyFrame).then(() => { if (current) setSampledFrame(legacyFrame.data); });
+    return () => { current = false; };
+  }, [legacyFrame]);
   const selected = registered.find(r => r.id === choice) ?? (!canvas ? registered[0] : undefined);
   const graph = selected ? parseDiagramSpec(selected) : canvas?.graph;
   const title = selected?.title ?? canvas?.title;
@@ -51,7 +60,7 @@ export default function FrameworkArtPanel({ content, canvas, sectionId, onUpdate
         {registered.map(r => <option key={r.id} value={r.id}>{r.title}</option>)}
       </select>
     </label>}
-    {errorMessage ? <p role="status">{errorMessage}</p> : !destinations ? <p role="status">正在检查绘图通道…</p> :
+    {errorMessage ? <p role="status">{errorMessage}</p> : (!destinations || (legacyFrame && sampledFrame !== legacyFrame.data)) ? <p role="status">正在读取报告色板与绘图通道…</p> :
       !Object.values(destinations).some(Boolean) ? <p role="status">当前工作台的在线绘图通道未启用。请在启用了本地绘图网关的预览中打开本项目。</p> :
       <GenerationForm key={JSON.stringify([prompt, source?.resultHash, sectionId])}
         destinations={destinations} content={content} title={title} graph={graph} selected={source} prompt={prompt} sectionId={sectionId} onUpdateReport={onUpdateReport}/>}

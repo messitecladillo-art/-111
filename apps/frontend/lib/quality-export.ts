@@ -1,3 +1,4 @@
+import { currentSectionIllustration } from './page-art-schema.ts';
 import {figureInk} from './figure-palette.ts';
 import {chartData, resultFor, verifyResearchQuality, findingNeedsReview, findingSignature, type ReportBlock, type ResultSnapshot, type SlideObject} from './research-quality.ts';
 import type {EditorContent} from './editor-model.ts';
@@ -647,7 +648,7 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
   const rawCaption=numberedCaption(blockLabel(ctx.labels,sectionId,b.id),b.text||r.title);
   const plainCaption=normalizeAcademicPunctuation(splitInlineMath(resolveReferences(rawCaption,ctx.labels,ctx.where,ctx.citations)).map(p=>p.text).join(''));
   if(b.kind==='chart'){
-   const illustration=!figure?c.illustrations?.find(x=>x.resultId===b.evidenceId):undefined;
+   const illustration=!figure?currentSectionIllustration(c.illustrations, r):undefined;
    if(illustration){
     const bytes=sectionIllustrationBytes(illustration);
     const height=Math.max(1,Math.round(TEXT_WIDTH.px*illustration.heightPx/illustration.widthPx));
@@ -749,9 +750,9 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
      slide.addChart(pptx.ChartType.bar,series.map(s=>({name:plainPptText(normalizeAcademicPunctuation(s.name)),labels:cleanLabels,values:s.values as number[]})),{...box,h:box.h-.4,altText:figAlt,barDir:figure.kind==='horizontal_bar'?'bar':'col',barGrouping:figure.kind==='percent_stacked'?'stacked':'clustered',showLegend:series.length>1,showValue:figure.style.showLabels,showTitle:false,chartColors:colors.map(color=>color.slice(1)),catAxisLabelFontFace:'Microsoft YaHei',catAxisLabelFontSize:16,valAxisLabelFontSize:16,dataLabelFontFace:'Microsoft YaHei',dataLabelFontSize:16,dataLabelColor:'263D4D',legendFontSize:16,dataLabelFormatCode:format,dataLabelPosition:figure.kind==='percent_stacked'?'ctr':'outEnd',catAxisLabelPos:'low',valAxisLabelFormatCode:figure.kind==='percent_stacked'?'0"%"':undefined,valAxisMinVal:figure.kind==='percent_stacked'?0:undefined,valAxisMaxVal:figure.kind==='percent_stacked'?100:undefined,catAxisTitle:figure.xLabel?plainPptText(normalizeAcademicPunctuation(figure.xLabel)):figure.xLabel,valAxisTitle:figure.yLabel?plainPptText(normalizeAcademicPunctuation(figure.yLabel)):figure.yLabel,catAxisLineShow:figure.style.showBorder,valAxisLineShow:figure.style.showBorder,valGridLine:{style:figure.style.showGrid?'solid':'none',color:'E4E9EC',size:1}});
     }else await addSvgFigure(slide,reportFigureSVG(figure,c.visualStyle??defaultProjectVisualStyle(),figureInk(c)),{...box,h:box.h-.4},renderSvg,figAlt);
    }
-   else if(o.kind==='chart'&&c.illustrations?.some(x=>x.resultId===sourceResult.id)){
+   else if(o.kind==='chart'&&currentSectionIllustration(c.illustrations, sourceResult)){
     if(box.h<1.5||box.w<3)throw Error('图表对象过小，请扩大图表。');
-    const ill=c.illustrations.find(x=>x.resultId===sourceResult.id)!;
+    const ill=currentSectionIllustration(c.illustrations, sourceResult)!;
     const illAlt=sanitizeExportAltText(`统计配图“${plainPptText(r.title)}”，${countDetail}，${ill.note.replace(/[：:]/gu,'，')}`,'统计配图');altMap?.set(o.id,illAlt);
     const availableHeight = box.h - .4;
     const fit = Math.min(box.w / ill.widthPx, availableHeight / ill.heightPx);
