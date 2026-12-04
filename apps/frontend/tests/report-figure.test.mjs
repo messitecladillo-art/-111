@@ -111,6 +111,20 @@ test('native PPT supports horizontal, grouped and row-percentage charts with exa
  }
 });
 
+test('the cover palette overrides a chart preset in SVG, Word and editable PowerPoint charts', async () => {
+ const {result}=await compute('类\n甲\n乙\n甲','frequency');
+ const chart=figureFromResult(result,'bar',1,'chart'), content=fixture(result,chart);
+ const palette={schema:'FigurePalette/v1',source:'cover',primary:'#7A3226',secondary:'#745631',opposite:'#24514B'};
+ content.figurePalette=palette;
+ assert.ok(reportFigureSVG(chart,visual,palette).includes(palette.primary));
+ const document=await JSZip.loadAsync(await (await buildDocx(content,undefined,render)).arrayBuffer());
+ const svg=Object.values(document.files).find(file=>file.name.endsWith('.svg'));
+ assert.ok((await svg.async('string')).includes(palette.primary));
+ const deck=await ppt(content);
+ const nativeChart=Object.values(deck.files).find(file=>/^ppt\/charts\/chart\d+\.xml$/.test(file.name));
+ assert.match(await nativeChart.async('string'), /7A3226/);
+});
+
 test('complex PPT retains real SVG plus genuinely rendered compatibility PNG',async()=>{
  const {result}=await compute('人群,选择\n甲,是\n甲,否\n乙,是\n乙,是\n乙,否','crosstab',0,1),figure=figureFromResult(result,'heatmap',2,'heat');
  const zip=await ppt(fixture(result,figure)),xml=await zip.file('ppt/slides/slide1.xml').async('string'),svg=Object.values(zip.files).find(f=>/^ppt\/media\/.*\.svg$/.test(f.name)),png=Object.values(zip.files).find(f=>/^ppt\/media\/.*\.png$/.test(f.name));

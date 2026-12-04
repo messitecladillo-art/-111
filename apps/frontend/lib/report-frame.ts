@@ -33,9 +33,22 @@ export function parseReportFrame(value:unknown):ReportFrameStyle {
  if((x.status==='approved')!==Boolean(review))return fail();
  return {schema:'ReportFrameStyle/v1',id:txt(x.id,96),version:x.version as number,title:txt(x.title),status:choose(x.status,['concept','vector_draft','approved'] as const),theme:choose(x.theme,['finance-grid','sports-track'] as const),variant:choose(x.variant,['body','chapter','cover'] as const),layout:choose(x.layout,['none','corners','open','closed'] as const),paper,marginsMm,guardMm:number(x.guardMm,3,12),trimGuardMm:number(x.trimGuardMm,0,10),protectedAreas,palette:{id:txt(c.id,96),version:c.version as number,primary:hex(c.primary),secondary:hex(c.secondary),accent:hex(c.accent)},lineWidthPt:number(x.lineWidthPt,.25,2),cornerSizeMm:number(x.cornerSizeMm,2,24),density:number(x.density,0,1),strength:number(x.strength,0,1),appliesTo:x.appliesTo.map(v=>choose(v,['body','chapter','cover','appendix'] as const)),sourceConcept,review};
 }
+export function artworkFramePaletteId(palette: Pick<ReportFrameStyle['palette'], 'primary' | 'secondary' | 'accent'>): string {
+ return 'art-' + [palette.primary, palette.secondary, palette.accent].map(color => color.slice(1).toLowerCase()).join('-');
+}
+
+export function reportFramePalette(style: ProjectVisualStyle, artwork?: {primary: string; secondary: string; opposite: string}): ReportFrameStyle['palette'] {
+ if (artwork) {
+  const colors = {primary: artwork.primary, secondary: artwork.secondary, accent: artwork.opposite};
+  return {id: artworkFramePaletteId(colors), version: 1, ...colors};
+ }
+ const colors = projectPalette(style).colors;
+ return {id:style.paletteId,version:style.version,primary:colors[0],secondary:colors[2%colors.length],accent:colors[4%colors.length]};
+}
+
 export function createReportFrame(style:ProjectVisualStyle,theme:ReportFrameStyle['theme']='finance-grid'):ReportFrameStyle {
- const colors=projectPalette(style).colors;
- return {schema:'ReportFrameStyle/v1',id:crypto.randomUUID(),version:1,title:theme==='finance-grid'?'几何连接':'运动轨迹',status:'vector_draft',theme,variant:'body',layout:'corners',paper:{widthMm:210,heightMm:297},marginsMm:{top:25.4,right:31.8,bottom:25.4,left:31.8},guardMm:3,trimGuardMm:3,protectedAreas:[{id:'page-number',kind:'page_number',xMm:84,yMm:280,widthMm:42,heightMm:10}],palette:{id:style.paletteId,version:style.version,primary:colors[0],secondary:colors[2%colors.length],accent:colors[4%colors.length]},lineWidthPt:.85,cornerSizeMm:12,density:.4,strength:.6,appliesTo:['body','appendix'],sourceConcept:null,review:null};
+
+ return {schema:'ReportFrameStyle/v1',id:crypto.randomUUID(),version:1,title:theme==='finance-grid'?'几何连接':'运动轨迹',status:'vector_draft',theme,variant:'body',layout:'corners',paper:{widthMm:210,heightMm:297},marginsMm:{top:25.4,right:31.8,bottom:25.4,left:31.8},guardMm:3,trimGuardMm:3,protectedAreas:[{id:'page-number',kind:'page_number',xMm:84,yMm:280,widthMm:42,heightMm:10}],palette:reportFramePalette(style),lineWidthPt:.85,cornerSizeMm:12,density:.4,strength:.6,appliesTo:['body','appendix'],sourceConcept:null,review:null};
 }
 /** Shared bounded-number canonical JSON, mirrored by the Skill. */
 export function frameCanonical(value:unknown):string {

@@ -58,7 +58,7 @@ export function suggestedNode(r: ResultSnapshot): string {
 export const METHOD_LABELS: Record<string, string> = {
   'macro-trend': '宏观背景双轴趋势图',
   'summary-card': '结构化路径与总结框架图',
-  cooccurrence: '文献关键词共现聚类网络',
+  cooccurrence: '词项共现网络',
   wordcloud: '文献与语料关键词词云',
   framework: '研究技术路线图',
   diagram: '研究结构流程图',

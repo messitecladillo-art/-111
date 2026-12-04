@@ -72,13 +72,12 @@ _TRANSLATE_RE = re.compile(r"translate\(\s*([-+]?\d+\.?\d*)(?:\s*[, ]\s*([-+]?\d
 _CORNER_OPEN_RE = re.compile(r"^[\u300c\u300e]$")
 _CORNER_CLOSE_RE = re.compile(r"^[\u300d\u300f]$")
 _CORNER_BRACKET_RE = re.compile(r"^[\u300c\u300d\u300e\u300f]$")
-_VERTICAL_QUOTE_STRIP_RE = re.compile(r"[\u300c\u300d\u300e\u300f\u201c\u201d\"]")
 _UNMATCHED_CORNER_TITLE_RE = re.compile(r"\u300c([^\u300c\u300d]{1,4})\u300c")
 _UNMATCHED_CORNER_SUB_RE = re.compile(r"\u300c([^\u300c\u300d]{1,8})\u300c")
 _HIGHLIGHT_BRACKET_RE = re.compile(r"[\u300c\u300e\u201c\"](.)[\u300d\u300f\u201d\"]")
 _NOTE_SANITIZE_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f\[\]\{\}\r\n\x00-\x1f\x7f]+")
 
-DEFAULT_FALLBACK_COVER_TITLE = "银发智守：城市老年人智能健康监测设备采纳意愿与家庭代际数字反哺机制调查"
+DEFAULT_FALLBACK_COVER_TITLE = "调查研究报告"
 
 STYLE_FONT_CANDIDATES: dict[str, tuple[str, ...]] = {
     "sculpted_orbit": (
@@ -615,14 +614,14 @@ def analyze_reference_cover(
     }
 
 
-def _wrap_chinese_lines(raw_text: str, max_per_line: int = 16, max_lines: int = 2) -> list[str]:
+def _wrap_chinese_lines(raw_text: str, max_per_line: int = 16) -> list[str]:
     clean = raw_text.strip()
     if not clean:
         return []
     chars = list(clean)
     if len(chars) <= max_per_line:
         return [clean]
-    if max_lines == 2 and len(chars) <= max_per_line * 2:
+    if len(chars) <= max_per_line * 2:
         mid = math.ceil(len(chars) / 2)
         split_idx = mid
         for offset in range(0, 5):
@@ -635,26 +634,21 @@ def _wrap_chinese_lines(raw_text: str, max_per_line: int = 16, max_lines: int = 
             if matched:
                 break
         return ["".join(chars[:split_idx]), "".join(chars[split_idx:])]
-    out: list[str] = []
-    for i in range(0, len(chars), max_per_line):
-        if len(out) >= max_lines:
-            break
-        out.append("".join(chars[i : i + max_per_line]))
-    return out
+    return [clean[start:start + max_per_line] for start in range(0, len(clean), max_per_line)]
 
 
 def _split_hero_and_subtitle(main_title: str, subtitle: str) -> tuple[str, int, list[str]]:
-    clean_title = (main_title or "").strip() or "银发智守"
+    clean_title = (main_title or "").strip() or "调查研究报告"
     clean_title = _UNMATCHED_CORNER_TITLE_RE.sub("\u300c\\1\u300d", clean_title)
     clean_sub = _UNMATCHED_CORNER_SUB_RE.sub("\u300c\\1\u300d", (subtitle or "").strip())
 
-    colon_match = re.match(r"^([^：:—–\-]{2,11})\s*[：:—–\-]+\s*(.+)$", clean_title)
+    colon_match = re.match(r"^([^：:—–\-]{2,8})(?=[：:—–\-])", clean_title)
     if colon_match:
         hero_lead = colon_match.group(1).strip()
-        tail_from_title = colon_match.group(2).strip()
-    elif len(clean_title) > 10:
+        tail_from_title = clean_title[len(hero_lead):]
+    elif len(clean_title) > 12:
         hero_lead = clean_title[:8].strip()
-        tail_from_title = clean_title
+        tail_from_title = clean_title[8:]
     else:
         hero_lead = clean_title
         tail_from_title = ""
@@ -668,9 +662,10 @@ def _split_hero_and_subtitle(main_title: str, subtitle: str) -> tuple[str, int, 
     else:
         highlight_idx = min(len(hero_chars) // 2, max(0, len(hero_chars) - 1))
 
-    primary_sub = tail_from_title or clean_sub
-    topic_lines = _wrap_chinese_lines(primary_sub, max_per_line=17, max_lines=2)
-    return hero_lead, highlight_idx, topic_lines
+    paragraphs = [tail_from_title] if tail_from_title else []
+    if clean_sub and clean_sub not in (clean_title, tail_from_title.lstrip("：:—–- ")):
+        paragraphs.append(clean_sub)
+    return hero_lead, highlight_idx, paragraphs
 
 
 def _glyph_to_cubic_bezier_d(
@@ -857,7 +852,7 @@ def generate_vector_art_typography_svg(
     resolved_ink = ink_mode or payload.get("inkMode") or resolved_anchors["inkMode"]
     light_ink = resolved_ink == "light_on_dark"
 
-    hero_lead, hero_hi_idx, topic_lines = _split_hero_and_subtitle(norm["mainTitle"], norm["subtitle"])
+    hero_lead, hero_hi_idx, paragraphs = _split_hero_and_subtitle(norm["mainTitle"], norm["subtitle"])
     font_path = None if force_text_fallback else _resolve_font_file(STYLE_FONT_CANDIDATES[style])
     ext_pal = extracted_palette or (
         payload.get("extractedPalette") if isinstance(payload.get("extractedPalette"), dict) else None
@@ -917,6 +912,33 @@ def generate_vector_art_typography_svg(
     tz = resolved_anchors["titleZone"]
     sz = resolved_anchors["subtitleZone"]
     pz = resolved_anchors["teamPlaqueZone"]
+    preferred_advance = {"xuan_calligraphy": 118, "staggered_poster": 116, "editorial_serif": 114,
+                         "modern_geometric": 112}.get(style, 122)
+    horizontal_advance = min(preferred_advance, (tz["width"] - 32) / len(hero_lead))
+    # For dense copy, fit the entire title continuation and subtitle inside the allocated reading area.
+    # Short captions retain each preset's original treatment, including its backdrop and accent lines.
+    available_width = sz["width"] - 38
+    available_height = max(sz["height"], min(310, COVER_HEIGHT * 0.60 - sz["y"]))
+    if sum(map(len, paragraphs)) > max(1, int(available_width // 15)) * max(1, int(available_height // 20)):
+        raise ApiError(422, "cover_copy_too_long", "当前图稿的题名区容纳不下全部文字，请扩大题名区或精简图上文字。")
+    topic_lines = [line for para in paragraphs for line in _wrap_chinese_lines(para, 17)]
+    fitted_copy = []
+    if len(topic_lines) > 2 or any(len(line) * 33 > available_width for line in topic_lines):
+        for size in range(30, 13, -1):
+            columns = max(1, int(available_width // (size + 1)))
+            lines = [line for para in paragraphs for line in _wrap_chinese_lines(para, columns)]
+            leading = math.ceil(size * 1.43)
+            if len(lines) * leading <= available_height:
+                for i, line in enumerate(lines):
+                    fitted_copy.append(
+                        f'<text x="{sz["x"] + 18}" y="{sz["y"] + (i + 1) * leading}" '
+                        f'font-family="{KAITI_FONT_STACK}" font-size="{size}" letter-spacing="1" '
+                        f'fill="{primary_ink}">{xml_escape(line)}</text>'
+                    )
+                break
+        if not fitted_copy:
+            raise ApiError(422, "cover_copy_too_long", "当前图稿的题名区容纳不下全部文字，请扩大题名区或精简图上文字。")
+        topic_lines = []
 
     header_cx = int(round(hz["x"] + hz["width"] * 0.5))
     header_y = int(round(hz["y"] + 34))
@@ -937,6 +959,8 @@ def generate_vector_art_typography_svg(
         echo_dy: float = 0.0,
         echo_stroke: str = "",
     ) -> str:
+        if style != "cinnabar_vertical":
+            em_px = min(em_px, horizontal_advance * (0.90 if is_highlight else 0.85))
         d_str = _glyph_to_cubic_bezier_d(ch, font_path, em_px, gx, gy) if font_path else None
         role_attr = ' data-role="highlight-glyph"' if is_highlight else ""
         if d_str:
@@ -972,21 +996,19 @@ def generate_vector_art_typography_svg(
     body_blocks: list[str] = []
 
     if style == "cinnabar_vertical":
-        v_chars = list(_VERTICAL_QUOTE_STRIP_RE.sub("", hero_lead))
-        if not v_chars:
-            v_chars = list("银发智守")
-        clean_hi_char = hero_lead[hero_hi_idx] if 0 <= hero_hi_idx < len(hero_lead) else v_chars[-2]
+        v_chars = list(hero_lead)
+        clean_hi_char = hero_lead[hero_hi_idx]
         v_hi_idx = v_chars.index(clean_hi_char) if clean_hi_char in v_chars else min(2, len(v_chars) - 1)
 
         col_x = tz["x"] + tz["width"] * 0.56
         top_cy = tz["y"] + 66.0
-        step_y = min(136.0, max(92.0, (tz["height"] - 110.0) / max(1, len(v_chars) - 1))) if len(v_chars) > 1 else 132.0
+        step_y = min(136.0, (tz["height"] - 110.0) / max(1, len(v_chars) - 1)) if len(v_chars) > 1 else 132.0
 
         glyph_markup: list[str] = []
         for idx, ch in enumerate(v_chars):
             sway_x = (-6.0 if idx % 2 == 0 else 7.0) if len(v_chars) >= 3 else 0.0
             is_hi = idx == v_hi_idx
-            em = 136.0 if idx == 0 else (132.0 if is_hi else 124.0)
+            em = (136.0 if idx == 0 else (132.0 if is_hi else 124.0)) * min(1.0, step_y / 124.0)
             fill_val = "url(#cinnabarAccentGrad)" if is_hi else ("#F8FAFC" if light_ink else "url(#sumiInkGrad)")
             glyph_markup.append(
                 emit_glyph(
@@ -1048,8 +1070,7 @@ def generate_vector_art_typography_svg(
         chars = list(hero_lead)
         cx = tz["x"] + tz["width"] * 0.5
         cy = tz["y"] + tz["height"] * 0.54
-        step = 118.0 if len(chars) <= 6 else max(82.0, 720.0 / len(chars))
-        xs = _horizontal_glyph_positions(chars, cx, step)
+        xs = _horizontal_glyph_positions(chars, cx, horizontal_advance)
 
         glyph_markup = []
         halo_svg = ""
@@ -1109,8 +1130,7 @@ def generate_vector_art_typography_svg(
         chars = list(hero_lead)
         cx = tz["x"] + tz["width"] * 0.5
         cy = tz["y"] + tz["height"] * 0.54
-        step = 116.0 if len(chars) <= 6 else max(80.0, 720.0 / len(chars))
-        xs = _horizontal_glyph_positions(chars, cx, step)
+        xs = _horizontal_glyph_positions(chars, cx, horizontal_advance)
 
         if light_ink and 0 <= hero_hi_idx < len(chars):
             body_blocks.append(
@@ -1177,8 +1197,7 @@ def generate_vector_art_typography_svg(
         chars = list(hero_lead)
         cx = tz["x"] + tz["width"] * 0.5
         cy = tz["y"] + tz["height"] * 0.56
-        step = 114.0 if len(chars) <= 6 else max(80.0, (tz["width"] - 64.0) / max(1, len(chars)))
-        xs = _horizontal_glyph_positions(chars, cx, step)
+        xs = _horizontal_glyph_positions(chars, cx, horizontal_advance)
 
         rule_y = tz["y"] + 18
         body_blocks.append(
@@ -1231,8 +1250,7 @@ def generate_vector_art_typography_svg(
         chars = list(hero_lead)
         cx = tz["x"] + tz["width"] * 0.5
         cy = tz["y"] + tz["height"] * 0.56
-        step = 112.0 if len(chars) <= 6 else max(78.0, (tz["width"] - 64.0) / max(1, len(chars)))
-        xs = _horizontal_glyph_positions(chars, cx, step)
+        xs = _horizontal_glyph_positions(chars, cx, horizontal_advance)
 
         accent_bar = gold_ink if light_ink else "#0F766E"
         body_blocks.append(
@@ -1285,8 +1303,7 @@ def generate_vector_art_typography_svg(
         chars = list(hero_lead)
         cx = tz["x"] + tz["width"] * 0.5
         cy = tz["y"] + tz["height"] * 0.56
-        step = 122.0 if len(chars) <= 6 else max(84.0, 730.0 / len(chars))
-        xs = _horizontal_glyph_positions(chars, cx, step)
+        xs = _horizontal_glyph_positions(chars, cx, horizontal_advance)
 
         orbit_cx = cx + 18.0
         orbit_cy = cy - 4.0
@@ -1383,6 +1400,12 @@ def generate_vector_art_typography_svg(
                         f'fill="{secondary_ink}">{xml_escape(line)}</text>'
                     )
 
+    if fitted_copy:
+        body_blocks.extend(['  <g id="cover-continuation-and-subtitle">', *fitted_copy, '  </g>'])
+    header_size = min(27, (hz["width"] - 20) / len(norm["competitionName"]) - 1.1)
+    team_size = min(25, (pz["width"] - 24) / len(norm["teamLabel"]) - 1.0)
+    if min(header_size, team_size) < 9:
+        raise ApiError(422, "cover_label_too_long", "赛事名或队名超出当前图稿的可读宽度，请扩大对应区域。")
     header_decor: list[str] = []
     if theme == "e":
         header_decor.append(
@@ -1469,7 +1492,7 @@ def generate_vector_art_typography_svg(
         "    </linearGradient>",
         "  </defs>",
         f'  <text id="cover-competition-header" x="{header_cx}" y="{header_y}" text-anchor="middle" '
-        f'font-family="{EDITORIAL_HEADER_STACK}" font-size="27" font-weight="600" letter-spacing="1.1" '
+        f'font-family="{EDITORIAL_HEADER_STACK}" font-size="{header_size:g}" font-weight="600" letter-spacing="1.1" '
         f'fill="{primary_ink}">{xml_escape(norm["competitionName"])}</text>',
         *header_decor,
         *body_blocks,
@@ -1479,7 +1502,7 @@ def generate_vector_art_typography_svg(
         f'    <rect x="{pz["x"] + 5}" y="{pz["y"] + 5}" width="{pz["width"] - 10}" height="{pz["height"] - 10}" rx="1.5" '
         f'fill="none" stroke="{plaque_inner_stroke}" stroke-opacity="0.58" stroke-width="0.9"/>',
         f'    <text x="{plaque_cx}" y="{pz["y"] + 39}" text-anchor="middle" '
-        f'font-family="{KAITI_FONT_STACK}" font-size="25" font-weight="600" letter-spacing="1.0" '
+        f'font-family="{KAITI_FONT_STACK}" font-size="{team_size:g}" font-weight="600" letter-spacing="1.0" '
         f'fill="{plaque_text_fill}">{xml_escape(norm["teamLabel"])}</text>',
         "  </g>",
         "</svg>",
@@ -1661,7 +1684,7 @@ def _shade_gradient_mask(
     return out
 
 
-def _draw_pil_text_2x(
+def _draw_pil_text(
     draw: ImageDraw.ImageDraw,
     text_str: str,
     x_svg: float,
@@ -1671,6 +1694,7 @@ def _draw_pil_text_2x(
     letter_spacing_svg: float,
     rgba: tuple[int, int, int, int],
     font_family_hint: str,
+    scale: int,
 ) -> None:
     if not text_str:
         return
@@ -1681,16 +1705,16 @@ def _draw_pil_text_2x(
     else:
         fp = _resolve_font_file(KAITI_CANDIDATES)
 
-    px_size = max(12, int(round(font_size_svg * SUPERSAMPLE)))
+    px_size = max(1, int(round(font_size_svg * scale)))
     font = ImageFont.truetype(fp, px_size) if fp else ImageFont.load_default()
-    spacing_px = letter_spacing_svg * SUPERSAMPLE
+    spacing_px = letter_spacing_svg * scale
 
     chars = list(text_str)
     advances = [float(draw.textlength(ch, font=font)) for ch in chars]
     total_w = sum(advances) + spacing_px * max(0, len(chars) - 1)
 
-    x_px = x_svg * SUPERSAMPLE
-    y_px = y_svg * SUPERSAMPLE
+    x_px = x_svg * scale
+    y_px = y_svg * scale
     if anchor == "middle":
         cur_x = x_px - 0.5 * total_w
     elif anchor == "end":
@@ -1787,7 +1811,7 @@ def rasterize_vector_typography_svg(svg_markup: str, *, scale: int = SUPERSAMPLE
             resolved = _resolve_paint(fill_raw or "#182433", fill_op, gradients) or (0.1, 0.14, 0.2, 1.0)
             rgba_int = tuple(int(round(c * 255)) for c in resolved)
             txt_layer = Image.new("RGBA", (hi_w, hi_h), (0, 0, 0, 0))
-            _draw_pil_text_2x(ImageDraw.Draw(txt_layer), txt, float(pt[0]), float(pt[1]), fsize, anchor, lspace, rgba_int, ffam)
+            _draw_pil_text(ImageDraw.Draw(txt_layer), txt, float(pt[0]), float(pt[1]), fsize, anchor, lspace, rgba_int, ffam, scale)
             composited = Image.alpha_composite(composited, txt_layer)
             return
 
@@ -2072,6 +2096,10 @@ def assemble_cover_request(data: dict[str, Any] | None) -> dict[str, Any]:
 
     ref_b64_in = data.get("referenceBase64") or data.get("referenceDataUrl") or data.get("referenceImage")
     bg_b64_in = data.get("backdropBase64") or data.get("backdropDataUrl") or data.get("backdropImage")
+    if mode == "direct_illustrated" and not (ref_b64_in or bg_b64_in) and any(
+        data.get(field) for field in ("title", "mainTitle", "subtitle", "competitionName", "teamName")
+    ):
+        raise ApiError(422, "full_cover_required", "此预设是已排字的示例。请提供已核对题名的整页成图，或选择无字底图分层合成。")
 
     reference_bytes = (
         _decode_image_payload(ref_b64_in)
@@ -2116,6 +2144,15 @@ def assemble_cover_request(data: dict[str, Any] | None) -> dict[str, Any]:
         "teamName": data.get("teamName"),
         "titleLayout": "vertical" if resolved_style == "cinnabar_vertical" else "horizontal",
     })
+    # The six stock backdrops depict health monitoring equipment; other subjects use a typesetting proof on plain paper.
+    fits_stock = re.search(r"智能健康监测|健康监测设备|健康手环|智能手环|健康腕表|智能手表|智能穿戴|可穿戴设备|血压监测|手环监测",
+                           norm_text["mainTitle"] + norm_text["subtitle"])
+    neutral_paper = mode == "layered_assembly" and not bg_b64_in and not fits_stock
+    if neutral_paper:
+        paper = "#1B293C" if ink_mode == "light_on_dark" or active_preset_id == "d" else "#FAF6EE"
+        paper_bytes = io.BytesIO()
+        Image.new("RGB", (COVER_WIDTH, COVER_HEIGHT), paper).save(paper_bytes, format="PNG")
+        backdrop_bytes = paper_bytes.getvalue()
 
     custom_svg = data.get("vectorTypographySvg")
     svg_markup = (
@@ -2134,9 +2171,14 @@ def assemble_cover_request(data: dict[str, Any] | None) -> dict[str, Any]:
         )
     )
 
-    if mode == "direct_illustrated" and not (isinstance(bg_b64_in, str) and bg_b64_in.strip()):
-        with Image.open(io.BytesIO(reference_bytes)) as direct_im:
-            direct_rgb = direct_im.convert("RGB").resize((COVER_WIDTH, COVER_HEIGHT), Image.Resampling.LANCZOS)
+    if mode == "direct_illustrated":
+        # A direct cover is already typeset. Prefer the complete reference, or the sole supplied image.
+        direct_bytes = backdrop_bytes if bg_b64_in and not ref_b64_in else reference_bytes
+        try:
+            with Image.open(io.BytesIO(direct_bytes)) as direct_im:
+                direct_rgb = direct_im.convert("RGB").resize((COVER_WIDTH, COVER_HEIGHT), Image.Resampling.LANCZOS)
+        except (OSError, ValueError) as exc:
+            raise ApiError(422, "invalid_cover_image", "无法读取整页封面图，请选择清晰的 PNG 或 JPEG 图片。") from exc
         assembled_bytes = _encode_cover_png_within_budget(direct_rgb)
     else:
         assembled_bytes = assemble_cover_from_layers(
@@ -2152,6 +2194,8 @@ def assemble_cover_request(data: dict[str, Any] | None) -> dict[str, Any]:
     )
     raw_note = data.get("note") if isinstance(data.get("note"), str) and data["note"].strip() else default_cover_note
     clean_note = _NOTE_SANITIZE_RE.sub(" ", raw_note).strip()[:280] or default_cover_note
+    if neutral_paper:
+        clean_note = "中性纸面排印样张（题名字形在图中，尚未添加本题插画）"
 
     png_b64 = base64.b64encode(assembled_bytes).decode("ascii")
     cover_image_obj = {

@@ -21,6 +21,9 @@ class LatexService:
             raise ApiError()
         format_options = domain.options(data['options'])
         figures, visual_style = data.get('figures'), data.get('visualStyle')
+        colors = data.get('figureColors')
+        if colors is not None and not figures:
+            raise ApiError()
         if data.get('frame') and visual_style is None:
             raise ApiError()
         frame = domain.checked_frame(data.get('frame'), visual_style)
@@ -38,7 +41,7 @@ class LatexService:
             if not isinstance(figures, list) or not figures or len(figures) > 120 or visual_style is None:
                 raise ApiError()
             try:
-                domain.figure_tex_preamble(figures, visual_style)
+                domain.figure_tex_preamble(figures, visual_style, colors)
             except (ValueError, TypeError, KeyError, OverflowError):
                 raise ApiError() from None
         elif visual_style is not None:
@@ -55,6 +58,7 @@ class LatexService:
         result = await asyncio.to_thread(
             self.compiler.compile, data['title'], data['subtitle'], data['body'],
             format_options, frame, figures, visual_style, cover_image, frame_image, images,
+            **({"figure_colors": colors} if colors is not None else {}),
         )
         current_user = check_session(session)
         self.owned_project(session, current_user, project_id)

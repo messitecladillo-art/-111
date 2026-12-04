@@ -239,11 +239,11 @@ def test_cover_assembly_and_page_art_sanitizers_enforce_blind_and_bracket_hygien
         }
     )
     assert spec["competitionName"].startswith("“益普索杯”第十七届")
-    assert "AI" not in spec["competitionName"]
-    assert "模拟数据" not in spec["mainTitle"]
-    assert "市场调查与统计分析报告" not in spec["mainTitle"]
+    assert spec["competitionName"].endswith(" AI生成")
+    assert "模拟数据" in spec["mainTitle"]
+    assert "市场调查与统计分析报告" in spec["mainTitle"]
     assert "“银发智守”" in spec["mainTitle"]
-    assert "大语言模型" not in spec["subtitle"]
+    assert "大语言模型" in spec["subtitle"]
     assert "“代际数字反哺”" in spec["subtitle"]
     assert "浙江工商大学" not in spec["teamName"]
     assert not _FORBIDDEN_BRACKETS_RE.search(spec["teamName"])

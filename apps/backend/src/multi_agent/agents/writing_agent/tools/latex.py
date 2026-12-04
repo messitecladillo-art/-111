@@ -106,7 +106,7 @@ def _cover_titlepage_lines(cover, title, subtitle):
     ]
 
 
-def build_source(title, subtitle, content, settings, frame=None, figures=None, visual_style=None, cover_image=None, frame_image=None, images=None):
+def build_source(title, subtitle, content, settings, frame=None, figures=None, visual_style=None, cover_image=None, frame_image=None, images=None, figure_colors=None):
     """Keep byte-identical with the frontend generator; source is always returned by API."""
     frame = checked_frame(frame, visual_style)
     lines = [
@@ -133,7 +133,7 @@ def build_source(title, subtitle, content, settings, frame=None, figures=None, v
         lines[3:3] = [r"\usepackage{pgfplots}", r"\pgfplotsset{compat=1.18}"]
     if figures:
         lines[3:3] = [r"\usepackage{tikz}"]
-        lines[-2:-2] = figure_tex_preamble(figures, visual_style)
+        lines[-2:-2] = figure_tex_preamble(figures, visual_style, figure_colors)
     # A cover image fills the page; textless Track-2 AI/showcase covers receive an editorial title overlay in the top clear space.
     cover = cover_image if settings["includeCover"] and cover_image else None
     if cover:
@@ -528,10 +528,10 @@ class LatexCompiler:
         self.settings = settings
         self.slots = threading.BoundedSemaphore(settings.latex_concurrency)
 
-    def compile(self, title, subtitle, content, settings, frame=None, figures=None, visual_style=None, cover_image=None, frame_image=None, images=None):
+    def compile(self, title, subtitle, content, settings, frame=None, figures=None, visual_style=None, cover_image=None, frame_image=None, images=None, figure_colors=None):
         cover_image = cover_image if settings["includeCover"] else None
         pngs = checked_images(images)
-        source = build_source(title, subtitle, content, settings, frame, figures, visual_style, cover_image, frame_image, images)
+        source = build_source(title, subtitle, content, settings, frame, figures, visual_style, cover_image, frame_image, images, figure_colors)
         result = {"status": "error", "source": source, "sourceHash": hashlib.sha256(source.encode("utf-8")).hexdigest(), "pdfBase64": None, "diagnostics": [], "engine": None}
         try: validate_body(content, len(figures or []), len(pngs))
         except UnsafeBody as error:

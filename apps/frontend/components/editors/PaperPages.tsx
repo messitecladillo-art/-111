@@ -13,7 +13,7 @@ import { figureFor, type ReportFigure } from '@/lib/report-figure';
 import { DEFAULT_REPORT_OPTIONS, reportHeadingLevel, reportPart } from '@/lib/report-format';
 import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, reportLabels, type BlockLabel } from '@/lib/report-numbering';
 import { isExhibitNote, sectionNotes } from '@/lib/report-tables';
-import { coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
+import { currentSectionIllustration, coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
 import { frameSVG } from '@/lib/report-frame';
 import { figureInk } from '@/lib/figure-palette';
 import { resultFor, type ResultSnapshot } from '@/lib/research-quality';
@@ -604,7 +604,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       const exhibit = { ...base, advisor: exhibitOwner };
       const target = (onPage: boolean) => (onPage ? { 'data-xref-target': block.id, 'data-xref-label': label?.reference ?? '', 'data-xref-caption': caption } : {});
       if (block.kind === 'chart') {
-        const illustration = !figure ? content.illustrations?.find(x => x.resultId === block.evidenceId) : undefined;
+        const illustration = !figure ? currentSectionIllustration(content.illustrations, result) : undefined;
         out.push({ ...exhibit, key: `f:${block.id}`, kind: 'figure', keepNext: true, xrefTargetId: block.id, hasHighlight: hasTextHighlight(result.title) || undefined, render: ({ onPage }) => <div className={css.figure} {...target(onPage)}><Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title} /></div> });
         out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: noted || !!figure?.note, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.caption}>{rich(caption)}</p> });
         if (figure?.note) out.push({ ...exhibit, key: `fn:${block.id}`, kind: 'small', keepNext: noted, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });

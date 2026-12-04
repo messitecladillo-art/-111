@@ -4,6 +4,19 @@ import { paletteFromPixels, parseFigurePalette, figureInk } from '../lib/figure-
 import { categoryColors, figurePlan } from '../lib/report-figures.ts';
 import { applyCoverImage, createEditorContent, parseEditorContent } from '../lib/editor-model.ts';
 import { parseCoverImage } from '../lib/page-art.ts';
+import { projectPalette } from '../lib/report-figure-schema.ts';
+
+test('the saved report theme follows method figures into exports even without a cover', () => {
+  const content = createEditorContent();
+  const visualStyle = { schema: 'ProjectVisualStyle/v1', paletteId: 'blue', version: 1 };
+  const { colors } = projectPalette(visualStyle);
+  const expected = { primary: colors[0], secondary: colors[2 % colors.length], opposite: colors[4 % colors.length] };
+  assert.deepEqual(figureInk({ ...content, visualStyle }), expected);
+  const frame = { status: 'approved', palette: { primary: '#344A3C', secondary: '#89592F', accent: '#8B402A' } };
+  assert.deepEqual(figureInk({ ...content, reportFrame: frame }), { primary: '#344A3C', secondary: '#89592F', opposite: '#8B402A' });
+  const selected = { schema: 'FigurePalette/v1', source: 'manual', primary: '#402532', secondary: '#956645', opposite: '#918696' };
+  assert.deepEqual(figureInk({ ...content, visualStyle, reportFrame: frame, figurePalette: selected }), selected);
+});
 
 // An image of a navy field, a gold band, a rust patch and a little cream, as RGBA pixels.
 function image() {
@@ -48,4 +61,38 @@ test('a cover brings its palette into the draft; removing the cover removes it, 
   const manual = { ...palette, source: 'manual' };
   assert.deepEqual(applyCoverImage({ ...withCover, figurePalette: manual }, undefined).figurePalette, manual);
   assert.equal(figureInk(createEditorContent()), '#0F766E', 'without a cover the accent draws the figures');
+});
+
+test('样板五张图页的可编辑标题和浅底随封面换色，手动改色保留在 PPTX 内', async () => {
+  const { default: sharp } = await import('sharp');
+  const { default: JSZip } = await import('jszip');
+  const { buildRichDemoPack } = await import('../lib/agent/rich-study.ts');
+  const { buildPptx } = await import('../lib/editor-export.ts');
+  const { editSlideObject } = await import('../lib/research-quality.ts');
+  const { slideObjectInk } = await import('../lib/figure-palette.ts');
+  const pack = await buildRichDemoPack('一锅两味——成渝两地青年消费者火锅辣度选择与点单偏好研究', undefined, {classification:'simulated'});
+  const slides = pack.report.slides.filter(s => s.objects?.some(o => o.themeColor));
+  assert.equal(slides.length, 5);
+  for (const slide of slides) assert.deepEqual(slide.objects.filter(o => o.themeColor).map(o => o.kind), ['text','shape']);
+  const firstTitle = slides[0].objects.find(o => o.themeColor && o.kind === 'text');
+  const manual = editSlideObject(firstTitle, {color:firstTitle.color});
+  assert.equal(manual.themeColor, undefined, '显式选择同一旧色也锁定该颜色');
+  assert.equal(editSlideObject(firstTitle, {text:'新标题'}).themeColor, 'primary');
+  const content = { ...pack.report, slides: slides.map((s, i) => i ? s : {...s,objects:s.objects.map(o => o.id === manual.id ? manual : o)}) };
+  const render = async svg => new Uint8Array(await sharp(Buffer.from(svg)).png().toBuffer());
+  for (const primary of ['#802C29','#21594E']) {
+    const figurePalette = {schema:'FigurePalette/v1',source:'cover',primary,secondary:'#B48A41',opposite:'#D25236'};
+    const blob = await buildPptx({...content,figurePalette},render);
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    for (const [i, slide] of content.slides.entries()) {
+      const xml = await zip.file('ppt/slides/slide' + (i+1) + '.xml').async('string');
+      for (const object of slide.objects.filter(o => o.themeColor || o.id === manual.id)) {
+        const shape = (xml.match(/<p:sp>[\s\S]*?<\/p:sp>/gu) ?? []).find(item => item.includes('name="' + object.id + '"'));
+        assert.ok(shape, '应有可编辑形状 ' + object.id);
+        const expected = object.id === manual.id ? manual.color : primary;
+        assert.ok(shape.includes('val="' + expected.slice(1) + '"'), '形状颜色 ' + expected);
+        assert.equal(slideObjectInk(object, figurePalette).color, expected);
+      }
+    }
+  }
 });

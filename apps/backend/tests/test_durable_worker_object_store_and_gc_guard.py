@@ -121,7 +121,11 @@ def _seed_team_and_project(
         questionnaire_revision=0,
         created_at=now_ts,
     )
-    session.add_all([user, team, membership, project])
+    session.add_all([user, team])
+    session.flush()
+    session.add(membership)
+    session.flush()
+    session.add(project)
     session.commit()
     return user, team, project
 
@@ -1322,6 +1326,7 @@ def test_postgres_skip_locked_concurrent_workers_and_rls_trigger_compliance(pg_e
     t0 = datetime(2026, 12, 1, 18, 0, 0, tzinfo=timezone.utc)
 
     with OrmSession(pg_engine) as session:
+        session.execute(text("SELECT set_config('evix.user_id', :uid, true)"), {"uid": "u-pg-owner"})
         user, _, proj = _seed_team_and_project(
             session,
             user_id="u-pg-owner",

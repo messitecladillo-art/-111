@@ -7,6 +7,7 @@
  * cited by reference token, and the wording never turns an association into a cause. No AI service is involved.
  */
 import type { ResultSnapshot } from './research-quality.ts';
+import { readCooccurrenceNetwork } from './cooccurrence-figure.ts';
 import { referenceToken } from './report-numbering.ts';
 import { categoryOrder, crosstabOrder, groupRows, scaleOrder, scaleScores } from './report-tables.ts';
 
@@ -381,17 +382,27 @@ export function readingParagraph(r: ResultSnapshot, refs: ResultRefs = {}): stri
       return `${lead(refs)}立足“${title}”汇总${cols || '关键结论'}等 ${r.n} 条经验线索，呈现问题诊断向分群治理转化的闭环逻辑。`;
     }
     case 'cooccurrence': {
-      const top = r.rows.slice(0, 4).map(item => `“${literal(String(item[0]))}”`).join('、');
-      const edgeCount = metric(r, '共现连边数');
-      const clusterCount = metric(r, '主题聚类数') ?? 4;
-      return `${lead(refs)}围绕研究主题构建包含 ${r.n} 个高频构念节点${edgeCount !== null ? `与 ${Math.round(edgeCount)} 条加权共现连边` : ''}的文献关键词共现聚类网络，划分出 ${Math.round(clusterCount)} 个语义聚类社区，核心节点聚焦于${top || '关键研究维度'}，直观揭示了既有研究的概念耦合结构与跨簇桥接缺口。`;
+      const network = readCooccurrenceNetwork(r);
+      if (!network) return `${lead(refs)}的历史词对来源待复核。`;
+      const corpus = metric(r, '语料条数');
+      const scope = corpus === null ? literal(r.sourceName) : `${literal(r.sourceName)}（${corpus} 条）`;
+      const summary = `${lead(refs)}依据${scope}，记录 ${network.nodes.length} 个词项及 ${network.edges.length} 对共现关系。`;
+      if (!network.edges.length) return summary + '尚无可用于判断词项关系的词对。';
+      const [i, j, strength] = network.edges.reduce((best, pair) => pair[2] > best[2] ? pair : best);
+      return summary + `其中“${literal(network.nodes[i].label)}”与“${literal(network.nodes[j].label)}”的共现权重为 ${strength}。`;
     }
     case 'wordcloud': {
-      const top = r.rows.slice(0, 4).map(item => `“${literal(String(item[0]))}”`).join('、');
-      return `${lead(refs)}围绕核心语料共提取 ${r.n} 个高频语义词，显著聚焦于${top || '研究重点维度'}，直观映射出受访群体与文本语料的集中关切焦点。`;
+      const corpus = metric(r, '语料条数');
+      const words = r.rows.filter(row => typeof row[0] === 'string' && row[0].trim() && Number(row[1]) > 0);
+      if (!words.length) return `${lead(refs)}当前没有可绘制的词频记录。`;
+      const top = words.slice(0, 4).map(row => `“${literal(String(row[0]))}”`).join('、');
+      return `${lead(refs)}${corpus === null ? '' : `统计了 ${corpus} 条有效文本，`}词表收录 ${words.length} 个词项，包括${top}。字号反映词项在这批文本中的相对权重。`;
     }
-    case 'framework': case 'diagram':
-      return `${lead(refs)}围绕“${literal(r.title.replace(/(?:调查研究|研究)?技术路线图$/u, '') || r.title)}”系统构建了贯穿全书十章的 ${r.n} 阶递进实证逻辑链与理论—方法双翼架构，将问题界定、抽样质控、多维归因分群与属地分类施策浑然衔接为一体。`;
+    case 'framework': case 'diagram': {
+      const paths = metric(r, '结构路径数');
+      if (paths !== null) return `${lead(refs)}“${literal(r.title)}”绘出 ${paths} 条结构路径，分析样本为 ${r.n}。路径的方向、系数及不确定性见图中标注和对应估计表。`;
+      return `${lead(refs)}“${literal(r.title)}”列出本研究登记的环节，连线表示图中所标的关系。`;
+    }
     case 'infographic':
       return `${lead(refs)}以多面板复合信息图直观展示了“${literal(r.title)}”的核心样本分布与维度表现（涉及关键指标 ${r.rows.length} 项），所有数值均直接锁定自冻结分析快照。`;
     case 'cs-did': {

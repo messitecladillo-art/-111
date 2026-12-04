@@ -365,16 +365,16 @@ export function splitHeroAndTopicLines(
   topicLines: string[];
   empiricalLine: string;
 } {
-  const sourceTitle = (rawTitle || '').trim() || '银发“智”守：城市老年人智能健康监测采纳调查';
+  const sourceTitle = (rawTitle || '').trim() || '调查研究报告';
   const rawColonMatch = sourceTitle.match(/^([^：:—–\-]{2,10})\s*[：:—–\-]+\s*(.+)$/u);
-  const rawHeroSegment = rawColonMatch ? rawColonMatch[1].trim() : sourceTitle.slice(0, 8).trim();
+  const rawHeroSegment = rawColonMatch ? rawColonMatch[1].trim() : Array.from(sourceTitle).slice(0, 12).join('').trim();
   const highlightMatch = rawHeroSegment.match(/(?:“(.)”|\u300c(.)\u300d|"(.?)")/u);
   const highlightedChar = highlightMatch?.[1] || highlightMatch?.[2] || highlightMatch?.[3] || '';
 
   const cleanTitle = scrubCoverBrackets(sourceTitle);
   const colonMatch = cleanTitle.match(/^([^：:—–\-]{2,10})\s*[：:—–\-]+\s*(.+)$/u);
-  const heroLead = colonMatch ? colonMatch[1].trim() : cleanTitle.slice(0, 8).trim();
-  const tailFromTitle = colonMatch ? colonMatch[2].trim() : cleanTitle.length > 8 ? cleanTitle : '';
+  const heroLead = colonMatch ? colonMatch[1].trim() : Array.from(cleanTitle).slice(0, 12).join('').trim();
+  const tailFromTitle = colonMatch ? colonMatch[2].trim() : cleanTitle.slice(heroLead.length).trim();
 
   const heroChars = Array.from(heroLead);
   const matchedIdx = highlightedChar ? heroChars.findIndex(ch => ch === highlightedChar) : -1;
@@ -384,12 +384,8 @@ export function splitHeroAndTopicLines(
       : Math.min(Math.floor(heroChars.length / 2), Math.max(0, heroChars.length - 1));
 
   const cleanedSubtitle = scrubCoverBrackets((rawSubtitle ?? '').trim());
-  const primarySubSource = tailFromTitle || cleanedSubtitle;
-  const topicLines = wrapChineseLines(primarySubSource, 16, 2);
-  const empiricalLine =
-    tailFromTitle && cleanedSubtitle && cleanedSubtitle !== tailFromTitle
-      ? cleanedSubtitle.slice(0, 34)
-      : '';
+  const topicLines = wrapChineseLines(tailFromTitle || cleanedSubtitle, 18, Infinity);
+  const empiricalLine = tailFromTitle && cleanedSubtitle && cleanedSubtitle !== tailFromTitle ? cleanedSubtitle : '';
 
   return {
     heroLead,
@@ -419,13 +415,13 @@ export function buildCleanBackdropPrompt(params: {
   const lowerPct = 100 - breathPct;
   const cleanSubject =
     scrubCoverBrackets(
-      (params.title ?? '').replace(/市场调查与统计分析报告|教学模拟|模拟|测试|AI/giu, ''),
+      (params.title ?? '').replace(/市场调查与统计分析报告|教学模拟数据/gu, ''),
     )
       .replace(/[“”‘’]/gu, '')
       .trim()
       .slice(0, 30) || '专题实证调研';
   const customDir = scrubCoverBrackets(
-    (params.artDirection ?? '').replace(/市场调查与统计分析报告|教学模拟|模拟|测试|AI/giu, ''),
+    (params.artDirection ?? '').replace(/市场调查与统计分析报告|教学模拟数据/gu, ''),
   )
     .trim()
     .slice(0, 160);
@@ -492,12 +488,14 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
   });
   const anchors = resolveCoverReferenceAnchors(style, spec.anchors);
   const inkMode: CoverInkMode = spec.inkMode ?? anchors.inkMode ?? 'dark_on_light';
-  const { heroLead, heroHighlightIndex, topicLines } = splitHeroAndTopicLines(
+  const { heroLead, heroHighlightIndex, topicLines: titleLines, empiricalLine } = splitHeroAndTopicLines(
     normalized.mainTitle,
     normalized.subtitle,
   );
+  const topicLines = [...titleLines, ...wrapChineseLines(empiricalLine, 18, Infinity)];
 
   const isDarkBg = inkMode === 'light_on_dark';
+  const subFit = (line: string, size: number) => Math.min(size, (anchors.subtitleZone.width - 14) / Math.max(1, Array.from(line).length) - 1.6).toFixed(2);
   const primaryInk = isDarkBg ? 'url(#ivoryLuminousGrad)' : '#182433';
   const headerInk = isDarkBg ? '#FCECC9' : '#182433';
   const secondaryInk = isDarkBg ? '#1E293B' : '#243447';
@@ -532,7 +530,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const charNodes = cleanVerticalChars
       .map((ch, idx) => {
         const dx = idx % 2 === 0 ? -8 : 10;
-        const size = idx === 0 ? 124 : idx === cleanVerticalHi ? 118 : 108;
+        const size = Math.min(idx === 0 ? 124 : idx === cleanVerticalHi ? 118 : 108, stepY * .96);
         const fill =
           idx === cleanVerticalHi
             ? isDarkBg
@@ -550,7 +548,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subX}" y="${subY + idx * 46}" text-anchor="end" font-family="${KAITI_FONT_STACK}" font-size="31" font-weight="600" letter-spacing="1.5" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subX}" y="${subY + idx * 46}" text-anchor="end" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31)}" font-weight="600" letter-spacing="1.5" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -570,7 +568,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 150;
     const chars = Array.from(heroLead);
-    const spacing = chars.length <= 6 ? 116 : 92;
+    const spacing = Math.min(chars.length <= 6 ? 116 : 92, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
     const charNodes = chars
@@ -579,7 +577,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
         const isBracket = QUOTE_PUNCT_RX.test(ch);
         const isHero = idx === heroHighlightIndex && !isBracket;
         const dy = isHero ? -8 : idx % 2 === 1 ? 6 : 0;
-        const size = isBracket ? 86 : isHero ? 136 : 122;
+        const size = Math.min(isBracket ? 86 : isHero ? 136 : 122, spacing * .96);
         const fill = isHero
           ? isDarkBg
             ? 'url(#amberGlowGrad)'
@@ -602,7 +600,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="500" y="${subY + 40 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="30" font-weight="600" letter-spacing="1.5" fill="${subTextFill}">${escapeXml(line)}</text>`,
+          `<text x="500" y="${subY + 40 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 30)}" font-weight="600" letter-spacing="1.5" fill="${subTextFill}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -611,20 +609,19 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     <rect x="130" y="${subY}" width="740" height="${subH}" rx="10" fill="${subBandFill}" fill-opacity="${subBandOpacity}" stroke="${isDarkBg ? '#D99B43' : '#0F766E'}" stroke-opacity="0.35" stroke-width="1.3"/>
     ${subNodes}`;
   } else if (style === 'staggered_poster') {
-    // Magazine poster staggered stepped typography + flying-white echo + warm cream / light dashed capsule subtitle
+    // Magazine poster with staggered typography and a light caption band.
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 148;
     const chars = Array.from(heroLead);
-    const spacing = chars.length <= 6 ? 114 : 90;
+    const spacing = Math.min(chars.length <= 6 ? 114 : 90, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
-    const echoText = escapeXml(heroLead.replace(QUOTE_PUNCT_GLOBAL_RX, ''));
     const charNodes = chars
       .map((ch, idx) => {
         const x = Math.round(startX + idx * spacing);
         const isBracket = QUOTE_PUNCT_RX.test(ch);
         const stepOffset = isBracket ? 0 : idx % 2 === 0 ? -12 : 12;
-        const size = isBracket ? 84 : idx === heroHighlightIndex ? 138 : 118;
+        const size = Math.min(isBracket ? 84 : idx === heroHighlightIndex ? 138 : 118, spacing * .96);
         const fill =
           idx === heroHighlightIndex
             ? isDarkBg
@@ -643,12 +640,11 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="500" y="${subY + 42 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="29" font-weight="600" letter-spacing="1.2" fill="${secondaryInk}">${escapeXml(line)}</text>`,
+          `<text x="500" y="${subY + 42 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 29)}" font-weight="600" letter-spacing="1.2" fill="${secondaryInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
     bodyNodes = `
-    <text x="${cx + 12}" y="${baseY - 18}" text-anchor="middle" font-family="${CALLIGRAPHY_FONT_STACK}" font-size="146" font-weight="700" fill="${goldInk}" fill-opacity="${isDarkBg ? '0.18' : '0.11'}" letter-spacing="14">${echoText}</text>
     ${charNodes}
     <rect x="142" y="${subY}" width="716" height="${subH}" rx="${Math.round(subH / 2)}" fill="${capsuleFill}" fill-opacity="${capsuleFillOpacity}" stroke="${capsuleStroke}" stroke-opacity="0.55" stroke-width="1.8" stroke-dasharray="7 5"/>
     ${subNodes}`;
@@ -657,7 +653,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 148;
     const chars = Array.from(heroLead);
-    const spacing = chars.length <= 6 ? 114 : 88;
+    const spacing = Math.min(chars.length <= 6 ? 114 : 88, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
     const charNodes = chars
@@ -665,7 +661,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
         const x = Math.round(startX + idx * spacing);
         const isBracket = QUOTE_PUNCT_RX.test(ch);
         const isHero = idx === heroHighlightIndex && !isBracket;
-        const size = isBracket ? 82 : isHero ? 124 : 114;
+        const size = Math.min(isBracket ? 82 : isHero ? 124 : 114, spacing * .96);
         const fill = isHero
           ? isDarkBg
             ? 'url(#amberGlowGrad)'
@@ -684,7 +680,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${cx}" y="${subTopY + 34 + idx * 42}" text-anchor="middle" font-family="${EDITORIAL_SERIF_STACK}" font-size="29" font-weight="500" letter-spacing="1.6" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${cx}" y="${subTopY + 34 + idx * 42}" text-anchor="middle" font-family="${EDITORIAL_SERIF_STACK}" font-size="${subFit(line, 29)}" font-weight="500" letter-spacing="1.6" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -699,7 +695,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 146;
     const chars = Array.from(heroLead);
-    const spacing = chars.length <= 6 ? 112 : 88;
+    const spacing = Math.min(chars.length <= 6 ? 112 : 88, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
     const charNodes = chars
@@ -707,7 +703,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
         const x = Math.round(startX + idx * spacing);
         const isBracket = QUOTE_PUNCT_RX.test(ch);
         const isHero = idx === heroHighlightIndex && !isBracket;
-        const size = isBracket ? 80 : isHero ? 120 : 110;
+        const size = Math.min(isBracket ? 80 : isHero ? 120 : 110, spacing * .96);
         const fill = isHero
           ? isDarkBg
             ? '#F6BD60'
@@ -727,7 +723,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subX}" y="${subTopY + idx * 42}" text-anchor="start" font-family="${MODERN_GEOMETRIC_STACK}" font-size="28" font-weight="500" letter-spacing="1.0" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subX}" y="${subTopY + idx * 42}" text-anchor="start" font-family="${MODERN_GEOMETRIC_STACK}" font-size="${subFit(line, 28)}" font-weight="500" letter-spacing="1.0" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -741,7 +737,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 152;
     const chars = Array.from(heroLead);
-    const spacing = chars.length <= 6 ? 116 : 90;
+    const spacing = Math.min(chars.length <= 6 ? 116 : 90, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
     const charNodes = chars
@@ -749,7 +745,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
         const x = Math.round(startX + idx * spacing);
         const isBracket = QUOTE_PUNCT_RX.test(ch);
         const isHero = idx === heroHighlightIndex && !isBracket;
-        const size = isBracket ? 88 : isHero ? 132 : 120;
+        const size = Math.min(isBracket ? 88 : isHero ? 132 : 120, spacing * .96);
         const fill = isHero
           ? isDarkBg
             ? 'url(#amberGlowGrad)'
@@ -768,7 +764,7 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subLeftX}" y="${subStartY + idx * 44}" text-anchor="start" font-family="${KAITI_FONT_STACK}" font-size="31" font-weight="600" letter-spacing="1.4" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subLeftX}" y="${subStartY + idx * 44}" text-anchor="start" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31)}" font-weight="600" letter-spacing="1.4" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -825,17 +821,50 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     `    </filter>`,
     `  </defs>`,
     `  <!-- 1. Official 17th-Edition Competition Full Title -->`,
-    `  <text x="${headerCenterX}" y="${headerBaselineY}" text-anchor="middle" font-family="${EDITORIAL_SANS_STACK}" font-size="28" font-weight="600" letter-spacing="1.2" fill="${headerInk}"${isDarkBg ? ' filter="url(#inkCrispShadow)"' : ''}>${escapeXml(normalized.competitionName)}</text>`,
+    `  <text x="${headerCenterX}" y="${headerBaselineY}" text-anchor="middle" font-family="${EDITORIAL_SANS_STACK}" font-size="${Math.min(28, 846 / Math.max(1, Array.from(normalized.competitionName).length) - 1.2).toFixed(2)}" font-weight="600" letter-spacing="1.2" fill="${headerInk}"${isDarkBg ? ' filter="url(#inkCrispShadow)"' : ''}>${escapeXml(normalized.competitionName)}</text>`,
     `  <!-- 2. Non-Rigid Expressive Vector Calligraphy Topic -->`,
     `  ${bodyNodes.trim()}`,
     `  <!-- 3. Blind-Review Compliant Team Credit Plaque -->`,
     `  <g data-layer="team-plaque">`,
     `    <rect x="${plaqueX}" y="${plaqueY}" width="${plaqueW}" height="${plaqueH}" rx="4" fill="${plaqueBg}" fill-opacity="${plaqueOpacity}" stroke="${plaqueBorder}" stroke-opacity="0.68" stroke-width="1.4"/>`,
     `    <rect x="${plaqueX + 5}" y="${plaqueY + 5}" width="${plaqueW - 10}" height="${plaqueH - 10}" rx="2" fill="none" stroke="#C59B57" stroke-opacity="0.5" stroke-width="0.9"/>`,
-    `    <text x="${plaqueCx}" y="${plaqueY + 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="26" font-weight="600" letter-spacing="1" fill="#182433">${escapeXml(normalized.teamLabel)}</text>`,
+    `    <text x="${plaqueCx}" y="${plaqueY + 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${Math.min(26, (plaqueW - 20) / Math.max(1, Array.from(normalized.teamLabel).length) - 1).toFixed(2)}" font-weight="600" letter-spacing="1" fill="#182433">${escapeXml(normalized.teamLabel)}</text>`,
     `  </g>`,
     `</svg>`,
   ].join('\n');
+}
+
+export function coverFields(state: Pick<CoverLayeredState, 'competitionName' | 'title' | 'subtitle' | 'teamName'>) {
+  const { competitionName, title, subtitle, teamName } = state;
+  return { competitionName, title, subtitle, teamName };
+}
+
+const HEALTH_MONITOR_STOCK = /智能健康监测|健康监测设备|健康手环|智能手环|健康腕表|智能手表|智能穿戴|可穿戴设备|血压监测|手环监测/u;
+
+export function stockCoverFitsReport(fields: Pick<CoverLayeredState, 'title' | 'subtitle'>, url = ''): boolean {
+  const subject = `${fields.title} ${fields.subtitle}`;
+  if (url.endsWith('/cover-teal-editorial.png')) return /医疗|健康服务|医疗保健|医院|健康管理/u.test(subject);
+  if (url.endsWith('/cover-blue-editorial.png')) return /无人仓|无人配送|低空物流|仓储|无人机配送/u.test(subject);
+  if (url.endsWith('/cover-burgundy-editorial.png')) return /非遗|古建|文博|博物馆|传统工艺/u.test(subject);
+  return HEALTH_MONITOR_STOCK.test(subject);
+}
+
+export async function applyCoverTypography(
+  fields: ReturnType<typeof coverFields>,
+  presetId: string,
+  cleanBackdrop?: Blob,
+): Promise<{ cover: CoverImage; palette: FigurePalette }> {
+  const id = presetId.replace(/^cover-cand-/u, '');
+  const preset = CLEAN_BACKDROP_PRESETS.find(item => item.id === id);
+  if (!preset) throw Error('所选封面缺少对应的无字底图。');
+  if (cleanBackdrop) {
+    const art = await compositeBackdropAndVectorSvg(cleanBackdrop,
+      buildTransparentCoverTypographySvg({ ...fields, typographyStyle: preset.defaultTypographyStyle, anchors: preset.anchors, inkMode: preset.inkMode }));
+    return { cover: art.coverImage, palette: art.figurePalette };
+  }
+  const art = await requestBackendCoverAssembly({ ...fields, backdropPreset: id, referencePreset: id });
+  if (!art.coverImage || !art.figurePalette) throw Error('封面文字尚未完成排印。');
+  return { cover: art.coverImage, palette: art.figurePalette };
 }
 
 /** Creates initial reactive UI state for layered cover customization. */
@@ -847,8 +876,8 @@ export function createInitialCoverLayeredState(
   const typographyStyle = init.typographyStyle ?? preset.defaultTypographyStyle;
   const inkMode: CoverInkMode = init.inkMode ?? preset.inkMode ?? preset.anchors.inkMode;
   const norm = normalizeCoverTextSpec({
-    title: init.title || '银发“智”守：城市老年人智能健康监测设备采纳意愿与家庭代际数字反哺机制调查',
-    subtitle: init.subtitle ?? '基于多阶段分层抽样与社区实地入户调查的实证研究',
+    title: init.title || '调查研究报告',
+    subtitle: init.subtitle ?? '',
     competitionName: init.competitionName ?? DEFAULT_COVER_COMPETITION_NAME,
     teamName: init.teamName,
     titleLayout: typographyStyle === 'cinnabar_vertical' ? 'vertical' : 'horizontal',
@@ -1016,7 +1045,15 @@ export async function requestBackendCoverAssembly(
     : 'f';
   const preset = CLEAN_BACKDROP_PRESETS.find(p => p.id === presetId) ?? CLEAN_BACKDROP_PRESETS[0];
   const typographyStyle = params.typographyStyle ?? preset.defaultTypographyStyle;
-  const effectiveInkMode: CoverInkMode = params.inkMode ?? preset.inkMode ?? preset.anchors.inkMode;
+  // All six bundled artwork examples depict health monitoring. Unrelated projects get a
+  // typesetting proof until their own background is available; the reference stays a reference.
+  const needsNeutral = !params.backdropBase64 && !stockCoverFitsReport({ title: params.title, subtitle: params.subtitle ?? '' });
+  const neutral = needsNeutral
+    ? (await (await import('./agent/image-gen-engine.ts')).synthesizeDeterministicCoverArt({ title: params.title })).coverImage
+    : undefined;
+  const rawBackdrop = params.backdropBase64 || neutral?.data;
+  const note = neutral ? '中性底图排印稿（题名字形在图中）' : undefined;
+  const effectiveInkMode: CoverInkMode = neutral ? 'dark_on_light' : params.inkMode ?? preset.inkMode ?? preset.anchors.inkMode;
   const norm = normalizeCoverTextSpec({
     title: params.title,
     subtitle: params.subtitle,
@@ -1047,7 +1084,8 @@ export async function requestBackendCoverAssembly(
         body: JSON.stringify({
           referencePreset: params.referencePreset ?? presetId,
           backdropPreset: params.backdropPreset ?? presetId,
-          ...(params.backdropBase64 ? { backdropBase64: params.backdropBase64 } : {}),
+          ...(rawBackdrop ? { backdropBase64: rawBackdrop } : {}),
+          ...(note ? { note } : {}),
           ...(params.referenceBase64 ? { referenceBase64: params.referenceBase64 } : {}),
           competitionName: norm.competitionName,
           title: norm.mainTitle,
@@ -1062,7 +1100,7 @@ export async function requestBackendCoverAssembly(
       if (res.ok) {
         const json = (await res.json()) as Partial<BackendCoverAssemblyResponse>;
         if (json.assembledDataUrl && json.vectorTypographySvg) {
-          const coverImage = parseAssembledDataUrlToCover(json.assembledDataUrl);
+          const coverImage = parseAssembledDataUrlToCover(json.assembledDataUrl, note);
           return {
             ok: true,
             source: 'backend_bezier',
@@ -1084,8 +1122,8 @@ export async function requestBackendCoverAssembly(
   }
 
   if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
-    const backdropTarget = params.backdropUrl ?? preset.backdropUrl;
-    const composited = await compositeBackdropAndVectorSvg(backdropTarget, localSvg);
+    const backdropTarget = neutral ? `data:${neutral.mime};base64,${neutral.data}` : params.backdropUrl ?? preset.backdropUrl;
+    const composited = await compositeBackdropAndVectorSvg(backdropTarget, localSvg, note);
     return {
       ok: true,
       source: 'client_canvas',

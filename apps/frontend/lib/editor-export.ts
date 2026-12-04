@@ -1,6 +1,7 @@
 import { validateQuality, wordBlocks, addQualityObjects, assertFindingReferences, buildMarkdownBooktabsWordTable, buildPptxRichSpans, ensureXmlDescr, insertMath, parseMarkdownFlowSegments, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
 import { blockLabel, reportLabels } from "./report-numbering.ts";
-import { ACCENTS, EDITOR_LIMITS, parseEditorContent, type EditorContent } from "./editor-model.ts";
+import { figureInk, resolveFrameInk } from './figure-palette.ts';
+import { EDITOR_LIMITS, parseEditorContent, type EditorContent } from "./editor-model.ts";
 import {addFrameToWord} from './report-frame-export.ts';
 import { DEFAULT_REPORT_OPTIONS, parseReportFormatOptions, reportExportOptions, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
 import { formatReference, referenceNumbers, unfinishedCited, unfinishedReference } from './references.ts';
@@ -59,6 +60,7 @@ export function fileName(title: string) { return title.replace(/[<>:"/\\|?*\u000
 export async function buildDocx(content: EditorContent, inputOptions: ReportFormatOptions = content.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS, renderSvg?:SvgPreviewRenderer): Promise<Blob> {
   assertFindingReferences(content);
   content=parseEditorContent(content);
+  await resolveFrameInk(figureInk(content));
   await validateQuality(content);
   const options=parseReportFormatOptions(inputOptions);
   const report=content.report.filter(section=>options.part==='appendix'?reportPart(section.title)==='appendix':reportPart(section.title)!=='appendix');
@@ -366,6 +368,7 @@ export async function buildDualVolumeDocx(
 export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRenderer): Promise<Blob> {
   assertFindingReferences(content);
   content=parseEditorContent(content);
+  await resolveFrameInk(figureInk(content));
   await validateQuality(content);
   const { default: PptxGenJS } = await import("pptxgenjs");
   const { default: JSZip } = await import("jszip");
@@ -373,9 +376,8 @@ export async function buildPptx(content: EditorContent, renderSvg?:SvgPreviewRen
   pptx.layout = "LAYOUT_WIDE";
   pptx.author = ""; pptx.company = ""; pptx.subject = ""; pptx.title = cleanPptxPlainMultiline(normalizeAcademicPunctuation(content.title));
   pptx.theme = { headFontFace: "Microsoft YaHei", bodyFontFace: "Microsoft YaHei" };
-  const accent = content.figurePalette?.primary
-    ? content.figurePalette.primary.slice(1)
-    : ACCENTS[content.accent];
+  const reportInk = figureInk(content);
+  const accent = (typeof reportInk === 'string' ? reportInk : reportInk.primary).slice(1);
   // PowerPoint uses the run language for Chinese punctuation and line breaking.
   const chineseText = { fontFace: "Microsoft YaHei", lang: "zh-CN" };
   const slideAltMaps: Map<string, string>[] = [];

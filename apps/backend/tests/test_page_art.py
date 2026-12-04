@@ -100,6 +100,16 @@ def test_a_frame_is_a_transparent_png_and_never_sits_beside_a_drawn_frame():
         validate_report_visuals({"version": 2, "frameImage": frame()})
 
 
+def test_raster_frame_palette_round_trips_with_the_image():
+    palette = {"primary": "#486420", "secondary": "#CCAA55", "opposite": "#75509A"}
+    validate_report_visuals({"version": 3, "frameImage": {**frame(), "palette": palette}})
+    for invalid in ({**palette, "primary": "green"}, {**palette, "extra": 1}, {}):
+        with pytest.raises(ApiError):
+            frame_image_bytes({**frame(), "palette": invalid})
+    with pytest.raises(ApiError):
+        cover_image_bytes({**cover(), "palette": palette})
+
+
 def test_the_frame_lies_behind_every_page_after_the_cover():
     source = latex.build_source("题目", "副题", BODY, OPTIONS, cover_image=cover(), frame_image=frame())
     assert source.index(r"\ifReportFrameImage") < source.index(r"\begin{document}")
@@ -179,6 +189,16 @@ def illustration(raw=None, mime="image/png", width=1280, height=720, **changes):
     }
     value.update(changes)
     return value
+
+
+def test_result_bound_illustrations_accept_only_paired_native_source_and_valid_hash():
+    assert section_illustration_bytes(illustration(resultHash="a" * 64))
+    for program in ("AMOS", "Stata"):
+        assert section_illustration_bytes(illustration(nativeSource=program, resultHash="a" * 64))
+    for fields in ({"nativeSource": "AMOS"}, {"resultHash": "invalid"},
+                   {"nativeSource": "unknown", "resultHash": "0" * 64}):
+        with pytest.raises(ApiError):
+            section_illustration_bytes(illustration(**fields))
 
 
 def test_section_illustrations_validate_bounds_result_references_and_sit_outside_text_cap():

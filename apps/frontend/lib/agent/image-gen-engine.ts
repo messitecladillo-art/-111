@@ -16,8 +16,9 @@
  */
 
 import { applyCoverImage, applyFrameImage, applySectionIllustration, type EditorContent } from '../editor-model.ts';
-import { descriptiveInfographicSVG } from '../diagram-figures.ts';
-import { paletteFromPixels, parseFigurePalette, type FigurePalette } from '../figure-palette.ts';
+import { descriptiveInfographicSVG, hasRamSemSpec, parseDiagramSpec } from '../diagram-figures.ts';
+import { figureInk, wordCloudInk, paletteFromPixels, parseFigurePalette, type FigureInk, type FigurePalette } from '../figure-palette.ts';
+import { reportCloudObject, reportObjectMask } from '../report-cloud-objects.ts';
 import {
   COVER_CANDIDATE_SPEC_POOL,
   COVER_TITLE_LAYOUTS,
@@ -133,6 +134,9 @@ export function buildFramePerimeterPromptClause(
       : params.accentHex ?? '松石青绿主调';
   return humanizePromptHexColors(rawBuildFramePerimeterPromptClause({ ...params, accentHex: accentLabel }));
 }
+import { frameDecorationColors } from '../frame-cloud-palette.ts';
+export { frameDecorationColors };
+import { frameworkArtPrompt } from './framework-art.ts';
 import { placeResult, targetSection } from '../report-placement.ts';
 import { digestText, parseResultSnapshot, resultPayload, verifyResearchQuality, type ResultSnapshot } from '../research-quality.ts';
 import { appendRegisteredResult } from '../result-registration.ts';
@@ -286,6 +290,21 @@ export const ZHENGDA_ACCENT_PALETTES: Readonly<Record<EditorContent['accent'], Z
   },
 };
 
+/** Use the same colour roles as the report chart renderer, including manual palettes and approved frames. */
+function artPalette(accent: EditorContent['accent'], ink?: FigureInk) {
+  const preset = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  if (!ink || (typeof ink === 'string' && ink.toUpperCase() === preset.hex)) return preset;
+  const primary = typeof ink === 'string' ? ink : ink.primary;
+  const secondary = typeof ink === 'string' ? primary : ink.secondary;
+  const opposite = typeof ink === 'string' ? primary : ink.opposite;
+  const color = (hex: string) => `${describeHexColorForPrompt(hex)} RGB(${hexToRgb(hex).join(', ')})`;
+  return {
+    ...preset, hex: primary, secondaryHex: secondary, oppositeHex: opposite,
+    mutedHex: secondary, zhName: color(primary),
+    promptClause: `沿用报告封面和页框的色板，主色 ${color(primary)}、辅色 ${color(secondary)}、强调色 ${color(opposite)}。色值仅供调色，勿印在画面上；标签用深墨色，背景留白`,
+  };
+}
+
 export interface EditorialArtStyleSpec {
   id: EditorialArtStyleId;
   zhLabel: string;
@@ -415,13 +434,13 @@ export const REPORT_IMAGE_TASKS: readonly ReportImageTaskSpec[] = [
   },
   {
     id: 'section_illustration',
-    label: '第九章实施机制与场景架构图',
+    label: '对策章节实施机制图',
     shortLabel: '实施机制图',
     aspect: '16:9',
     track: 'track2_ai_non_quantitative',
     track2Kind: 'scene',
     recommendedModelId: 'gpt-image-1.5',
-    description: '绘制契合课题主题的多方协同治理与三十天试点实施机制架构插画（可绑定图 9-1）。',
+    description: '按所选行动建议章节制作实施机制插图。',
   },
   {
     id: 'report_cover',
@@ -514,8 +533,9 @@ export function enforceTrack2VisualPrompt(
   kind: Track2VisualKind,
   accent: EditorContent['accent'] = 'teal',
   style?: EditorialArtStyleId,
+  ink?: FigureInk,
 ): string {
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const palette = artPalette(accent, ink);
   const resolvedStyleId = style ?? selectEditorialArtStyle(rawPrompt);
   const styleSpec = EDITORIAL_ART_STYLES.find(s => s.id === resolvedStyleId) ?? EDITORIAL_ART_STYLES[0];
 
@@ -531,7 +551,7 @@ export function enforceTrack2VisualPrompt(
         : '构图与留白约束：主体几何结构清晰、四周留有充足干净纸白边距，以非写实抽象空间体块与机制流向传递研究语境，不堆砌琐碎杂物。';
 
   const guardrailBlock = [
-    `全国市调大赛国一色彩规范：${palette.promptClause}。`,
+    `本课题色彩规范：${palette.promptClause}。`,
     styleSpec.promptClause,
     layoutClause,
     '非定量插画视觉约束（Editorial Non-Quantitative Guardrails）：严禁绘制伪坐标轴刻度、伪网格线或伪统计柱线图（no fake axis ticks or fake chart bars）；严禁生成任何数字、百分比或伪统计数值（no fake chart numbers）；零内嵌文字铁律——严禁生成任何中文汉字、伪汉字乱码笔画、英文字母、商业水印、校徽院徽或团队标识（zero embedded text, zero garbled pseudo-Chinese text, blind-review anonymous）；严禁生成写实人物肖像或冒充实地田野调查访谈照片（no fake fieldwork photos）。',
@@ -551,6 +571,7 @@ export interface BuildTrack2AssetPromptParams {
   kind: Track2VisualKind;
   accent?: EditorContent['accent'];
   style?: EditorialArtStyleId;
+  ink?: FigureInk;
   dimensions?: readonly string[];
   sectionTitle?: string;
   sectionContext?: string;
@@ -559,7 +580,7 @@ export interface BuildTrack2AssetPromptParams {
 /** Synthesizes a pure Track 2 non-quantitative Zhengda National First-Prize visual prompt. */
 export function buildTrack2AssetPrompt(params: BuildTrack2AssetPromptParams): string {
   const accent = params.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const palette = artPalette(accent, params.ink);
   const cleanTitle = qualitativeSubjectPhrase(params.title, '当代市场调查与社会实证研究', 38);
   const styleId = params.style ?? selectEditorialArtStyle(`${params.title} ${params.subtitle ?? ''}`);
   const styleSpec = EDITORIAL_ART_STYLES.find(s => s.id === styleId) ?? EDITORIAL_ART_STYLES[0];
@@ -573,14 +594,20 @@ export function buildTrack2AssetPrompt(params: BuildTrack2AssetPromptParams): st
     case 'cover':
       return enforceTrack2VisualPrompt(
         [
-          `为主题“${cleanTitle}”创作全国大学生市场调查与分析大赛国一水准的 A4 竖版出版级学术报告封面底图（Editorial A4 Cover Artwork）。`,
-          `核心视觉意象：围绕“${cleanTitle}”及“${cleanDims}”提炼抽象行业建筑几何符号、等高线层叠切面与秩序感空间构图，兼具学术庄重感与现代设计美感。`,
-          `版面负空间：上部与中上部预留大面积干净温暖纸基负空间用于标题排版，中下部呈现主视觉层叠结构；${palette.promptClause}。`,
+          '制作 A4 竖版无字封面底图（Editorial A4 Cover Artwork）。',
+          coverArtDirection(
+            qualitativeSubjectPhrase(params.title, '调查研究报告', 180),
+            qualitativeSubjectPhrase(params.subtitle ?? '', '', 240),
+            params.dimensions?.map(label => qualitativeSubjectPhrase(label, '', 48)).filter(Boolean),
+            true,
+          ),
+          `保留便于后续叠字的低干扰区域。项目强调色为${palette.zhName}。`,
           styleSpec.promptClause,
         ].join('\n'),
         'cover',
         accent,
         styleId,
+        params.ink,
       );
     case 'frame':
       return enforceTrack2VisualPrompt(
@@ -592,6 +619,7 @@ export function buildTrack2AssetPrompt(params: BuildTrack2AssetPromptParams): st
         'frame',
         accent,
         styleId,
+        params.ink,
       );
     case 'scene':
     case 'concept': {
@@ -600,12 +628,13 @@ export function buildTrack2AssetPrompt(params: BuildTrack2AssetPromptParams): st
       return enforceTrack2VisualPrompt(
         [
           `为学术调查报告章节“${secHeading}”创作横版编辑风概念场景与机制示意插画（Conceptual Scenario & Mechanism Illustration）。`,
-          `抽象叙事语境：以非定量空间隐喻表现“${secCtx}”中的多主体互动与流程衔接关系；${palette.promptClause}。`,
+          `抽象叙事语境：结合“${cleanTitle}”的调查实物与实际使用场景表现“${secCtx}”中的多主体互动与流程衔接关系；${palette.promptClause}。`,
           styleSpec.promptClause,
         ].join('\n'),
         params.kind,
         accent,
         styleId,
+        params.ink,
       );
     }
   }
@@ -726,7 +755,8 @@ export function buildReportDrivenImagePrompt(
 ): string {
   const rawTitle = content.title?.trim() || '市场调查与实证分析研究报告';
   const accent = content.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const ink = figureInk(content);
+  const palette = artPalette(accent, ink);
   const styleId = styleOverride ?? selectEditorialArtStyle(`${rawTitle} ${content.subtitle ?? ''}`);
   const styleSpec = EDITORIAL_ART_STYLES.find(s => s.id === styleId) ?? EDITORIAL_ART_STYLES[0];
   const sec = content.report.find(s => s.id === targetSectionId)
@@ -744,18 +774,16 @@ export function buildReportDrivenImagePrompt(
       const cleanTitle = qualitativeSubjectPhrase(rawTitle, '市场调查研究课题', 36);
       const dimSummary = cleanDims.join('、') || '核心体验与服务触点';
       const distSummary = cleanDists.join('、') || '多元受访人群画像';
-      const coverHarmonyClause = content.figurePalette
-        ? `色彩联动：主色调严格呼应报告封面色板（主色采用${describeHexColorForPrompt(content.figurePalette.primary, palette.zhName)}、辅色采用${describeHexColorForPrompt(content.figurePalette.secondary, '中性岩灰辅色')}、点缀采用${describeHexColorForPrompt(content.figurePalette.opposite, '暖金细节点缀')}）与暖米白宣纸底色`
-        : palette.promptClause;
       return enforceTrack2VisualPrompt(
         [
           `为调研课题“${cleanTitle}”创作 16:9 横版出版级课题总体特征与核心研究场景全景示意图（Editorial Topic Overall Feature & Scenario Panorama，瑞士 Bento 多分镜叙事网格）。`,
           `画面内容与分镜：以三至四个干净连贯的空间微缩分镜，具象呈现“${cleanTitle}”中的典型受访人群特征（${distSummary}）、真实使用/服务触点与关键体验环节（${dimSummary}），整体视觉与报告主题高度契合，不画死板 KPI 方格或统计柱条。`,
-          `${coverHarmonyClause}；${styleSpec.promptClause}`,
+          `${palette.promptClause}；${styleSpec.promptClause}`,
         ].join('\n'),
         'concept',
         accent,
         styleId,
+        ink,
       );
     }
     case 'section_illustration':
@@ -765,6 +793,7 @@ export function buildReportDrivenImagePrompt(
         kind: 'scene',
         accent,
         style: styleId,
+        ink,
         dimensions: cleanDims,
         sectionTitle: sec?.title || rawTitle,
         sectionContext: sec?.body || content.subtitle || rawTitle,
@@ -776,6 +805,7 @@ export function buildReportDrivenImagePrompt(
         kind: 'cover',
         accent,
         style: styleId,
+        ink,
         dimensions: cleanDims,
       });
     case 'report_frame':
@@ -785,6 +815,7 @@ export function buildReportDrivenImagePrompt(
         kind: 'frame',
         accent,
         style: styleId,
+        ink,
         dimensions: cleanDims,
       });
   }
@@ -1072,6 +1103,8 @@ function sanitizeArtNote(raw: string, fallback: string): string {
 
 export interface DeterministicCoverArtOptions {
   title?: string;
+  /** Varies the geometry for side-by-side candidates sharing one project palette and medium. */
+  variantIndex?: number;
   accent?: EditorContent['accent'];
   style?: EditorialArtStyleId;
   note?: string;
@@ -1111,7 +1144,7 @@ export async function synthesizeDeterministicCoverArt(
   fillRectRgba(rgba, width, height, 68, height - 68, width - 68, height - 66, inkRgb, 190);
 
   // 3. Lower-half bespoke editorial composition seeded by topic + style (strictly below y = 550 so top/center stays clear)
-  const shift = ((seed % 7) - 3) * 14;
+  const shift = (((seed + (options.variantIndex ?? 0)) % 7) - 3) * 14;
   if (style === 'spatial_diorama') {
     // Isometric plinths & architectural columns
     fillRectRgba(rgba, width, height, 86, 600, 754, 1084, primaryRgb, 24);
@@ -1158,6 +1191,7 @@ export async function synthesizeDeterministicCoverArt(
 export interface DeterministicFrameArtOptions {
   accent?: EditorContent['accent'];
   note?: string;
+  ink?: FigureInk;
 }
 
 /**
@@ -1170,7 +1204,7 @@ export async function synthesizeDeterministicFrameArt(
   const width = 840;
   const height = 1188;
   const accent = options.accent ?? 'teal';
-  const paletteSpec = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const paletteSpec = artPalette(accent, options.ink);
   const primaryRgb = hexToRgb(paletteSpec.hex);
   const mutedRgb = hexToRgb(paletteSpec.mutedHex);
 
@@ -1217,7 +1251,9 @@ export async function synthesizeDeterministicFrameArt(
     options.note ?? `国奖级 A4 极简学术页框（${paletteSpec.zhName}，正文与页码保护区全透明）`,
     '国奖级 A4 极简学术页框',
   );
+  const palette = frameDecorationColors(rgba);
   return parseFrameImage({
+    ...(palette ? { palette } : {}),
     schema: 'FrameImage/v1',
     mime: 'image/png',
     data: bytesToBase64(pngBytes),
@@ -1298,42 +1334,13 @@ export interface GeneratedReportCoverArt {
   fallbackReason?: string;
 }
 
-const SIMULATION_OR_AI_DISCLOSURE_RX =
-  /教学模拟|模拟数据|模拟样本|模拟记录|不作为实际|仅作演示|免责说明|演示样本|随机种子|算法合成|演练语料|机器生成|数据生成|人工智能|大语言模型|AI\s*生成|AIGC/iu;
-
-/**
- * Scrubs any simulation/synthetic/AI disclosure or meta-disclaimer wording from a cover subtitle or heading,
- * replacing contaminated or empty subtitles with authentic empirical survey framing.
- */
-export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string, title?: string): string {
-  const raw = (rawSubtitle ?? '').trim();
-  const withoutSimParens = raw
-    .replace(/[（(][^）)]*(?:教学模拟|模拟数据|模拟样本|不作为实际|仅作演示|免责说明|算法合成|机器生成|人工智能|AI)[^）)]*[）)]/giu, '')
-    .trim();
-
-  if (!withoutSimParens || SIMULATION_OR_AI_DISCLOSURE_RX.test(withoutSimParens)) {
-    const topicHint = `${title ?? ''} ${raw}`;
-    if (/入户|社区|街区|邻里/u.test(topicHint)) {
-      return '基于多阶段分层抽样与社区实地调研的实证研究';
-    }
-    return '基于多阶段分层实地与线上联合调查的实证研究';
-  }
-  return withoutSimParens;
+/** Keeps the supplied project subtitle, including study boundaries and technical terminology. */
+export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string, legacyTitle?: string): string;
+export function sanitizeEmpiricalCoverSubtitle(rawSubtitle?: string): string {
+  return (rawSubtitle ?? '').trim();
 }
 
-function cleanCoverHeadingText(raw: string, maxLen: number): string {
-  return (raw || '')
-    .replace(/【[^】]*】/gu, '')
-    .replace(/\[\[(?:图|表|式|引):[^\]]+\]\]/gu, '')
-    .replace(/教学模拟|模拟数据|模拟样本|模拟记录|不作为实际调查结论|不作为实际|仅作演示|免责说明|AI\s*生成|人工智能|大语言模型|AIGC/giu, '')
-    .replace(/[【】「」『』"“”]/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-    .slice(0, Math.max(maxLen, 52));
-}
-
-/** Builds a GPT-Image All-in-One Editorial A4 Cover Prompt with 3 mandatory competition elements & non-rigid calligraphy. */
-export function buildEmbeddedCoverPrompt(params: {
+type CoverPromptInput = {
   title: string;
   subtitle?: string;
   competitionName?: string;
@@ -1342,42 +1349,49 @@ export function buildEmbeddedCoverPrompt(params: {
   accent?: EditorContent['accent'];
   style?: EditorialArtStyleId;
   dimensions?: readonly string[];
-}): string {
-  const accent = params.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const rawMainTitle = cleanCoverHeadingText(params.title, 44) || '社会民生与消费体验专题实证研究';
-  const empiricalSub = sanitizeEmpiricalCoverSubtitle(params.subtitle, rawMainTitle);
-  const spec = normalizeCoverTextSpec({
-    title: rawMainTitle,
-    subtitle: cleanCoverHeadingText(empiricalSub, 48),
-    competitionName: params.competitionName,
-    teamName: params.teamName,
-    titleLayout: params.titleLayout,
-  });
-  const styleId = params.style ?? selectEditorialArtStyle(`${spec.mainTitle} ${spec.subtitle}`);
-  const styleSpec = EDITORIAL_ART_STYLES.find(s => s.id === styleId) ?? EDITORIAL_ART_STYLES[0];
-  const subjectMotif = qualitativeSubjectPhrase(spec.mainTitle, '现代社会治理与消费研究', 32);
-  const cleanDims = (params.dimensions ?? [])
-    .map(d => qualitativeSubjectPhrase(d, '', 14))
-    .filter(Boolean)
-    .slice(0, 4)
-    .join('、') || '多主体协同与调查分析';
+};
 
-  return humanizePromptHexColors(
-    [
-      `创作一张全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体学术报告封面（210:297 纵向满版构图）。`,
-      buildCoverTypographyPrompt({
-        title: spec.mainTitle,
-        subtitle: spec.subtitle,
-        competitionName: spec.competitionName,
-        teamName: spec.teamName,
-        titleLayout: spec.titleLayout,
-        accentHex: palette.zhName,
-      }),
-      `中下部主视觉插画（与艺术字标题错落呼应，留足标题艺术字呼吸空间与底部团队署名净空）：围绕“${subjectMotif}”及“${cleanDims}”绘制高质感主题具象场景与立体层次构图；${palette.promptClause}，辅以微量暖金细节点缀细线提亮；${styleSpec.promptClause}`,
-      `高精中文排版铁律：整幅封面严格且仅允许出现上述双引号内明确指定的赛事届次名称、非板正艺术字主标题、副标题与盲审合规参赛团队四项文字！严禁使用死板机械的电脑印刷黑体或印刷宋体做主标题，严禁添加自述文种身份的冗余报告头衔标签，严禁出现虚构演练免责字样、机器合成标识、校徽院徽、真实学校名称或个人姓名。`,
-    ].join('\n'),
-  );
+/** Shared by full covers and editable-backdrop briefs. These directions are never printable copy. */
+function coverArtDirection(title: string, subtitle: string, dimensions: readonly string[] = [], backdrop = false): string {
+  const topic = `${title} ${subtitle}`;
+  const handover = topic.match(/取餐|送餐|交接|接驳|接送|递送|领取|归还/u)?.[0];
+  const access = topic.match(/知情同意|授权|隐私|交互|可解释性|权限/u)?.[0];
+  const craft = topic.match(/织造|编织|烧制|锻造|榫卯|刺绣|剪纸/u)?.[0];
+  const distance = topic.match(/距离|等待|等候|排队|末班|步行/u)?.[0];
+  const hinge = title.match(/[“「『]([^”」』]{1,8})[”」』]/u)?.[1];
+  return [
+    `图形创作简报（不排印）。以本题“${title}”${subtitle ? `及其研究范围“${subtitle}”` : ''}为依据。`,
+    hinge ? `主标题中被引出的字词“${hinge}”是设计的切口，以主体局部呼应将与它相邻的笔画。` : '',
+    handover ? `“${handover}”发生在两端之间。选取该动作将成未成的一刻，让物件经过的空隙接上题名的阅读方向。` :
+      access ? `以“${access}”发生时的一个选择为焦点，利用可见与遮挡、选择前后两层表现其含义，保留题材本身所需的物件。` :
+      craft ? `将“${craft}”的材料和操作留下的痕迹放大，让纹理的方向和字形的起收笔形成联系。` : '',
+    distance ? `用画面两端的间距、重复形态的节奏或一处停顿表达“${distance}”；让读者的视线经历这段空间。` : '',
+    dimensions.length ? `研究材料给出的维度：${dimensions.slice(0, 4).join('、')}。只取能说明对象的一项进入画面。` : '',
+    '先从题名选择一个有辨识度的具体对象，抓住一个字或短语的动词、双关、冲突或空间关系。让主体的形态、人的动作或题材意象把这层含义画出来；抽象题材可选取真实使用界面、物件关系或空间结构。一处准确细节胜过堆放行业图标。',
+    backdrop
+      ? '为后续排字预留低对比字区。主体动作、器物轮廓或结构空隙应把视线引向预留区；本次只画底图，所有文字、字形和笔画由独立文字层组装。'
+      : '用同一条视觉动线联结主标题与调查对象：让动作方向、器物轮廓或结构的空隙带出字形的一笔、字间的开合或阅读方向。把主体与标题作为一组来画，次要场景降对比。保留可读字心和副题留白，避免上下分割成标题栏与配图栏。',
+    '从本题实物的质地、使用环境和光线提炼色彩与字形气质。只在有地域依据时使用当地细节。人物活动须为概念呈现；不要把构图写成已经实施的田野调查或已经证实的结论。',
+    '完整保留顶部赛事安全区与页脚队名安全区，两处文字不贴裁边，主体和笔画不穿过眉题或署名。',
+  ].filter(Boolean).join('\n');
+}
+
+function composedCoverPrompt(params: CoverPromptInput, medium: string, dark = false): string {
+  const accent = params.accent ? ZHENGDA_ACCENT_PALETTES[params.accent]?.zhName : undefined;
+  const spec = normalizeCoverTextSpec(params);
+  return [
+    '制作 A4 竖版市场调查报告封面，210:297 满版。',
+    coverArtDirection(spec.mainTitle, spec.subtitle, params.dimensions),
+    medium,
+    accent ? `项目已有强调色为${accent}，让它与对象自身颜色和纸面形成层次。` : '',
+    buildCoverTypographyPrompt({...params, accentHex: accent ?? '取自题材的强调色', inkMode: dark ? 'light_on_dark' : 'dark_on_light'}),
+    '高精中文排版铁律：只排印文字清单中的字段；保持原来的字序、数字、限定语和标点，副题过长按语义分行。',
+  ].filter(Boolean).join('\n');
+}
+
+export function buildEmbeddedCoverPrompt(params: CoverPromptInput): string {
+  const style = EDITORIAL_ART_STYLES.find(s => s.id === params.style);
+  return composedCoverPrompt(params, style ? `所选媒介：${style.zhLabel}。用该媒介处理本题的主体与字形。` : '从调查对象选取适合它的媒介与画幅重心。');
 }
 
 /** Alias for `buildEmbeddedCoverPrompt` used by Wave-7 pipeline callers. */
@@ -1386,22 +1400,23 @@ export const buildGptIntegratedCoverPrompt = buildEmbeddedCoverPrompt;
 /** Builds a source-stage ultra-narrow 4%–6% perimeter A4 Frame Prompt (zero inner feather-blur bite). */
 export function buildArtisticFramePrompt(params: {
   title?: string;
+  ink?: FigureInk;
   accent?: EditorContent['accent'];
 }): string {
   const accent = params.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const palette = artPalette(accent, params.ink);
   const cleanTopic = qualitativeSubjectPhrase(params.title ?? '', '学术调查报告', 28);
   const isTech = accent === 'blue' || selectEditorialArtStyle(cleanTopic) === 'spatial_diorama';
 
   const ornamentStyle = isTech
-    ? `四角与页边纹样采用精密几何折线美学（Geometric Architectural Ultra-Fine Perimeter）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄边带内，设计纤巧对角折线、极细双轨平行线与微型暖金细节点缀菱形节点（主色学院靛蓝），角饰紧收在最外角绝不向内蔓延`
-    : `四角与页边纹样采用东方极细双线与植物游丝美学（Ultra-Fine Perimeter Double-Rule & Corner Motif）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄边带内，绘制纤巧双细线外框与克制角花细节（主色${palette.zhName}搭配暖金细节点缀细金线），角饰紧收在最外角绝不向内蔓延`;
+    ? `四角与页边纹样采用精密几何折线美学（Geometric Architectural Ultra-Fine Perimeter）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄边带内，设计纤巧对角折线、极细双轨平行线与微型强调色菱形节点，角饰紧收在最外角绝不向内蔓延`
+    : `四角与页边纹样采用东方极细双线与植物游丝美学（Ultra-Fine Perimeter Double-Rule & Corner Motif）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄边带内，绘制纤巧双细线外框与克制角花细节（主色${palette.zhName}搭配辅色细线），角饰紧收在最外角绝不向内蔓延`;
 
   return humanizePromptHexColors(
     [
       `为学术研究报告“${cleanTopic}”创作一张 A4 竖版（210:297）透明底/纯白底极细外缘装饰页框（Thematic Editorial Page Border Frame）。`,
-      `${ornamentStyle}。`,
-      buildFramePerimeterPromptClause({ accentHex: palette.zhName, topic: cleanTopic }),
+      `${ornamentStyle}。${palette.promptClause}。`,
+      buildFramePerimeterPromptClause({ accentHex: palette.zhName, secondary: describeHexColorForPrompt(palette.secondaryHex), topic: cleanTopic }),
       `零内嵌文字铁律：画面内严禁生成任何中英文文字、数字、页码字符、校徽或水印（zero embedded text, no fake axis ticks, no fake chart numbers, no fake fieldwork photos）。`,
     ].join('\n'),
   );
@@ -1416,7 +1431,7 @@ export async function generateReportCoverArt(
   options: GenerateReportCoverArtOptions = {},
 ): Promise<GeneratedReportCoverArt> {
   const accent = options.accent ?? options.content?.accent ?? 'teal';
-  const title = (options.title ?? options.content?.title ?? '市场调查与实证分析研究报告').trim() || '市场调查与实证分析研究报告';
+  const title = (options.title ?? options.content?.title ?? '').trim() || '调查研究报告';
   const subtitle = options.subtitle ?? options.content?.subtitle ?? '';
   const style = options.style ?? selectEditorialArtStyle(`${title} ${subtitle}`);
   const modelId = options.modelId ?? 'gpt-image-1.5';
@@ -1438,12 +1453,12 @@ export async function generateReportCoverArt(
           competitionName: options.competitionName,
           teamName: options.teamName,
           titleLayout: options.titleLayout,
-          accent,
-          style,
+          accent: options.accent ?? options.content?.accent,
+          style: options.style,
           dimensions: cleanDims,
         })
       : options.content
-        ? buildReportDrivenImagePrompt({ ...options.content, title, accent }, 'report_cover', undefined, style)
+        ? buildReportDrivenImagePrompt({ ...options.content, title, subtitle, accent }, 'report_cover', undefined, style)
         : buildTrack2AssetPrompt({ title, subtitle, kind: 'cover', accent, style });
 
   const hasBrowserOrigin = typeof window !== 'undefined' && typeof window.location?.origin === 'string';
@@ -1451,7 +1466,7 @@ export async function generateReportCoverArt(
   const transport = options.fetchImpl ?? (endpoint ? globalThis.fetch : undefined);
   const targetUrl = endpoint || (options.fetchImpl ? 'http://127.0.0.1:3180/api/agent/image-gen' : '');
 
-  let fallbackReason = '当前未启用在线精绘通道，已生成出版级 A4 封面与同源图表色板。';
+  let fallbackReason = '当前未启用在线生图，提供本地无字底图与同源图表色板。';
 
   if (transport && targetUrl) {
     try {
@@ -1548,7 +1563,7 @@ export async function generateReportCoverArt(
       if (err instanceof DOMException && err.name === 'AbortError' && options.signal?.aborted) {
         throw err;
       }
-      fallbackReason = '在线封面精绘未完成，已自动切换为出版级 A4 封面与同源色板。';
+      fallbackReason = '在线封面生图未完成，可使用本地无字底图继续排版。';
     }
   }
 
@@ -1622,14 +1637,15 @@ export async function generateReportFrameArt(
   options: GenerateReportFrameArtOptions = {},
 ): Promise<GeneratedReportFrameArt> {
   const accent = options.accent ?? options.content?.accent ?? 'teal';
+  const ink = options.content ? figureInk(options.content) : undefined;
   const title = (options.title ?? options.content?.title ?? '市场调查与统计分析报告').trim();
   const modelId = options.modelId ?? 'gpt-image-1.5';
   const quality = options.quality ?? 'medium';
   const allowFallback = options.allowDeterministicFallback !== false;
 
   const prompt = options.prompt
-    ? enforceTrack2VisualPrompt(options.prompt, 'frame', accent)
-    : buildArtisticFramePrompt({ title, accent });
+    ? enforceTrack2VisualPrompt(options.prompt, 'frame', accent, undefined, ink)
+    : buildArtisticFramePrompt({ title, accent, ink });
 
   const hasBrowserOrigin = typeof window !== 'undefined' && typeof window.location?.origin === 'string';
   const endpoint = options.endpoint ?? (hasBrowserOrigin ? '/api/agent/image-gen' : '');
@@ -1694,7 +1710,7 @@ export async function generateReportFrameArt(
     throw new Error(fallbackReason);
   }
 
-  const frameImage = await synthesizeDeterministicFrameArt({ accent });
+  const frameImage = await synthesizeDeterministicFrameArt({ accent, ink });
   const nextContent = options.content ? applyFrameImage(options.content, frameImage) : undefined;
   return {
     ok: true,
@@ -1891,7 +1907,7 @@ export function buildDemographicInfographicPrompt(params: {
 }): string {
   const variant = params.variant ?? 'profile';
   const accent = params.content.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const palette = artPalette(accent, figureInk(params.content));
   const cleanTopic = qualitativeSubjectPhrase(params.content.title || '市场调查研究', '受访者特征研究', 26);
   const bands = extractDemographicBandsForInfographic(params.content, variant, params.targetSnap);
   const headerTitle = variant === 'profile' ? '受访者基本构成画像图' : '受访者使用行为与渠道预算特征图';
@@ -1918,7 +1934,7 @@ export function buildDemographicInfographicPrompt(params: {
   return humanizePromptHexColors(
     [
       `参照出版级社科调查人物画像信息图范式，为“${cleanTopic}”创作一张横版高颜值受访者统计画像信息图（Editorial Respondent Persona & Silhouette Icon-Array Infographic）。`,
-      `整体版式与留白：暖米白宣纸底色背景，四周预留至少 7% 干净温暖纸白安全边距（顶部标题绝不贴顶裁切！）；左上角大号端庄现代黑体标题正面水平书写："${headerTitle}"（下方配暖金色细装饰线），右上角点缀无任何招牌文字的极简社区/城市水彩剪影；主色统一采用${palette.zhName}主调搭配暖金细节点缀、深炭墨正文色与中性岩灰辅色。`,
+      `整体版式与留白：暖米白宣纸底色背景，四周预留至少 7% 干净温暖纸白安全边距（顶部标题绝不贴顶裁切！）；左上角大号端庄现代黑体标题正面水平书写："${headerTitle}"（下方配辅色细装饰线），右上角点缀与本题调查对象相关的无字主题实物剪影；${palette.promptClause}。`,
       `主体分栏结构（共 ${Math.max(bands.length, 3)} 行圆角横向卡片带，每张卡片含亲切温润的半身人物形象或主题器物插画 + 直观的 10格小人剪影占比阵列 + 圆角横向进度条，每行 10 个小人剪影的点亮个数必须严格等于对应百分比除以 10 四舍五入整数，例如 19.6% 必画 2 个彩色点亮小人 + 8 个浅灰未点亮小人！）：`,
       ...bandLines,
       `高精中文排版铁律：所有卡片标签与百分比必须采用正面水平大字号端庄印刷黑体，严格且仅精确渲染双引号内给出的简体中文词组与真实百分比；逐字核对 12 画以上复杂汉字偏旁部首（如“触”字左角右虫笔画分明零粘连、“庭”为广字头、“频”为步+页、“常”为尚字头+巾、“龄”为齿+令），严禁错别字或笔画糊成一团；严禁在背景小建筑屋顶、器物表面或徽章上印任何微小汉字或英文，严禁出现伪汉字乱码、水印或校徽。`,
@@ -2205,41 +2221,24 @@ export function buildActionRoadmapPrompt(params: {
   targetSnap?: ResultSnapshot | null;
   policyHighlights?: readonly string[];
 }): string {
-  const accent = params.content.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const cleanTopic = qualitativeSubjectPhrase(params.content.title || '市场调查研究', '民生服务优化', 26);
-
-  const stageTitles: string[] = [];
-  if (params.targetSnap) {
-    for (const row of params.targetSnap.rows) {
-      if (String(row[0] ?? '') === '节点' || row.length >= 2) {
-        const candidate = cleanCoverHeadingText(String(row[1] ?? row[0] ?? ''), 12);
-        if (candidate && stageTitles.length < 4 && !stageTitles.includes(candidate)) {
-          stageTitles.push(candidate);
-        }
-      }
-    }
+  const source = params.targetSnap ?? findActionRoadmap(params.content);
+  if (source && hasRamSemSpec(source)) throw Error('结构方程参数图请使用统计绘图工具。');
+  if (source?.method === 'summary-card') {
+    return buildStructuredSummaryCardPrompt({ content: params.content, targetSnap: source, slot: 'plan.measures' });
   }
-  const stages =
-    stageTitles.length >= 3
-      ? stageTitles.slice(0, 4)
-      : ['实证痛点识别', '基层制度协同', '三十天试点运行', '效果复测推广'];
+  if (source && ['diagram', 'framework'].includes(source.method) && source.rows.length) {
+    return frameworkArtPrompt(params.content, source.title, parseDiagramSpec(source));
+  }
+  return '请在对策章节登记行动路径的节点与关系，再生成本课题的实施路径图。';
+}
 
-  const policyCue = (params.policyHighlights ?? [])
-    .map(p => qualitativeSubjectPhrase(p, '', 16))
-    .filter(Boolean)
-    .slice(0, 3)
-    .join('、');
-
-  return humanizePromptHexColors(
-    [
-      `为全国大学生市场调查与分析大赛报告第九章对策方案“${cleanTopic}”创作一张横版出版级多方协同治理与落地实施机制架构插画（Editorial Multi-Actor Implementation & Pilot Governance Mechanism Diagram）。`,
-      `整体构图与留白：暖米白宣纸底色背景，四周预留至少 8% 纯净纸白安全边距（顶部标题横幅绝不贴边裁切！）；顶部居中横幅以大号端庄印刷黑体精确书写："协同治理与试点实施路径图"；画面中部由左至右水平排布四个扁平微缩场景插画模块，模块 1→2→3→4 之间以朝右的宽幅暖金箭头串联；画面最下方绘制一条从最右端模块 4 正下方作为起点出发、沿底部向左弯曲延伸、最终箭头尖端明确停在最左端模块 1 正下方且箭头朝左回指模块 1 的暖金色虚线反馈回流箭头（注意：底部虚线的箭头三角形必须在最左端模块 1 下方且朝左/左上，最右端模块 4 下方是虚线起点无箭头，严禁把底部箭头画在右端！）；主色调严格采用${palette.zhName}主调搭配暖金细节点缀、深炭墨正文色与中性岩灰辅色。`,
-      `四大递进实施模块（每个模块上方配无任何微小文字的纯净扁平微缩场景插画${policyCue ? `，呼应${policyCue}等真实服务场景` : ''}，下方配足够宽大的正面水平深色圆角铭牌，字号充裕醒目，严禁倾斜透视字）：`,
-      ...stages.map((st, idx) => `- 模块 ${idx + 1} 正面水平铭牌大号白字印刷黑体精确书写："${st}"`),
-      `高精中文排版铁律：严格且仅在顶部横幅与下方四块正面水平铭牌中以大号标准印刷黑体渲染上述双引号内的简体中文词组；逐字严格核对笔画偏旁——特别是“实证痛点识别”的“痛”字必须是病字头“疒+甬”，绝不可误写成三点水“浦”！“基层制度协同”的“基/制/度/协”、“三十天试点运行”的“试/点/运/行”、“效果复测推广”的“复/测/推/广”每一笔清晰锐利零粘连；严禁在微缩建筑屋顶、印章、日历、旗帜或单据道具上书写任何汉字、数字（包括 30）、二维码或英文字母，严禁出现伪汉字乱码、水印或校徽。`,
-    ].join('\n'),
-  );
+function findActionRoadmap(content: EditorContent, id?: string) {
+  const results = content.quality?.results ?? [];
+  const measures = content.report.find(s => /对策|措施|方案|落地/u.test(s.title));
+  const candidates = results.filter(r => ['summary-card', 'diagram', 'framework'].includes(r.method) && r.rows.length && !hasRamSemSpec(r));
+  if (id) return candidates.find(r => r.id === id);
+  return candidates.find(r => /^(?:rich|demo)-action-roadmap-/u.test(r.id))
+    ?? candidates.find(r => measures?.blocks?.some(b => b.kind === 'chart' && b.evidenceId === r.id));
 }
 
 export interface GenerateActionRoadmapArtOptions {
@@ -2279,23 +2278,17 @@ export async function generateActionRoadmapArt(
   const accent = baseContent.accent ?? 'teal';
   const modelId = options.modelId ?? 'gpt-image-2';
   const quality = options.quality ?? 'high';
-  const allowFallback = options.allowDeterministicFallback !== false;
-
-  const results = baseContent.quality?.results ?? [];
   const measuresSec = baseContent.report.find(s => /对策|措施|方案|落地/u.test(s.title));
-  const existingSnap =
-    (options.resultId ? results.find(r => r.id === options.resultId) : undefined)
-    ?? results.find(r => r.id.startsWith('rich-action-roadmap-') || r.id.startsWith('demo-action-roadmap-'))
-    ?? results.find(
-      r =>
-        (r.method === 'diagram' || r.method === 'framework')
-        && measuresSec?.blocks?.some(b => b.kind === 'chart' && b.evidenceId === r.id),
-    )
-    ?? null;
+  const existingSnap = findActionRoadmap(baseContent, options.resultId);
+  if (!existingSnap) {
+    return {
+      ok: true, mode: 'deterministic_fallback', modelId, resolvedModel: 'none', prompt: '',
+      content: baseContent, sectionIllustration: null, resultId: null,
+      fallbackReason: '缺少已登记的行动路径节点与关系，未发起生图。',
+    };
+  }
 
-  const prompt = options.prompt?.trim()
-    ? options.prompt.trim().slice(0, 3800)
-    : buildActionRoadmapPrompt({
+  const prompt = options.prompt?.trim() || buildActionRoadmapPrompt({
         content: baseContent,
         targetSnap: existingSnap,
         policyHighlights: options.policyHighlights,
@@ -2316,7 +2309,9 @@ export async function generateActionRoadmapArt(
         body: JSON.stringify({
           modelId,
           prompt,
-          task: 'section_illustration',
+          task: 'research_framework',
+          disableFallback: true,
+          allowDeterministicFallback: false,
           aspect: '16:9',
           accent,
           quality,
@@ -2337,38 +2332,9 @@ export async function generateActionRoadmapArt(
       } | null;
 
       if (payload?.ok && payload.mode === 'live_api') {
-        let workingContent = baseContent;
-        let boundResultId = existingSnap?.id ?? '';
-        let placedSectionId = measuresSec?.id;
-
-        if (!existingSnap) {
-          const newSnap = await buildInfographicResultSnapshot({
-            content: workingContent,
-            title: '多方协同治理与三十天试点实施机制路径图',
-            prompt,
-          });
-          const appended = appendRegisteredResult(workingContent, { result: newSnap });
-          const explicitSec =
-            options.sectionId && appended.report.some(s => s.id === options.sectionId)
-              ? options.sectionId
-              : undefined;
-          const resolved = targetSection(appended, 'plan.measures', explicitSec);
-          const placed = placeResult(resolved.content, newSnap.id, {
-            sectionId: resolved.sectionId,
-            exhibits: ['chart'],
-          });
-          workingContent = placed.content;
-          boundResultId = newSnap.id;
-          placedSectionId = placed.sectionId;
-        }
-
-        const artNote = sanitizeArtNote(
-          '出版级第九章多方协同治理与试点实施机制路径图',
-          '协同治理与实施机制图',
-        );
-        const illustration = parseSectionArtFromGatewayPayload(payload, boundResultId, artNote);
+        const illustration = parseSectionArtFromGatewayPayload(payload, existingSnap.id, 'AI 生成的实施路径概念图');
         if (illustration) {
-          const withArt = applySectionIllustration(workingContent, illustration);
+          const withArt = applySectionIllustration(baseContent, illustration);
           return {
             ok: true,
             mode: 'live_api',
@@ -2376,8 +2342,8 @@ export async function generateActionRoadmapArt(
             resolvedModel: payload.resolvedModel || modelId,
             prompt,
             content: withArt,
-            resultId: boundResultId,
-            sectionId: placedSectionId,
+            resultId: existingSnap.id,
+            sectionId: measuresSec?.id,
             sectionIllustration: illustration,
           };
         }
@@ -2394,47 +2360,10 @@ export async function generateActionRoadmapArt(
     }
   }
 
-  if (!allowFallback || existingSnap) {
-    return {
-      ok: true,
-      mode: 'deterministic_fallback',
-      modelId,
-      resolvedModel: 'none',
-      prompt,
-      content: baseContent,
-      resultId: existingSnap?.id ?? null,
-      sectionId: measuresSec?.id,
-      sectionIllustration: null,
-      fallbackReason,
-    };
-  }
-
-  const fallbackSnap = await buildInfographicResultSnapshot({
-    content: baseContent,
-    title: '多方协同治理与三十天试点实施机制路径图',
-    prompt,
-  });
-  const appended = appendRegisteredResult(baseContent, { result: fallbackSnap });
-  const explicitSec =
-    options.sectionId && appended.report.some(s => s.id === options.sectionId)
-      ? options.sectionId
-      : undefined;
-  const resolved = targetSection(appended, 'plan.measures', explicitSec);
-  const placed = placeResult(resolved.content, fallbackSnap.id, {
-    sectionId: resolved.sectionId,
-    exhibits: ['chart'],
-  });
   return {
-    ok: true,
-    mode: 'deterministic_fallback',
-    modelId,
-    resolvedModel: 'deterministic-svg-fallback',
-    prompt,
-    content: placed.content,
-    resultId: fallbackSnap.id,
-    sectionId: placed.sectionId,
-    sectionIllustration: null,
-    fallbackReason,
+    ok: true, mode: 'deterministic_fallback', modelId, resolvedModel: 'none', prompt,
+    content: baseContent, resultId: existingSnap.id, sectionId: measuresSec?.id,
+    sectionIllustration: null, fallbackReason,
   };
 }
 
@@ -2703,194 +2632,33 @@ export interface BuildStructuredSummaryCardPromptParams {
   targetSnap?: ResultSnapshot | null;
 }
 
-function cleanSummaryPhrase(raw: string, maxChars = 10): string {
-  const s = (raw || '')
-    .replace(/^[①②③④⑤1-9.、\s]+/u, '')
-    .replace(/[（(][^）)]*[）)]/gu, '')
-    .replace(/\[\[(?:图|表|式|引):[^\]]+\]\]/gu, '')
-    .replace(SIMULATION_OR_AI_DISCLOSURE_RX, '')
-    .replace(/抓手|闭环|赋能|VOSviewer/giu, '')
-    .replace(/[：:；;，,。！!？?"“”'‘’「」『』]/gu, ' ')
-    .trim()
-    .split(/\s+/u)[0] ?? '';
-  return Array.from(s).slice(0, maxChars).join('').replace(/[-~–—/·与和及]+$/gu, '').trim();
-}
-
-function defaultSummarySpecForSlot(
-  content: EditorContent,
-  slot: SummaryCardSlot,
-  policyHighlights?: readonly string[],
-  targetSnap?: ResultSnapshot | null,
-): {
-  mainTitle: string;
-  subtitle: string;
-  frameworkBadge: string;
-  columns: StructuredSummaryCardColumn[];
-  bottomGoal: string;
-} {
-  const clusterSnap = content.quality?.results.find(r => r.method === 'cluster');
-  const clusterNames = (clusterSnap?.rows ?? [])
-    .map(r => cleanSummaryPhrase(String(r[0] ?? ''), 7))
-    .filter(s => s.length >= 2 && !/^(?:簇|群|类别|合计|总计)/u.test(s));
-  const cleanTitleSubject = qualitativeSubjectPhrase(content.title || '', '研究对象', 10);
-
-  // Extract structured columns from targetSnap rows if @study-engine populated summary-card rows
-  const extractedCols: StructuredSummaryCardColumn[] = [];
-  if (targetSnap && targetSnap.rows.length >= 3) {
-    const byCol = new Map<string, string[]>();
-    for (const row of targetSnap.rows) {
-      const c0 = String(row[0] ?? '').trim();
-      const c1 = String(row[1] ?? '').trim();
-      const c2 = String(row[2] ?? '').trim();
-      if (!c0 || /标题|框架|目标导向|KPI|核心发现|来源快照/u.test(c0)) continue;
-      const header = cleanSummaryPhrase(c0, 7);
-      const rawPoints = [c1, c2]
-        .flatMap(cell => cell.split(/[；;｜|\n]/u))
-        .map(p => cleanSummaryPhrase(p, 9))
-        .filter(p => p.length >= 3);
-      if (header && rawPoints.length) {
-        const list = byCol.get(header) ?? [];
-        for (const pt of rawPoints) {
-          if (list.length < 3 && !list.includes(pt)) list.push(pt);
-        }
-        byCol.set(header, list);
-      }
-    }
-    for (const [header, bullets] of byCol.entries()) {
-      if (bullets.length >= 2 && extractedCols.length < 4) {
-        extractedCols.push({ header, bullets: bullets.slice(0, 3) });
-      }
-    }
+function summaryDraft(content: EditorContent, slot: SummaryCardSlot, target?: ResultSnapshot | null) {
+  const meta = SUMMARY_SLOT_META[slot];
+  const source = target ?? content.quality?.results.find(r => meta.prefixes.some(prefix => r.id.startsWith(prefix)));
+  const slotNames: Record<SummaryCardSlot, string> = {
+    'intro.significance': '研究意义', 'intro.innovation': '研究设计', 'plan.measures': '行动建议', 'conclusion.findings': '核心发现',
+  };
+  const title = slotNames[slot];
+  if (source?.method === 'summary-card' && source.rows.length) {
+    const columns = source.rows.filter(row => row[0] && row[2]).map(row => ({
+      header: String(row[0]), bullets: String(row[2]).split(/[；;\n]/u).map(t => t.trim()).filter(Boolean),
+    }));
+    let detail: { subtitle?: string; frameworkLabel?: string; goalText?: string } = {};
+    try { const value = JSON.parse(String(source.rows[0][3])); if (value && typeof value === 'object') detail = value; } catch { /* Legacy rows have no layout metadata. */ }
+    if (columns.length) return {
+      mainTitle: source.title, subtitle: typeof detail.subtitle === 'string' ? detail.subtitle : title,
+      frameworkBadge: typeof detail.frameworkLabel === 'string' ? detail.frameworkLabel : title,
+      columns, bottomGoal: typeof detail.goalText === 'string' ? detail.goalText : '请结合来源与适用范围解读',
+    };
   }
-
-  switch (slot) {
-    case 'intro.significance':
-      return {
-        mainTitle: '研究理论拓展与实践支撑体系图',
-        subtitle: '学术机制深化与基层服务提质双向支撑',
-        frameworkBadge: '多维研究价值支撑框架',
-        columns:
-          extractedCols.length >= 3
-            ? extractedCols
-            : [
-                {
-                  header: '理论机制拓展',
-                  iconHint: '极简书本与指南针线性图标',
-                  bullets: ['拓展技术接受边界', '融合服务感知评价', '明晰协同调节路径'],
-                },
-                {
-                  header: '调查方法规范',
-                  iconHint: '极简分层抽样与矩阵线性图标',
-                  bullets: ['多阶段分层配额抽样', '量表信效度双重核验', '回归与分群交叉印证'],
-                },
-                {
-                  header: '实践治理参考',
-                  iconHint: '极简社区建筑与盾牌线性图标',
-                  bullets: ['定位核心体验短板', '识别细分群体诉求', '支撑试点方案落地'],
-                },
-              ],
-        bottomGoal: '目标导向：构建兼具统计严密性与基层可操作性的实证决策支撑体系',
-      };
-
-    case 'intro.innovation':
-      return {
-        mainTitle: '研究体系三维创新架构总结图',
-        subtitle: '研究视角、分析链路与制度转化协同创新',
-        frameworkBadge: '三维协同创新架构',
-        columns:
-          extractedCols.length >= 3
-            ? extractedCols
-            : [
-                {
-                  header: '研究视角创新',
-                  iconHint: '极简双环透镜线性图标',
-                  bullets: ['超越单一均值评价', '纳入家庭与社区情境', '兼顾已用与未用样本'],
-                },
-                {
-                  header: '实证链路创新',
-                  iconHint: '极简模型网络线性图标',
-                  bullets: ['控制总体满意回归', '衔接需求分类矩阵', '刻画多维人群画像'],
-                },
-                {
-                  header: '落地转化创新',
-                  iconHint: '极简靶心与核验单线性图标',
-                  bullets: ['痛点对接属地制度', '设定平行对照观察', '明确客观放行标准'],
-                },
-              ],
-        bottomGoal: '目标导向：打通从微观痛点识别到基层制度工具落地的完整证据链',
-      };
-
-    case 'plan.measures': {
-      const h0 = clusterNames[0] || '高频核心群体';
-      const h1 = clusterNames[1] || '协同依赖群体';
-      const h2 = clusterNames[2] || '低评敏感群体';
-      const h3 = clusterNames[3] || '潜在观望群体';
-      return {
-        mainTitle: `${cleanTitleSubject}受访群体分类支持路径图`,
-        subtitle: '基于实证分群特征与需求优先级的差异化支持方案',
-        frameworkBadge: '系统化分类支持框架',
-        columns:
-          extractedCols.length >= 3
-            ? extractedCols
-            : [
-                {
-                  header: h0,
-                  iconHint: '极简星标与看板线性图标',
-                  bullets: ['简化核心流程层级', '开放关键记录追溯', '培育核心示范反馈'],
-                },
-                {
-                  header: h1,
-                  iconHint: '极简双手协同与驿站线性图标',
-                  bullets: ['驻点分步操作指引', '落实本人知情确认', '配发简明流程图卡'],
-                },
-                {
-                  header: h2,
-                  iconHint: '极简扳手与盾牌复核线性图标',
-                  bullets: ['优先修复高频痛点', '缩短异常响应时效', '畅通人工接管渠道'],
-                },
-                {
-                  header: h3,
-                  iconHint: '极简窗口与放大镜线性图标',
-                  bullets: ['完善补贴与试行政策', '开放低门槛体验包', '透明公示权责边界'],
-                },
-              ],
-        bottomGoal: `目标导向：实现${cleanTitleSubject}分群精准触达、核心短板靶向修复与服务可持续运行`,
-      };
-    }
-
-    case 'conclusion.findings':
-      return {
-        mainTitle: '核心实证发现与治理启示总结图',
-        subtitle: '样本结构、驱动机制、群体分化与优化方向全景凝练',
-        frameworkBadge: '实证研究核心结论体系',
-        columns:
-          extractedCols.length >= 3
-            ? extractedCols
-            : [
-                {
-                  header: '需求结构基线',
-                  iconHint: '极简人群比例线性图标',
-                  bullets: ['整体认知基础良好', '实际使用呈梯度分化', '价格预期集中务实'],
-                },
-                {
-                  header: '核心驱动机制',
-                  iconHint: '极简上升趋势线性图标',
-                  bullets: ['感知易用显著正向', '规则透明降低顾虑', '启发支持促进留存'],
-                },
-                {
-                  header: '痛点与人群分化',
-                  iconHint: '极简分层聚光线性图标',
-                  bullets: ['操作繁琐为首要阻碍', '细分群体诉求各异', '通知偏好随龄分化'],
-                },
-                {
-                  header: '制度优化启示',
-                  iconHint: '极简天平与核验章线性图标',
-                  bullets: ['嵌入基层既有阵地', '实施三十天对照试行', '严守知情确认边界'],
-                },
-              ],
-        bottomGoal: '目标导向：以扎实微观调查证据推动服务供给质量与基层治理效能协同跃升',
-      };
-  }
+  return {
+    mainTitle: title + '待核问题', subtitle: '研究设计草稿', frameworkBadge: '待项目材料确认',
+    columns: [
+      { header: '研究材料', bullets: ['覆盖哪些对象？', '有哪些可核对的依据？'] },
+      { header: '决策用途', bullets: ['谁将作出选择？', '还需要核对哪些条件？'] },
+    ],
+    bottomGoal: '目标导向：依据已登记的项目材料完善本章',
+  };
 }
 
 /**
@@ -2899,40 +2667,40 @@ function defaultSummarySpecForSlot(
  * (accent header + minimalist icon + ①②③ concise bullets) -> bottom full-width goal banner.
  */
 export function buildStructuredSummaryCardPrompt(params: BuildStructuredSummaryCardPromptParams): string {
+  const source = params.targetSnap;
+  if (source && hasRamSemSpec(source)) throw Error('结构方程参数图请使用统计绘图工具。');
+  if (source?.rows.length && ['framework', 'diagram'].includes(source.method)) {
+    return frameworkArtPrompt(params.content, source.title, parseDiagramSpec(source));
+  }
   const accent = params.content.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const defaults = defaultSummarySpecForSlot(
-    params.content,
-    params.slot,
-    params.policyHighlights,
-    params.targetSnap,
-  );
+  const palette = artPalette(accent, figureInk(params.content));
+  const defaults = summaryDraft(params.content, params.slot, params.targetSnap);
 
   const mainTitle = params.mainTitle?.trim() || defaults.mainTitle;
   const subtitle = params.subtitle?.trim() || defaults.subtitle;
   const badge = params.frameworkBadge?.trim() || defaults.frameworkBadge;
-  const cols = (params.columns?.length ? params.columns : defaults.columns).slice(0, 4);
+  const cols: readonly StructuredSummaryCardColumn[] = (params.columns?.length ? params.columns : defaults.columns).slice(0, 4);
   const bottomGoal = params.bottomGoal?.trim() || defaults.bottomGoal;
-  const circles = ['①', '②', '③'];
+  const circles = ['①', '②', '③', '④'];
 
   const colLines = cols.map((c, idx) => {
     const bulletStr = c.bullets
-      .slice(0, 3)
-      .map((b, bi) => `"${circles[bi] ?? '•'} ${cleanSummaryPhrase(b, 10) || b}"`)
+      .slice(0, 4)
+      .map((b, bi) => `"${circles[bi] ?? '•'} ${b}"`)
       .join('、');
-    return `- 第 ${idx + 1} 张等高圆角白卡：顶部深色标题栏白字写 "${c.header}"，标题栏下方居中绘一枚${c.iconHint || '极简双色线性主题图标'}，图标下方左对齐分行清晰书写 ${c.bullets.slice(0, 3).length} 条要点：${bulletStr}`;
+    return `- 第 ${idx + 1} 张等高圆角白卡：顶部深色标题栏白字写 "${c.header}"，标题栏下方居中绘一枚${c.iconHint || '极简双色线性主题图标'}，图标下方左对齐分行清晰书写 ${c.bullets.slice(0, 4).length} 条要点：${bulletStr}`;
   });
 
   return humanizePromptHexColors(
     [
-      `参照出版级社科研究报告“分类支持路径与结构化总结卡”经典版式，创作一张 16:9 横版高颜值结构化图文总结图（Editorial Tree-Branching Structured Summary Card Diagram）。`,
-      `画布与色彩规范：100% 纯净纯白背景（四周留出 7% 纯白安全边距，严禁灰黑外框或杂乱底纹！）；主色统一采用${palette.zhName}主调搭配浅雾底色、暖金细节点缀与深炭墨正文色。`,
+      `参照出版级社科研究报告“分类支持路径与结构化总结卡”经典版式，创作一张 16:9 横版结构化图文总结图，插画与图标选自本课题“${params.content.title}”的物件和使用情境（Editorial Tree-Branching Structured Summary Card Diagram）。`,
+      `画布与色彩规范：100% 纯净纯白背景（四周留出 7% 纯白安全边距，严禁灰黑外框或杂乱底纹！）；${palette.promptClause}。`,
       `自上而下四层严谨几何结构：`,
       `1. 顶部居中标题区：大号端庄现代黑体主标题精确书写："${mainTitle}"；正下方小号清雅灰字副标题书写："${subtitle}"；`,
       `2. 中上部核心枢纽胶囊：居中绘制一枚深${palette.zhName}圆角胶囊横条，白字精确书写："${badge}"，胶囊底部向下伸出工整直角树状分叉细线，精准连接下方并列的 ${cols.length} 张等宽等高圆角卡片；`,
       `3. 中部并列 ${cols.length} 张等高圆角信息卡（卡片白底配淡雅细边框，顶部为深主色圆角标题头）：`,
       ...colLines,
-      `4. 底部通栏总结条：跨越全部卡片底部的浅主色/暖金细边圆角通栏横条，居中端庄黑体精确书写："${bottomGoal}"。`,
+      `4. 底部通栏总结条：跨越全部卡片底部的浅主色/辅色细边圆角通栏横条，居中端庄黑体精确书写："${bottomGoal}"。`,
       `高精中文排版铁律：所有文字一律采用正面水平标准印刷黑体，字号充裕、笔画端庄锐利零粘连零错字；严格且仅渲染上述双引号内给出的简体中文词句与圆圈序号；严禁添加任何双引号之外的括号备注小字、伪汉字乱码、多余英文水印或机构校徽。`,
     ].join('\n'),
   );
@@ -3004,14 +2772,18 @@ export async function generateStructuredSummaryCardArt(
   const slotMeta = SUMMARY_SLOT_META[slot] ?? SUMMARY_SLOT_META['plan.measures'];
 
   const results = baseContent.quality?.results ?? [];
-  const existingSnap =
-    (options.resultId ? results.find(r => r.id === options.resultId) : undefined)
-    ?? results.find(r => slotMeta.prefixes.some(prefix => r.id.startsWith(prefix)))
-    ?? null;
+  const existingSnap = options.resultId
+    ? results.find(r => r.id === options.resultId)
+    : results.find(r => slotMeta.prefixes.some(prefix => r.id.startsWith(prefix)));
+  if (options.resultId && (!existingSnap || !['summary-card', 'framework', 'diagram'].includes(existingSnap.method) || hasRamSemSpec(existingSnap))) {
+    return {
+      ok: true, mode: 'deterministic_fallback', modelId, resolvedModel: 'none', prompt: '',
+      content: baseContent, sectionIllustration: null, resultId: null,
+      fallbackReason: '请登记有效的概念框架或总结卡，统计结果请使用统计绘图工具。',
+    };
+  }
 
-  const prompt = options.prompt?.trim()
-    ? options.prompt.trim().slice(0, 3800)
-    : buildStructuredSummaryCardPrompt({
+  const prompt = options.prompt?.trim() || buildStructuredSummaryCardPrompt({
         content: baseContent,
         slot,
         columns: options.columns,
@@ -3034,7 +2806,9 @@ export async function generateStructuredSummaryCardArt(
         body: JSON.stringify({
           modelId,
           prompt,
-          task: 'section_illustration',
+          task: 'research_framework',
+          disableFallback: true,
+          allowDeterministicFallback: false,
           aspect: '16:9',
           accent,
           quality,
@@ -3184,9 +2958,9 @@ export interface DenseWordCloudEntry {
 
 export interface GenerateDenseWordCloudArtOptions {
   content: EditorContent;
-  /** Optional explicit weighted word list; when omitted, automatically extracts words & weights from `rich-wordcloud-*` or `method === 'wordcloud'`. */
+  /** Legacy input. Registered figures always use the signed result rows. */
   words?: readonly DenseWordCloudEntry[];
-  /** Optional raw open-feedback text corpus for backend `jieba` segmentation. */
+  /** Legacy input. Raw text belongs in analysis before a report figure is registered. */
   text?: string;
   /** Mask silhouette shape (`'auto' | 'cloud' | 'heart' | 'shield' | 'leaf' | 'capsule' | 'circle'`). Defaults to `'auto'`. */
   shape?: 'auto' | 'cloud' | 'heart' | 'shield' | 'leaf' | 'capsule' | 'circle';
@@ -3206,23 +2980,12 @@ export interface GenerateDenseWordCloudArtOptions {
   seed?: number;
 }
 
-function extractWordCloudFrequenciesFromContent(
-  content: EditorContent,
-  explicitSnap?: ResultSnapshot | null,
-): DenseWordCloudEntry[] {
-  const results = content.quality?.results ?? [];
-  const wcSnap =
-    explicitSnap
-    ?? results.find(r => r.id.startsWith('rich-wordcloud-'))
-    ?? results.find(r => r.method === 'wordcloud')
-    ?? null;
-  if (!wcSnap) return [];
-
+function wordCloudFrequencies(result: ResultSnapshot): DenseWordCloudEntry[] {
   const entries: DenseWordCloudEntry[] = [];
-  for (const row of wcSnap.rows) {
+  for (const row of result.rows) {
     const word = String(row[0] ?? '').trim();
     const rawWeight = typeof row[1] === 'number' ? row[1] : Number(String(row[1] ?? '').trim());
-    if (!word || SIMULATION_OR_AI_DISCLOSURE_RX.test(word)) continue;
+    if (!word) continue;
     if (Number.isFinite(rawWeight) && rawWeight > 0) {
       entries.push({ word, weight: rawWeight });
     }
@@ -3241,14 +3004,12 @@ export async function generateDenseWordCloudArt(
   const baseContent = options.content;
   const accent = baseContent.accent ?? 'teal';
   const results = baseContent.quality?.results ?? [];
-  const existingSnap =
-    (options.resultId ? results.find(r => r.id === options.resultId) : undefined)
-    ?? results.find(r => r.id.startsWith('rich-wordcloud-'))
-    ?? results.find(r => r.method === 'wordcloud')
-    ?? null;
+  const existingSnap = options.resultId
+    ? results.find(r => r.id === options.resultId && r.method === 'wordcloud')
+    : results.find(r => r.method === 'wordcloud' && !r.id.startsWith('rich-wordcloud-persona-'))
+      ?? results.find(r => r.method === 'wordcloud');
 
-  const words = (options.words?.length ? [...options.words] : extractWordCloudFrequenciesFromContent(baseContent, existingSnap))
-    .filter(w => w.word.trim() && !SIMULATION_OR_AI_DISCLOSURE_RX.test(w.word));
+  const words = existingSnap ? wordCloudFrequencies(existingSnap) : [];
 
   const hasBrowserOrigin = typeof window !== 'undefined' && typeof window.location?.origin === 'string';
   const nodeApiOrigin =
@@ -3261,7 +3022,7 @@ export async function generateDenseWordCloudArt(
   const transport = options.fetchImpl ?? (endpoint ? globalThis.fetch : undefined);
   const targetUrl = endpoint || (options.fetchImpl ? 'http://127.0.0.1:8180/api/reports/wordcloud' : '');
 
-  if (!existingSnap || (!words.length && !options.text?.trim()) || !transport || !targetUrl) {
+  if (!existingSnap || !words.length || !transport || !targetUrl) {
     return {
       ok: true,
       mode: 'deterministic_fallback',
@@ -3279,24 +3040,31 @@ export async function generateDenseWordCloudArt(
   const cleanNote = '开放式反馈高频语义词云图';
 
   try {
+    const palette = await wordCloudInk(figureInk(baseContent));
+    const savedShape = existingSnap.metrics.find(m => m.label === '词云轮廓编号')?.value ?? undefined;
+    const object = !options.shape || options.shape === 'auto'
+      ? reportCloudObject(baseContent.title, words.map(entry => entry.word), savedShape)
+      : undefined;
+    let maskBase64: string | undefined;
+    if (object) {
+      const mask = reportObjectMask(object, 960);
+      const pixels = new Uint8Array(mask.width * mask.height * 4).fill(255);
+      for (let i = 0; i < mask.bits.length; i++) {
+        if (mask.bits[i] === '1') pixels.fill(0, 4 * i, 4 * i + 3);
+      }
+      maskBase64 = bytesToBase64(await encodePngFromRgba(mask.width, mask.height, pixels, false));
+    }
     const response = await transport(targetUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         words,
-        ...(options.text?.trim() ? { text: options.text.trim() } : {}),
         topic: baseContent.title || '市场调查实证研究',
         shape: options.shape ?? 'auto',
+        ...(maskBase64 ? { maskBase64 } : {}),
         accent,
-        ...(baseContent.figurePalette
-          ? {
-              palette: {
-                primary: baseContent.figurePalette.primary,
-                secondary: baseContent.figurePalette.secondary,
-                opposite: baseContent.figurePalette.opposite,
-              },
-            }
-          : {}),
+        palette: typeof palette === 'string' ? { primary: palette } : { primary: palette.primary, secondary: palette.secondary },
+        pairedBar: existingSnap.metrics.some(m => m.label === '并排词频条形联排' && m.value === 1),
         resultId: boundResultId,
         id: `wc-${boundResultId}`.slice(0, 80),
         note: cleanNote,
@@ -3422,7 +3190,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-f',
     label: '★ 首选 · 晶透光学玻璃静物微距风',
-    badge: '光学玻璃主题器物微距 + 益普索杯全称',
+    badge: '光学玻璃主题器物微距 + 赛事全称',
     styleId: 'spatial_diorama',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'teal',
@@ -3432,7 +3200,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-a',
     label: 'A · 宋韵宣纸青金工笔风',
-    badge: '宣纸青金丝带 + 非板正横排大字 + 益普索杯全称',
+    badge: '宣纸青金丝带 + 非板正横排大字 + 赛事全称',
     styleId: 'risograph_printmaking',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'teal',
@@ -3441,7 +3209,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-b',
     label: 'B · 钴蓝银灰瑞士数据蓝图现代风',
-    badge: '钴蓝银灰网格 + 雕塑构成艺术字 + 益普索杯全称',
+    badge: '钴蓝银灰网格 + 雕塑构成艺术字 + 赛事全称',
     styleId: 'spatial_diorama',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'blue',
@@ -3450,7 +3218,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-c',
     label: 'C · 丹青朱砂新中式竖排风',
-    badge: '丹青朱砂水墨 + 竖排非板正大字 + 益普索杯全称',
+    badge: '丹青朱砂水墨 + 竖排非板正大字 + 赛事全称',
     styleId: 'risograph_printmaking',
     defaultTitleLayout: 'vertical',
     defaultAccent: 'burgundy',
@@ -3459,7 +3227,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-d',
     label: 'D · 深海靛蓝×琥珀暖光 3D 剪纸灯箱风',
-    badge: '靛蓝琥珀多层剪纸灯箱 + 立体艺术字 + 益普索杯全称',
+    badge: '靛蓝琥珀多层剪纸灯箱 + 立体艺术字 + 赛事全称',
     styleId: 'architectural_papercut',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'blue',
@@ -3468,7 +3236,7 @@ export const COVER_CANDIDATE_PRESETS: readonly CoverCandidatePresetSpec[] = [
   {
     id: 'cover-cand-e',
     label: 'E · 暖阳 35mm 胶片纪实人文大刊风',
-    badge: '暖阳 35mm 胶片纪实人文插画 + 手写艺术字 + 益普索杯全称',
+    badge: '暖阳 35mm 胶片纪实人文插画 + 手写艺术字 + 赛事全称',
     styleId: 'architectural_papercut',
     defaultTitleLayout: 'horizontal',
     defaultAccent: 'burgundy',
@@ -3557,11 +3325,9 @@ export function buildOpenArtDirectionBriefs(params: {
   accent?: NonNullable<EditorContent['accent']>;
   competitionName?: string;
 }): OpenArtDirectionBrief[] {
-  const cleanTopic = params.topic.trim() || '当代社会消费与行为实证调研';
-  const cleanSubtitle = (params.subtitle ?? '').trim() || '多阶段抽样与异质性机制实证研究';
-  const competition = (params.competitionName ?? '').trim() || '“益普索杯”第十七届全国大学生市场调查与分析大赛';
-  const paletteSpec = ZHENGDA_ACCENT_PALETTES[params.accent ?? 'teal'] ?? ZHENGDA_ACCENT_PALETTES.teal;
-
+  const cleanTopic = params.topic.trim() || '调查研究报告';
+  const cleanSubtitle = (params.subtitle ?? '').trim();
+  const competition = params.competitionName?.trim() || DEFAULT_COVER_COMPETITION_NAME;
   return V3_OPEN_COVER_SHOWCASE.map(item => ({
     id: item.id,
     label: item.label,
@@ -3570,10 +3336,9 @@ export function buildOpenArtDirectionBriefs(params: {
     pocketDescription: item.pocketDescription,
     recommendedTypography: item.recommendedTypography,
     prompt: [
-      `A4 竖版学术调研报告封面视觉创作（3:4，出版级三景深结构），研究主题为“${cleanTopic}”，副主题为“${cleanSubtitle}”。`,
-      `美术方向采用${item.directionName}；核心主色调参照 ${paletteSpec.zhName}（${paletteSpec.hex}）与自然纸墨协调层次。`,
-      `构图与阅读留白：${item.pocketDescription}。切忌画面死板空洞或千篇一律的 50/50 切割，确保前景器物隐喻与中景环境叙事丰富饱满，同时为标题“${cleanTopic}”及赛事抬头“${competition}”保留高对比度纯净阅读区域。`,
-      `物理材质真实可见（细微纸肌理/油墨颗粒/自然漫反射），严禁出现乱码伪字、界面进度条、统计数字或二维码。`,
+      coverArtDirection(cleanTopic, cleanSubtitle, [], true),
+      `A4 竖版。选择的美术方向为${item.directionName}；以本课题的具体对象建立近景与远景的尺度关系。`,
+      `为后续叠字保留赛事“${competition}”、题名和队名的安全区。无字底图本身不排字。`,
     ].join('\n'),
   }));
 }
@@ -3621,126 +3386,39 @@ export function buildCoverCandidatePrompt(params: {
   dimensions?: readonly string[];
 }): string {
   const preset = COVER_CANDIDATE_PRESETS.find(p => p.id === params.candidateId) ?? COVER_CANDIDATE_PRESETS[0];
-  const accent = params.accent ?? preset.defaultAccent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
-  const rawMainTitle = cleanCoverHeadingText(params.title, 44) || '社会民生与消费体验专题实证研究';
-  const spec = normalizeCoverTextSpec({
-    title: rawMainTitle,
-    subtitle: cleanCoverHeadingText(sanitizeEmpiricalCoverSubtitle(params.subtitle, rawMainTitle), 48),
-    competitionName: params.competitionName,
-    teamName: params.teamName,
-    titleLayout: params.titleLayout ?? preset.defaultTitleLayout,
-  });
-  const subjectMotif = qualitativeSubjectPhrase(spec.mainTitle, '现代社会治理与消费研究', 32);
-  const cleanDims = (params.dimensions ?? [])
-    .map(d => qualitativeSubjectPhrase(d, '', 14))
-    .filter(Boolean)
-    .slice(0, 4)
-    .join('、') || '多主体协同与实证调查';
-
-  const typoBlock = buildCoverTypographyPrompt({
-    title: spec.mainTitle,
-    subtitle: spec.subtitle,
-    competitionName: spec.competitionName,
-    teamName: spec.teamName,
-    titleLayout: spec.titleLayout,
-    accentHex: palette.zhName,
-    inkMode: params.candidateId === 'cover-cand-d' ? 'light_on_dark' : 'dark_on_light',
-  });
-
-  const zeroMetaRule =
-    '高精中文排版与盲审净版铁律：整幅画面严格且仅精确渲染上述双引号内指定的赛事全称、非板正艺术字主标题、副标题与盲审合规参赛团队！严禁使用死板机械的电脑印刷黑体或印刷宋体做主标题，严禁添加自述文种身份的冗余报告头衔标签，严禁在双引号之外添加任何括号说明或额外小字！严禁在插画区域写任何多余汉字、伪汉字乱码、英文字母、阿拉伯数字、百分比、水印、校徽或个人真实姓名。';
-
-  switch (params.candidateId) {
-    case 'cover-cand-f':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（首选方案 F · 晶透光学玻璃静物微距风，210:297 纵向满版，参考《源头之后》高端静物微距艺术美学）。`,
-          `版式结构（顶部益普索杯第十七届赛事全称 + 上中部高辨识度非板正艺术字主标题配极简金色竖线导引副标题 + 下半幅晶透光学玻璃器物微距静物 + 底部居中细线框盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：高端商业棚拍级晶透光学玻璃与围绕“${subjectMotif}”及“${cleanDims}”提炼的标志性器物微距静物美学，静置于通透玻璃/水晶载体之上，柔和晨光穿过建筑光影与散景投下通透焦散光斑，色调纯净克制、质感晶莹高级（绝非卡通插画）。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-a':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 A · 宣纸青金横排行楷，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯第十七届赛事全称 + 上中部灵动横排行楷毛笔艺术字主标题与青金色带副标题 + 中下部人文淡彩场景 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：暖米白手工宣纸底色肌理搭配松石青瓷绿主调与暖金细节点缀飘逸游丝丝带，铜版细线融合清雅淡彩描绘“${subjectMotif}”与“${cleanDims}”的温暖人文互动场景。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-b':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 B · 钴蓝银灰瑞士数据现代风，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯赛事眉栏 + 雕塑现代构成艺术字主标题配银灰圆角胶囊副标题 + 右下等轴空间微缩构成 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：冷峻高级的学院钴蓝主调与清透银灰白底色现代瑞士设计网格，搭配等轴微缩立体空间呈现“${subjectMotif}”与“${cleanDims}”，理性克制、视觉冲击力强。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-c':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 C · 丹青朱砂新中式竖排书法，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯第十七届全称 + 右侧气韵生动的竖排手写毛笔书法艺术字主标题 + 左侧简洁竖列/胶囊副题与留白 + 下部丹青水墨意境 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：东方新中式宋韵丹青水墨融合人文绛红朱砂印泥点睛色与远山青黛意境，诗意呈现“${subjectMotif}”与“${cleanDims}”的人文温度与书卷张力。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-d':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版图文一体封面（方案 D · 靛蓝琥珀 3D 立体剪纸光影，210:297 纵向满版）。`,
-          `版式结构（顶部益普索杯赛事全称 + 富有立体层次感的暗底暖金非板正艺术字主标题与琥珀暖光副题 + 中下部多层立体剪纸光影场景 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：博物馆级深海靛蓝底色与暖琥珀金细节点缀多层无酸卡纸 3D 剪纸透光浮雕艺术，柔和侧逆光影勾勒“${subjectMotif}”与“${cleanDims}”的温暖层次意象。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-
-    case 'cover-cand-e':
-      return humanizePromptHexColors(
-        [
-          `创作“益普索杯”第十七届全国大学生市场调查与分析大赛国一出版级 A4 竖版全出血封面（方案 E · 暖阳 35mm 胶片纪实摄影大刊风，210:297 纵向满版，参考《孤独经济》《短途露营》全出血暖光实拍纪实大刊美学）。`,
-          `版式结构（顶部益普索杯赛事全称 + 自由手写/错落阶梯大字主标题与大刊副题 + 全出血暖阳 35mm 胶片纪实光影画面 + 底部盲审合规参赛团队署名）：`,
-          typoBlock,
-          `主视觉工艺：全出血温暖午后逆光琥珀色阳光、细腻 35mm 胶片光学颗粒与浅景深纪实生活场景构图，围绕“${subjectMotif}”与“${cleanDims}”定格真实器物或背影特写（避免可识别真人正脸肖像），故事感与人文温度极强。`,
-          zeroMetaRule,
-        ].join('\n'),
-      );
-  }
+  const media: Record<CoverCandidateId,string> = {
+    'cover-cand-f': '光学玻璃静物微距风：取本题实物的表面和轮廓作微距构图，优先保留实物本来的材质，由侧光刻出明暗。',
+    'cover-cand-a': '宣纸套色与铜版细线。在纸纹上用轮廓的轻重和局部叠印呼应主标题。',
+    'cover-cand-b': '瑞士编辑设计与空间构成。把对象的形状、比例和节奏转为干净利落的图形与字面。',
+    'cover-cand-c': '丹青与手绘线条。由本题对象的动作选笔势；主体的轮廓与竖向阅读路径呼应。',
+    'cover-cand-d': '深色底纸雕灯箱：把本题主体拆为有前后关系的剪影，用透光的负形联系字与物。',
+    'cover-cand-e': '35mm 胶片编辑摄影：为本题选择一个具有识别力的瞬间或静物，以光线、距离和字距组织画面。',
+  };
+  return composedCoverPrompt({...params, titleLayout: params.titleLayout ?? preset.defaultTitleLayout}, media[preset.id], preset.id === 'cover-cand-d');
 }
 
 export function buildFrameCandidatePrompt(params: {
   motifId: FrameCandidateMotifId;
   title?: string;
+  ink?: FigureInk;
   accent?: EditorContent['accent'];
 }): string {
   const accent = params.accent ?? 'teal';
-  const palette = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const palette = artPalette(accent, params.ink);
   const cleanTopic = qualitativeSubjectPhrase(params.title ?? '', '学术调查报告', 26);
 
   const motifClause =
     params.motifId === 'botanical_watercolor'
-      ? `方案 A（极细外缘植物细线）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄页边带内，在四角最外缘点缀纤巧清雅的植物叶片细线与暖金色游丝双线（主色${palette.zhName}），角饰紧收在最外角绝不向内侵入，笔触 100% 锐利清晰无白雾虚化`
+      ? `方案 A（极细外缘植物细线）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄页边带内，在四角最外缘点缀纤巧清雅的植物叶片细线与辅色游丝双线（主色${palette.zhName}），角饰紧收在最外角绝不向内侵入，笔触 100% 锐利清晰无白雾虚化`
       : params.motifId === 'geometric_architectural'
-        ? `方案 B（极细学院几何折线）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄外框带内，设计现代学院风精密双轨平行细线与四角微型几何折角节点（主色${palette.zhName}搭配暖金细节点缀细线），线条 100% 锐利闭合无任何边缘羽化虚化`
-        : `方案 C（极细东方双线回纹角花）：严格紧贴距纸张四边最外缘 4%–5.5%（8.5mm–11.5mm）的极窄边带内，布置克制古典双细线外框与四角小巧精致的传统回纹对称折角（主色${palette.zhName}搭配暖金细节点缀极细内线），回字纹笔触 100% 完整锐利无遮罩擦除虚化`;
+        ? `方案 B（极细学院几何折线）：严格紧贴距纸张四边最外缘 4%–6%（8.5mm–12.5mm）的极窄外框带内，设计现代学院风精密双轨平行细线与四角微型几何折角节点（主色${palette.zhName}搭配辅色细线），线条 100% 锐利闭合无任何边缘羽化虚化`
+        : `方案 C（极细东方双线回纹角花）：严格紧贴距纸张四边最外缘 4%–5.5%（8.5mm–11.5mm）的极窄边带内，布置克制古典双细线外框与四角小巧精致的传统回纹对称折角（主色${palette.zhName}搭配辅色极细内线），回字纹笔触 100% 完整锐利无遮罩擦除虚化`;
 
   return humanizePromptHexColors(
     [
       `为学术研究报告“${cleanTopic}”创作一张 A4 竖版（210:297）透明底/纯白底极细外缘装饰页框（Thematic Editorial Page Border Frame）。`,
-      `${motifClause}。`,
-      buildFramePerimeterPromptClause({ accentHex: palette.zhName, topic: cleanTopic }),
+      `${motifClause}。${palette.promptClause}。`,
+      buildFramePerimeterPromptClause({ accentHex: palette.zhName, secondary: describeHexColorForPrompt(palette.secondaryHex), topic: cleanTopic }),
       `零内嵌文字铁律：画面内严禁生成任何中英文文字、数字、页码字符、校徽或水印（zero embedded text, no fake axis ticks, no fake chart numbers, no fake fieldwork photos）。`,
     ].join('\n'),
   );
@@ -3787,7 +3465,7 @@ export interface GeneratedCoverCandidatesResult {
 export async function generateCoverCandidates(
   options: GenerateCoverCandidatesOptions = {},
 ): Promise<GeneratedCoverCandidatesResult> {
-  const rawTitle = (options.title ?? options.content?.title ?? '社会民生与消费体验专题实证研究').trim() || '社会民生与消费体验专题实证研究';
+  const rawTitle = (options.title ?? options.content?.title ?? '').trim() || '调查研究报告';
   const subtitle = sanitizeEmpiricalCoverSubtitle(options.subtitle ?? options.content?.subtitle ?? '', rawTitle);
   const modelId = options.modelId ?? 'gpt-image-2';
   const quality = options.quality ?? 'high';
@@ -3795,9 +3473,9 @@ export async function generateCoverCandidates(
   const cleanDims = stats?.dimensionMeans.map(d => qualitativeSubjectPhrase(d.label, '', 14)).filter(Boolean).slice(0, 4) ?? [];
 
   const candidates = await Promise.all(
-    COVER_CANDIDATE_PRESETS.map(async (preset): Promise<CoverArtCandidateItem> => {
+    COVER_CANDIDATE_PRESETS.map(async (preset, index): Promise<CoverArtCandidateItem> => {
       const candidateLayout = options.titleLayout ?? preset.defaultTitleLayout;
-      const candidateAccent = options.accent ?? preset.defaultAccent;
+      const candidateAccent = options.accent ?? options.content?.accent ?? preset.defaultAccent;
       const prompt = buildCoverCandidatePrompt({
         candidateId: preset.id,
         title: rawTitle,
@@ -3814,7 +3492,7 @@ export async function generateCoverCandidates(
         competitionName: options.competitionName,
         teamName: options.teamName,
         titleLayout: candidateLayout,
-        accent: preset.defaultAccent,
+        accent: candidateAccent,
         style: preset.styleId,
         modelId,
         quality,
@@ -3830,8 +3508,9 @@ export async function generateCoverCandidates(
       const finalCoverRes =
         res.mode === 'deterministic_fallback'
           ? await synthesizeDeterministicCoverArt({
-              title: `${rawTitle}|${preset.id}`,
-              accent: preset.defaultAccent,
+              title: rawTitle,
+              variantIndex: index,
+              accent: candidateAccent,
               style: preset.styleId,
               note: `国奖出版级 A4 封面候选（${preset.label}）`,
             })
@@ -3890,12 +3569,13 @@ async function synthesizeDeterministicMotifFrameArt(params: {
   accent: EditorContent['accent'];
   motifId: FrameCandidateMotifId;
   label: string;
+  ink?: FigureInk;
 }): Promise<FrameImage> {
   const width = 840;
   const height = 1188;
-  const paletteSpec = ZHENGDA_ACCENT_PALETTES[params.accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
+  const paletteSpec = artPalette(params.accent, params.ink);
   const primaryRgb = hexToRgb(paletteSpec.hex);
-  const goldRgb = hexToRgb('#C99A3E');
+  const secondaryRgb = hexToRgb(paletteSpec.secondaryHex);
   const mutedRgb = hexToRgb(paletteSpec.mutedHex);
   const rgba = new Uint8Array(width * height * 4);
   const pxPerMm = width / 210; // 4 px/mm
@@ -3905,11 +3585,11 @@ async function synthesizeDeterministicMotifFrameArt(params: {
     const yTop = Math.round(12 * pxPerMm);
     const yBottom = height - Math.round(12 * pxPerMm);
     fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 4, primaryRgb, 185);
-    fillRectRgba(rgba, width, height, xOuter + 8, yTop + 7, width - xOuter - 8, yTop + 9, goldRgb, 195);
+    fillRectRgba(rgba, width, height, xOuter + 8, yTop + 7, width - xOuter - 8, yTop + 9, secondaryRgb, 195);
     fillRectRgba(rgba, width, height, width - Math.round(24 * pxPerMm), yTop, width - xOuter, yTop + Math.round(18 * pxPerMm), primaryRgb, 95);
     fillRectRgba(rgba, width, height, xOuter, yBottom - Math.round(18 * pxPerMm), Math.round(24 * pxPerMm), yBottom, primaryRgb, 95);
-    fillRectRgba(rgba, width, height, xOuter, yBottom - 3, Math.floor(76 * pxPerMm), yBottom, goldRgb, 165);
-    fillRectRgba(rgba, width, height, Math.ceil(134 * pxPerMm), yBottom - 3, width - xOuter, yBottom, goldRgb, 165);
+    fillRectRgba(rgba, width, height, xOuter, yBottom - 3, Math.floor(76 * pxPerMm), yBottom, secondaryRgb, 165);
+    fillRectRgba(rgba, width, height, Math.ceil(134 * pxPerMm), yBottom - 3, width - xOuter, yBottom, secondaryRgb, 165);
   } else if (params.motifId === 'geometric_architectural') {
     const xOuter = Math.round(14 * pxPerMm);
     const yTop = Math.round(13 * pxPerMm);
@@ -3917,14 +3597,14 @@ async function synthesizeDeterministicMotifFrameArt(params: {
     fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 3, primaryRgb, 230);
     fillRectRgba(rgba, width, height, xOuter, yTop, xOuter + 4, yBottom, primaryRgb, 145);
     fillRectRgba(rgba, width, height, width - xOuter - 4, yTop, width - xOuter, yBottom, primaryRgb, 145);
-    fillRectRgba(rgba, width, height, width - Math.round(26 * pxPerMm), yTop + 5, width - xOuter - 6, yTop + 10, goldRgb, 220);
-    fillRectRgba(rgba, width, height, xOuter + 6, yBottom - 10, Math.round(26 * pxPerMm), yBottom - 5, goldRgb, 220);
+    fillRectRgba(rgba, width, height, width - Math.round(26 * pxPerMm), yTop + 5, width - xOuter - 6, yTop + 10, secondaryRgb, 220);
+    fillRectRgba(rgba, width, height, xOuter + 6, yBottom - 10, Math.round(26 * pxPerMm), yBottom - 5, secondaryRgb, 220);
   } else {
     const xOuter = Math.round(11 * pxPerMm);
     const yTop = Math.round(11 * pxPerMm);
     const yBottom = height - Math.round(11 * pxPerMm);
     fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 2, primaryRgb, 200);
-    fillRectRgba(rgba, width, height, xOuter + 6, yTop + 6, width - xOuter - 6, yTop + 7, goldRgb, 180);
+    fillRectRgba(rgba, width, height, xOuter + 6, yTop + 6, width - xOuter - 6, yTop + 7, secondaryRgb, 180);
     fillRectRgba(rgba, width, height, xOuter, yTop, xOuter + 2, yBottom, mutedRgb, 155);
     fillRectRgba(rgba, width, height, width - xOuter - 2, yTop, width - xOuter, yBottom, mutedRgb, 155);
     fillRectRgba(rgba, width, height, xOuter, yBottom - 2, Math.floor(76 * pxPerMm), yBottom, primaryRgb, 175);
@@ -3948,7 +3628,9 @@ async function synthesizeDeterministicMotifFrameArt(params: {
   }
 
   const pngBytes = await encodePngFromRgba(width, height, rgba, true);
+  const palette = frameDecorationColors(rgba);
   return parseFrameImage({
+    ...(palette ? { palette } : {}),
     schema: 'FrameImage/v1',
     mime: 'image/png',
     data: bytesToBase64(pngBytes),
@@ -3966,6 +3648,7 @@ export async function generateFrameCandidates(
   options: GenerateFrameCandidatesOptions = {},
 ): Promise<GeneratedFrameCandidatesResult> {
   const accent = options.accent ?? options.content?.accent ?? 'teal';
+  const ink = options.content ? figureInk(options.content) : undefined;
   const rawTitle = (options.title ?? options.content?.title ?? '市场调查与统计分析报告').trim();
   const modelId = options.modelId ?? 'gpt-image-2';
   const quality = options.quality ?? 'medium';
@@ -3980,6 +3663,7 @@ export async function generateFrameCandidates(
     FRAME_CANDIDATE_PRESETS.map(async (preset): Promise<FrameArtCandidateItem> => {
       const prompt = buildFrameCandidatePrompt({
         motifId: preset.motifId,
+        ink,
         title: rawTitle,
         accent,
       });
@@ -4037,7 +3721,7 @@ export async function generateFrameCandidates(
       }
 
       const detFrame = await synthesizeDeterministicMotifFrameArt({
-        accent,
+        accent, ink,
         motifId: preset.motifId,
         label: preset.label,
       });

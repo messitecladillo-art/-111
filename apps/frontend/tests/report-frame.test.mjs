@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import JSZip from 'jszip';
-import {createReportFrame,parseReportFrame,frameDefinitionHash,frameCanonical,buildFramePrimitives,approveReportFrame,assertApprovedFrame,frameSVG} from '../lib/report-frame.ts';
-import {createEditorContent,parseEditorContent} from '../lib/editor-model.ts';
+import {reportFramePalette,createReportFrame,parseReportFrame,frameDefinitionHash,frameCanonical,buildFramePrimitives,approveReportFrame,assertApprovedFrame,frameSVG} from '../lib/report-frame.ts';
+import {applyReportFrame,createEditorContent,parseEditorContent} from '../lib/editor-model.ts';
 import {buildDocx} from '../lib/editor-export.ts';
-import {buildLatexSource} from '../lib/latex-report.ts';
+import {buildLatexSource,latexCompileInput} from '../lib/latex-report.ts';
 import {frameTexPreamble} from '../lib/report-frame-export.ts';
 import {CHART_THEMES} from '../lib/chart-theme.ts';
 const parity=JSON.parse(fs.readFileSync(new URL('../../../skill/research-report-frame/tests/fixtures/cross-runtime-parity.json',import.meta.url),'utf8'));
@@ -35,4 +35,18 @@ test('Word background is native fixed geometry and preserves exact body content 
 test('trusted TeX background is outside user body and keeps the original text geometry',async()=>{
  const f=await approveReportFrame(createReportFrame(visualStyle),'automated-test-actor');const input={title:'研究问题',subtitle:'',body:'正文\\par',options:{part:'main',includeCover:false,includeToc:false,firstLineChars:2,numberPages:true}};
  const plain=buildLatexSource(input),framed=buildLatexSource({...input,frame:f});assert.match(framed,/shipout\/background/);assert.equal(framed.split('% BODY START')[1],plain.split('% BODY START')[1]);assert.ok(frameTexPreamble(f).some(s=>s.includes('\\draw')));assert.match(framed,/left=31.8mm,right=31.8mm/);
+});
+
+test('an already approved frame keeps its revision until the cover-coloured candidate is approved',async()=>{
+ const ink={primary:'#9D1A00',secondary:'#C99A3E',opposite:'#A65A3A'};
+ const old=await approveReportFrame(createReportFrame(visualStyle),'test-reviewer');
+ const palette=reportFramePalette(visualStyle,ink);
+ const candidate={...old,status:'vector_draft',review:null,version:old.version+1,palette};
+ await assert.rejects(assertApprovedFrame(candidate));
+ const approved=await approveReportFrame(candidate,'test-reviewer');
+ assert.notEqual(approved.review.definitionSha256,old.review.definitionSha256);
+ const content=applyReportFrame(createEditorContent(),approved);
+ assert.equal(latexCompileInput(content).frame.palette.primary,ink.primary);
+ assert.ok(latexCompileInput(content).visualStyle);
+ assert.equal((await assertApprovedFrame(old)).palette.primary,old.palette.primary);
 });
