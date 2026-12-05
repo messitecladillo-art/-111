@@ -39,9 +39,16 @@ const appendix = (id: string, title: string, keywords: string[], purpose: string
   ({ id, chapter: 'appendix', kind: 'appendix', title, keywords, purpose, moves, needs: [], ...extra });
 
 export const BLUEPRINT: readonly BlueprintNode[] = [
-  { id: 'abstract', chapter: 'abstract', kind: 'abstract', title: '摘要', keywords: ['摘要'], purpose: '用一页讲清为什么调查、怎样调查、发现了什么、建议做什么。',
-    moves: ['背景与核心问题，一两句即可', '调查设计：对象、抽样方式、样本量与有效回收率', '分析方法：按使用顺序列出主要方法', '核心发现三到五条，每条带关键数据', '对策建议，与发现一一对应', '最后另起一行写关键词，五到八个'],
-    needs: [], length: [800, 1800] },
+  { id: 'abstract', chapter: 'abstract', kind: 'abstract', title: '摘要', keywords: ['摘要'], purpose: '以认识变化统领全篇，独立呈现现实剪刀差、抽样与信效度漏斗、方法与效应成对咬合的核心发现及靶向对策闭环。',
+    moves: [
+      '现实背景与微观剪刀差痛点，两句内收束核心问题（文献综述不入摘要）',
+      '多源前哨与抽样质控漏斗：交代抽样方式、有效样本量、回收率与信效度指标',
+      '按认识递进重组三至四条核心发现，将方法职责、有效口径与效应量成对咬合，禁独立报模型菜名',
+      '保留改变决策的群体异质性或反例边界，横截面数据严守统计关联措辞',
+      '靶向对策与前文短板及分群一一对位，写明执行主体、具体动作与止损阈值，禁口号收尾',
+      '末段另起一行写“关键词：”，三到五个核心词，全角分号分隔',
+    ],
+    needs: [], length: [900, 1020] },
 
   chapter('intro', '绪论', ['绪论', '研究项目简介', '项目简介', '研究概述', '引言', '研究背景'], '交代选题缘由与研究框架。'),
   section('intro.background', '研究背景', ['研究背景', '背景'], '从现实情境与决策难题引出研究问题。',

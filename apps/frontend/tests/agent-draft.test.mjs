@@ -185,3 +185,29 @@ test('a fact prints its number as the report does: p below 0.001 as "<0.001", ne
   assert.equal(draftRequest({ nodeId: 'intro.background', held, content: createEditorContent(), design: null, service: { id: 's', revision: 1 }, existingText: '用户自定义模板\u0007'.repeat(3) }).request.existing, '用户自定义模板'.repeat(3));
   assert.deepEqual(route('请起草「摘要」这一节', { room: null, light: illuminate({ design: null, dataset: null, report: null, resultPending: false }), traces: [], results: held, plan: null }), { draft: 'abstract' });
 });
+
+test('abstract draftSection enforces 900-1020 single-page gold range and draftFacts stratifies across all report stages', () => {
+  const sec = draftSection('abstract');
+  assert.deepEqual(sec.length, [900, 1020]);
+  assert.ok(sec.moves.some(m => m.includes('禁独立报模型菜名')));
+  assert.ok(sec.moves.some(m => m.includes('文献综述不入摘要')));
+
+  const manyRows = Array.from({ length: 6 }, (_, i) => [`行${i + 1}`, 10 + i, 20 + i]);
+  const multiStage = {
+    ...held,
+    results: [
+      result('问卷质量筛查', 'quality-control', { rows: manyRows, metrics: [{ label: '有效率 (%)', value: 90.27 }] }),
+      result('样本特征分布', 'frequency', { rows: manyRows, metrics: [{ label: '样本量', value: 668 }] }),
+      result('七区空间交叉', 'crosstab', { rows: manyRows, metrics: [{ label: '卡方', value: 35.69 }] }),
+      result('客群聚类画像', 'cluster', { rows: manyRows, metrics: [{ label: '轮廓系数', value: 0.612 }] }),
+      ...Array.from({ length: 12 }, (_, i) => result(`多元回归分表${i + 1}`, 'regression', { rows: manyRows, metrics: [{ label: 'R²', value: 0.681 }] })),
+    ],
+  };
+  const facts = draftFacts(multiStage, 'abstract');
+  assert.equal(facts.length, 80);
+  assert.ok(facts.every((f, i) => f.id === `F${i + 1}`));
+  assert.ok(facts.some(f => f.text.includes('问卷质量筛查')), 'early data-cleaning stage must not be starved');
+  assert.ok(facts.some(f => f.text.includes('样本特征分布')), 'sample profile stage must appear');
+  assert.ok(facts.some(f => f.text.includes('客群聚类画像')), 'cluster stage must appear');
+  assert.ok(facts.some(f => f.text.includes('多元回归分表12')), 'latest regression stage must appear');
+});

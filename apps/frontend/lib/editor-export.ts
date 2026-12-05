@@ -74,24 +74,25 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     const blank = cited.order.findIndex(unfinishedReference);
     if (blank >= 0) throw Error(`第 ${blank + 1} 条参考文献尚未填写题名，请补全或删除后再导出。`);
   }
-  const { Document, Packer, Paragraph, TextRun, AlignmentType, Footer, Header, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, PageNumber, NumberFormat, SectionType, TableOfContents, StyleLevel } = await import("docx");
+  const { Document, Packer, Paragraph, TextRun, AlignmentType, Footer, Header, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, PageNumber, NumberFormat, SectionType, TableOfContents, StyleLevel, TabStopType, LeaderType } = await import("docx");
   const {default:JSZip}=await import('jszip');
   // Chinese in 宋体 / 黑体; Latin letters and numbers in Times New Roman, as competition templates set them.
   const font=(eastAsia:string)=>({ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia,cs:'Times New Roman',hint:'eastAsia'});
   const bodyRun={font:font('宋体'),size:24,sizeComplexScript:24,color:'000000'};
+  const compactRun={...bodyRun,size:21,sizeComplexScript:21};
   const smallRun={...bodyRun,size:18,sizeComplexScript:18};
   const headingRun=(level:number)=>({font:font(level<=2?'黑体':'宋体'),size:level===1?30:level===2?28:24,sizeComplexScript:level===1?30:level===2?28:24,bold:level===1,color:'000000'});
-  const bodyParagraph={spacing:{before:120,after:0,line:300},indent:{firstLineChars:options.firstLineChars*100},widowControl:true};
+  const bodyParagraph={alignment:AlignmentType.BOTH,spacing:{before:120,after:0,line:300},indent:{firstLineChars:options.firstLineChars*100},widowControl:true};
   const flush={indent:{firstLine:0,firstLineChars:0}};
   const styles=[
     {id:'Normal',name:'Normal',run:bodyRun,paragraph:bodyParagraph},
     {id:'Title',name:'Title',basedOn:'Normal',next:'Normal',run:{...bodyRun,size:32,sizeComplexScript:32,bold:true},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:240,beforeAutoSpacing:true,afterAutoSpacing:true},...flush,keepNext:true}},
-    ...[1,2,3,4,5].map(level=>({id:`Heading${level}`,name:`heading ${level}`,basedOn:'Normal',next:'Normal',quickFormat:true,run:headingRun(level),paragraph:{...(level===1?{alignment:AlignmentType.CENTER}:{}),spacing:{line:300,before:120,after:0},...flush,keepNext:true,keepLines:true,outlineLevel:level-1}})),
+    ...[1,2,3,4,5].map(level=>({id:`Heading${level}`,name:`heading ${level}`,basedOn:'Normal',next:'Normal',quickFormat:true,run:headingRun(level),paragraph:{alignment:level===1?AlignmentType.CENTER:AlignmentType.LEFT,spacing:{line:300,before:120,after:0},...flush,keepNext:true,keepLines:true,outlineLevel:level-1}})),
     {id:'ReportSpecialHeading',name:'摘要与参考文献名称',basedOn:'Normal',next:'Normal',run:{...bodyRun,font:font('黑体'),size:28,sizeComplexScript:28},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:120,after:0},...flush,keepNext:true}},
     {id:'ReportReference',name:'参考文献正文',basedOn:'Normal',run:bodyRun,paragraph:{...bodyParagraph,...flush}},
-    // Numbered entries hang: "[1]" at the margin, the entry and its wrapped lines aligned one centimetre in.
-    {id:'ReportReferenceItem',name:'参考文献条目',basedOn:'ReportReference',run:bodyRun,paragraph:{spacing:{line:300,before:0,after:0},indent:{left:567,hanging:567,firstLine:0,firstLineChars:0}}},
-    {id:'ReportCaption',name:'图表题',basedOn:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:120,after:0},...flush,keepNext:true}},
+    // Numbered entries hang: "[1]" at the margin, compact 10.5pt single-spaced so 12-15 entries stay strictly on one page.
+    {id:'ReportReferenceItem',name:'参考文献条目',basedOn:'ReportReference',run:compactRun,paragraph:{alignment:AlignmentType.BOTH,spacing:{line:240,before:0,after:20},indent:{left:567,hanging:567,firstLine:0,firstLineChars:0},keepLines:true}},
+    {id:'ReportCaption',name:'图表题',basedOn:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:120,after:0},...flush}},
     // Figure captions sit below the figure and table captions above the table; the names drive the lists of figures and tables.
     {id:'ReportFigureCaption',name:'图题',basedOn:'ReportCaption',next:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:60,after:120},...flush}},
     {id:'ReportTableCaption',name:'表题',basedOn:'ReportCaption',next:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:240,after:60},...flush,keepNext:true}},
@@ -102,7 +103,7 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     {id:'ReportEquation',name:'公式',basedOn:'Normal',run:bodyRun,paragraph:{spacing:{line:240,before:60,after:60},...flush}},
     {id:'ReportCoverTitle',name:'封面标题',basedOn:'Normal',next:'ReportCoverSubtitle',run:{...bodyRun,font:font('黑体'),size:44,sizeComplexScript:44,bold:true},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:400,before:4200,after:360},...flush}},
     {id:'ReportCoverSubtitle',name:'封面副标题',basedOn:'Normal',run:{...bodyRun,size:28,sizeComplexScript:28},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:360,before:120,after:0},...flush}},
-    ...[1,2,3].map(level=>({id:`TOC${level}`,name:`toc ${level}`,basedOn:'Normal',run:bodyRun,paragraph:{spacing:{line:300,before:0,after:0},indent:{left:(level-1)*240,firstLine:0,firstLineChars:0}}})),
+    ...[1,2,3].map(level=>({id:`TOC${level}`,name:`toc ${level}`,basedOn:'Normal',run:compactRun,paragraph:{alignment:AlignmentType.LEFT,tabStops:[{type:TabStopType.RIGHT,position:8300,leader:LeaderType.DOT}],spacing:{line:276,before:20,after:20},indent:{left:(level-1)*210,firstLine:0,firstLineChars:0}}})),
   ];
   const page={size:{width:11906,height:16838},margin:{top:1440,bottom:1440,left:1803,right:1803,header:720,footer:720,gutter:0}};
   const sections:ConstructorParameters<typeof Document>[0]['sections'][number][]=[];
@@ -220,7 +221,8 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
   // Word's half-line spacing is a line-relative measure, not an approximation in points.
   // docx exposes twips but not beforeLines, so set this exact OOXML attribute after packing.
   const archive=await JSZip.loadAsync(await Packer.toArrayBuffer(doc));
-  if(content.reportFrame)await addFrameToWord(archive,content.reportFrame,sectionKinds);
+  // Never stack VML reportFrame on top of a raster frameImage header.
+  if(content.reportFrame&&!content.frameImage)await addFrameToWord(archive,content.reportFrame,sectionKinds);
   const rawSettingsXml=await archive.file('word/settings.xml')?.async('string');
   if(rawSettingsXml){
     let settingsXml=/<w:updateFields\b/.test(rawSettingsXml)

@@ -845,3 +845,12 @@ def test_all_four_http_endpoints_require_a_session_without_connecting_to_databas
         for path in ("/api/agent/report-sections/", "/api/agent/report-runs/"):
             response = client.get(path + str(uuid4()))
             assert response.status_code == 401 and response.json()["error"]["code"] == "session_required"
+
+
+def test_wave53_abstract_section_prompt_enforces_delta_of_understanding_and_anti_method_menu():
+    prompt = report.section_prompt(request(nodeId="abstract", wave=2, purpose="draft"))
+    assert "Delta of Understanding" in prompt
+    assert "严禁独立成段报模型菜名" in prompt
+    assert "文献综述零入摘要" in prompt
+    assert "85%–93%" in prompt
+    assert "920–1,030" in prompt and "四段式五步高密结构" in prompt and "关键词：" in prompt

@@ -486,6 +486,17 @@ export function parseMarkdownFlowSegments(rawLines:readonly string[]):MarkdownFl
  return out;
 }
 
+function estTableVisualLines(rows:readonly (readonly unknown[])[],widths:readonly number[],fontHalfPt:number,hMarginTwips:number){
+ const emTwips=Math.max(140,fontHalfPt*10);
+ const budgets=widths.map(w=>Math.max(2,Math.floor(Math.max(240,w-hMarginTwips)/emTwips)));
+ return rows.reduce((total,row)=>total+Math.max(1,...row.map((cell,col)=>{
+  const txt=String(cell??'').trim();
+  if(!txt)return 1;
+  const cjkUnits=Array.from(txt).reduce((sum,ch)=>sum+(/[\u3000-\uffff]/u.test(ch)?1:.55),0);
+  return Math.max(1,Math.ceil(cjkUnits/(budgets[col]??6)));
+ })),0);
+}
+
 export async function buildMarkdownBooktabsWordTable(
  seg:Extract<MarkdownFlowSegment,{kind:'table'}>,
  ctx:WordContext,
@@ -515,7 +526,8 @@ export async function buildMarkdownBooktabsWordTable(
  const rule=(sz:number)=>({style:BorderStyle.SINGLE,size:sz,color:'000000'});
 
  const allRows=[seg.headers,...seg.rows];
- const small=allRows.length<=16;
+ const estVisualLines=estTableVisualLines(allRows,widths,wideTable?18:21,cellMargins.left+cellMargins.right);
+ const small=allRows.length<=5&&estVisualLines<=8;
  const wordRows=await Promise.all(allRows.map(async(row,rowIdx)=>{
   const isHeader=rowIdx===0;
   const isLast=rowIdx===allRows.length-1;
@@ -685,11 +697,13 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
    const cellRunBase=wideTable?{size:18,sizeComplexScript:18}:{};
    out.push(new Paragraph({style:'ReportTableCaption',keepNext:true,keepLines:true,children:await captionRuns(rawCaption,ctx)}));
    const all=[table.headers,...table.rows];
-   // Short tables stay on one page with their notes; long ones may break, with the header row repeated.
-   const small=all.length<=16,follows=noted||!!table.note;
+   // Only compact tables (<=5 rows and <=8 visual lines) glue all rows together; taller tables split cleanly with repeated <w:tblHeader/>.
+   const estVisualLines=estTableVisualLines(all,widths,wideTable?18:21,cellMargins.left+cellMargins.right);
+   const small=all.length<=5&&estVisualLines<=8,follows=noted||!!table.note;
    // A parent unit repeated on its children's rows (a sampling frame) is one vertically merged cell; covered cells stay empty.
    const spans=figure?null:tableSpans(r,table),span=(i:number,col:number)=>i===0||!spans?1:spans[i-1][col];
-   const rows=all.map((row,i)=>new TableRow({tableHeader:i===0,cantSplit:true,children:row.map((cell,col)=>new TableCell({width:{size:widths[col],type:WidthType.DXA},margins:cellMargins,verticalAlign:VerticalAlign.CENTER,...(span(i,col)===0?{verticalMerge:VerticalMergeType.CONTINUE}:span(i,col)>1?{verticalMerge:VerticalMergeType.RESTART}:{}),borders:{top:i===0?rule(12):none,bottom:i===0?rule(6):i===all.length-1?rule(12):none,left:none,right:none},children:[new Paragraph({style:'ReportTableText',alignment:i>0&&proseCol[col]?AlignmentType.LEFT:AlignmentType.CENTER,keepNext:small?i<all.length-1||follows:i===0,keepLines:true,children:span(i,col)===0?[]:textRuns(TextRun,normalizeAcademicPunctuation(String(cell)),{...cellRunBase,bold:i===0})})]}))}));
+   const rowMergesDown=(i:number)=>i+1<all.length&&all[i].some((_,col)=>span(i+1,col)===0);
+   const rows=all.map((row,i)=>new TableRow({tableHeader:i===0,cantSplit:true,children:row.map((cell,col)=>new TableCell({width:{size:widths[col],type:WidthType.DXA},margins:cellMargins,verticalAlign:VerticalAlign.CENTER,...(span(i,col)===0?{verticalMerge:VerticalMergeType.CONTINUE}:span(i,col)>1?{verticalMerge:VerticalMergeType.RESTART}:{}),borders:{top:i===0?rule(12):none,bottom:i===0?rule(6):i===all.length-1?rule(12):none,left:none,right:none},children:[new Paragraph({style:'ReportTableText',alignment:i>0&&proseCol[col]?AlignmentType.LEFT:AlignmentType.CENTER,keepNext:small?i<all.length-1||follows:i===0||rowMergesDown(i),keepLines:true,children:span(i,col)===0?[]:textRuns(TextRun,normalizeAcademicPunctuation(String(cell)),{...cellRunBase,bold:i===0})})]}))}));
    out.push(new Table({width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},columnWidths:widths,margins:cellMargins,rows,borders:{top:none,bottom:none,left:none,right:none,insideHorizontal:none,insideVertical:none}}));
    if(table.note)out.push(new Paragraph({style:'ReportSource',keepNext:noted,children:await captionRuns(table.note,ctx)}));
   }

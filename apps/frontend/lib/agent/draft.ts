@@ -74,22 +74,78 @@ function cellValue(header: string, cell: unknown): string | null {
   return Number.isFinite(n) ? `${factNumber(header, n)}${share ? '%' : ''}` : null;
 }
 
+const ABSTRACT_STAGE_ORDER = [
+  'secondary', 'design', 'data', 'sample', 'compare', 'demand', 'drivers', 'segments', 'diagnosis', 'plan',
+] as const;
+
+/**
+ * For the abstract, stratify registered results round-robin across study stages (newest first within each stage)
+ * so early sampling/QC facts and late driver/segment/plan facts all appear inside MAX_FACTS.
+ */
+function orderResultsForAbstract(results: readonly ResultSnapshot[]): ResultSnapshot[] {
+  const buckets = new Map<string, ResultSnapshot[]>();
+  for (const r of [...results].reverse()) {
+    const stage = suggestedNode(r).split('.')[0] || 'other';
+    const list = buckets.get(stage);
+    if (list) list.push(r);
+    else buckets.set(stage, [r]);
+  }
+  const keys = [
+    ...ABSTRACT_STAGE_ORDER.filter(stage => buckets.has(stage)),
+    ...[...buckets.keys()].filter(stage => !(ABSTRACT_STAGE_ORDER as readonly string[]).includes(stage)),
+  ];
+  const ordered: ResultSnapshot[] = [];
+  let added = true;
+  for (let round = 0; added; round++) {
+    added = false;
+    for (const key of keys) {
+      const item = buckets.get(key)?.[round];
+      if (item) {
+        ordered.push(item);
+        added = true;
+      }
+    }
+  }
+  return ordered;
+}
+
+function addResultHeadlineFacts(r: ResultSnapshot, title: string, add: (text: string, value: string) => void) {
+  if (!isFrame(r)) add(`「${title}」：${methodName(r)}，有效样本 ${r.n}（共 ${r.total}）${r.classification === 'simulated' ? '，教学模拟数据' : ''}`, String(r.n));
+  for (const m of r.metrics.slice(0, 4)) if (m.value !== null && Number.isFinite(m.value)) {
+    const share = /[%％]/u.test(m.label), name = m.label.replace(/\s*[（(]\s*[%％]\s*[)）]/gu, '').trim(), value = `${factNumber(m.label, m.value)}${share ? '%' : ''}`;
+    add(`「${title}」的${name}为 ${value}`, value);
+  }
+}
+
 /**
  * The facts a draft may cite: for each registered result, its method and effective sample, its statistics and the
  * numbers of its first rows; for each sampling frame, its planned sample. Results that belong in this section come
- * first, so a long project still gives the section its own numbers.
+ * first, so a long project still gives the section its own numbers; for the abstract, results are stratified across
+ * the whole report ladder so no stage is starved of headline slots.
  */
 export function draftFacts(held: NonNullable<ResultsView>, nodeId: string): Fact[] {
-  const ordered = [...held.results].reverse().sort((a, b) => Number(suggestedNode(b) === nodeId) - Number(suggestedNode(a) === nodeId));
   const facts: Omit<Fact, 'id'>[] = [];
   const add = (text: string, value: string) => { if (facts.length < MAX_FACTS) facts.push({ text: clip(tidy(text), 160), value }); };
+  if (nodeId === 'abstract') {
+    const ordered = orderResultsForAbstract(held.results);
+    for (const r of ordered) {
+      const title = clip(r.title, 40);
+      addResultHeadlineFacts(r, title, add);
+      if (!isFrame(r)) for (const row of r.rows.slice(0, 2)) rowFacts(r, row, title, add);
+    }
+    for (const r of ordered) {
+      if (facts.length >= MAX_FACTS) break;
+      if (!isFrame(r)) {
+        const title = clip(r.title, 40);
+        for (const row of r.rows.slice(2, 6)) rowFacts(r, row, title, add);
+      }
+    }
+    return facts.map((f, i) => ({ id: `F${i + 1}`, ...f }));
+  }
+  const ordered = [...held.results].reverse().sort((a, b) => Number(suggestedNode(b) === nodeId) - Number(suggestedNode(a) === nodeId));
   for (const r of ordered) {
     const title = clip(r.title, 40);
-    if (!isFrame(r)) add(`「${title}」：${methodName(r)}，有效样本 ${r.n}（共 ${r.total}）${r.classification === 'simulated' ? '，教学模拟数据' : ''}`, String(r.n));
-    for (const m of r.metrics.slice(0, 4)) if (m.value !== null && Number.isFinite(m.value)) {
-      const share = /[%％]/u.test(m.label), name = m.label.replace(/\s*[（(]\s*[%％]\s*[)）]/gu, '').trim(), value = `${factNumber(m.label, m.value)}${share ? '%' : ''}`;
-      add(`「${title}」的${name}为 ${value}`, value);
-    }
+    addResultHeadlineFacts(r, title, add);
     if (!isFrame(r)) for (const row of r.rows.slice(0, 6)) rowFacts(r, row, title, add);
   }
   return facts.map((f, i) => ({ id: `F${i + 1}`, ...f }));

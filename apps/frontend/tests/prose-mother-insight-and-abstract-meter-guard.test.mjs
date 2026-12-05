@@ -1443,3 +1443,19 @@ test('CI-FE-35.50 Advisors.tsx preserves classic 6-advisor bench toggle and 对�
   assert.deepEqual(hiredChanges[0], []);
   screen.unmount();
 });
+
+test('CI-FE-35.51 auditAbstractGoldZone flags standalone method-menu laundry lists and computes single-page occupancy %', () => {
+  const cleanGold = makeGoldAbstractWithLength(955, 11);
+  const cleanRes = auditAbstractGoldZone(cleanGold);
+  assert.equal(cleanRes.hasStandaloneMethodMenu, false);
+  assert.ok(cleanRes.estimatedPageOccupancyPct >= 85 && cleanRes.estimatedPageOccupancyPct <= 93);
+  assert.equal(cleanRes.score, 100);
+
+  const menuDraft =
+    '在研究方法上，本研究综合运用描述性统计、交叉列联、K-means聚类、多元线性回归与结构方程模型等方法开展系统研究。\n' +
+    cleanGold;
+  const menuRes = auditAbstractGoldZone(menuDraft);
+  assert.equal(menuRes.hasStandaloneMethodMenu, true);
+  assert.ok(menuRes.issues.some((i) => i.code === 'abstract_method_menu_split' && i.level === 'warning'));
+  assert.ok(menuRes.score < cleanRes.score);
+});

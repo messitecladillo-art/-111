@@ -45,7 +45,8 @@ export type AbstractGoldZoneIssue = {
     | 'abstract_unpaired_asterisk'
     | 'abstract_missing_five_steps'
     | 'abstract_keyword_format_or_count'
-    | 'abstract_slogan_ending';
+    | 'abstract_slogan_ending'
+    | 'abstract_method_menu_split';
   level: 'blocker' | 'warning';
   message: string;
   suggestion: string;
@@ -71,6 +72,8 @@ export type AbstractGoldZoneResult = {
   keywordDelimiterClean: boolean;
   keywordInTargetRange: boolean;
   hasSloganEnding: boolean;
+  hasStandaloneMethodMenu: boolean;
+  estimatedPageOccupancyPct: number;
   score: number;
   status: AuditStatus;
   issues: AbstractGoldZoneIssue[];
@@ -154,6 +157,31 @@ export type ProseMotherInsightSuiteResult = {
 const TEMPLATE_HINT_LINE_RE = /^(?:摘要写作提示|写作提示\u3011?)$/u;
 const SLOGAN_ENDING_RE =
   /(?:借时代春风|绘就[^。！？\n]{0,12}蓝图|谱写[^。！？\n]{0,12}新篇章|共创[^。！？\n]{0,12}未来|焕发勃勃生机|让我们携手|贡献青春力量|迈向更加辉煌)[。！？!\s]*$/u;
+
+const METHOD_MENU_LEAD_RE =
+  /(?:综合运用|依次采用|先后采用|先后运用|综合采用|主要采用|依次运用|借助[^。！？\n]{0,20}等(?:多种)?(?:统计|分析|计量)?方法|结合[^。！？\n]{0,48}等(?:多种)?(?:统计|分析|计量)?方法)/u;
+const METHOD_MENU_TERM_RE =
+  /(?:描述性统计|交叉列联|列联表|卡方检验|相关分析|多元线性回归|多元回归|线性回归|Logistic\s*回归|逻辑回归|结构方程|SEM|K-?means|聚类分析|探索性因子|因子分析|主成分分析|PCA|IPA|KANO|QFD|夏普利|Shapley|PSM|SPSS|Stata|Python|LDA|SnowNLP|XGBoost|随机森林|AHP|TOPSIS)/giu;
+const METHOD_MENU_FINDING_SIGNAL_RE =
+  /(?:\d|%|％|=|表明|显示|揭示|证实|呈现|高于|低于|显著|占|达|居首|提升|下降|差异|未达|不显著)/u;
+
+function detectStandaloneMethodMenu(preKw: string): boolean {
+  const stripped = stripInlineBold(preKw);
+  const sentences = stripped
+    .split(/[。！？\r\n]+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const sent of sentences) {
+    if (!METHOD_MENU_LEAD_RE.test(sent)) continue;
+    const distinctMethods = new Set(
+      Array.from(sent.matchAll(METHOD_MENU_TERM_RE), (m) => m[0].toLowerCase()),
+    );
+    if (distinctMethods.size >= 4 && !METHOD_MENU_FINDING_SIGNAL_RE.test(sent)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const NON_BODY_TITLE_RE = /^(?:封面|目录|参考文献|致谢)/u;
 const APPENDIX_SECTION_RE = /(?:^s-appendix|^appendix|附录)/iu;
@@ -326,6 +354,11 @@ export function auditAbstractGoldZone(
     !unpairedAsterisk;
 
   const hasSloganEnding = SLOGAN_ENDING_RE.test(preKw.trim());
+  const hasStandaloneMethodMenu = detectStandaloneMethodMenu(preKw);
+  const estimatedPageOccupancyPct =
+    readableChars === 0
+      ? 0
+      : Math.min(160, Math.max(0, Math.round((14 + readableChars * 0.077) * 10) / 10));
   const fiveSteps: AbstractFiveStepCheck = {
     step1Tension: /(?:针对|围绕|背景|张力|痛点|矛盾|落差|困境|瓶颈|参差|不足|需求)/u.test(preKw),
     step2SamplingQc:
@@ -428,6 +461,16 @@ export function auditAbstractGoldZone(
     });
   }
 
+  if (zone !== 'missing' && hasStandaloneMethodMenu) {
+    issues.push({
+      code: 'abstract_method_menu_split',
+      level: 'warning',
+      message: '摘要存在脱离实证发现、单独罗列多项统计模型或软件名称的“报菜名”句式。',
+      suggestion:
+        '按认识递进将方法职责、有效分母口径与核心效应量（及反例边界）成对咬合，删除独立模型清单句。',
+    });
+  }
+
   if (zone !== 'missing' && !keywordInTargetRange) {
     issues.push({
       code: 'abstract_keyword_format_or_count',
@@ -453,6 +496,7 @@ export function auditAbstractGoldZone(
   score -= (5 - passedStepCount) * 6;
   if (!keywordInTargetRange) score -= 10;
   if (hasSloganEnding) score -= 10;
+  if (hasStandaloneMethodMenu) score -= 8;
   score = Math.max(0, Math.min(100, score));
 
   const hasBlocker = issues.some((i) => i.level === 'blocker');
@@ -482,6 +526,8 @@ export function auditAbstractGoldZone(
     keywordDelimiterClean,
     keywordInTargetRange,
     hasSloganEnding,
+    hasStandaloneMethodMenu,
+    estimatedPageOccupancyPct,
     score,
     status,
     issues,

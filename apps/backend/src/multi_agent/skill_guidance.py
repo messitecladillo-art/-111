@@ -710,7 +710,9 @@ def section_grand_finals_guidance(node_id: str) -> str:
         return " ".join(matched)
     if key == "abstract":
         return (
-            "摘要单页锁死 900–1,020 字并内嵌 10–14 处 **概念加粗扫视锚点**；若正文含事后分层加权、Bootstrap 5000 次中介分解、均值中心化调节简单斜率、亚组森林图、多期队列 DID、多模型交叉验证同台对比或 KANO/联合分析 WTP/fsQCA/PSM 特种模型，须在摘要第 2 至 3 步精炼点出 Deff_w、间接效应区间、简单斜率、p_interaction、AUC、Better-Worse、WTP、组态路径一致性或匹配后 |SMD| < 0.10 关键参数。"
+            "摘要单页锁死 900–1,020 字（版心底边占空比 85%–93%，禁落 1,051–1,450 字跨页死区）并内嵌 10–14 处 **概念加粗扫视锚点**，末行输出 3–5 个全角分号分隔核心关键词；"
+            "须以认识变化（Delta of Understanding）跨章重组，文献综述零入摘要，将方法职责、有效分母口径、核心效应参数与反例边界成对咬合，严禁独立成段罗列模型菜名；"
+            "若正文含事后分层加权、Bootstrap 5000 次中介分解、均值中心化调节简单斜率、亚组森林图、多期队列 DID、多模型交叉验证同台对比或 KANO/联合分析 WTP/fsQCA/PSM 特种模型，须在摘要第 2 至 3 步精炼点出 Deff_w、间接效应区间、简单斜率、p_interaction、AUC、Better-Worse、WTP、组态路径一致性或匹配后 |SMD| < 0.10 关键参数。"
         )
     if key.startswith(("intro.", "secondary.", "design.")):
         return (

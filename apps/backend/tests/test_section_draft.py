@@ -134,3 +134,28 @@ def test_optional_competition_name_and_action_phrasing():
     for bad_comp in (123, "x" * 121, "bad\x00name"):
         with pytest.raises(ApiError):
             draft.request_input(request(project={**request()["project"], "competitionName": bad_comp}))
+
+
+def test_wave53_abstract_contract_budget_and_keyword_retention():
+    outline = [{"title": "三、调查数据处理及检验", "excerpt": "有效回收样本通过信效度检验。"},
+               {"title": "五、实证回归分析", "excerpt": "核销便利与跨区转化显著正向关联。"}]
+    data = request(
+        section={**request()["section"], "node": "abstract", "title": "摘要", "length": [900, 1020]},
+        facts=[{"id": f"F{i + 1}", "text": "长" * 140} for i in range(55)],
+        existing="长" * 1800,
+        outline=outline,
+    )
+    assert draft.request_input(data) == data
+    prompt = draft.draft_prompt(data)
+    assert "摘要专项契约" in prompt and "Delta of Understanding" in prompt
+    assert "900 到 1,020 字" in prompt and "严禁独立成段报模型菜名" in prompt
+    assert "严禁出现任何阿拉伯数字" in prompt and "具体抓手" not in prompt
+    assert draft.encoded_size(prompt) <= draft.PROMPT_BYTES
+
+    raw = json.dumps({"paragraphs": [
+        {"text": "针对供需剪刀差，本研究聚焦核心转化断点，有效样本为{F1}。"},
+        {"text": "关键词：武汉马拉松；票根经济；空间分流；结构方程模型"},
+    ]}, ensure_ascii=False)
+    parsed = draft.parse_draft(raw, {"F1"})
+    assert parsed["droppedParagraphs"] == 0 and len(parsed["paragraphs"]) == 2
+    assert parsed["paragraphs"][1]["text"].startswith("关键词：")

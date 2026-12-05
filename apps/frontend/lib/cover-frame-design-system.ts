@@ -350,7 +350,7 @@ export const COVER_FRAME_FAMILIES: Readonly<Record<CoverFrameFamilyId, CoverFram
     subtitle: '外粗内细双文武线 · 江南轩窗回折角花 · 宣纸暖白底衬',
     domainHint: '民生公共服务、社区养老助餐、老龄福祉与基层治理',
     frameTheme: 'finance-grid',
-    defaultLayout: 'open',
+    defaultLayout: 'corners',
     cornerMotif: 'jiangnan_fret',
     headerStyle: 'double_xuan_rule',
     markerGlyph: 'celadon_circle',
@@ -388,7 +388,7 @@ export const COVER_FRAME_FAMILIES: Readonly<Record<CoverFrameFamilyId, CoverFram
     subtitle: '赛道流线圆弧双轨线 · 拱桥水纹节律点 · 晨雾浅蓝灰底衬',
     domainHint: '城市马拉松赛事、文体旅融合消费、高铁圈空间溢出与商业零售',
     frameTheme: 'sports-track',
-    defaultLayout: 'open',
+    defaultLayout: 'corners',
     cornerMotif: 'track_arc_ribbon',
     headerStyle: 'dual_track_ribbon',
     markerGlyph: 'track_capsule',
@@ -574,7 +574,7 @@ function createDraftReportFrame(
     layout: options.layout ?? family.defaultLayout,
     paper: { widthMm: 210, heightMm: 297 },
     marginsMm: { top: 25.4, right: 31.8, bottom: 25.4, left: 31.8 },
-    guardMm: 3,
+    guardMm: 5.5,
     trimGuardMm: 3,
     protectedAreas: [
       { id: 'page-number', kind: 'page_number', xMm: 84, yMm: 280, widthMm: 42, heightMm: 10 },
@@ -586,10 +586,10 @@ function createDraftReportFrame(
       secondary: figurePalette.secondary,
       accent: figurePalette.opposite,
     },
-    lineWidthPt: options.lineWidthPt ?? 0.85,
-    cornerSizeMm: options.cornerSizeMm ?? 12,
-    density: options.density ?? 0.4,
-    strength: options.strength ?? 0.72,
+    lineWidthPt: options.lineWidthPt ?? 0.65,
+    cornerSizeMm: options.cornerSizeMm ?? 8,
+    density: options.density ?? 0.35,
+    strength: options.strength ?? 0.55,
     appliesTo: options.appliesTo ?? ['body', 'appendix'],
     sourceConcept: null,
     review: null,
@@ -797,12 +797,12 @@ export function renderMatchedPageFrameSvg(
     return `<polyline id="frame-prim-${idx}" points="${pts}" stroke="${strokeRgb}" fill="none" stroke-width="${sw}" opacity="${op}" stroke-linecap="round" stroke-linejoin="round"/>`;
   });
 
-  // Outer-margin bespoke motif layer strictly in safe margin zone outside body-guard & page-number
+  // Outer-margin bespoke motif layer strictly in outer perimeter clear of Word margins & crop marks
   const motifParts: string[] = [];
-  const outerLeft = 14.5;
-  const outerRight = w - 14.5;
-  const outerTop = 13.8;
-  const outerBottom = h - 13.8;
+  const outerLeft = 12.5;
+  const outerRight = w - 12.5;
+  const outerTop = 12.0;
+  const outerBottom = h - 12.0;
 
   if (theme.cornerMotif === 'jiangnan_fret') {
     // Song Wen-Wu double rule in top header margin (y = 13.8 & 15.0, strictly < body-guard 22.4)
