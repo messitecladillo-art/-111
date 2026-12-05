@@ -38,12 +38,12 @@
 .scrollHint > span { color: #f4b942; font-size: 13px; line-height: 1; }
 
 .sceneRail { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 0 13px; border-top: 1px solid rgba(231, 238, 243, .11); border-bottom: 1px solid rgba(231, 238, 243, .08); background: linear-gradient(180deg, #0d2031, #0a1928); }
-.sceneRail button { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 52px; padding: 10px 7px; border: 0; border-radius: 0; background: transparent; color: #a5b7c5; font: inherit; font-size: 13px; line-height: 1.3; white-space: nowrap; cursor: pointer; transition: color 180ms ease, background 180ms ease; }
-.sceneRail button::after { content: ''; position: absolute; right: 17%; bottom: -1px; left: 17%; height: 2px; background: #f4b942; opacity: 0; transform: scaleX(.3); transition: opacity 200ms ease, transform 250ms ease; }
+.sceneRail button { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 52px; padding: 10px 7px; border: 0; border-radius: 0; background: transparent; color: #a5b7c5; font: inherit; font-size: 13px; line-height: 1.3; white-space: nowrap; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive); }
+.sceneRail button::after { content: ''; position: absolute; right: 17%; bottom: -1px; left: 17%; height: 2px; background: #f4b942; opacity: 0; transform: scaleX(.3); transition: opacity var(--motion-base) var(--ease-arrive), transform var(--motion-base) var(--ease-arrive); }
 .sceneRail button[data-active=true] { color: #f7f4ed; background: linear-gradient(180deg, rgba(244, 185, 66, .055), rgba(244, 185, 66, .015)); }
 .sceneRail button[data-active=true]::after { opacity: 1; transform: scaleX(1); }
 .sceneRail button:focus-visible { z-index: 1; outline: 2px solid #00b3a4; outline-offset: -4px; border-radius: 4px; }
-.sceneNumber { color: #8097a9; font: 10px var(--mono, monospace); font-variant-numeric: tabular-nums; transition: color 180ms ease; }
+.sceneNumber { color: #8097a9; font: 10px var(--mono, monospace); font-variant-numeric: tabular-nums; transition: color var(--motion-fast) var(--ease-arrive); }
 .sceneRail button[data-active=true] .sceneNumber { color: #f4b942; }
 
 .caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 7px 12px; min-height: 52px; padding: 12px 18px; background: #0a1522; color: #b8c7d3; }

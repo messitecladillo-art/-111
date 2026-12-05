@@ -25,7 +25,7 @@
 .skip:focus{transform:none}
 
 /* Reveal once on scroll; without scripts everything stays visible. */
-.landing [data-reveal]{transition:opacity 1s var(--ease),transform 1s var(--ease),filter 1s var(--ease);transition-delay:calc(var(--i,0) * 90ms)}
+.landing [data-reveal]{transition:opacity 1s var(--ease), transform 1s var(--ease), filter 1s var(--ease);transition-delay:calc(var(--i,0) * 90ms)}
 .landing[data-reveal=on] [data-reveal]:not([data-seen=true]){opacity:0;transform:translateY(40px);filter:blur(6px)}
 .landing[data-motion=off] *,.landing[data-motion=off] *::before,.landing[data-motion=off] *::after{animation-play-state:paused!important;transition:none!important}
 .landing [data-motion-visible=false],.landing [data-motion-visible=false] *,.landing [data-motion-visible=false] *::before,.landing [data-motion-visible=false] *::after{animation-play-state:paused!important}
@@ -201,7 +201,7 @@
 
 /* Spotlight that follows the pointer inside cards. */
 .landing [data-spot]{position:relative}
-.landing [data-spot]::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .4s;background:radial-gradient(420px circle at var(--sx,50%) var(--sy,50%),rgba(244,185,66,.12),rgba(79,209,193,.05) 40%,transparent 65%)}
+.landing [data-spot]::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity var(--motion-spatial) var(--ease-fluid);background:radial-gradient(420px circle at var(--sx,50%) var(--sy,50%),rgba(244,185,66,.12),rgba(79,209,193,.05) 40%,transparent 65%)}
 .landing [data-spot]:hover::before{opacity:1}
 
 /* ——— Scroll tour ——— */
@@ -253,7 +253,7 @@
 .chainLine path{fill:none;stroke:url(#evx-chain-gradient);stroke-width:2;stroke-linecap:round;vector-effect:non-scaling-stroke;stroke-dasharray:1;stroke-dashoffset:0;transition:stroke-dashoffset 2.6s var(--ease) .4s;filter:drop-shadow(0 0 6px rgba(244,185,66,.7))}
 .chain{display:grid;grid-template-columns:repeat(4,1fr);gap:20px}
 .chain li{display:flex;flex-direction:column;align-items:center;text-align:center}
-.chainKey{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:18px;border:1px solid rgba(244,185,66,.6);background:#0b1828;color:var(--gold);font:700 24px var(--mono);box-shadow:0 0 0 8px rgba(244,185,66,.05),0 0 40px -6px rgba(244,185,66,.6);transition:opacity .7s var(--ease),transform .7s var(--ease),box-shadow .7s;transition-delay:calc(.5s + var(--i) * .6s)}
+.chainKey{position:relative;display:grid;place-items:center;width:64px;height:64px;border-radius:18px;border:1px solid rgba(244,185,66,.6);background:#0b1828;color:var(--gold);font:700 24px var(--mono);box-shadow:0 0 0 8px rgba(244,185,66,.05),0 0 40px -6px rgba(244,185,66,.6);transition:opacity .7s var(--ease), transform .7s var(--ease), box-shadow .7s;transition-delay:calc(.5s + var(--i) * .6s)}
 .chainKey::after{content:"";position:absolute;inset:-1px;border-radius:inherit;border:1px solid currentColor;opacity:0;animation:keyPulse 3.2s var(--ease) infinite;animation-delay:calc(3s + var(--i) * .4s)}
 @keyframes keyPulse{0%{opacity:.8;transform:scale(1)}70%,100%{opacity:0;transform:scale(1.6)}}
 .chain li:nth-child(even) .chainKey{border-color:rgba(79,209,193,.6);color:var(--teal);box-shadow:0 0 0 8px rgba(79,209,193,.05),0 0 40px -6px rgba(79,209,193,.6)}
@@ -263,7 +263,7 @@
 .gates>p{max-width:36ch;font-size:14px;color:var(--mist)}
 .gates>p strong{display:block;margin-bottom:2px;font-size:16px;color:var(--ivory)}
 .gates ol{display:flex;flex-wrap:wrap;gap:8px}
-.gates li{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 5px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--mist);background:rgba(247,244,237,.03);transition:opacity .45s var(--ease),transform .45s var(--ease);transition-delay:calc(2.9s + var(--i) * .1s)}
+.gates li{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 5px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--mist);background:rgba(247,244,237,.03);transition:opacity .45s var(--ease), transform .45s var(--ease);transition-delay:calc(2.9s + var(--i) * .1s)}
 .gates li span{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:rgba(244,185,66,.14);color:var(--gold);font:600 13px var(--serif)}
 .landing[data-reveal=on] .chainCard:not([data-seen=true]) .chainLine path{stroke-dashoffset:1}
 .landing[data-reveal=on] .chainCard:not([data-seen=true]) .chainKey{opacity:.15;transform:scale(.7);box-shadow:none}
@@ -380,7 +380,7 @@
 
 /* ——— Case deep-read: pages deal out from a stack ——— */
 .casePages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:18px;margin-top:56px!important;perspective:1400px}
-.casePages>li{display:flex;flex-direction:column;transition:transform 1.2s var(--ease),opacity 1s var(--ease);transition-delay:calc(var(--i) * 90ms)}
+.casePages>li{display:flex;flex-direction:column;transition:transform 1.2s var(--ease), opacity 1s var(--ease);transition-delay:calc(var(--i) * 90ms)}
 .casePages>li:nth-child(even){margin-top:40px}
 .landing[data-reveal=on] .casePages:not([data-seen=true])>li{opacity:0;transform:translateX(calc((2 - var(--i)) * 104%)) translateY(30px) rotate(calc((var(--i) - 2) * -6deg))}
 .landing[data-reveal=on] .casePages:not([data-seen=true]){transform:none;filter:none}

@@ -28,7 +28,7 @@
 .root [hidden] { display: none !important; }
 .root h2, .root h3, .root h4, .root p { color: inherit; }
 .root button, .root input, .root textarea, .root select { font: inherit; }
-.root button { max-width: 100%; border: 1px solid var(--tp-line); color: var(--tp-text); background: var(--tp-bg); padding: 8px 13px; border-radius: 7px; cursor: pointer; transition: background 180ms, border-color 180ms, transform 160ms; }
+.root button { max-width: 100%; border: 1px solid var(--tp-line); color: var(--tp-text); background: var(--tp-bg); padding: 8px 13px; border-radius: 7px; cursor: pointer; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring); }
 .root button:hover { background: var(--tp-soft); border-color: var(--tp-accent); }
 .root button:active { transform: translateY(1px) scale(.985); transition-duration: 90ms; }
 .root button:disabled { opacity: .48; cursor: not-allowed; transform: none; }
@@ -46,7 +46,7 @@
 .saveStatus:before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .saveStatus[data-confirmed=true] { color: var(--tp-accent); }
 .tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; border-top: 1px solid var(--tp-line); border-bottom: 1px solid var(--tp-line); margin-bottom: 22px; padding: 5px 0; }
-.root .tabs button { min-width: 0; background: transparent; border: 0; border-radius: 6px; display: flex; align-items: center; gap: 10px; padding: 11px 17px; transition: background 180ms, color 180ms; }
+.root .tabs button { min-width: 0; background: transparent; border: 0; border-radius: 6px; display: flex; align-items: center; gap: 10px; padding: 11px 17px; transition: background var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .tabs button > span { font: 500 11px/1 ui-monospace, monospace; color: var(--tp-muted); }
 .root .tabs button[aria-pressed=true] { background: var(--tp-soft); color: var(--tp-accent); font-weight: 600; }
 .tabs small { font-size: 11px; color: var(--tp-muted); }

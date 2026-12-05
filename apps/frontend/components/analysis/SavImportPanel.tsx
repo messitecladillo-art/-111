@@ -6,12 +6,12 @@ import type {NormalizedSav} from '@/lib/platform-data-mapping';
 import styles from './SavImportPanel.module.css';
 
 export type SavReady={data:NormalizedSav;name:string};
-type Props={externalBusy:boolean;onBusy:(busy:boolean,name?:string)=>void;onReady:(data:SavReady,signal:AbortSignal)=>Promise<boolean>};
+type Props={externalBusy:boolean;onBusy:(busy:boolean,name?:string)=>void;onReady:(data:SavReady,signal:AbortSignal)=>Promise<boolean>;externalFile?:File|null;onExternalFileHandled?:()=>void};
 const phases:Record<SavUploadPhase,string>={fingerprint:'核对所选文件',request:'上传并等待解析',receipt:'读取服务回执',verify:'核验数据与临时文件清理'};
-export default function SavImportPanel({externalBusy,onBusy,onReady}:Props){
+export default function SavImportPanel({externalBusy,onBusy,onReady,externalFile=null,onExternalFileHandled}:Props){
   const {session,identityEpoch,loading}=useHostedSession();
   const [file,setFile]=useState<File|null>(null),[receipt,setReceipt]=useState<SavReady|null>(null),[busy,setBusy]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState('');
-  const input=useRef<HTMLInputElement>(null),epoch=useRef(0),request=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),ownBusy=useRef(false),callbacks=useRef({onBusy,onReady});
+  const input=useRef<HTMLInputElement>(null),epoch=useRef(0),request=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|null>(null),ownBusy=useRef(false),callbacks=useRef({onBusy,onReady}),handledExternal=useRef<File|null>(null);
   const identity=JSON.stringify([identityEpoch,Boolean(session?.authenticated),session?.user?.id||'',session?.csrfToken||'']),owner=useRef(identity);
   const loggedIn=Boolean(session?.authenticated&&session.user?.id&&session.csrfToken);
   useLayoutEffect(()=>{callbacks.current={onBusy,onReady};},[onBusy,onReady]);
@@ -21,6 +21,14 @@ export default function SavImportPanel({externalBusy,onBusy,onReady}:Props){
     if(owner.current===identity)return;owner.current=identity;stop();setFile(null);setReceipt(null);setPhase('');setError('');endBusy();
   },[identity]);
   useEffect(()=>()=>{epoch.current++;request.current?.abort();if(timer.current!==null)clearTimeout(timer.current);if(ownBusy.current){ownBusy.current=false;callbacks.current.onBusy(false);}},[]);
+  const chooseRef=useRef(choose);
+  useLayoutEffect(()=>{chooseRef.current=choose;});
+  useEffect(()=>{
+    if(!externalFile||handledExternal.current===externalFile)return;
+    const file=externalFile;
+    handledExternal.current=file;
+    queueMicrotask(()=>{chooseRef.current(file);onExternalFileHandled?.();});
+  },[externalFile,onExternalFileHandled]);
   function choose(next:File){
     if(externalBusy||ownBusy.current)return;stop();setReceipt(null);setPhase('');setError('');
     try{validateSavFile(next);setFile(next);}catch(e){setFile(null);setError(e instanceof Error?e.message:'文件无法选择。');}

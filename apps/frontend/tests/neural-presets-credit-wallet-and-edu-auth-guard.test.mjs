@@ -1194,6 +1194,11 @@ test('W46-34: HostedMembers revokes advisor seat via DELETE while keeping owner 
   assert.equal(revokeBtns.length, 1, 'Owner row must not render a revoke button');
   await revokeBtns[0].props.onClick();
   await host.settle();
+  assert.equal(rows.length, 2, 'First click arms inline two-step confirmation without revoking immediately');
+  const confirmBtns = nodes(host.tree).filter(n => n.type === 'button' && textOf(n) === '确认撤销');
+  assert.equal(confirmBtns.length, 1, 'Inline confirm button appears after first click');
+  await confirmBtns[0].props.onClick();
+  await host.settle();
   assert.equal(rows.length, 1);
   host.unmount();
 });

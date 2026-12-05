@@ -2,7 +2,7 @@
 .agent [hidden] { display: none !important; }
 .agent h4, .agent h5, .agent p { margin: 0; color: inherit; }
 .agent button, .agent textarea, .agent select { font: inherit; }
-.agent button { color: var(--ta-text); border: 1px solid var(--ta-line); border-radius: 7px; background: transparent; padding: 7px 10px; cursor: pointer; transition: color 180ms, background 180ms, border-color 180ms, transform 160ms; }
+.agent button { color: var(--ta-text); border: 1px solid var(--ta-line); border-radius: 7px; background: transparent; padding: 7px 10px; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring); }
 .agent button:hover { border-color: var(--ta-accent); background: var(--ta-soft); }
 .agent button:active { transform: scale(.985); transition-duration: 90ms; }
 .agent button:disabled { opacity: .45; cursor: not-allowed; transform: none; }

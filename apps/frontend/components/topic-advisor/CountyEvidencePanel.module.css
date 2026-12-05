@@ -2,7 +2,7 @@
 .root *, .root *::before, .root *::after { box-sizing: border-box; }
 .root h4, .root h5, .root h6, .root p { color: inherit; }
 .root a { color: var(--ta-accent, var(--wb-accent)); text-underline-offset: 4px; }
-.root summary { cursor: pointer; border-radius: 3px; font-size: 14px; transition: color 180ms, background 180ms; }
+.root summary { cursor: pointer; border-radius: 3px; font-size: 14px; transition: color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive); }
 .root summary:hover { color: var(--ta-accent, var(--wb-accent)); }
 .root summary:focus-visible, .root a:focus-visible { outline: 2px solid var(--ta-accent, var(--wb-accent)); outline-offset: 4px; }
 .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 21px; border-bottom: 1px solid var(--ta-line, var(--wb-line)); }

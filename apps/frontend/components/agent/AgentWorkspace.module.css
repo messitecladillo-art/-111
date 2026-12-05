@@ -42,7 +42,7 @@
 }
 .railBrand { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 11px; }
 .railBrand svg { border-radius: 10px; box-shadow: 0 0 0 1px rgba(244, 185, 66, 0.28), 0 8px 20px -10px rgba(0, 0, 0, 0.8); }
-.railButton { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #a4b5c3; cursor: pointer; transition: color 160ms, background 160ms, border-color 160ms, transform 120ms; }
+.railButton { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #a4b5c3; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), transform var(--motion-instant) var(--ease-apple-spring); }
 .railButton svg { width: 18px; height: 18px; }
 .railButton:hover:not(:disabled) { color: var(--ag-gold-pale); background: rgba(244, 185, 66, 0.08); border-color: rgba(244, 185, 66, 0.24); }
 .railButton:active:not(:disabled) { transform: scale(0.96); }
@@ -71,7 +71,7 @@
 .sessionsHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 18px 15px 11px; }
 .sessionsKicker { font-size: 9px; font-weight: 700; letter-spacing: 0.18em; color: var(--ag-gold); }
 .sessionsHead h2 { margin: 3px 0 0; font: 700 18px/1.3 var(--wb-serif); letter-spacing: 0.04em; color: #f8f3e7; }
-.newSession { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 1px solid rgba(244, 185, 66, 0.3); border-radius: 8px; background: rgba(244, 185, 66, 0.08); color: var(--ag-gold-pale); font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background 160ms, border-color 160ms; }
+.newSession { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 1px solid rgba(244, 185, 66, 0.3); border-radius: 8px; background: rgba(244, 185, 66, 0.08); color: var(--ag-gold-pale); font-size: 11px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .newSession svg { width: 14px; height: 14px; }
 .newSession:hover:not(:disabled) { background: rgba(244, 185, 66, 0.16); border-color: rgba(244, 185, 66, 0.5); }
 .newSession:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -85,17 +85,32 @@
 .sessionScroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 9px 12px; scrollbar-width: thin; scrollbar-color: rgba(244, 185, 66, 0.25) transparent; }
 .sessionGroup + .sessionGroup { margin-top: 13px; }
 .sessionGroupLabel { margin: 0 7px 5px; font-size: 9px; font-weight: 650; letter-spacing: 0.13em; color: #748898; }
-.sessionRow { position: relative; display: flex; align-items: stretch; border: 1px solid transparent; border-radius: 8px; transition: background 150ms, border-color 150ms; }
+.sessionRow { position: relative; display: flex; align-items: stretch; border: 1px solid transparent; border-radius: 8px; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .sessionRow:hover { background: rgba(255, 255, 255, 0.04); }
 .sessionRow[data-active="true"] { background: linear-gradient(90deg, rgba(244, 185, 66, 0.13), rgba(0, 179, 164, 0.06)); border-color: rgba(244, 185, 66, 0.24); }
 .sessionMain { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 30px 8px 9px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .sessionTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 560; color: #e9e4d7; }
 .sessionRow[data-active="true"] .sessionTitle { color: var(--ag-gold-pale); }
 .sessionMeta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #7e91a1; }
-.sessionDelete { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: #6f8292; opacity: 0; cursor: pointer; transition: opacity 140ms, color 140ms, background 140ms; }
+.sessionDelete { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 5px; background: transparent; color: #6f8292; opacity: 0; cursor: pointer; transition: opacity var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive); }
 .sessionRow:hover .sessionDelete, .sessionDelete:focus-visible { opacity: 1; }
 .sessionDelete:hover { color: #ff9a9e; background: rgba(255, 138, 142, 0.1); }
 .sessionDelete svg { width: 13px; height: 13px; }
+.sessionRow[data-confirming="true"] { background: rgba(255, 138, 142, 0.08); border-color: rgba(255, 138, 142, 0.3); }
+.sessionRow[data-confirming="true"] .sessionMain { padding-right: 108px; }
+.sessionConfirm { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 4px; }
+.sessionConfirmDanger, .sessionConfirmCancel { min-height: 24px; padding: 0 7px; border-radius: 5px; font-size: 10.5px; font-weight: 600; cursor: pointer; transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
+.sessionConfirmDanger { border: 1px solid rgba(255, 138, 142, 0.45); background: rgba(255, 138, 142, 0.16); color: #ffd4d6; }
+.sessionConfirmDanger:hover { background: rgba(255, 138, 142, 0.28); }
+.sessionConfirmCancel { border: 1px solid rgba(255, 255, 255, 0.14); background: transparent; color: #b8c7d4; }
+.sessionConfirmCancel:hover { background: rgba(255, 255, 255, 0.08); color: #f3eee2; }
+@media (pointer: coarse) {
+  .sessionRow .sessionMain { padding-right: 52px; }
+  .sessionDelete { opacity: 1; width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .sessionRow[data-confirming="true"] .sessionMain { padding-right: 168px; }
+  .sessionConfirm { gap: 8px; }
+  .sessionConfirmDanger, .sessionConfirmCancel { min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 12px; }
+}
 .sessionEmpty { margin: 14px 7px; font-size: 11px; line-height: 1.8; color: #7e91a1; }
 .guestSessions { display: grid; gap: 9px; margin: 8px 5px; padding: 12px; border: 1px solid rgba(244, 185, 66, 0.2); border-radius: 9px; background: rgba(244, 185, 66, 0.05); font-size: 11px; line-height: 1.8; color: #a0b0bd; }
 .guestSessions p { margin: 0; }
@@ -120,7 +135,7 @@
 .projectSelect > span { flex: none; white-space: nowrap; }
 .shell .mainHeader .projectSelect select { max-width: 190px; min-height: 32px; padding: 0 26px 0 9px; border: 1px solid var(--wb-line-strong); border-radius: 7px; background: var(--wb-surface); color: var(--wb-text); font-size: 11.5px; }
 .shell .mainHeader .projectSelect select:focus-visible { outline: none; border-color: var(--wb-accent); box-shadow: 0 0 0 3px var(--wb-accent-soft); }
-.ghostButton { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border: 1px solid var(--wb-line-strong); border-radius: 7px; background: var(--wb-surface); color: var(--wb-text); font-size: 11.5px; font-weight: 560; text-decoration: none; cursor: pointer; transition: border-color 150ms, color 150ms; }
+.ghostButton { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border: 1px solid var(--wb-line-strong); border-radius: 7px; background: var(--wb-surface); color: var(--wb-text); font-size: 11.5px; font-weight: 560; text-decoration: none; cursor: pointer; transition: border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .ghostButton svg { width: 15px; height: 15px; }
 .ghostButton:hover { border-color: var(--wb-accent); color: var(--wb-accent); }
 .iconButton { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border: 1px solid var(--wb-line-strong); border-radius: 7px; background: var(--wb-surface); color: var(--wb-text); cursor: pointer; }
@@ -131,6 +146,9 @@
 .noticeBar[data-tone="alert"] { color: var(--wb-risk); border-color: color-mix(in srgb, var(--wb-risk) 30%, transparent); background: color-mix(in srgb, var(--wb-risk) 7%, var(--wb-surface)); }
 .noticeBar[data-tone="notice"] { color: var(--wb-accent); border-color: color-mix(in srgb, var(--wb-accent) 28%, transparent); background: color-mix(in srgb, var(--wb-accent) 6%, var(--wb-surface)); }
 .noticeBar button { flex: none; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.noticeActions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.noticeUndo { padding: 3px 9px; border: 1px solid currentColor !important; border-radius: 6px; font-size: 11px; font-weight: 600; transition: background-color var(--motion-fast) var(--ease-arrive); }
+.noticeUndo:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
 .noticeBar svg { width: 14px; height: 14px; }
 .thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--wb-line-strong) transparent; }
 .threadInner { width: min(880px, calc(100% - 44px)); margin: 0 auto; padding: 28px 0 16px; display: grid; gap: 24px; }
@@ -213,10 +231,10 @@
 /* Composer */
 .composerWrap { flex: none; width: min(880px, calc(100% - 44px)); margin: 0 auto; padding: 5px 0 13px; background: linear-gradient(180deg, transparent, var(--wb-bg) 24%); }
 .quickRow { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.quickChip { min-height: 27px; padding: 0 10px; border: 1px solid var(--wb-line); border-radius: 999px; background: var(--wb-surface); color: var(--wb-muted); font-size: 10px; cursor: pointer; transition: color 150ms, border-color 150ms; }
+.quickChip { min-height: 27px; padding: 0 10px; border: 1px solid var(--wb-line); border-radius: 999px; background: var(--wb-surface); color: var(--wb-muted); font-size: 10px; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .quickChip:hover:not(:disabled) { color: var(--wb-accent); border-color: var(--wb-accent); }
 .quickChip:disabled { opacity: 0.45; cursor: not-allowed; }
-.composerBox { padding: 9px 10px 7px 13px; border: 1px solid var(--wb-line-strong); border-radius: 12px; background: var(--wb-surface); box-shadow: var(--wb-shadow); transition: border-color 160ms, box-shadow 160ms; }
+.composerBox { padding: 9px 10px 7px 13px; border: 1px solid var(--wb-line-strong); border-radius: 12px; background: var(--wb-surface); box-shadow: var(--wb-shadow); transition: border-color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive); }
 .composerBox:focus-within { border-color: var(--wb-accent); box-shadow: 0 0 0 4px var(--wb-accent-soft), var(--wb-shadow); }
 .shell .composerBox .composerInput { display: block; width: 100%; min-height: 28px; max-height: 176px; padding: 0; border: 0; outline: 0; resize: none; overflow-y: auto; background: transparent; color: var(--wb-text); font-size: 13px; line-height: 1.75; }
 .shell .composerBox .composerInput::placeholder { color: var(--wb-muted); }
@@ -297,7 +315,7 @@
 .welcome h2 { margin: 7px 0 8px; font: 700 clamp(24px, 2.2vw, 31px)/1.3 var(--wb-serif); letter-spacing: 0.02em; }
 .welcome > p { max-width: 600px; margin: 0; font-size: 12px; line-height: 1.9; color: var(--wb-muted); }
 .welcomeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 21px; }
-.promptCard { display: grid; gap: 5px; padding: 12px 13px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-surface); color: var(--wb-text); text-align: left; box-shadow: var(--wb-shadow); cursor: pointer; transition: border-color 160ms, transform 160ms, box-shadow 160ms; }
+.promptCard { display: grid; gap: 5px; padding: 12px 13px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-surface); color: var(--wb-text); text-align: left; box-shadow: var(--wb-shadow); cursor: pointer; transition: border-color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring), box-shadow var(--motion-fast) var(--ease-arrive); }
 .promptCard:hover { border-color: var(--wb-gold-line); transform: translateY(-2px); box-shadow: var(--wb-shadow-lift); }
 .promptCard strong { font-size: 11.5px; font-weight: 650; }
 .promptCard span { display: -webkit-box; overflow: hidden; font-size: 10px; line-height: 1.7; color: var(--wb-muted); -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -362,7 +380,7 @@
 .composerBox { position: relative; }
 .promptGlyph { position: absolute; left: 14px; top: 9px; z-index: 1; color: var(--wb-gold-text); font-family: var(--wb-mono); font-size: 13px; font-weight: 700; line-height: 1.75; pointer-events: none; animation: cursorBlink 1.3s steps(1) infinite; }
 .shell .composerBox .composerInput { padding-left: 16px; }
-.composerBox::before, .composerBox::after { content: ""; position: absolute; width: 9px; height: 9px; border: 1px solid var(--wb-gold-text); opacity: 0.55; pointer-events: none; transition: width 240ms var(--wb-ease), height 240ms var(--wb-ease), opacity 240ms, border-color 240ms; }
+.composerBox::before, .composerBox::after { content: ""; position: absolute; width: 9px; height: 9px; border: 1px solid var(--wb-gold-text); opacity: 0.55; pointer-events: none; transition: width var(--motion-base) var(--ease-arrive), height var(--motion-base) var(--ease-arrive), opacity var(--motion-base) var(--ease-arrive), border-color var(--motion-base) var(--ease-arrive); }
 .composerBox::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-radius: 12px 0 0 0; }
 .composerBox::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-radius: 0 0 12px 0; }
 .composerBox:focus-within::before, .composerBox:focus-within::after { width: 24px; height: 24px; opacity: 1; border-color: var(--wb-accent); }
@@ -405,7 +423,7 @@
 .toolTrace { margin-top: 7px !important; color: var(--wb-gold-text) !important; font-family: var(--wb-mono); font-size: 9px !important; letter-spacing: 0.02em; opacity: 0.85; }
 @keyframes headerScan { 0% { transform: translateX(-120%); } 100% { transform: translateX(380%); } }
 .main { position: relative; }
-.main::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; background: radial-gradient(360px 360px at var(--ag-mx, 50%) var(--ag-my, 42%), rgba(244, 185, 66, 0.12), rgba(79, 209, 193, 0.06) 42%, transparent 72%); transition: opacity 420ms ease; }
+.main::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: 0; background: radial-gradient(360px 360px at var(--ag-mx, 50%) var(--ag-my, 42%), rgba(244, 185, 66, 0.12), rgba(79, 209, 193, 0.06) 42%, transparent 72%); transition: opacity var(--motion-spatial) var(--ease-fluid); }
 .main:hover::before { opacity: 1; }
 .main > * { position: relative; z-index: 1; }
 .promptCard { position: relative; }
@@ -427,9 +445,9 @@
 /* Mirror console composer */
 .shell .composerWrap { position: relative; width: min(920px, calc(100% - 44px)); padding: 4px 0 15px; background: linear-gradient(180deg, transparent, var(--wb-bg) 26%); }
 .composerWrap::after { content: ""; display: block; height: 9px; margin: 1px 30px 0; border-radius: 50%; background: linear-gradient(180deg, rgba(244, 185, 66, 0.24), transparent); filter: blur(6px); opacity: 0.7; pointer-events: none; }
-.composerFrame { position: relative; padding: 9px 12px 8px; border: 1px solid rgba(244, 185, 66, 0.34); border-radius: 14px; color-scheme: dark; color: #f3eee2; background: radial-gradient(120% 150% at 0% 0%, rgba(0, 179, 164, 0.11), transparent 56%), radial-gradient(100% 130% at 100% 100%, rgba(244, 185, 66, 0.12), transparent 62%), linear-gradient(165deg, #0a1d30, #06121e 72%); box-shadow: 0 26px 64px -34px rgba(3, 10, 17, 0.95), 0 0 0 1px rgba(244, 185, 66, 0.05) inset; transition: border-color 220ms ease, box-shadow 220ms ease; }
+.composerFrame { position: relative; padding: 9px 12px 8px; border: 1px solid rgba(244, 185, 66, 0.34); border-radius: 14px; color-scheme: dark; color: #f3eee2; background: radial-gradient(120% 150% at 0% 0%, rgba(0, 179, 164, 0.11), transparent 56%), radial-gradient(100% 130% at 100% 100%, rgba(244, 185, 66, 0.12), transparent 62%), linear-gradient(165deg, #0a1d30, #06121e 72%); box-shadow: 0 26px 64px -34px rgba(3, 10, 17, 0.95), 0 0 0 1px rgba(244, 185, 66, 0.05) inset; transition: border-color var(--motion-base) var(--ease-arrive), box-shadow var(--motion-base) var(--ease-arrive); }
 .composerFrame:focus-within { border-color: rgba(244, 185, 66, 0.66); box-shadow: 0 0 0 4px rgba(244, 185, 66, 0.08), 0 32px 74px -32px rgba(0, 0, 0, 0.98); }
-.composerFrame::before, .composerFrame::after { content: ""; position: absolute; width: 10px; height: 10px; border: 1px solid rgba(244, 185, 66, 0.7); opacity: 0.7; transition: width 240ms var(--wb-ease), height 240ms var(--wb-ease), border-color 240ms, opacity 240ms; pointer-events: none; }
+.composerFrame::before, .composerFrame::after { content: ""; position: absolute; width: 10px; height: 10px; border: 1px solid rgba(244, 185, 66, 0.7); opacity: 0.7; transition: width var(--motion-base) var(--ease-arrive), height var(--motion-base) var(--ease-arrive), border-color var(--motion-base) var(--ease-arrive), opacity var(--motion-base) var(--ease-arrive); pointer-events: none; }
 .composerFrame::before { left: -1px; top: -1px; border-right: 0; border-bottom: 0; border-radius: 14px 0 0 0; }
 .composerFrame::after { right: -1px; bottom: -1px; border-left: 0; border-top: 0; border-radius: 0 0 14px 0; }
 .composerFrame:focus-within::before, .composerFrame:focus-within::after { width: 28px; height: 28px; border-color: var(--ag-teal); opacity: 1; }
@@ -439,12 +457,12 @@
 .intentRail { display: flex; align-items: center; gap: 6px; padding: 7px 0 8px; overflow-x: auto; scrollbar-width: none; }
 .intentRail::-webkit-scrollbar { display: none; }
 .intentLabel { flex: none; color: rgba(244, 185, 66, 0.7); font: 700 8px/1 var(--wb-mono); letter-spacing: 0.16em; }
-.intentToken { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 6px; background: rgba(255, 255, 255, 0.025); color: #cbd6df; font-size: 10.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 150ms, border-color 150ms, background 150ms; }
+.intentToken { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 6px; background: rgba(255, 255, 255, 0.025); color: #cbd6df; font-size: 10.5px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive); }
 .intentToken > span { color: var(--ag-gold); font: 600 8.5px/1 var(--wb-mono); }
 .intentToken:hover:not(:disabled) { border-color: rgba(244, 185, 66, 0.52); background: rgba(244, 185, 66, 0.08); color: #ffe3a6; }
 .intentToken:disabled { opacity: 0.4; cursor: not-allowed; }
 .intentHint { flex: none; margin-left: auto; color: #6f8292; font: 500 8.5px/1 var(--wb-mono); letter-spacing: 0.02em; }
-.shell .composerBox { padding: 9px 11px 7px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; background: rgba(3, 10, 17, 0.34); box-shadow: none; transition: background 180ms, border-color 180ms; }
+.shell .composerBox { padding: 9px 11px 7px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; background: rgba(3, 10, 17, 0.34); box-shadow: none; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .shell .composerBox:focus-within { border-color: rgba(79, 209, 193, 0.35); background: rgba(3, 10, 17, 0.5); box-shadow: none; }
 .composerBox::before, .composerBox::after { content: none; }
 .composerInputRow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
@@ -461,7 +479,7 @@
 .composerMeta > i { color: #405363; font-style: normal; }
 .composerCount { color: #6f8292; }
 .composerTools { display: flex; align-items: center; gap: 7px; flex: none; }
-.modelChip { display: inline-flex; align-items: center; gap: 6px; max-width: 190px; min-height: 30px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; color: #cbd6df; text-decoration: none; transition: border-color 150ms; }
+.modelChip { display: inline-flex; align-items: center; gap: 6px; max-width: 190px; min-height: 30px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; color: #cbd6df; text-decoration: none; transition: border-color var(--motion-fast) var(--ease-arrive); }
 .modelChip > span { flex: none; color: var(--ag-gold); font: 700 8px/1 var(--wb-mono); letter-spacing: 0.08em; }
 .modelChip > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 9px; font-weight: 500; }
 .modelChip[data-tone="warn"] > b { color: #f2a65a; }
@@ -489,7 +507,7 @@
 .intentMenu { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 8px); z-index: 40; padding: 10px; border: 1px solid rgba(244, 185, 66, 0.42); border-radius: 12px; background: radial-gradient(120% 130% at 0% 0%, rgba(0, 179, 164, 0.1), transparent 55%), linear-gradient(165deg, #0b2034, #050f1a 78%); box-shadow: 0 28px 60px -26px rgba(0, 0, 0, 0.96), 0 0 0 1px rgba(244, 185, 66, 0.06) inset; animation: menuIn 180ms cubic-bezier(0.16, 0.8, 0.12, 1) both; }
 .intentMenuHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 8px; color: rgba(244, 185, 66, 0.8); font: 600 8px/1.2 var(--wb-mono); letter-spacing: 0.14em; }
 .intentMenuHead > span:last-child { color: rgba(79, 209, 193, 0.65); }
-.intentItem { display: grid; grid-template-columns: 24px minmax(0, 1fr) 16px; gap: 8px; align-items: center; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #f3eee2; text-align: left; cursor: pointer; transition: background 150ms, border-color 150ms; }
+.intentItem { display: grid; grid-template-columns: 24px minmax(0, 1fr) 16px; gap: 8px; align-items: center; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #f3eee2; text-align: left; cursor: pointer; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .intentItem:hover { border-color: rgba(244, 185, 66, 0.3); background: rgba(244, 185, 66, 0.08); }
 .intentIndex { color: var(--ag-gold); font: 600 9px/1 var(--wb-mono); }
 .intentCopy { min-width: 0; }
@@ -499,11 +517,11 @@
 .intentMenuNote { margin: 7px 4px 0; color: #6f8292; font: 500 8.5px/1.5 var(--wb-mono); letter-spacing: 0.02em; }
 .composerToolsLeft { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .composerToolsRight { display: flex; align-items: center; gap: 8px; flex: none; }
-.addButton { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; background: rgba(255, 255, 255, 0.03); color: #cbd6df; cursor: pointer; transition: color 150ms, border-color 150ms, background 150ms, transform 160ms; }
-.addButton svg { width: 15px; height: 15px; transition: transform 180ms var(--wb-ease); }
+.addButton { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 6px; background: rgba(255, 255, 255, 0.03); color: #cbd6df; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring); }
+.addButton svg { width: 15px; height: 15px; transition: transform var(--motion-fast) var(--ease-apple-spring); }
 .addButton:hover, .addButton[data-open="true"] { border-color: rgba(244, 185, 66, 0.5); background: rgba(244, 185, 66, 0.08); color: var(--ag-gold); }
 .addButton[data-open="true"] svg { transform: rotate(45deg); }
-.modelSelect { display: inline-flex; align-items: center; gap: 5px; min-width: 0; min-height: 30px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; background: rgba(255, 255, 255, 0.02); transition: border-color 150ms; }
+.modelSelect { display: inline-flex; align-items: center; gap: 5px; min-width: 0; min-height: 30px; padding: 0 7px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; background: rgba(255, 255, 255, 0.02); transition: border-color var(--motion-fast) var(--ease-arrive); }
 .modelSelect > span { flex: none; color: var(--ag-gold); font: 700 8px/1 var(--wb-mono); letter-spacing: 0.08em; }
 .modelSelect select { min-width: 0; max-width: 160px; border: 0; outline: 0; background: transparent; color: #cbd6df; font-size: 9.5px; cursor: pointer; }
 .modelSelect select:disabled { color: #6f8292; cursor: not-allowed; }

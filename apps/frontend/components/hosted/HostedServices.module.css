@@ -1,6 +1,6 @@
 .services { min-width: 0; max-width: 100%; color: var(--wb-text); font: 14px/1.6 var(--wb-sans); }
 .services :is(h2, h3, p) { margin: 0; }
-.services button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 40px; padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; font: inherit; font-weight: 550; line-height: 1.5; cursor: pointer; transition: color 160ms, background 160ms, border-color 160ms, transform 160ms; }
+.services button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 40px; padding: 9px 14px; border: 1px solid transparent; border-radius: 8px; font: inherit; font-weight: 550; line-height: 1.5; cursor: pointer; transition: color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring); }
 .services button:active:not(:disabled) { transform: scale(.98); }
 .services svg { flex-shrink: 0; width: 18px; height: 18px; }
 .navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; padding-bottom: 24px; min-width: 0; }
@@ -43,7 +43,7 @@
 .services form { min-width: 0; }
 .services form > fieldset { display: grid; gap: 20px; min-width: 0; max-width: 100%; }
 .services label { display: grid; gap: 8px; min-width: 0; margin: 0; color: var(--wb-text); font-size: 13px; font-weight: 600; }
-.services :is(input:not([type=checkbox]), select) { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 45px; padding: 11px 12px; border: 1px solid var(--wb-line-strong); border-radius: 8px; background: var(--wb-solid); color: var(--wb-text); font: inherit; font-size: 14px; line-height: 1.5; transition: border-color 160ms, box-shadow 160ms; }
+.services :is(input:not([type=checkbox]), select) { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 45px; padding: 11px 12px; border: 1px solid var(--wb-line-strong); border-radius: 8px; background: var(--wb-solid); color: var(--wb-text); font: inherit; font-size: 14px; line-height: 1.5; transition: border-color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive); }
 .services input[readonly] { color: var(--wb-muted); background: var(--wb-well); }
 .services :is(input, select):focus-visible { outline: 2px solid var(--wb-accent); outline-offset: 2px; box-shadow: none; }
 .services input[type=password] { font-family: var(--wb-mono); letter-spacing: .04em; }
@@ -55,7 +55,7 @@
 .services .capabilities { padding: 0; min-width: 0; max-width: 100%; }
 .capabilities legend { margin-bottom: 10px; padding: 0; font-size: 13px; font-weight: 600; }
 .capabilities > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; }
-.services .capabilities label { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 12px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-solid); color: var(--wb-muted); font-size: 13px; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; transition: background 160ms, border-color 160ms; }
+.services .capabilities label { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 12px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-solid); color: var(--wb-muted); font-size: 13px; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .services .capabilities label[data-checked=true] { border-color: color-mix(in srgb, var(--wb-accent) 30%, var(--wb-line)); background: var(--wb-accent-soft); color: var(--wb-accent); }
 .capabilities input { flex-shrink: 0; width: 15px; height: 15px; margin: 0; accent-color: var(--wb-accent); }
 .advanced { min-width: 0; border-top: 1px solid var(--wb-line); border-bottom: 1px solid var(--wb-line); }
@@ -83,7 +83,7 @@
 .refresh:hover { color: var(--wb-accent); }
 .refresh svg { width: 15px; height: 15px; }
 .serviceList { display: grid; gap: 14px; min-width: 0; }
-.serviceCard { min-width: 0; max-width: 100%; padding: 22px 22px 0; border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-surface); transition: border-color 180ms, box-shadow 180ms; }
+.serviceCard { min-width: 0; max-width: 100%; padding: 22px 22px 0; border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-surface); transition: border-color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive); }
 .serviceCard[data-selected=true] { border-color: var(--wb-accent); box-shadow: 0 0 0 3px var(--wb-accent-soft); }
 .serviceHeading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .serviceHeading > div { min-width: 0; flex: 1; }

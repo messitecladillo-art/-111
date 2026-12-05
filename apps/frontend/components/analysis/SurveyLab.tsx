@@ -6,7 +6,7 @@ import type { DatasetValue } from "@/lib/canvas/execute";
 import { Tex } from "@/components/math/Tex";
 import AdvancedMethods from "./AdvancedMethods";
 import type { ReportInsert } from "@/lib/report-insert";
-import { analyzeReliability, categoryCounts, DEMO_SURVEY_CSV, finiteNumber, parseMissingCodes, parseSurveyCsv, profileSurvey, SURVEY_LIMITS, type Delimiter, type ReliabilityResult, type SurveyTable } from "@/lib/survey-analysis";
+import { analyzeReliability, categoryCounts, DEMO_SURVEY_CSV, finiteNumber, parseMissingCodes, parseSurveyCsv, profileSurvey, sniffCsvDelimiter, sniffTextEncoding, SURVEY_LIMITS, type Delimiter, type ReliabilityResult, type SurveyTable } from "@/lib/survey-analysis";
 import styles from "./SurveyLab.module.css";
 import {snapshotRecipe,type ResultSnapshot} from "@/lib/research-quality";
 import {figuresFromRegistration,type ReportFigure,type ProjectVisualStyle} from "@/lib/report-figure";
@@ -14,7 +14,7 @@ import AnalysisRecipeBoard from "./AnalysisRecipeBoard";
 import ResearchFlow from './ResearchFlow';
 import {linkEvidence,reliabilityEvidence,type EvidenceCandidate} from '@/lib/research-flow';
 import QuestionnaireMapping from './QuestionnaireMapping';
-import {prepareLinkedAnalysis,canonical,datasetIdentity,mappingCurrent,mappingSignature,researchLink,snapshotSignature,suggestAssignments,type DatasetIdentity,type DesignSnapshot,type DesignTransfer,type Mapping} from '@/lib/questionnaire-mapping';
+import {prepareLinkedAnalysis,canonical,datasetIdentity,mappingCurrent,mappingSignature,researchLink,scaleSuggestions,snapshotSignature,suggestAssignments,type DatasetIdentity,type DesignSnapshot,type DesignTransfer,type Mapping} from '@/lib/questionnaire-mapping';
 import type {ResearchLink} from '@/lib/research-link';
 import type {ReportSection} from '@/lib/editor-model';
 import RoutingAudit from './RoutingAudit';
@@ -59,14 +59,21 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
   const [journeySnapshot, setJourneySnapshot] = useState<JourneySnapshot | null>(null);
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [originalDataset,setOriginalDataset]=useState<Dataset|null>(null);
-  const [delimiter, setDelimiter] = useState<Delimiter>(initialSnapshot?.table.delimiter??",");
-  const [encoding, setEncoding] = useState("utf-8");
+  const [delimiter, setDelimiter] = useState<Delimiter | "auto">(initialSnapshot?.table.delimiter ?? "auto");
+  const [encoding, setEncoding] = useState<"auto" | "utf-8" | "gb18030">("auto");
   const [paste, setPaste] = useState("");
   const [reading, setReading] = useState(false);
   const [readPhase, setReadPhase] = useState<'reading' | 'checking' | 'identity'>('reading');
   const [readName, setReadName] = useState('');
   const [importOpen, setImportOpen] = useState(!initialSnapshot);
   const [importFormat, setImportFormat] = useState<'text' | 'xlsx' | 'sav'>('text');
+  const [pendingXlsxFile, setPendingXlsxFile] = useState<File | null>(null);
+  const [pendingSavFile, setPendingSavFile] = useState<File | null>(null);
+  const [dragOverImport, setDragOverImport] = useState(false);
+  const [previousSnapshot, setPreviousSnapshot] = useState<{ dataset: Dataset; originalDataset: Dataset | null; mapping: Mapping | null; missingText: string; interpretation: "numeric" | "category" } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearCancelRef = useRef<HTMLButtonElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
   const textSettings = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useState("");
   const [calculationError, setCalculationError] = useState<{ signature: string; message: string } | null>(null);
@@ -178,7 +185,36 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
   const handledTransfer = useRef("");
 
 
-  function adopt(next: Dataset,keepOriginal=false) {
+  useEffect(() => {
+    if (!confirmClear) return;
+    clearCancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setConfirmClear(false); clearTriggerRef.current?.focus(); } };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmClear]);
+
+  function routeSelectedFile(file: File) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xlsx')) {
+      setImportFormat('xlsx');
+      setImportOpen(true);
+      setPendingXlsxFile(file);
+      return;
+    }
+    if (lower.endsWith('.sav')) {
+      setImportFormat('sav');
+      setImportOpen(true);
+      setPendingSavFile(file);
+      return;
+    }
+    void readData(file);
+  }
+
+  function adopt(next: Dataset,keepOriginal=false,skipUndoCapture=false) {
+    if (!skipUndoCapture && dataset && !keepOriginal && dataset.identity.interpretationHash !== next.identity.interpretationHash) {
+      setPreviousSnapshot({ dataset, originalDataset, mapping, missingText, interpretation });
+    }
+    setConfirmClear(false);
     setRetainedSnapshot(null);
     if(!keepOriginal)setOriginalDataset(null);
     setImportOpen(false);
@@ -188,7 +224,7 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
   }
   async function readData(file?: File, sample = false, handoff?: DatasetTransfer) {
     if (reading && !handoff) return;
-    if ((dataset||retainedSnapshot) && !window.confirm("替换当前分析数据？原始文件不会改动。请先下载需要保留的分析记录。")) {if(handoff)onDatasetTransferHandled?.();return;}
+    const hadDataset = Boolean(dataset || retainedSnapshot);
     const epoch = ++readEpoch.current;
     setReadSource('text'); setReading(true); setReadPhase(file ? 'reading' : 'checking'); setReadName(handoff ? handoff.name : sample ? '12 行教学模拟数据' : file?.name || '粘贴的 CSV 文本'); setError(""); setNotice("");
     try {
@@ -196,13 +232,29 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
       const raw = file ? await file.arrayBuffer() : new TextEncoder().encode(handoff ? handoff.csv.replace(/^\uFEFF/, "") : sample ? DEMO_SURVEY_CSV : paste).buffer;
       if (epoch !== readEpoch.current) return;
       setReadPhase('checking');
-      const usedEncoding = file ? encoding : "utf-8";
+      let usedEncoding: string = file ? (encoding === "auto" ? "utf-8" : encoding) : "utf-8";
+      let encodingAutoSwitched = false;
       let text: string;
-      try { text = new TextDecoder(usedEncoding, { fatal: true }).decode(raw); } catch { throw new Error("当前编码无法完整读取文件，请核对 UTF-8 / GB18030 后重新选择。"); }
-      const usedDelimiter = sample || handoff ? "," : delimiter;
+      if (file && typeof sniffTextEncoding === 'function') {
+        const decoded = sniffTextEncoding(raw, encoding);
+        text = decoded.text;
+        usedEncoding = decoded.encoding;
+        encodingAutoSwitched = decoded.autoSwitched;
+      } else {
+        try { text = new TextDecoder(usedEncoding, { fatal: true }).decode(raw); } catch { throw new Error("当前编码无法完整读取文件，请核对 UTF-8 / GB18030 后重新选择。"); }
+      }
+      let usedDelimiter: Delimiter = sample || handoff ? "," : (delimiter === "auto" ? "," : delimiter);
+      let delimiterAutoSwitched = false;
       let table: SurveyTable;
       try {
-        table = parseSurveyCsv(text, usedDelimiter);
+        if (!sample && !handoff && typeof sniffCsvDelimiter === 'function') {
+          const parsed = sniffCsvDelimiter(text, delimiter);
+          table = parsed.table;
+          usedDelimiter = parsed.delimiter;
+          delimiterAutoSwitched = parsed.autoSwitched;
+        } else {
+          table = parseSurveyCsv(text, usedDelimiter);
+        }
       } catch (e) {
         const label = usedDelimiter === "\t" ? "制表符 Tab" : usedDelimiter === ";" ? "分号 ;" : "逗号 ,";
         throw new Error(`${e instanceof Error ? e.message : "CSV 格式无法解析。"} 当前分隔符为“${label}”，请展开读取选项核对后重试。`);
@@ -218,6 +270,11 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
       const quality=handoff?.origin?.kind==='quality'?handoff.origin:undefined;
       const collection=handoff?.origin?.kind==='collection'?handoff.origin:quality?.collection;
       adopt({ table, name: handoff ? handoff.name : sample ? "12 行教学模拟数据" : file?.name || "粘贴的 CSV 文本", hash, kind: sample || silicon || origin?.simulated ? "simulated" : "user_provided", silicon, ...(collection?{collection}:{}), ...(quality?{quality}:{}), encoding: usedEncoding,identity });
+      const autoNotes: string[] = [];
+      if (encodingAutoSwitched) autoNotes.push(`已自动按 ${usedEncoding === 'gb18030' ? 'GB18030 中文编码' : 'UTF-8'} 解析`);
+      if (delimiterAutoSwitched) autoNotes.push(`已自动识别${usedDelimiter === "\t" ? "制表符 Tab" : usedDelimiter === ";" ? "分号" : "逗号"}分隔`);
+      if (autoNotes.length) setNotice(`${autoNotes.join('，')}。${hadDataset ? '如需切回上一份数据，可点击下方恢复按钮。' : ''}`);
+      else if (hadDataset && !collection && !silicon) setNotice('已载入新数据表；原始文件未改动，可随时一键恢复上一份数据。');
       if(quality)setMissingText(quality.missingCodes.join(';'));
       if(collection){setMapping({design:collection.design,assignments:suggestAssignments(collection.design,identity),confirmed:null,sourceSignature:snapshotSignature({design:collection.design,pending:false})});setSection('mapping');setNotice(`已读取 ${table.rows.length} 份${collection.classification==='synthetic'?'合成验收':'回收'}答卷，问卷固定为第 ${collection.questionnaireRevision} 版发布稿。请核对本版变量对应。`);}
       if (silicon) setNotice(`已按模拟数据载入，表中含 ${SILICON_ORIGIN_COLUMN} 标记列，来自硅基样本，可用于演练分析流程。`);
@@ -239,8 +296,6 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
     const metadata:ImportMetadata={schema:'survey-import-metadata/v1',parser:data.parserVersion,columns:data.result.columns,selection:data.result.selection};
     const identity=await importedDatasetIdentity(data.sourceHash,data.result.table,metadata);
     if(signal.aborted||epoch!==readEpoch.current)return false;
-    if(dataset&&!window.confirm('载入所选 Excel 区域并替换当前分析数据？请先下载需要保留的记录。'))return false;
-    if(signal.aborted||epoch!==readEpoch.current)return false;
     const silicon=isSiliconTable([...data.result.table.headers,...data.result.columns.flatMap(c=>[c.id,c.label])]);
     adopt({table:withImportLabels(data.result.table,metadata),name:data.name,hash:data.sourceHash,kind:silicon?'simulated':'user_provided',silicon,encoding:'XLSX · 本地读取',identity,importDetails:data.result});
     setNotice(`已读取工作表与区域 ${data.result.selection.range}，请在题目对应中核对列标签与取值。`);
@@ -250,8 +305,6 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
     if(signal.aborted)return false;
     const epoch=++readEpoch.current;
     const identity=await importedDatasetIdentity(data.data.raw.sourceSha256,data.data.table,data.data.metadata);
-    if(signal.aborted||epoch!==readEpoch.current)return false;
-    if(dataset&&!window.confirm('载入 SAV 并替换当前分析数据？请先下载需要保留的记录。'))return false;
     if(signal.aborted||epoch!==readEpoch.current)return false;
     const silicon=isSiliconTable([...data.data.table.headers,...data.data.metadata.columns.flatMap(c=>[c.id,c.variableName||'',c.label])]);
     adopt({table:data.data.table,name:data.name,hash:data.data.raw.sourceSha256,kind:silicon?'simulated':'user_provided',silicon,encoding:'SAV · 原始编码',identity,savDetails:data.data});
@@ -270,12 +323,24 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
     setMapping(bridge);setSection('recipes');setNotice(`已按确认编码载入 ${derived.table.rows.length} 行；原表 ${source.table.rows.length} 行保留。`);return true;
   }
   function restoreOriginal(){if(!originalDataset)return;readEpoch.current++;const source=originalDataset;adopt(source);setSection('mapping');setNotice('已返回原表，请重新确认分析口径。');}
+  function restorePreviousDataset(){
+    if(!previousSnapshot)return;
+    const prev=previousSnapshot;
+    setPreviousSnapshot(null);
+    adopt(prev.dataset,true,true);
+    setOriginalDataset(prev.originalDataset);
+    setMapping(prev.mapping);
+    setMissingText(prev.missingText);
+    setInterpretation(prev.interpretation);
+    setNotice(`已恢复上一份数据表“${prev.dataset.name}”及其对应设置。`);
+  }
   function clear() {
-    if (!window.confirm("清空当前标签页的分析数据和设置？不会删除原始文件。")) return;
+    setConfirmClear(false);
+    setPreviousSnapshot(null);
     setRetainedSnapshot(null);setImportOpen(true);setOriginalDataset(null);
     setRoutingApproval(null);setRoutingPolicy("strict");
     setRecipeCandidates([]);setJourneySnapshot(null);setMapping(previous=>previous?{...previous,confirmed:null}:null);
-    readEpoch.current++; setReading(false); setDataset(null); setResult(null); setSelected([]); setReverse([]); setDetail(null); setPaste(""); setError(""); setCalculationError(null); setConstruct(""); setMissingText(""); setMinText("1"); setMaxText("5"); setEncoding("utf-8"); setDelimiter(","); setSection("data"); setInterpretation("numeric"); setNotice("已清空本页数据和设置；原始文件未改变。");
+    readEpoch.current++; setReading(false); setDataset(null); setResult(null); setSelected([]); setReverse([]); setDetail(null); setPaste(""); setError(""); setCalculationError(null); setConstruct(""); setMissingText(""); setMinText("1"); setMaxText("5"); setEncoding("auto"); setDelimiter("auto"); setSection("data"); setInterpretation("numeric"); setNotice("已清空本页数据和设置；原始文件未改变。");
   }
   function displayColumn(id:string){return dataset?importColumnLabel(dataset.identity,id):id;}
   function toggle(index: number) {
@@ -361,24 +426,31 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
         {originalDataset&&<button type="button" onClick={restoreOriginal}>返回原表 · {originalDataset.table.rows.length} 行</button>}<p title={dataset.hash}>SHA-256 {dataset.hash.slice(0, 12)}…<br/>跳过 {dataset.table.skippedBlankLines} 个空白行</p>
         <button type="button" disabled={!profile||interpretationPending} onClick={() => exportSummary(false)}>下载分析记录</button>
         <button type="button" disabled={!profile||interpretationPending} onClick={() => exportSummary(true)}>下载写作摘要</button>
-        <button type="button" disabled={reading} onClick={clear}>清空本页数据</button>
+        {confirmClear ? (
+          <span role="group" aria-label="确认清空本页数据" className={styles.confirmGroup}>
+            <button type="button" disabled={reading} onClick={clear}>确认清空</button>
+            <button ref={clearCancelRef} type="button" onClick={() => { setConfirmClear(false); clearTriggerRef.current?.focus(); }}>取消</button>
+          </span>
+        ) : (
+          <button ref={clearTriggerRef} type="button" disabled={reading} onClick={() => setConfirmClear(true)}>清空本页数据</button>
+        )}
         <p>下载基础统计汇总，不含原始答卷。模块配置与结果在“分析方案”中保存或下载。</p>
       </div></details>
     </div>}
     {error && <div className={styles.error} role="alert">{error}{dataset && " 当前已载入的数据仍保留。"}<button type="button" onClick={() => { setSection("data"); setImportOpen(true); setImportFormat(readSource); if (textSettings.current && readSource === 'text') textSettings.current.open = true; }}>检查读取选项</button></div>}
-    {notice && <p className={styles.notice} data-tone={dataset?.silicon && notice.startsWith('已按模拟数据载入') ? 'caution' : undefined} role="status">{notice}</p>}
+    {notice && <p className={styles.notice} data-tone={dataset?.silicon && notice.startsWith('已按模拟数据载入') ? 'caution' : undefined} role="status">{notice}{previousSnapshot && <button type="button" className={styles.noticeUndo} onClick={restorePreviousDataset}>恢复上一份数据</button>}</p>}
     {missing.error && <div className={styles.error} role="alert">{missing.error}{section !== "data" && <button type="button" onClick={() => setSection("data")}>修改缺失代码</button>}</div>}
     {mappingStale && section !== "mapping" && <div className={styles.warning} role="status">源问卷已变化，请重新核对对应后再分析。<button type="button" onClick={() => setSection("mapping")}>核对题目对应</button></div>}
     <div id="analysis-import" hidden={section !== "data"}>
-    <details className={styles.importPanel} open={importOpen} onToggle={event => setImportOpen(event.currentTarget.open)}><summary>{dataset ? "更换数据" : "导入数据"}<span>CSV · TSV · XLSX · SAV</span></summary>
+    <details className={styles.importPanel} data-dragover={dragOverImport || undefined} open={importOpen} onToggle={event => setImportOpen(event.currentTarget.open)} onDragOver={e => { e.preventDefault(); if (!dragOverImport) setDragOverImport(true); }} onDragLeave={() => setDragOverImport(false)} onDrop={e => { e.preventDefault(); setDragOverImport(false); const dropped = e.dataTransfer.files?.[0]; if (dropped) routeSelectedFile(dropped); }}><summary>{dataset ? "更换数据" : "导入数据"}<span>拖入或选择 CSV · TSV · XLSX · SAV</span></summary>
       <div className={styles.importFormats}><div role="group" aria-label="数据文件格式">{([['text','分隔符数据表（逗号或制表符分隔）'],['xlsx','Excel · XLSX'],['sav','SPSS · SAV']] as const).map(([format,label])=><button type="button" key={format} aria-pressed={shownImportFormat===format} aria-controls={`analysis-import-${format}`} disabled={reading} onClick={()=>setImportFormat(format)}>{label}</button>)}</div><button type="button" className={styles.demoButton} disabled={reading} onClick={() => void readData(undefined, true)}>试用模拟数据 · 12 行</button></div>
-      <div id="analysis-import-text" className={styles.textImport} hidden={shownImportFormat!=='text'}><div className={styles.importHeading}><div><h3>导入文本数据</h3><p>首行为列名，每行一条记录。</p></div><button type="button" className={styles.primary} disabled={reading} onClick={() => fileInput.current?.click()}>{reading ? "正在读取…" : "选择数据表文件"}</button></div>
+      <div id="analysis-import-text" className={styles.textImport} hidden={shownImportFormat!=='text'}><div className={styles.importHeading}><div><h3>拖入或选择任意数据文件</h3><p>自动识别 UTF-8 / GB18030 中文编码与逗号 / Tab / 分号分隔符；选入 XLSX 或 SAV 会自动切换对应读取器。</p></div><button type="button" className={styles.primary} disabled={reading} onClick={() => fileInput.current?.click()}>{reading ? "正在读取…" : "选择数据表文件"}</button></div>
       {reading && readSource==='text' && <div className={styles.reading} role="status"><div><span className={styles.activityDot} aria-hidden="true"/><span><strong>{readPhase === 'reading' ? '正在本机读取' : readPhase === 'checking' ? '正在检查编码与字段' : '正在核验文件与解析口径'}</strong><small>{readName}</small></span></div><button type="button" onClick={() => { readEpoch.current++; setReading(false); setNotice("已取消本次读取，原有数据与设置仍保留。"); }}>取消读取</button></div>}
-      <input type="file" aria-label="选择 CSV 或 TSV 数据文件" accept=".csv,.tsv,text/csv,text/tab-separated-values" ref={fileInput} hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) void readData(file); }}/>
-      <details className={styles.readOptions} ref={textSettings}><summary>读取设置<span>{encoding === 'utf-8' ? 'UTF-8' : 'GB18030 / GBK'} · {delimiter === ',' ? '逗号' : delimiter === '\t' ? 'Tab' : '分号'}</span></summary><div className={styles.importOptions}><label>文件编码<select aria-label="文件编码" value={encoding} disabled={reading} onChange={e => setEncoding(e.target.value)}><option value="utf-8">UTF-8</option><option value="gb18030">GB18030 / GBK</option></select></label><label>分隔符<select aria-label="分隔符" value={delimiter} disabled={reading} onChange={e => setDelimiter(e.target.value as Delimiter)}><option value=",">逗号 ,</option><option value={"\t"}>制表符 Tab</option><option value=";">分号 ;</option></select></label><span>设置仅用于下一次读取。</span></div></details>
+      <input type="file" aria-label="选择 CSV、TSV、XLSX 或 SAV 数据文件" accept=".csv,.tsv,.txt,.xlsx,.sav,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ref={fileInput} hidden onChange={e => { const file = e.target.files?.[0]; e.target.value = ""; if (file) routeSelectedFile(file); }}/>
+      <details className={styles.readOptions} ref={textSettings}><summary>高级读取覆盖（默认自动识别）<span>{encoding === 'auto' ? '自动编码' : encoding === 'utf-8' ? '强制 UTF-8' : '强制 GB18030 / GBK'} · {delimiter === 'auto' ? '自动分隔符' : delimiter === ',' ? '强制逗号' : delimiter === '\t' ? '强制 Tab' : '强制分号'}</span></summary><div className={styles.importOptions}><label>文件编码<select aria-label="文件编码" value={encoding} disabled={reading} onChange={e => setEncoding(e.target.value as "auto" | "utf-8" | "gb18030")}><option value="auto">自动识别（优先 UTF-8，回退 GB18030）</option><option value="utf-8">强制 UTF-8</option><option value="gb18030">强制 GB18030 / GBK</option></select></label><label>分隔符<select aria-label="分隔符" value={delimiter} disabled={reading} onChange={e => setDelimiter(e.target.value as Delimiter | "auto")}><option value="auto">自动识别（逗号 / Tab / 分号）</option><option value=",">强制逗号 ,</option><option value={"\t"}>强制制表符 Tab</option><option value=";">强制分号 ;</option></select></label><span>默认按单次文件自动识别；手动指定后会严格按所选口径解析。</span></div></details>
       <details className={styles.pasteBox}><summary>粘贴 CSV 文本</summary><textarea aria-label="CSV 文本" maxLength={2_000_000} rows={5} value={paste} onChange={e => setPaste(e.target.value)} placeholder={'渠道,Q1,Q2\n校园,4,5'} disabled={reading}/><button type="button" disabled={reading || !paste.trim()} onClick={() => void readData()}>读取文本</button></details></div>
-      <div id="analysis-import-xlsx" hidden={shownImportFormat!=='xlsx'}><SpreadsheetImportPanel externalBusy={reading} onBusy={(busy,name)=>{if(busy)setReadSource('xlsx');setReading(busy);if(name)setReadName(name);setReadPhase('checking');}} onReady={adoptSpreadsheet}/></div>
-      <div id="analysis-import-sav" hidden={shownImportFormat!=='sav'}><SavImportPanel externalBusy={reading} onBusy={(busy,name)=>{if(busy)setReadSource('sav');setReading(busy);if(name)setReadName(name);setReadPhase('checking');}} onReady={adoptSav}/></div>
+      <div id="analysis-import-xlsx" hidden={shownImportFormat!=='xlsx'}><SpreadsheetImportPanel externalBusy={reading} externalFile={pendingXlsxFile} onExternalFileHandled={() => setPendingXlsxFile(null)} onBusy={(busy,name)=>{if(busy)setReadSource('xlsx');setReading(busy);if(name)setReadName(name);setReadPhase('checking');}} onReady={adoptSpreadsheet}/></div>
+      <div id="analysis-import-sav" hidden={shownImportFormat!=='sav'}><SavImportPanel externalBusy={reading} externalFile={pendingSavFile} onExternalFileHandled={() => setPendingSavFile(null)} onBusy={(busy,name)=>{if(busy)setReadSource('sav');setReading(busy);if(name)setReadName(name);setReadPhase('checking');}} onReady={adoptSav}/></div>
       <p className={styles.importLimits}>最多 2 MB、5,000 行、80 列、200,000 个单元格。</p><p className={styles.note}>导入前请去除姓名、联系方式等信息。刷新后需重新读取；恢复分析方案时，请使用原数据与原读取设置。</p>
     </details>
     </div>
@@ -425,6 +497,52 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
         <h3>量表设置</h3><label>构念名称<input aria-label="构念名称" value={construct} onChange={e => setConstruct(e.target.value)} maxLength={80} placeholder="例如服务体验（需有量表或理论依据）"/></label>
         <div className={styles.bounds}><label>计分下限<input aria-label="计分下限" inputMode="decimal" value={minText} onChange={e => setMinText(e.target.value)} maxLength={20}/></label><label>计分上限<input aria-label="计分上限" inputMode="decimal" value={maxText} onChange={e => setMaxText(e.target.value)} maxLength={20}/></label></div>
         <p className={styles.note}>按原问卷设置计分范围，并勾选反向题。反向计分 = 下限 + 上限 − 原值。</p>
+        {(() => {
+          const confirmedScales = mapping && mappingCurrent(mapping, dataset.identity, mappingStale) ? scaleSuggestions(mapping, dataset.identity) : [];
+          if (confirmedScales.length > 0) {
+            return (
+              <div className={styles.scalePrefill}>
+                {confirmedScales.map(scale => (
+                  <button
+                    key={scale.construct}
+                    type="button"
+                    className={styles.demoButton}
+                    disabled={scale.columns.length > SURVEY_LIMITS.scaleItems}
+                    onClick={() => {
+                      setResult(null);
+                      setCalculationError(null);
+                      setSelected(scale.columns);
+                      setReverse(scale.reverse);
+                      setMinText(String(scale.min));
+                      setMaxText(String(scale.max));
+                      setConstruct(scale.construct);
+                      setNotice(`已按已确认问卷带入“${scale.construct}”的 ${scale.columns.length} 道题项与反向设置，请核对后计算。`);
+                    }}
+                  >
+                    带入问卷构念：{scale.construct}（{scale.columns.length} 题）
+                  </button>
+                ))}
+              </div>
+            );
+          }
+          const likertCandidates = profile.columns.filter(c => !c.likelyIdentifier && c.numeric >= 3 && c.stats && c.distinct >= 3 && c.distinct <= 7 && c.stats.min >= 1 && c.stats.max <= 7);
+          if (selected.length > 0 || likertCandidates.length < 2) return null;
+          const inferredMax = likertCandidates.some(c => (c.stats?.max ?? 5) > 5) ? "7" : "5";
+          return (
+            <button
+              type="button"
+              className={`${styles.demoButton} ${styles.scalePrefill}`}
+              onClick={() => {
+                setSelected(likertCandidates.slice(0, SURVEY_LIMITS.scaleItems).map(c => c.index));
+                setMinText("1");
+                setMaxText(inferredMax);
+                setNotice(`已勾选 ${Math.min(likertCandidates.length, SURVEY_LIMITS.scaleItems)} 个 1–${inferredMax} 分候选数值列，请剔除人口学或非同构念字段并填写构念名称后再计算。`);
+              }}
+            >
+              一键勾选 {Math.min(likertCandidates.length, SURVEY_LIMITS.scaleItems)} 个候选数值列（需核对构念）
+            </button>
+          );
+        })()}
         <div className={styles.itemList}>{profile.columns.map(c => <div className={styles.itemRow} key={c.index}><label><input type="checkbox" aria-label={`纳入题项 ${displayColumn(c.name)}`} checked={selected.includes(c.index)} disabled={c.numeric === 0 || c.likelyIdentifier} onChange={() => toggle(c.index)}/><span>{displayColumn(c.name)}<small>{c.likelyIdentifier ? "疑似标识列 · 不纳入量表" : `${dataset.platform?'共同范围数值':'原表数值'} ${c.numeric} · 空白/缺失代码 ${c.missing}`}</small></span></label>{selected.includes(c.index) && <label className={styles.reverse}><input type="checkbox" aria-label={`对 ${displayColumn(c.name)} 反向计分`} checked={reverse.includes(c.index)} onChange={() => setReverse(reverse.includes(c.index) ? reverse.filter(x => x !== c.index) : [...reverse, c.index])}/>反向</label>}</div>)}</div>
         {calculationError?.signature === signature && <p className={styles.error} role="alert">{calculationError.message}</p>}
         <button type="button" className={styles.primary} disabled={selected.length < 2} onClick={calculate}>计算内部一致性 · {selected.length} 项</button>

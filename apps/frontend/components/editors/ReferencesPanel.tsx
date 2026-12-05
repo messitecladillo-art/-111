@@ -35,6 +35,7 @@ type Props = {
 /** The reference list as records: each entry prints in GB/T 7714 form and is numbered by where the text first cites it. */
 export default function ReferencesPanel({ references, numbers, uncited, legacy, disabled = false, onChange, onImport }: Props) {
   const [open, setOpen] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   // Author lists are typed as text; keep the draft so a trailing comma survives until the next name is typed.
   const [authorDraft, setAuthorDraft] = useState<{ id: string; text: string } | null>(null);
   const ordered = [...references].sort((a, b) => (numbers.get(a.id) ?? 1e9) - (numbers.get(b.id) ?? 1e9));
@@ -44,7 +45,11 @@ export default function ReferencesPanel({ references, numbers, uncited, legacy, 
   const update = (id: string, patch: Partial<ReferenceEntry>) => onChange(references.map(e => e.id === id ? { ...e, ...patch } : e));
   function add() { const entry = emptyReference('J'); onChange([...references, entry]); setOpen(entry.id); }
   function remove(entry: ReferenceEntry) {
-    if (!uncited.has(entry.id) && !window.confirm('这条文献已在正文中被引用。删除后这些引用会标红，并在导出前要求重新引用。确定删除？')) return;
+    if (!uncited.has(entry.id) && confirmRemoveId !== entry.id) {
+      setConfirmRemoveId(entry.id);
+      return;
+    }
+    setConfirmRemoveId(null);
     onChange(references.filter(e => e.id !== entry.id));
   }
   return <section className={styles.panel} aria-label="参考文献">
@@ -66,7 +71,10 @@ export default function ReferencesPanel({ references, numbers, uncited, legacy, 
             <span className={styles.text}>{text || <em>尚未填写题名，点“编辑”完成著录</em>}</span>
             <span className={styles.rowActions}>
               <button type="button" aria-expanded={editing} onClick={() => setOpen(editing ? null : entry.id)}>{editing ? '完成' : '编辑'}</button>
-              <button type="button" disabled={disabled} onClick={() => remove(entry)}>删除</button>
+              {confirmRemoveId === entry.id ? <>
+                <button type="button" disabled={disabled} onClick={() => remove(entry)}>确认删除引用</button>
+                <button type="button" onClick={() => setConfirmRemoveId(null)}>取消</button>
+              </> : <button type="button" disabled={disabled} onClick={() => remove(entry)}>删除</button>}
             </span>
           </div>
           {(uncited.has(entry.id) || problems.length > 0 || entry.verification !== 'verified') && <div className={styles.flags}>

@@ -19,15 +19,17 @@
   --radius-lg: 28px;
   --radius-md: 18px;
 
-  /* One motion vocabulary: Apple Spring & Material 3 Emphasized curves for silky, zero-jank UI transitions. */
-  --motion-instant: 90ms;  /* press feedback */
-  --motion-fast: 160ms;    /* hover, colour and small state changes */
-  --motion-base: 240ms;    /* reveals and selection */
-  --motion-slow: 320ms;    /* layout, panels and emphasis */
+  /* One canonical motion vocabulary (DESIGN.md): unified Apple Spring & Fluid Spatial curves. */
+  --motion-instant: 95ms;   /* tactile press feedback */
+  --motion-fast: 150ms;     /* hover, color, micro-state, origin-anchored popovers */
+  --motion-base: 220ms;     /* reveals, selections, dialog enter, alert settle */
+  --motion-spatial: 280ms;  /* panels, sidebars, drawers, layout shifts */
+  --motion-slow: 300ms;     /* emphasis and calm settling */
   --ease-apple-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-m3-emphasized: cubic-bezier(0.2, 0, 0, 1);
-  --ease-arrive: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --ease-fluid: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-m3-emphasized: var(--ease-fluid);
+  --ease-arrive: var(--ease-apple-spring);
+  --ease-move: var(--ease-fluid);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
   /* Editorial Duotone Icon System tokens */
@@ -39,21 +41,25 @@
   --evix-icon-tile-bg: #e6f4f1;
   --evix-icon-tile-fg: #0f766e;
 
-  /* Brand motion system tokens: Optical Prism Light-Path × Xuan-Ink Settle */
-  --evix-dur-micro: 110ms;
-  --evix-dur-ray: 180ms;
-  --evix-dur-ink: 260ms;
-  --evix-dur-stage: 340ms;
-  --evix-dur-sweep: 680ms;
-  --evix-ease-prism: cubic-bezier(0.16, 1, 0.3, 1);
-  --evix-ease-ink: cubic-bezier(0.22, 0.88, 0.28, 1);
-  --evix-ease-ray: cubic-bezier(0.2, 0, 0, 1);
-  --evix-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  /* Brand motion system aliases -> canonical tokens */
+  --evix-dur-micro: var(--motion-instant);
+  --evix-dur-ray: var(--motion-fast);
+  --evix-dur-ink: var(--motion-base);
+  --evix-dur-stage: var(--motion-spatial);
+  --evix-dur-sweep: 460ms;
+  --evix-ease-prism: var(--ease-apple-spring);
+  --evix-ease-ink: var(--ease-apple-spring);
+  --evix-ease-ray: var(--ease-fluid);
+  --evix-ease-exit: var(--ease-exit);
   --evix-stagger-step: 28ms;
 }
 
 @view-transition {
   navigation: auto;
+}
+
+::view-transition {
+  pointer-events: none;
 }
 
 :root:not([data-theme-transition="true"])::view-transition-old(root) {
@@ -81,7 +87,7 @@
 }
 
 .evix-route-stage {
-  animation: evixRouteEnter 260ms var(--ease-apple-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  animation: evixRouteEnter var(--motion-base) var(--ease-apple-spring);
   will-change: opacity, transform;
 }
 
@@ -90,12 +96,32 @@
   to { opacity: 1; transform: none; }
 }
 
-button:not(:disabled) {
-  transition: transform var(--motion-instant) var(--ease-apple-spring), background-color var(--motion-fast) var(--ease-m3-emphasized), border-color var(--motion-fast) var(--ease-m3-emphasized), color var(--motion-fast) var(--ease-m3-emphasized), opacity var(--motion-fast) ease;
+@keyframes evixPopoverIn {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.97); }
+  to { opacity: 1; transform: none; }
 }
 
-button:not(:disabled):active {
-  transform: scale(0.975);
+@keyframes evixAlertSettle {
+  from { opacity: 0; transform: translate3d(0, -3px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+[role="alert"] {
+  animation: evixAlertSettle var(--motion-base) var(--ease-arrive) both;
+}
+
+button:not(:disabled) {
+  transition: transform var(--motion-instant) var(--ease-apple-spring), background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), opacity var(--motion-fast) var(--ease-arrive);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button:not(:disabled):not([role="tab"]):not([data-no-press="true"]):active {
+    transform: scale(0.978);
+  }
+}
+
+time, kbd, progress, table td, table th, [data-tabular="true"] {
+  font-variant-numeric: tabular-nums;
 }
 
 * { box-sizing: border-box; }
@@ -166,7 +192,7 @@ button { color: inherit; }
 .brand-mark i { position: relative; z-index: 1; width: 4px; height: 4px; background: var(--gold); border-radius: 50%; box-shadow: 0 0 8px rgba(244, 185, 66, 0.8); }
 
 .primary-nav { display: flex; justify-content: center; gap: clamp(16px, 2.2vw, 34px); }
-.primary-nav a { min-height: 44px; display: inline-flex; align-items: center; color: rgba(247, 244, 237, 0.76); font-size: 14px; font-weight: 600; letter-spacing: 0.03em; transition: color 160ms ease; }
+.primary-nav a { min-height: 44px; display: inline-flex; align-items: center; color: rgba(247, 244, 237, 0.76); font-size: 14px; font-weight: 600; letter-spacing: 0.03em; transition: color var(--motion-fast) var(--ease-arrive); }
 .primary-nav a:hover { color: var(--gold); }
 .header-cta { min-height: 44px; padding: 9px 17px; display: inline-flex; align-items: center; border: 1px solid rgba(244, 185, 66, 0.48); border-radius: 999px; color: var(--gold); font-size: 14px; font-weight: 700; }
 .header-cta:hover { background: var(--gold); color: var(--ink); }
@@ -205,7 +231,7 @@ button { color: inherit; }
   font-size: 14px;
   font-weight: 750;
   cursor: pointer;
-  transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
+  transition: transform var(--motion-fast) var(--ease-apple-spring), background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive);
 }
 .primary-button { background: var(--ink); color: var(--paper); }
 .gold-button { background: var(--gold); color: var(--ink); box-shadow: 0 12px 36px rgba(244, 185, 66, 0.16); }
@@ -280,7 +306,7 @@ input::placeholder, textarea::placeholder { color: var(--slate); opacity: 1; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--teal-deep); outline: 3px solid var(--white); box-shadow: 0 0 0 6px var(--teal-deep); }
 .search-field input { padding-left: 46px; }
 .case-grid, .loading-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-.case-card { min-width: 0; min-height: 350px; display: flex; flex-direction: column; padding: 25px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease; }
+.case-card { min-width: 0; min-height: 350px; display: flex; flex-direction: column; padding: 25px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); transition: transform var(--motion-fast) var(--ease-apple-spring), box-shadow var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .case-card:hover { transform: translateY(-4px); border-color: rgba(0, 121, 111, 0.35); box-shadow: 0 18px 42px rgba(7, 26, 43, 0.08); }
 .case-card-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: flex-start; }
 .verification-badge { display: inline-flex; align-items: center; width: fit-content; padding: 5px 9px; border-radius: 999px; font-size: 14px; font-weight: 800; letter-spacing: 0.01em; }
@@ -591,8 +617,33 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   .source-card > div { display: grid; gap: 4px; }
 }
 
+@media (pointer: coarse) {
+  .wb-theme-toggle,
+  .wb-menu,
+  .wb-search-toggle,
+  .wb-command-close,
+  .wb-canvas-return-close,
+  .menu-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0.01ms;
+    --motion-fast: 0.01ms;
+    --motion-base: 0.01ms;
+    --motion-spatial: 0.01ms;
+    --motion-slow: 0.01ms;
+    --evix-dur-micro: 0.01ms;
+    --evix-dur-ray: 0.01ms;
+    --evix-dur-ink: 0.01ms;
+    --evix-dur-stage: 0.01ms;
+    --evix-dur-sweep: 0.01ms;
+  }
   html { scroll-behavior: auto; }
+  .evix-route-stage { animation: none !important; will-change: auto; }
   *, *::before, *::after, ::view-transition-old(root), ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

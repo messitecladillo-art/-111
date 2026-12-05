@@ -38,7 +38,7 @@
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
-  transition: color 160ms ease, border-color 160ms ease, background 160ms ease, transform 160ms ease;
+  transition: color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring);
 }
 :where(.workbench) button:hover:not(:disabled) { border-color: var(--ls-accent); }
 :where(.workbench) button:active:not(:disabled) { transform: scale(.98); }
@@ -124,7 +124,7 @@
 .collaboration summary > span:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 13px; }
 .collaboration summary strong { font-size: 13px; font-weight: 600; }
 .collaboration summary span span { color: var(--ls-muted); font-size: 12px; }
-.collaboration summary > span:last-child { color: var(--ls-muted); transition: transform 180ms; }
+.collaboration summary > span:last-child { color: var(--ls-muted); transition: transform var(--motion-fast) var(--ease-apple-spring); }
 .collaboration[open] summary > span:last-child { transform: rotate(180deg); }
 .reader, .evidenceList, .topics { display: grid; gap: 10px; margin-top: 12px; min-width: 0; }
 .reader > button { justify-self: start; min-height: 40px; }

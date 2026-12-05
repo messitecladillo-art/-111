@@ -47,7 +47,7 @@
 .landing[data-chronicle-mode=scroll] :is(.bigYear,.marquee){opacity:calc(1 - var(--chronicle-emphasis,0) * .9)}
 
 /* ——— Cursor aura (fine pointers only) ——— */
-.cursor{position:fixed;left:0;top:0;z-index:95;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .35s;will-change:transform}
+.cursor{position:fixed;left:0;top:0;z-index:95;width:0;height:0;pointer-events:none;opacity:0;transition:opacity var(--motion-spatial) var(--ease-fluid);will-change:transform}
 .landing[data-cursor=on] .cursor{opacity:1}
 .cursor i{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border:1px solid rgba(244,185,66,.75);border-radius:50%;box-shadow:0 0 18px rgba(244,185,66,.25),inset 0 0 10px rgba(244,185,66,.12);transition:transform .45s var(--ease),background .35s,border-color .35s}
 .cursor i::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:var(--gold);transition:opacity .3s}

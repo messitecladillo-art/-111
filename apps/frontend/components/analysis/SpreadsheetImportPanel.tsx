@@ -3,16 +3,24 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {SpreadsheetInspection,SpreadsheetImportResult,SpreadsheetWorkerResponse} from '@/lib/spreadsheet-import';
 import styles from './SpreadsheetImportPanel.module.css';
 export type SpreadsheetReady={result:SpreadsheetImportResult;name:string;sourceHash:string;parserVersion:string};
-export default function SpreadsheetImportPanel({externalBusy,onBusy,onReady}:{externalBusy:boolean;onBusy:(busy:boolean,name?:string)=>void;onReady:(data:SpreadsheetReady,signal:AbortSignal)=>Promise<boolean>}){
+export default function SpreadsheetImportPanel({externalBusy,onBusy,onReady,externalFile=null,onExternalFileHandled}:{externalBusy:boolean;onBusy:(busy:boolean,name?:string)=>void;onReady:(data:SpreadsheetReady,signal:AbortSignal)=>Promise<boolean>;externalFile?:File|null;onExternalFileHandled?:()=>void}){
   const [inspection,setInspection]=useState<SpreadsheetInspection|null>(null),[sheetId,setSheetId]=useState(''),[headerRow,setHeaderRow]=useState('1'),[range,setRange]=useState('');
   const [name,setName]=useState(''),[phase,setPhase]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  const input=useRef<HTMLInputElement>(null),worker=useRef<Worker|null>(null),epoch=useRef(0),request=useRef(''),timer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const input=useRef<HTMLInputElement>(null),worker=useRef<Worker|null>(null),epoch=useRef(0),request=useRef(''),timer=useRef<ReturnType<typeof setTimeout>|null>(null),handledExternal=useRef<File|null>(null);
   const source=useRef<{name:string;sourceHash:string;parserVersion:string}|null>(null),cancellation=useRef<AbortController|null>(null),callbacks=useRef({onBusy,onReady});
   useLayoutEffect(()=>{callbacks.current={onBusy,onReady};},[onBusy,onReady]);
   const activeSheet=inspection?.sheets.find(s=>s.id===sheetId);
   function endTimer(){if(timer.current!==null){clearTimeout(timer.current);timer.current=null;}}
   function dispose(){epoch.current++;cancellation.current?.abort();cancellation.current=null;request.current='';worker.current?.terminate();worker.current=null;source.current=null;endTimer();}
   useEffect(()=>()=>{epoch.current++;cancellation.current?.abort();worker.current?.terminate();if(timer.current!==null)clearTimeout(timer.current);},[]);
+  const openRef=useRef(open);
+  useLayoutEffect(()=>{openRef.current=open;});
+  useEffect(()=>{
+    if(!externalFile||handledExternal.current===externalFile)return;
+    const file=externalFile;
+    handledExternal.current=file;
+    queueMicrotask(()=>{void openRef.current(file);onExternalFileHandled?.();});
+  },[externalFile,onExternalFileHandled]);
   function cancel(){if(externalBusy&&!busy)return;dispose();setBusy(false);callbacks.current.onBusy(false);setInspection(null);setPhase('');setError('已取消读取，当前分析数据仍保留。');input.current?.focus();}
   function fail(message:string){setError(message);setBusy(false);setPhase('');endTimer();callbacks.current.onBusy(false);}
   function armTimeout(){endTimer();timer.current=setTimeout(()=>{dispose();fail('工作簿读取超时，请减少文件规模后重新选择。');setInspection(null);},20000);}

@@ -112,6 +112,7 @@ function AgentWorkspaceSession({ theme }: { theme: Theme }) {
   const [generating, setGenerating] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [notice, setNotice] = useState('');
+  const [previousSessionId, setPreviousSessionId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [panelTab, setPanelTab] = useState<PanelTab>('artifacts');
   const [artifactsOpen, setArtifactsOpen] = useState(false);
@@ -287,19 +288,22 @@ function AgentWorkspaceSession({ theme }: { theme: Theme }) {
   }, [sessions]);
 
   const removeSession = useCallback((id: string) => {
-    if (!ownerId || !window.confirm('删除这段会话？本浏览器中的记录将不可恢复。')) return;
+    if (!ownerId) return;
     deleteAgentSession(ownerId, id);
     const next = sessions.filter(session => session.id !== id);
     setSessions(next);
     if (activeId === id) { setActiveId(next[0]?.id ?? null); setDraft(next[0]?.draft ?? ''); }
-  }, [activeId, ownerId, sessions]);
+    if (previousSessionId === id) setPreviousSessionId(null);
+    setNotice('已删除该条会话记录。');
+  }, [activeId, ownerId, previousSessionId, sessions]);
 
   const bindProject = useCallback((value: string) => {
     if (!activeSession) return;
     const projectId = value || null;
     if (activeSession.messages.length || activeSession.artifacts.length) {
-      if (!window.confirm('切换项目会开启一段新会话，当前会话会保留在列表中。继续？')) return;
+      setPreviousSessionId(activeSession.id);
       startSession(projectId);
+      setNotice('已切换到新项目并开启新会话，原会话保留在左侧列表中。');
       return;
     }
     updateSession(activeSession.id, session => ({ ...session, projectId, updatedAt: nowIso() }));
@@ -564,7 +568,12 @@ function AgentWorkspaceSession({ theme }: { theme: Theme }) {
       </header>
       {(error || notice) && <div className={styles.noticeBar} data-tone={error ? 'alert' : 'notice'} role={error ? 'alert' : 'status'}>
         <span><b className={styles.noticeGlyph}>{error ? '!' : '·'}</b> {error || notice}</span>
-        <button type="button" aria-label="关闭提示" onClick={() => { setError(''); setNotice(''); }}><NavIcon kind="close"/></button>
+        <div className={styles.noticeActions}>
+          {!error && previousSessionId && sessions.some(item => item.id === previousSessionId) && (
+            <button type="button" className={styles.noticeUndo} onClick={() => { selectSession(previousSessionId); setPreviousSessionId(null); }}>返回上一段会话</button>
+          )}
+          <button type="button" aria-label="关闭提示" onClick={() => { setError(''); setNotice(''); setPreviousSessionId(null); }}><NavIcon kind="close"/></button>
+        </div>
       </div>}
       <div ref={threadRef} className={styles.thread} role="log" aria-live="polite" aria-relevant="additions" onScroll={trackScroll}>
         <div key={activeSession?.id ?? 'empty'} className={styles.threadInner}>
@@ -671,6 +680,29 @@ type SessionPanelProps = {
 };
 
 function SessionPanel({ authenticated, sessions, groups, query, activeId, projectState, email, storageBlocked, sessionsOpen, onQuery, onSelect, onDelete, onNewSession, onLogout, onClose, projectName }: SessionPanelProps) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const deleteCancelRef = useRef<HTMLButtonElement>(null);
+  const deleteTriggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const rowMainRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    deleteCancelRef.current?.focus();
+    const id = confirmDeleteId;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setConfirmDeleteId(null);
+        queueMicrotask(() => deleteTriggerRefs.current.get(id)?.focus());
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmDeleteId]);
+  const handleConfirmDelete = (sessionId: string) => {
+    const survivingId = sessions.find(item => item.id !== sessionId)?.id ?? null;
+    setConfirmDeleteId(null);
+    onDelete(sessionId);
+    if (survivingId) queueMicrotask(() => rowMainRefs.current.get(survivingId)?.focus());
+  };
   return <aside className={styles.sessions} data-open={sessionsOpen} aria-label="会话列表">
     <div className={styles.sessionsHead}>
       <div><span className={styles.sessionsKicker}>证见 EVI-X</span><h2>研究助手</h2></div>
@@ -682,13 +714,20 @@ function SessionPanel({ authenticated, sessions, groups, query, activeId, projec
       {authenticated && !groups.length && <p className={styles.sessionEmpty}>{sessions.length ? '没有匹配的会话。' : '还没有会话。点击“新会话”开始。'}</p>}
       {groups.map(group => <section key={group.label} className={styles.sessionGroup}>
         <p className={styles.sessionGroupLabel}>{group.label}</p>
-        {group.sessions.map(session => <div key={session.id} className={styles.sessionRow} data-active={activeId === session.id}>
-          <button type="button" className={styles.sessionMain} onClick={() => onSelect(session.id)} aria-current={activeId === session.id ? 'page' : undefined} title={session.title}>
+        {group.sessions.map(session => <div key={session.id} className={styles.sessionRow} data-active={activeId === session.id} data-confirming={confirmDeleteId === session.id || undefined}>
+          <button ref={el => { rowMainRefs.current.set(session.id, el); }} type="button" className={styles.sessionMain} onClick={() => { setConfirmDeleteId(null); onSelect(session.id); }} aria-current={activeId === session.id ? 'page' : undefined} title={session.title}>
             <span className={styles.sessionMarker} aria-hidden="true">&gt;</span>
             <span className={styles.sessionTitle}>{session.title}</span>
-            <span className={styles.sessionMeta}>{projectName(session.projectId)} · {formatRelativeTime(session.updatedAt)}</span>
+            <span className={styles.sessionMeta}>{confirmDeleteId === session.id ? '仅删除本浏览器记录，不可恢复' : `${projectName(session.projectId)} · ${formatRelativeTime(session.updatedAt)}`}</span>
           </button>
-          <button type="button" className={styles.sessionDelete} aria-label={`删除会话 ${session.title}`} onClick={() => onDelete(session.id)}><NavIcon kind="close"/></button>
+          {confirmDeleteId === session.id ? (
+            <span className={styles.sessionConfirm} role="group" aria-label={`确认删除会话 ${session.title}（仅删除本浏览器记录，不可恢复）`}>
+              <button type="button" className={styles.sessionConfirmDanger} onClick={() => handleConfirmDelete(session.id)}>确认删除</button>
+              <button ref={deleteCancelRef} type="button" className={styles.sessionConfirmCancel} onClick={() => { setConfirmDeleteId(null); queueMicrotask(() => deleteTriggerRefs.current.get(session.id)?.focus()); }}>取消</button>
+            </span>
+          ) : (
+            <button ref={el => { deleteTriggerRefs.current.set(session.id, el); }} type="button" className={styles.sessionDelete} aria-label={`删除会话 ${session.title}`} onClick={() => setConfirmDeleteId(session.id)}><NavIcon kind="close"/></button>
+          )}
         </div>)}
       </section>)}
     </div>

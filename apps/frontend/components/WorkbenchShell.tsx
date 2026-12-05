@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useKnowledge } from './knowledge/KnowledgeProvider';
 import { AccountStatus } from './hosted/HostedFrame';
 import ViewSwitch from './canvas/ViewSwitch';
-import { NAV_ITEMS, NavIcon, PageHeading, ThemeProvider, ThemeToggle, WorkbenchFooter, WorkbenchSidebar, useThemePreference, type Section } from './workbench/shell-kit';
+import { NAV_ITEMS, NavIcon, PageHeading, ThemeProvider, ThemeToggle, WorkbenchFooter, WorkbenchSidebar, usePlatformModKey, useThemePreference, type Section } from './workbench/shell-kit';
 import {
   WorkbenchNavProvider,
   useWorkbenchNav,
@@ -35,6 +35,7 @@ export default function WorkbenchShell({ panels }: { panels: Record<Panel, React
   const activePanel: Panel = section === "lifecycle" ? "workspace" : section;
   const current = ITEMS.find(item => item.id === section)!;
   const theme = useThemePreference();
+  const modKey = usePlatformModKey();
   const [open, setOpen] = useState(false);
   const [visited, setVisited] = useState<Panel[]>(['overview']);
   // Panels stay mounted once visited; record the first visit during render instead of in an effect.
@@ -85,7 +86,7 @@ export default function WorkbenchShell({ panels }: { panels: Record<Panel, React
       <div className="workbench-main" data-dialog-background>
         {!canvasView && <PageHeading group={current.group} title={current.title} description={current.description} headingRef={headingRef} actions={<>
           <ViewSwitch view="workbench" arrive={arrived} onCanvas={() => { window.location.hash = "canvas"; }}/>
-          <button type="button" className="wb-search-toggle" onPointerDown={event => event.preventDefault()} onClick={showCommands} title="全局搜索（Ctrl / ⌘ K）"><NavIcon kind="search"/><span>全局搜索</span><kbd>⌘ K</kbd></button>
+          <button type="button" className="wb-search-toggle" onPointerDown={event => event.preventDefault()} onClick={showCommands} title={`全局搜索（${modKey} K）`}><NavIcon kind="search"/><span>全局搜索</span><kbd>{modKey} K</kbd></button>
           <AccountStatus/>
           <ThemeToggle theme={theme}/>
         </>}/>}

@@ -781,29 +781,89 @@ export function beginShellPanelResizeDrag(params: {
   startWidth: number;
   sideReserve: number;
   panelKey: string;
+  panelEl?: HTMLElement | null;
+  shellEl?: HTMLElement | null;
+  handleEl?: HTMLElement | null;
+  pointerId?: number;
   setDragging: (v: boolean) => void;
   setPanelWidth: (updater: number | ((prev: number | null) => number | null)) => void;
 }): void {
-  const { startX, startWidth, sideReserve, panelKey, setDragging, setPanelWidth } = params;
+  const { startX, startWidth, sideReserve, panelKey, panelEl, shellEl, handleEl, pointerId, setDragging, setPanelWidth } = params;
+  const resolvedShell = shellEl ?? panelEl?.parentElement ?? null;
   const limit = () => Math.max(480, window.innerWidth - 52 - 24 - sideReserve - 360);
+  let latestWidth = startWidth;
+  let moved = false;
+  let rafId = 0;
   setDragging(true);
-  const move = (e: PointerEvent) =>
-    setPanelWidth(Math.round(Math.min(limit(), Math.max(480, startWidth + startX - e.clientX))));
-  const up = () => {
-    setDragging(false);
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    setPanelWidth(width => {
+  const syncDomWidth = (width: number) => {
+    if (panelEl) panelEl.style.setProperty('--panel-w', `${width}px`);
+    if (resolvedShell) resolvedShell.style.setProperty('--dock-panel', `${width + 8}px`);
+  };
+  const applyWidth = () => {
+    rafId = 0;
+    if (panelEl) syncDomWidth(latestWidth);
+    else setPanelWidth(latestWidth);
+  };
+  const move = (e: PointerEvent) => {
+    const next = Math.round(Math.min(limit(), Math.max(480, startWidth + startX - e.clientX)));
+    if (next === latestWidth) return;
+    moved = true;
+    latestWidth = next;
+    if (!rafId) rafId = window.requestAnimationFrame(applyWidth);
+  };
+  const finish = () => {
+    if (rafId) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (moved) syncDomWidth(latestWidth);
+    if (handleEl && typeof pointerId === 'number') {
       try {
-        if (width) window.localStorage.setItem(panelKey, String(width));
+        if (handleEl.hasPointerCapture?.(pointerId)) handleEl.releasePointerCapture(pointerId);
       } catch {
         /* ignore */
       }
-      return width;
-    });
+    }
+    setDragging(false);
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
+    if (!moved) return;
+    setPanelWidth(latestWidth);
+    try {
+      window.localStorage.setItem(panelKey, String(latestWidth));
+    } catch {
+      /* ignore */
+    }
   };
   window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', up);
+  window.addEventListener('pointerup', finish);
+  window.addEventListener('pointercancel', finish);
+}
+
+export function resetShellPanelResizeWidth(params: {
+  panelEl?: HTMLElement | null;
+  shellEl?: HTMLElement | null;
+  panelKey: string;
+  defaultWidth?: number;
+  setPanelWidth: (updater: number | null) => void;
+}): void {
+  const { panelEl, shellEl, panelKey, defaultWidth, setPanelWidth } = params;
+  const resolvedShell = shellEl ?? panelEl?.parentElement ?? null;
+  try {
+    window.localStorage.removeItem(panelKey);
+  } catch {
+    /* ignore */
+  }
+  if (typeof defaultWidth === 'number') {
+    setPanelWidth(defaultWidth);
+    if (panelEl) panelEl.style.setProperty('--panel-w', `${defaultWidth}px`);
+    if (resolvedShell) resolvedShell.style.setProperty('--dock-panel', `${defaultWidth + 8}px`);
+  } else {
+    setPanelWidth(null);
+    panelEl?.style.removeProperty('--panel-w');
+    resolvedShell?.style.removeProperty('--dock-panel');
+  }
 }
 
 export function ShelfLauncherBtn({

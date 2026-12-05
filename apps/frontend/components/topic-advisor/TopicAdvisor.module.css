@@ -5,7 +5,7 @@
 .root [hidden] { display: none !important; }
 .root h3, .root h4, .root h5, .root p { color: inherit; }
 .root button, .root input, .root textarea, .root select { font: inherit; }
-.root button { cursor: pointer; color: var(--ta-text); border: 1px solid var(--ta-line); border-radius: 6px; background: transparent; padding: 7px 11px; transition: background 180ms, border-color 180ms, color 180ms, transform 160ms cubic-bezier(.16,1,.3,1); }
+.root button { cursor: pointer; color: var(--ta-text); border: 1px solid var(--ta-line); border-radius: 6px; background: transparent; padding: 7px 11px; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring); }
 .root button:hover { background: var(--ta-soft); border-color: var(--ta-accent); }
 .root button:active { transform: translateY(1px) scale(.985); transition-duration: 90ms; }
 .root button:disabled { opacity: .48; cursor: not-allowed; transform: none; }
@@ -82,7 +82,7 @@
 .warnings summary { color: var(--ta-muted); }
 .warnings ul { padding-left: 18px; }
 .recommendations { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ta-line); border-radius: 9px; margin: 16px 0 24px; }
-.recommendation { position: relative; border-bottom: 1px solid var(--ta-line); background: transparent; transition: background 180ms; min-width: 0; padding-bottom: 28px; }
+.recommendation { position: relative; border-bottom: 1px solid var(--ta-line); background: transparent; transition: background var(--motion-fast) var(--ease-arrive); min-width: 0; padding-bottom: 28px; }
 .recommendation:nth-child(odd) { border-right: 1px solid var(--ta-line); }
 .recommendation[data-selected=true] { background: var(--ta-soft); box-shadow: inset 2px 0 var(--ta-accent); }
 .root .recommendationSelect { display: flex; gap: 11px; padding: 17px 14px 7px; width: 100%; height: 100%; text-align: left; border: 0; border-radius: 0; background: transparent; }

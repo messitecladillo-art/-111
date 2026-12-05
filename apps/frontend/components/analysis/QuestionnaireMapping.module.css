@@ -44,6 +44,9 @@
 .panel .error,.panel .notice { margin:14px 24px; padding:12px 15px; border-radius:8px; overflow-wrap:anywhere; }
 .panel .error { color:var(--wb-text); background:var(--wb-well); border:1px solid #bc655b; }
 .panel .notice { color:var(--wb-text); background:var(--wb-accent-soft); border:1px solid var(--wb-line); }
+.confirmGroup { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.confirmHint { font-size:13px; color:var(--wb-muted); }
+.noticeUndo { margin-left:10px; }
 .confirm { margin-top:8px; }
 .confirm p { font-size:14px; max-width:620px; margin:5px 0; }
 .scales { padding:18px 24px; display:flex; align-items:center; flex-wrap:wrap; gap:10px; }

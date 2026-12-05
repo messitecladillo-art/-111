@@ -102,7 +102,7 @@ export default function Composer({ onSend, inputRef, account, onNeedLists, proje
         <button ref={projectBtnRef} type="button" className={styles.contextInlineBtn} aria-label={project ? `当前归属项目 ${project.label}，点击切换项目` : '选择对话归属项目'} aria-haspopup="menu" aria-expanded={menu === 'project'} onClick={() => toggle('project')}><G n="folder" /><span>{project ? project.label : '选择项目'}</span><G n="down" /></button>
         <span className={styles.contextDivider} aria-hidden="true">·</span>
         <span className={styles.contextBadge} role="status" title={project ? '当前对话已归入云端项目，研究提案同步保存在项目内' : '当前对话与草稿保存在本机浏览器中'}><G n={project ? 'cloud' : 'monitor'} />{project ? '云端项目' : '本地草稿'}</span>
-        <span className={styles.spacer} /><span className={styles.slashInlineHint}>键入 <kbd>/</kbd> 呼出指令</span>
+        <span className={styles.spacer} />{!(value.length > 20 && !/^[/／]/u.test(value)) && <span className={styles.slashInlineHint}>键入 <kbd>/</kbd> 呼出指令</span>}
       </div>
       <textarea ref={inputRef} id="agent-command-line" rows={1} value={value} spellCheck={false} enterKeyHint="send" onFocus={warmDeferred}
         onCompositionStart={() => { composing.current = true; }}

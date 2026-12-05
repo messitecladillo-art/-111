@@ -345,7 +345,7 @@ test('hosted viewer has no report/result producer callbacks', async () => {
 test('workbench shell retains visited panel subtrees and stable keys across navigation', async () => {
   const names = ['overview', 'design', 'analysis', 'editor', 'canvas'];
   const panels = Object.fromEntries(names.map(name => [name, { type: `${name}-editor`, props: { children: 'existing draft' } }]));
-  const shellKit = { NAV_ITEMS: names.map(id => ({ id, group: 'test', title: id, description: '' })), useThemePreference: () => 'light' };
+  const shellKit = { NAV_ITEMS: names.map(id => ({ id, group: 'test', title: id, description: '' })), useThemePreference: () => 'light', usePlatformModKey: () => 'Ctrl' };
   for (const name of ['NavIcon', 'PageHeading', 'ThemeProvider', 'ThemeToggle', 'WorkbenchFooter', 'WorkbenchSidebar']) shellKit[name] = name;
   const screen = mount('../components/WorkbenchShell.tsx', { props: { panels }, mocks: {
     './knowledge/KnowledgeProvider': { useKnowledge: () => ({ openSearch() {} }) },

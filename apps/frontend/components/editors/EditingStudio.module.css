@@ -40,9 +40,11 @@
 .toolsToggle span { font-size: 17px; line-height: 1; }
 .toolsPanel { padding: 14px 18px; border: 1px solid var(--wb-line); border-top: 0; background: var(--wb-surface); }
 .toolActions { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 4px; }
-.modeGroup { display: flex; padding: 4px; background: var(--wb-well); border-radius: 9px; gap: 4px; }
-.modeGroup button { border-color: transparent; background: transparent; }
-.modeGroup button[aria-pressed=true] { background: var(--wb-solid); color: var(--wb-accent); box-shadow: var(--wb-shadow); font-weight: 700; }
+.modeGroup { display: flex; padding: 4px; background: var(--wb-well); border: 1px solid var(--wb-line); border-radius: 10px; gap: 3px; }
+.modeGroup button { position: relative; z-index: 1; border-color: transparent; background: transparent; }
+.modeGroup button[aria-pressed=true] { color: var(--wb-accent); font-weight: 700; }
+.modeGroup:not(:has([data-motion-marker]:not([hidden]))) button[aria-pressed=true],
+.modeGroup:not(:has([data-motion-marker][style]:not([hidden]))) button[aria-pressed=true] { background: var(--wb-solid); box-shadow: var(--wb-shadow); }
 .history,.exports { display: flex; flex-wrap: wrap; gap: 6px; }
 .exports { margin-left: auto; }
 .studio .primary { background: var(--wb-accent); color: var(--wb-accent-text); border-color: var(--wb-accent); }
@@ -141,9 +143,11 @@
 .notice > span { flex: 1; }
 .notice > button:last-child { min-width: 34px; padding: 4px; border-color: transparent; background: transparent; }
 .viewBar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--wb-well); border: 1px solid var(--wb-line); border-top: 0; }
-.viewBar > div { display: flex; gap: 3px; margin-left: auto; }
-.viewBar button { background: transparent; border-color: transparent; min-height: 32px; padding: 4px 8px; font-size: 13px; }
-.viewBar button[aria-pressed="true"] { background: var(--wb-solid); color: var(--wb-accent); border-color: var(--wb-line); }
+.viewBar > div { display: flex; gap: 3px; margin-left: auto; padding: 3px; border-radius: 9px; background: color-mix(in srgb, var(--wb-line) 28%, transparent); }
+.viewBar button { position: relative; z-index: 1; background: transparent; border-color: transparent; min-height: 32px; padding: 4px 10px; font-size: 13px; border-radius: 7px; }
+.viewBar button[aria-pressed="true"] { color: var(--wb-accent); font-weight: 600; }
+.viewBar > div:not(:has([data-motion-marker]:not([hidden]))) button[aria-pressed="true"],
+.viewBar > div:not(:has([data-motion-marker][style]:not([hidden]))) button[aria-pressed="true"] { background: var(--wb-solid); border-color: var(--wb-line); box-shadow: var(--wb-shadow); }
 .viewBar > span { color: var(--wb-muted); font-size: 12px; margin-left: 8px; }
 .itemLabel { display: flex; align-items: flex-start; gap: 7px; }
 .outlineSearch { padding: 7px 8px !important; font-size: 13px !important; }
@@ -217,9 +221,9 @@
 /* Selection and receipts stay separate from the mounted writing fields. */
 .itemList,.modeGroup,.viewBar>div { position:relative; }
 .motionMarker { position:absolute; top:0; left:0; width:3px; height:0; background:var(--wb-gold,#b39757); border-radius:2px; pointer-events:none; z-index:2; }
-.modeGroup .motionMarker,.viewBar .motionMarker { width:0; height:2px; }
-.itemList button,.modeGroup button,.viewBar button { transition:background-color var(--motion-fast) var(--ease-arrive),border-color var(--motion-fast) var(--ease-arrive),color var(--motion-fast) var(--ease-arrive); }
-.paper section { transition:background-color var(--motion-base) var(--ease-arrive),border-color var(--motion-fast) var(--ease-arrive); }
+.modeGroup .motionMarker,.viewBar .motionMarker { width:0; height:0; border-radius:7px; background:var(--wb-solid); box-shadow:var(--wb-shadow); z-index:0; }
+.itemList button,.modeGroup button,.viewBar button { transition:background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
+.paper section { transition:background-color var(--motion-base) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .saveStatus[data-motion-state]::before { content:''; display:inline-block; width:7px; height:7px; border:1px solid currentColor; border-radius:50%; margin-right:7px; vertical-align:1px; }
 .saveStatus[data-motion-state=saved]::before { background:currentColor; }
 .saveStatus[data-motion-state=saving]::before { border-right-color:transparent; animation:receiptSpin .8s linear infinite; }
@@ -227,7 +231,7 @@
 @keyframes receiptSpin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .studio *,.studio *::before { animation:none!important; transition:none!important; } }
 .referenceList { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
-.referenceList li { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); text-indent: 0; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; transition: background-color 240ms ease, box-shadow 240ms ease; border-radius: 6px; padding: 2px 4px; }
+.referenceList li { display: grid; grid-template-columns: 2.6em minmax(0, 1fr); text-indent: 0; font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; transition: background-color var(--motion-base) var(--ease-arrive), box-shadow var(--motion-base) var(--ease-arrive); border-radius: 6px; padding: 2px 4px; }
 .referenceList li[data-uncited] { color: var(--wb-muted, #64748b); }
 .referenceList li[data-xref-active="true"], .paper p[data-xref-active="true"] { background: rgba(15, 118, 110, 0.08); box-shadow: 0 0 0 2px #0f766e, 0 0 14px rgba(198, 139, 44, 0.35); border-radius: 6px; }
 
@@ -530,7 +534,7 @@
   line-height: 1.65;
   text-align: left;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive);
 }
 .catalogRow:hover,
 .catalogRow[data-linked="true"] {

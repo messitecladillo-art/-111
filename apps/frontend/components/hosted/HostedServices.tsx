@@ -447,7 +447,35 @@ function ServicePanel() {
     catch (e) { setError(errorMessage(e)); if(e instanceof HostedApiError && e.status>=400 && e.status<500){pending.current=null;setUncertain(false);if(e.status===409)void reload();}else setUncertain(true); }
     finally { setKey(''); setBusy(false); }
   }
-  async function remove(service: Service) { if (!window.confirm(`移除“${service.label}”的密钥配置？后续调用将无法使用它；已发送的请求不保证撤回。`)) return; setBusy(true); setError(''); try { await auth.mutate(`/api/services/${service.id}`, { expectedRevision: service.revision, idempotencyKey: crypto.randomUUID() }, 'DELETE'); if (editing?.id === service.id) { setEditing(null); setForm(blank()); setKey(''); } setNotice('服务配置已移除。'); await reload(); changed(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } }
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const removeCancelRef = useRef<HTMLButtonElement>(null);
+  const removeTriggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  useEffect(() => {
+    if (!confirmRemoveId) return;
+    removeCancelRef.current?.focus();
+    const id = confirmRemoveId;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmRemoveId(null);
+        queueMicrotask(() => removeTriggerRefs.current.get(id)?.focus());
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmRemoveId]);
+  async function remove(service: Service) {
+    const nextServiceId = services.find(item => item.id !== service.id)?.id ?? null;
+    setConfirmRemoveId(null); setBusy(true); setError('');
+    try {
+      await auth.mutate(`/api/services/${service.id}`, { expectedRevision: service.revision, idempotencyKey: crypto.randomUUID() }, 'DELETE');
+      if (editing?.id === service.id) { setEditing(null); setForm(blank()); setKey(''); }
+      setNotice('服务配置已移除。'); await reload(); changed();
+      queueMicrotask(() => {
+        if (nextServiceId && removeTriggerRefs.current.get(nextServiceId)) removeTriggerRefs.current.get(nextServiceId)?.focus();
+        else nameInput.current?.focus();
+      });
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+  }
 
   const managedText = managedStatus?.vllmConfigured
     ? `平台托管专精多适配器节点在线${managedStatus.fallbackConfigured ? ' · 前沿备用通道就绪' : ''}`
@@ -620,7 +648,7 @@ function ServicePanel() {
             </div>
               : <div className={styles.serviceList}>{services.map(s => <article key={s.id} data-motion-id={s.id} className={styles.serviceCard} data-selected={editing?.id === s.id}>
                 <ServiceSummary service={s}/>
-                <footer className={styles.cardActions}><button type="button" className={styles.editButton} disabled={busy || uncertain} aria-label={`修改 ${s.label} 的配置`} onClick={() => edit(s)}>修改配置<span aria-hidden="true">↗</span></button><button type="button" className={styles.removeButton} disabled={busy || uncertain} aria-label={`移除 ${s.label}`} onClick={() => void remove(s)}>移除</button></footer>
+                <footer className={styles.cardActions}><button type="button" className={styles.editButton} disabled={busy || uncertain} aria-label={`修改 ${s.label} 的配置`} onClick={() => edit(s)}>修改配置<span aria-hidden="true">↗</span></button>{confirmRemoveId === s.id ? <span role="group" aria-label={`确认移除 ${s.label}`} style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}><span className={styles.fieldHelp}>移除后需重新填写密钥</span><button type="button" className={styles.removeButton} disabled={busy || uncertain} aria-label={`确认移除 ${s.label}`} onClick={() => void remove(s)}>确认移除</button><button ref={removeCancelRef} type="button" className={styles.secondary} onClick={() => { setConfirmRemoveId(null); queueMicrotask(() => removeTriggerRefs.current.get(s.id)?.focus()); }}>取消</button></span> : <button ref={el => { removeTriggerRefs.current.set(s.id, el); }} type="button" className={styles.removeButton} disabled={busy || uncertain} aria-label={`移除 ${s.label}`} onClick={() => setConfirmRemoveId(s.id)}>移除</button>}</footer>
               </article>)}</div>}
         </section>
       </div>

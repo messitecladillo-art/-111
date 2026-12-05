@@ -94,14 +94,39 @@ export default function HostedMembers({ teamId, role }: { teamId: string; role: 
     }
   }
 
+  const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const removeTriggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const refreshBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!confirmRemoveUserId) return;
+    confirmCancelRef.current?.focus();
+    const id = confirmRemoveUserId;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmRemoveUserId(null);
+        queueMicrotask(() => removeTriggerRefs.current.get(id)?.focus());
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmRemoveUserId]);
+
   async function remove(member: ExtendedMember) {
-    if (!window.confirm(`撤销 ${member.email} 的团队权限？其后续项目访问将被拒绝。`)) return;
+    const remainingIds = members.filter(m => m.role !== 'owner' && m.userId !== member.userId).map(m => m.userId);
+    setConfirmRemoveUserId(null);
     setBusy(true);
     setError('');
     try {
       await auth.mutate(`/api/teams/${teamId}/members/${member.userId}`, undefined, 'DELETE');
       setNotice('成员权限已撤销。已读取的本地内容不会被远程擦除。');
       await reload();
+      queueMicrotask(() => {
+        const nextId = remainingIds[0];
+        if (nextId && removeTriggerRefs.current.get(nextId)) removeTriggerRefs.current.get(nextId)?.focus();
+        else refreshBtnRef.current?.focus();
+      });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -118,7 +143,7 @@ export default function HostedMembers({ teamId, role }: { teamId: string; role: 
     <section className="hosted-card">
       <div className="hosted-section-title">
         <h2>团队成员（{members.length}/6 席）</h2>
-        <button type="button" className="hosted-secondary" disabled={busy} onClick={() => void reload()}>刷新成员</button>
+        <button ref={refreshBtnRef} type="button" className="hosted-secondary" disabled={busy} onClick={() => void reload()}>刷新成员</button>
       </div>
       <p className="hosted-small">单队上限 6 人（适配 3–5 名队员与 1–2 名指导教师同屏协作）。新成员需先完成邮箱验证登录；指导教师拥有章节批注与审阅权限，不改动底层答卷数据。</p>
       <form className="hosted-inline-form" onSubmit={add} aria-busy={busy}>
@@ -155,8 +180,18 @@ export default function HostedMembers({ teamId, role }: { teamId: string; role: 
                 <td>
                   {m.role === 'owner' ? (
                     <span className="hosted-small">负责人</span>
+                  ) : confirmRemoveUserId === m.userId ? (
+                    <span role="group" aria-label={`确认撤销 ${m.email} 的团队权限`} style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                      <span className="hosted-small">不擦除其本地已读内容</span>
+                      <button type="button" className="hosted-danger" aria-label={`确认撤销 ${m.email} 的团队权限`} disabled={busy} onClick={() => void remove(m)}>
+                        确认撤销
+                      </button>
+                      <button ref={confirmCancelRef} type="button" className="hosted-secondary" onClick={() => { setConfirmRemoveUserId(null); queueMicrotask(() => removeTriggerRefs.current.get(m.userId)?.focus()); }}>
+                        取消
+                      </button>
+                    </span>
                   ) : (
-                    <button type="button" className="hosted-danger" aria-label={`撤销 ${m.email} 的团队权限`} disabled={busy} onClick={() => void remove(m)}>
+                    <button ref={el => { removeTriggerRefs.current.set(m.userId, el); }} type="button" className="hosted-danger" aria-label={`撤销 ${m.email} 的团队权限`} disabled={busy} onClick={() => setConfirmRemoveUserId(m.userId)}>
                       撤销权限
                     </button>
                   )}

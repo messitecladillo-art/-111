@@ -50,17 +50,17 @@
 .detailLine { stroke: var(--press-ink); stroke-width: .6; opacity: .62; }
 .ticks { stroke: var(--press-fine); stroke-width: .45; opacity: .75; }
 .paperLines { stroke: var(--press-ink); stroke-width: .62; opacity: .26; }
-.paperLinesActive { stroke: var(--press-brass); stroke-width: .85; opacity: .88; stroke-dasharray: 260; transition: stroke-dashoffset 220ms cubic-bezier(0.16, 1, 0.3, 1); }
-.dialNeedle { stroke: var(--press-brass); stroke-width: 1.25; transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1); }
+.paperLinesActive { stroke: var(--press-brass); stroke-width: .85; opacity: .88; stroke-dasharray: 260; transition: stroke-dashoffset var(--motion-base) var(--ease-arrive); }
+.dialNeedle { stroke: var(--press-brass); stroke-width: 1.25; transition: transform var(--motion-spatial) var(--ease-fluid); }
 .lamp { stroke: var(--press-brass); stroke-width: 1.8; }
-.feeder, .gantry, .carriage, .output { transition: transform 360ms cubic-bezier(.22,.8,.24,1); }
+.feeder, .gantry, .carriage, .output { transition: transform var(--motion-spatial) var(--ease-fluid); }
 .workstation[data-expanded="true"] .gantry { transform: translateY(-17px); }
 .workstation[data-expanded="true"] .carriage { transform: translateY(-29px); }
 .workstation[data-expanded="true"] .feeder { transform: translate(-12px, 5px); }
 .workstation[data-expanded="true"] .output { transform: translate(13px, 6px); }
 .headMotion { animation: press-write 3.8s ease-in-out infinite; animation-play-state: paused; }
-.headMotion[data-driven="true"] { animation: none !important; transform: translate(var(--drive-x, 0px), var(--drive-y, 0px)); transition: transform 95ms cubic-bezier(0.16, 1, 0.3, 1); }
-.headMotion[data-driven="true"][data-returning="true"] { transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+.headMotion[data-driven="true"] { animation: none !important; transform: translate(var(--drive-x, 0px), var(--drive-y, 0px)); transition: transform var(--motion-instant) var(--ease-apple-spring); }
+.headMotion[data-driven="true"][data-returning="true"] { transition: transform var(--motion-fast) var(--ease-apple-spring); }
 .striker { transform-origin: center; }
 .striker[data-strike="0"] { animation: press-key-a 110ms cubic-bezier(0.16, 1, 0.3, 1); }
 .striker[data-strike="1"] { animation: press-key-b 110ms cubic-bezier(0.16, 1, 0.3, 1); }
@@ -269,7 +269,7 @@
   color: var(--c-dim, #526170);
   font-size: 11.5px;
   cursor: pointer;
-  transition: background-color 140ms, color 140ms, box-shadow 140ms;
+  transition: background-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive);
 }
 
 .stageTab code {
@@ -325,7 +325,7 @@
 .machine[data-inspectable="true"] .gantry,
 .machine[data-inspectable="true"] .carriage,
 .machine[data-inspectable="true"] .output {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease;
+  transition: transform var(--motion-base) var(--ease-arrive), filter var(--motion-fast) var(--ease-arrive);
 }
 
 .machine[data-inspectable="true"] [data-hot="true"] .edge {

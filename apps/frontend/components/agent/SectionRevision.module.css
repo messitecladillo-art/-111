@@ -45,7 +45,7 @@
   border-radius: 9px;
   line-height: 1.65;
   text-align: center;
-  transition: background-color 150ms var(--c-ease), border-color 150ms var(--c-ease);
+  transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive);
 }
 .primary { background: #1f6b5f; color: #fff; font-weight: 550; }
 .primary:hover:not(:disabled) { background: #185a50; }

@@ -31,11 +31,15 @@ test('main model configuration opens the same full-size services panel and close
   const button = elements.find(node => opening(node).tagName.getText(tree) === 'button'
     && attribute(node, 'aria-label')?.initializer?.text === '模型配置');
   assert.ok(button, 'configuration is accessible in the main header');
-  const click = vm.createContext({ go });
-  vm.runInContext(compile(handler(button, 'onClick')), click);
-  click.run();
+  const openClick = vm.createContext({ go, panel: null, closePanel: () => events.push(['close', true]) });
+  vm.runInContext(compile(handler(button, 'onClick')), openClick);
+  openClick.run();
   assert.equal(window.location.hash, 'services');
   assert.deepEqual(events, [['artifact', false], ['expanded', true]]);
+  const closeClick = vm.createContext({ go, panel: 'services', closePanel: () => events.push(['close', true]) });
+  vm.runInContext(compile(handler(button, 'onClick')), closeClick);
+  closeClick.run();
+  assert.deepEqual(events.at(-1), ['close', true]);
 });
 
 test('composer stores the exact conversation call override used by live dispatch', () => {

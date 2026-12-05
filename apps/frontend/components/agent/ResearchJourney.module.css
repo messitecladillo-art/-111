@@ -20,7 +20,7 @@
 .journey button:disabled { opacity: .5; cursor: not-allowed; }
 .textButton { flex-shrink: 0; padding: 4px 0; border: 0; color: var(--journey-accent); background: transparent; }
 .textButton:hover { text-decoration: underline; text-underline-offset: 4px; }
-.intake { padding: 18px; border: 1px solid var(--c-line-strong, #d2d9d6); border-radius: 14px; background: var(--c-raise, #fff); box-shadow: 0 6px 24px -16px color-mix(in srgb, var(--journey-fg) 25%, transparent); transition: border-color 180ms; }
+.intake { padding: 18px; border: 1px solid var(--c-line-strong, #d2d9d6); border-radius: 14px; background: var(--c-raise, #fff); box-shadow: 0 6px 24px -16px color-mix(in srgb, var(--journey-fg) 25%, transparent); transition: border-color var(--motion-fast) var(--ease-arrive); }
 .intake:focus-within { border-color: var(--journey-accent); }
 .intake > label { display: block; margin-bottom: 10px; font-size: 16px; font-weight: 500; }
 .journey textarea { display: block; width: 100%; min-width: 0; padding: 11px 12px; resize: vertical; min-height: 94px; max-height: 300px; border: 1px solid var(--journey-line); border-radius: 9px; color: var(--journey-fg); background: var(--journey-bg); font: inherit; line-height: 1.8; }
@@ -33,10 +33,10 @@
 .journey select { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--c-line-strong, #d2d9d6); border-radius: 7px; background: var(--journey-bg); color: var(--journey-fg); font: inherit; font-size: 13px; height: 36px; min-height: 36px; padding: 0 10px; line-height: 34px; vertical-align: middle; }
 .journey :is(select, textarea):disabled { background-color: var(--c-side, #f8faf9); color: var(--journey-muted); }
 .journey select[aria-invalid="true"] { border-color: var(--c-warn, #c2410c); }
-.primary { min-height: 40px; padding: 8px 20px; border: 1px solid transparent; border-radius: 999px; color: var(--c-bg); background: var(--journey-accent); font-weight: 550 !important; transition: opacity 150ms, transform 120ms; }
+.primary { min-height: 40px; padding: 8px 20px; border: 1px solid transparent; border-radius: 999px; color: var(--c-bg); background: var(--journey-accent); font-weight: 550 !important; transition: opacity var(--motion-fast) var(--ease-arrive), transform var(--motion-instant) var(--ease-apple-spring); }
 .primary:hover:not(:disabled) { opacity: 0.88; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.suggestions button { display: inline-flex; align-items: center; gap: 20px; min-height: 34px; padding: 5px 12px; border: 1px solid var(--journey-line); border-radius: 8px; background: transparent; color: var(--journey-muted); font-size: 12px; transition: background 120ms, border-color 120ms; }
+.suggestions button { display: inline-flex; align-items: center; gap: 20px; min-height: 34px; padding: 5px 12px; border: 1px solid var(--journey-line); border-radius: 8px; background: transparent; color: var(--journey-muted); font-size: 12px; transition: background var(--motion-instant) var(--ease-apple-spring), border-color var(--motion-instant) var(--ease-apple-spring); }
 .suggestions button:hover { color: var(--journey-accent); border-color: var(--journey-accent); background: var(--c-accent-soft); }
 .planHeading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin: 30px 0 12px; color: var(--journey-muted); }
 .planHeading b { margin-right: 12px; font-weight: 600; color: var(--journey-fg); }

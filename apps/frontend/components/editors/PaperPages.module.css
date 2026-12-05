@@ -13,8 +13,8 @@
 .dock { position: relative; z-index: 1; box-sizing: border-box; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-block-size: 30px; min-inline-size: 0; max-inline-size: 100%; margin-inline: auto; padding: 3px 8px 3px 6px; border: 1px solid var(--c-line, oklch(0% 0 0 / 0.08)); border-radius: 999px; background: color-mix(in srgb, var(--c-bg, #ffffff) 86%, transparent); backdrop-filter: blur(10px); font: 11px/1.2 var(--c-sans, system-ui, -apple-system, "Microsoft YaHei", sans-serif); }
 .dock[data-expanded] { display: flex; gap: 4px; inline-size: min(100%, 816px); padding: 4px 8px; border-radius: 10px; }
 .dock::-webkit-scrollbar { display: none; }
-.plugin { --tone: #5b6b7a; flex: none; display: inline-flex; align-items: center; gap: 4px; block-size: 24px; padding: 0 7px 0 3px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--c-muted, rgba(7, 26, 43, 0.72)); font: inherit; white-space: nowrap; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease; }
-.plugin i { display: inline-grid; place-items: center; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--c-hover, oklch(0% 0 0 / 0.06)); color: var(--c-fg, #071a2b); font-style: normal; font-weight: 650; font-size: 9.5px; transition: background-color 150ms ease, color 150ms ease; }
+.plugin { --tone: #5b6b7a; flex: none; display: inline-flex; align-items: center; gap: 4px; block-size: 24px; padding: 0 7px 0 3px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--c-muted, rgba(7, 26, 43, 0.72)); font: inherit; white-space: nowrap; cursor: pointer; transition: border-color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
+.plugin i { display: inline-grid; place-items: center; inline-size: 16px; block-size: 16px; border-radius: 50%; background: var(--c-hover, oklch(0% 0 0 / 0.06)); color: var(--c-fg, #071a2b); font-style: normal; font-weight: 650; font-size: 9.5px; transition: background-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .plugin small { color: var(--c-muted, rgba(7, 26, 43, 0.56)); font-size: 10px; font-variant-numeric: tabular-nums; }
 .plugin:hover { background: var(--c-hover, oklch(0% 0 0 / 0.04)); color: var(--c-fg, #171a19); }
 .plugin:hover i { background: var(--tone); color: #fff; }
@@ -41,7 +41,7 @@
 .folio { position: absolute; inset-inline: 0; bottom: 12.7mm; color: #000; font: 12pt/15.552pt "Times New Roman", SimSun, "Songti SC", serif; text-align: center; }
 
 /* An advisor's share: a bar in the left margin beside it, its tag where the share begins. */
-.mark { --tone: #5b6b7a; position: absolute; left: 24.8mm; inline-size: 3px; border-radius: 2px; background: var(--tone); opacity: .7; transition: opacity .2s ease; pointer-events: none; }
+.mark { --tone: #5b6b7a; position: absolute; left: 24.8mm; inline-size: 3px; border-radius: 2px; background: var(--tone); opacity: .7; transition: opacity var(--motion-base) var(--ease-arrive); pointer-events: none; }
 .mark[data-dim] { opacity: .1; }
 .mark[data-live] { opacity: 1; animation: mark-live 1.4s ease-in-out infinite; }
 @keyframes mark-live { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 40%, transparent); } 50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 0%, transparent); } }
@@ -228,7 +228,7 @@
 }
 .scan { animation: format-scan 1.2s ease-in-out infinite; }
 @keyframes format-scan { 50% { background: rgba(198, 139, 44, .1); } }
-.box[data-dim="true"] { opacity: .32; transition: opacity .2s ease; }
+.box[data-dim="true"] { opacity: .32; transition: opacity var(--motion-base) var(--ease-arrive); }
 
 /* —— Status: integrated cleanly in the document ribbon —— */
 .status { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border: 1px solid var(--c-line, oklch(0% 0 0 / 0.09)); border-radius: 999px; background: color-mix(in srgb, var(--c-surface, #faf7f0) 90%, transparent); color: var(--c-muted, rgba(7, 26, 43, 0.72)); font: 10.5px/1 var(--c-mono, system-ui, -apple-system, sans-serif); font-variant-numeric: tabular-nums; white-space: nowrap; }

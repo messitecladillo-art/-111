@@ -1,5 +1,5 @@
 /** Presentation-only motion; callers own all edits, versions and calculations. */
-export const WORKSPACE_MOTION = { selection: 180, liquid: 260, reorder: 240, reveal: 220, draw: 560, easing: 'cubic-bezier(.16,1,.3,1)' } as const;
+export const WORKSPACE_MOTION = { selection: 180, liquid: 240, reorder: 240, reveal: 200, draw: 560, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' } as const;
 export type MotionPoint = { x: number; y: number; width: number; height: number };
 export type MarkerAxis = 'vertical' | 'horizontal';
 export type MarkerVariant = 'bar' | 'pill';

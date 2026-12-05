@@ -54,24 +54,12 @@ const STAGE_SWITCH_IDS = ['chat', 'paper', 'advisors', 'library'] as const;
 const STAGE_ORDER_MAP: Record<string, number> = { overview: -1, chat: 0, advisors: 1, library: 2, paper: 3 };
 const ABOUT_FIGURE_RE = /图|配色|颜色|色系|小数|数值|标签|网格|格线|边框|字号|字体/u;
 const HANDOFF_STORAGE_KEY = 'evix.agent.handoff.v1';
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-function reportSourceKey(source: ReportRunSource): string {
-  return canonicalJson(source);
-}
+function canonicalJson(v: unknown): string { return Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v); }
+function reportSourceKey(s: ReportRunSource): string { return canonicalJson(s); }
 type ShellGlyphName = 'judge-qa' | 'overview' | 'ipa' | 'literature' | 'editorial' | 'causal-scale' | 'page-grid' | 'home' | 'sun' | 'moon' | 'sidebar' | 'more' | 'panel' | 'edit' | 'shrink' | 'expand' | 'close';
 const MONO_GLYPHS: Partial<Record<ShellGlyphName, string>> = {
-  home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5ZM9.5 20.5v-6h5v6',
-  moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z',
-  edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
-  expand: 'M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5',
-  shrink: 'M4 14h6v6M20 10h-6V4M20 4l-6 6M4 20l6-6',
-  close: 'm6 6 12 12M18 6 6 18',
+  home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5ZM9.5 20.5v-6h5v6', moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z', edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
+  expand: 'M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5', shrink: 'M4 14h6v6M20 10h-6V4M20 4l-6 6M4 20l6-6', close: 'm6 6 12 12M18 6 6 18',
 };
 function ShellGlyph({ name, size = 16, variant = 'duotone' }: { name: ShellGlyphName; size?: number; variant?: 'outline' | 'duotone' }) {
   const mono = MONO_GLYPHS[name];
@@ -129,8 +117,7 @@ function reportWorkState(live: LiveWritingStatus | null): ReportWorkState | null
 }
 const EMPTY_BENCHMARK_RESULT: BenchmarkResult = { score: 0, dimensions: [], checks: [] };
 const coldCheck = (id: string, room: RoomId) => ({ id, room, go: room, label: '', passed: false, detail: '' });
-const EMPTY_COLD_ROOMS: RoomLight[] = [ { room: 'design', score: 0, summary: '', checks: [coldCheck('design.questions', 'design')] }, { room: 'sampling', score: 0, summary: '', checks: [coldCheck('sampling.frame', 'sampling')] }, { room: 'analysis', score: 0, summary: '', checks: [coldCheck('analysis.data', 'analysis'), coldCheck('analysis.results', 'analysis'), coldCheck('analysis.findings', 'analysis')] }, { room: 'editor', score: 0, summary: '', checks: [coldCheck('report.body', 'editor')] },
-];
+const EMPTY_COLD_ROOMS: RoomLight[] = [{ room: 'design', score: 0, summary: '', checks: [coldCheck('design.questions', 'design')] }, { room: 'sampling', score: 0, summary: '', checks: [coldCheck('sampling.frame', 'sampling')] }, { room: 'analysis', score: 0, summary: '', checks: [coldCheck('analysis.data', 'analysis'), coldCheck('analysis.results', 'analysis'), coldCheck('analysis.findings', 'analysis')] }, { room: 'editor', score: 0, summary: '', checks: [coldCheck('report.body', 'editor')] }];
 const EMPTY_COLD_LIGHT: Illumination = { rooms: EMPTY_COLD_ROOMS, benchmark: null, overall: 0, blind: EMPTY_COLD_ROOMS.flatMap(r => r.checks) };
 const findRoomLight = (l: Illumination, room: RoomId) => l.rooms.find(r => r.room === room) ?? null;
 const HISTORY_LIMIT = 12, MAX_STEPS = 3, TEXT_LIMIT = 1200;
@@ -231,30 +218,16 @@ function LightBar({ score }: { score: number }) {
 type ChatClientModule = typeof import('./chat-client');
 const loadChatClient = cachedLoader(() => import('./chat-client'));
 type ChatMutate = Parameters<ChatClientModule['sendChatTurn']>[0];
-async function sendChatTurn(mutate: ChatMutate, request: ChatRequest): Promise<ChatReceipt> {
-  const [client] = await Promise.all([loadChatClient(), loadColdBridge()]);
-  return client.sendChatTurn(mutate, request);
-}
-async function readChatTurn(id: string): Promise<ChatReceipt> {
-  const [client] = await Promise.all([loadChatClient(), loadColdBridge()]);
-  return client.readChatTurn(id);
-}
+const sendChatTurn = async (m: ChatMutate, r: ChatRequest): Promise<ChatReceipt> => (await Promise.all([loadChatClient(), loadColdBridge()]))[0].sendChatTurn(m, r);
+const readChatTurn = async (id: string): Promise<ChatReceipt> => (await Promise.all([loadChatClient(), loadColdBridge()]))[0].readChatTurn(id);
 type DraftLiteModule = typeof import('@/lib/agent/draft-lite');
 let loadedDraftLiteMod: DraftLiteModule | null = null;
-const loadDraftLite = cachedLoader(() => Promise.all([import('@/lib/agent/draft-lite'), loadColdBridge()]).then(([m]) => m), mod => { loadedDraftLiteMod = mod; });
+const loadDraftLite = cachedLoader(() => Promise.all([import('@/lib/agent/draft-lite'), loadColdBridge()]).then(([m]) => m), m => { loadedDraftLiteMod = m; });
 const SYNTHESIS_NODES: ReadonlySet<string> = new Set(['abstract', 'conclusion.findings', 'conclusion.suggestions', 'conclusion.limits']);
-function draftFacts(...args: Parameters<DraftLiteModule['draftFacts']>): Fact[] | Promise<Fact[]> {
-  return loadedDraftLiteMod ? loadedDraftLiteMod.draftFacts(...args) : loadDraftLite().then(m => m.draftFacts(...args));
-}
-function sectionText(...args: Parameters<DraftLiteModule['sectionText']>): string | Promise<string> {
-  return loadedDraftLiteMod ? loadedDraftLiteMod.sectionText(...args) : loadDraftLite().then(m => m.sectionText(...args));
-}
-function reportOutline(...args: Parameters<DraftLiteModule['reportOutline']>): ReturnType<DraftLiteModule['reportOutline']> | Promise<ReturnType<DraftLiteModule['reportOutline']>> {
-  return loadedDraftLiteMod ? loadedDraftLiteMod.reportOutline(...args) : loadDraftLite().then(m => m.reportOutline(...args));
-}
-function draftRequest(...args: Parameters<DraftLiteModule['draftRequest']>): ReturnType<DraftLiteModule['draftRequest']> | Promise<ReturnType<DraftLiteModule['draftRequest']>> {
-  return loadedDraftLiteMod ? loadedDraftLiteMod.draftRequest(...args) : loadDraftLite().then(m => m.draftRequest(...args));
-}
+const draftFacts = (...a: Parameters<DraftLiteModule['draftFacts']>): Fact[] | Promise<Fact[]> => loadedDraftLiteMod ? loadedDraftLiteMod.draftFacts(...a) : loadDraftLite().then(m => m.draftFacts(...a));
+const sectionText = (...a: Parameters<DraftLiteModule['sectionText']>): string | Promise<string> => loadedDraftLiteMod ? loadedDraftLiteMod.sectionText(...a) : loadDraftLite().then(m => m.sectionText(...a));
+const reportOutline = (...a: Parameters<DraftLiteModule['reportOutline']>): ReturnType<DraftLiteModule['reportOutline']> | Promise<ReturnType<DraftLiteModule['reportOutline']>> => loadedDraftLiteMod ? loadedDraftLiteMod.reportOutline(...a) : loadDraftLite().then(m => m.reportOutline(...a));
+const draftRequest = (...a: Parameters<DraftLiteModule['draftRequest']>): ReturnType<DraftLiteModule['draftRequest']> | Promise<ReturnType<DraftLiteModule['draftRequest']>> => loadedDraftLiteMod ? loadedDraftLiteMod.draftRequest(...a) : loadDraftLite().then(m => m.draftRequest(...a));
 type ShellKitModule = typeof import('@/components/workbench/shell-kit');
 let loadedShellKitMod: ShellKitModule | null = null;
 const loadShellKit = cachedLoader(() => import('@/components/workbench/shell-kit'), m => { loadedShellKitMod = m; });
@@ -287,19 +260,11 @@ const loadAgentShellDeferred = cachedLoader(() => import('@/lib/agent/agent-shel
 type DraftClientModule = typeof import('./draft-client');
 const loadDraftClient = cachedLoader<DraftClientModule>(() => import('./draft-client'));
 type DraftMutate = (path: string, body?: unknown, method?: string, options?: { maxBytes?: number; timeoutMs?: number }) => Promise<unknown>;
-async function sendDraft(mutate: DraftMutate, request: DraftRequest): Promise<DraftReceipt> {
-  const [client] = await Promise.all([loadDraftClient(), loadColdBridge()]);
-  return client.sendDraft(mutate, request);
-}
-async function readDraft(id: string, factIds: ReadonlySet<string>): Promise<DraftReceipt> {
-  const [client] = await Promise.all([loadDraftClient(), loadColdBridge()]);
-  return client.readDraft(id, factIds);
-}
+const sendDraft = async (m: DraftMutate, r: DraftRequest): Promise<DraftReceipt> => (await Promise.all([loadDraftClient(), loadColdBridge()]))[0].sendDraft(m, r);
+const readDraft = async (id: string, f: ReadonlySet<string>): Promise<DraftReceipt> => (await Promise.all([loadDraftClient(), loadColdBridge()]))[0].readDraft(id, f);
 type FullReportRequestModule = typeof import('@/lib/agent/full-report-request');
 const loadFullReportRequest = cachedLoader<FullReportRequestModule>(() => import('@/lib/agent/full-report-request'));
-async function fullReportInputRevision(...args: Parameters<FullReportRequestModule['fullReportInputRevision']>): Promise<string> {
-  return (await loadFullReportRequest()).fullReportInputRevision(...args);
-}
+const fullReportInputRevision = async (...a: Parameters<FullReportRequestModule['fullReportInputRevision']>): Promise<string> => (await loadFullReportRequest()).fullReportInputRevision(...a);
 type ReportBenchmarkModule = typeof import('@/lib/report-benchmark');
 let loadedReportBenchmarkMod: ReportBenchmarkModule | null = null;
 const loadReportBenchmark = cachedLoader(() => import('@/lib/report-benchmark'), mod => { loadedReportBenchmarkMod = mod; });
@@ -327,19 +292,11 @@ let loadedFigureTweakMod: FigureTweakModule | null = null;
 const loadFigureTweak = cachedLoader(() => import('@/lib/agent/figure-tweak'), mod => { loadedFigureTweakMod = mod; });
 type RouterModule = typeof import('@/lib/agent/router');
 let loadedRouterMod: RouterModule | null = null;
-const loadRouter = cachedLoader(() => Promise.all([import('@/lib/agent/router'), loadColdBridge()]).then(([m]) => m), mod => { loadedRouterMod = mod; });
-function parseDirectChatToolIntent(...args: Parameters<RouterModule['parseDirectChatToolIntent']>): DirectChatToolIntent | null | Promise<DirectChatToolIntent | null> {
-  return loadedRouterMod ? loadedRouterMod.parseDirectChatToolIntent(...args) : loadRouter().then(m => m.parseDirectChatToolIntent(...args));
-}
-function route(...args: Parameters<RouterModule['route']>): Routed | Promise<Routed> {
-  return loadedRouterMod ? loadedRouterMod.route(...args) : loadRouter().then(m => m.route(...args));
-}
-function toolTurn(...args: Parameters<RouterModule['toolTurn']>): Routed | Promise<Routed> {
-  return loadedRouterMod ? loadedRouterMod.toolTurn(...args) : loadRouter().then(m => m.toolTurn(...args));
-}
-function lookupTurn(...args: Parameters<RouterModule['lookupTurn']>): AgentTurn | Promise<AgentTurn> {
-  return loadedRouterMod ? loadedRouterMod.lookupTurn(...args) : loadRouter().then(m => m.lookupTurn(...args));
-}
+const loadRouter = cachedLoader(() => Promise.all([import('@/lib/agent/router'), loadColdBridge()]).then(([m]) => m), m => { loadedRouterMod = m; });
+const parseDirectChatToolIntent = (...a: Parameters<RouterModule['parseDirectChatToolIntent']>): DirectChatToolIntent | null | Promise<DirectChatToolIntent | null> => loadedRouterMod ? loadedRouterMod.parseDirectChatToolIntent(...a) : loadRouter().then(m => m.parseDirectChatToolIntent(...a));
+const route = (...a: Parameters<RouterModule['route']>): Routed | Promise<Routed> => loadedRouterMod ? loadedRouterMod.route(...a) : loadRouter().then(m => m.route(...a));
+const toolTurn = (...a: Parameters<RouterModule['toolTurn']>): Routed | Promise<Routed> => loadedRouterMod ? loadedRouterMod.toolTurn(...a) : loadRouter().then(m => m.toolTurn(...a));
+const lookupTurn = (...a: Parameters<RouterModule['lookupTurn']>): AgentTurn | Promise<AgentTurn> => loadedRouterMod ? loadedRouterMod.lookupTurn(...a) : loadRouter().then(m => m.lookupTurn(...a));
 async function readBrainStatusOnce(): Promise<BrainStatus> {
   return (await loadAgentShellDeferred()).readBrainStatusDeferred();
 }
@@ -370,8 +327,7 @@ const IDLE_GEN_LISTS: SerializableGenerationLists = { state: 'idle', projects: [
 const IDLE_GEN_SIG = 'idle\u001f0\u001f\u001f,,\u001f\u001f';
 const IDLE_GEN_METHODS: GenerationImperativeMethods = { prefer: NOOP, load: NOOP, start: () => ({ lines: [] }), submit: NOOP, cancel: NOOP, reconcile: NOOP, bring: NOOP };
 const IDLE_CHOREO_VISUAL: ChoreoVisualState = { typingState: null, reviewState: null, formatScanSectionId: null, robotRole: 'writer', robotStatusText: '', robotVisible: false, workState: null, forgePod: null, beams: [], activeTargetKey: null };
-const IDLE_CHOREO_METHODS: ChoreoImperativeMethods = { triggerXrefSynapse: NOOP, sweepAllXrefs: NOOP, animateIncomingSection: NOOP, runReviewAndFormatChoreography: (_s, _r, onFinish) => { onFinish?.(); }, playChaptersTypewriter: NOOP, playFullTheaterShowcase: NOOP, setRobotVisible: NOOP, stop: NOOP,
-};
+const IDLE_CHOREO_METHODS: ChoreoImperativeMethods = { triggerXrefSynapse: NOOP, sweepAllXrefs: NOOP, animateIncomingSection: NOOP, runReviewAndFormatChoreography: (_s, _r, onFinish) => { onFinish?.(); }, playChaptersTypewriter: NOOP, playFullTheaterShowcase: NOOP, setRobotVisible: NOOP, stop: NOOP };
 const IDLE_CHOREO_SIG = '\u001f\u001f\u001fwriter\u001f\u001f0\u001f\u001f\u001f\u001f';
 const IDLE_REVISION_ACTS: RevisionImperativeActions = { onPrepare: NOOP, onConfirm: NOOP, onApply: NOOP, onKeep: NOOP, onCheck: NOOP, onOpenSettings: NOOP };
 const IDLE_REVISION_SNAP: SerializableRevisionSnapshot = { section: null, phase: 'idle', original: [], proposed: [], evidence: [], serviceLabel: null, reason: null, staleReason: null, canStart: false, composing: false, usageLabel: null, artifactCandidate: null };
@@ -446,7 +402,7 @@ function currentOutput(): string | null {
 const STAGES: RoomId[] = ['diagnose', 'design', 'sampling', 'analysis', 'editor', 'defense'];
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
 const subscribeNothing = () => () => {};
-const searchKey = () => /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+const platformModKey = (): '⌘' | 'Ctrl' => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl');
 const EMPTY_MESSAGES: Message[] = [];
 const PANEL_KEY = 'evix.agent.panel-width.v1';
 const RAIL = 52, SIDEBAR = 264, GUTTERS = 24, MIN_PANEL = 480, MIN_TALK = 360, INSPECTOR = 264;
@@ -632,7 +588,8 @@ export default function AgentShell() {
     window.dispatchEvent(new CustomEvent('evix:picked-section', { detail: pickedSection }));
   }, [pickedSection]);
   const [blankReport] = useState(createEditorContent);
-  const shortcut = useSyncExternalStore(subscribeNothing, searchKey, () => '⌘K');
+  const modKey = useSyncExternalStore(subscribeNothing, platformModKey, () => 'Ctrl' as const);
+  const shortcut = `${modKey} K`;
   const [expanded, setExpanded] = useState(false);
   const [artifactOpen, setArtifactOpen] = useState(false), [artifactNotice, setArtifactNotice] = useState<string | null>(null);
   const go = useCallback((id: RoomId) => {
@@ -754,7 +711,8 @@ export default function AgentShell() {
   const [draggedWidth, setPanelWidth] = useState<number | null>(null);
   const room = viewport - RAIL - GUTTERS - (sideOpen ? (activeStudio ? 412 : SIDEBAR) : 0);
   const available = Math.max(MIN_PANEL, room - MIN_TALK);
-  const panelWidth = Math.min(available, draggedWidth ?? savedWidth ?? Math.round(Math.min(1240, Math.max(MIN_PANEL, room * 0.7))));
+  const defPanelW = Math.min(available, Math.round(Math.min(1240, Math.max(MIN_PANEL, room * 0.7))));
+  const panelWidth = Math.min(available, draggedWidth ?? savedWidth ?? defPanelW);
   const [dragging, setDragging] = useState(false);
   const [lastPanel, setLastPanel] = useState<{ room: RoomId; hash: string } | null>(null);
   const [lastModule, setLastModule] = useState('#overview');
@@ -1362,13 +1320,7 @@ export default function AgentShell() {
     const notice = error instanceof HostedApiError ? error.message : '连接或结果校验未完成，原稿已保留。请先核对本轮调用回执。';
     setCandidate(previous => previous?.runId === handle!.runId ? { ...previous, pending: false, failed: notice } : previous);
     setReportWriting(handle.scope, previous => ({ ...previous, active: false, phase: 'failed' })); choreo.stop();
-    const resolveFailureStatus =
-    (globalThis as { fullReportFailureStatus?: FullReportClientModule['fullReportFailureStatus'] })
-    .fullReportFailureStatus ??
-    (typeof loadedFullReportClientMod !== 'undefined' && loadedFullReportClientMod
-    ? loadedFullReportClientMod.fullReportFailureStatus
-    : (err: unknown): 'refused' | 'unknown' =>
-    err instanceof HostedApiError && err.status >= 400 && err.status < 500 ? 'refused' : 'unknown');
+    const resolveFailureStatus = (globalThis as { fullReportFailureStatus?: FullReportClientModule['fullReportFailureStatus'] }).fullReportFailureStatus ?? (typeof loadedFullReportClientMod !== 'undefined' && loadedFullReportClientMod ? loadedFullReportClientMod.fullReportFailureStatus : (err: unknown): 'refused' | 'unknown' => err instanceof HostedApiError && err.status >= 400 && err.status < 500 ? 'refused' : 'unknown');
     mark(handle.messageId, resolveFailureStatus(error));
     replace(handle.messageId, { lines: [[span(notice, 'error')]], chips: [{ label: '核对本轮运行回执', action: { type: 'href', href: `/api/agent/report-runs/${handle.runId}` } }] });
     } finally {
@@ -1408,46 +1360,33 @@ export default function AgentShell() {
   }, [go, closePanel, setStage, pickSection, focusInput, sendToReport, loadBenchmark, choreo, blankReport, readReportScope, setReportWriting, startCall, finishCall, launchSiliconTheater]);
   const runBrainConversation = useCallback(async (rawText: string) => {
     const mod = await loadAgentShellDeferred();
-    await mod.executeBrainConversationDeferred({ rawText, effectiveBrain, customBrain, readLatest: () => latest.current, readWorkspaceIdentity, chatLine, abortPrevAndAssign: c => { brainAbortRef.current?.abort(); brainAbortRef.current = c; }, clearControllerIfSame: c => { if (brainAbortRef.current === c) brainAbortRef.current = null; }, startCall, finishCall, commitAutonomousRun, saveStudioSvgArtifact: (title, svg) => saveStudioSvgArtifactRef.current(title, svg), performAgentAction: act => agent.perform(act), setCopilotOpen, launchSiliconTheater,
-    });
+    await mod.executeBrainConversationDeferred({ rawText, effectiveBrain, customBrain, readLatest: () => latest.current, readWorkspaceIdentity, chatLine, abortPrevAndAssign: c => { brainAbortRef.current?.abort(); brainAbortRef.current = c; }, clearControllerIfSame: c => { if (brainAbortRef.current === c) brainAbortRef.current = null; }, startCall, finishCall, commitAutonomousRun, saveStudioSvgArtifact: (t, svg) => saveStudioSvgArtifactRef.current(t, svg), performAgentAction: act => agent.perform(act), setCopilotOpen, launchSiliconTheater });
   }, [agent, commitAutonomousRun, customBrain, effectiveBrain, finishCall, launchSiliconTheater, readWorkspaceIdentity, setCopilotOpen, startCall]);
   const dispatchUserMessage = useCallback((raw: string) => {
     const text = raw.trim(); if (!text) return;
     const snap = latest.current;
     if (snap.stage !== 'chat' || snap.expanded) setCopilotOpen(true);
-    if (/^[/／]密钥(?:\s|$)|\bsk-[A-Za-z0-9_-]{12,}/u.test(text) || /^[/／]/u.test(text) || snap.chatMode === 'command' || (snap.generation.account === 'ready' && snap.chatService)) {
-    agent.send(text); return;
-    }
+    if (/^[/／]密钥(?:\s|$)|\bsk-[A-Za-z0-9_-]{12,}/u.test(text) || /^[/／]/u.test(text) || snap.chatMode === 'command' || (snap.generation.account === 'ready' && snap.chatService)) { agent.send(text); return; }
     const openResult = snap.outputId && snap.liveReport ? snap.liveReport.quality?.results.find(r => r.id === snap.outputId) : undefined;
     if (openResult && ABOUT_FIGURE_RE.test(text)) {
-    if (loadedFigureTweakMod) { if (loadedFigureTweakMod.parseFigureRequest(text)) { agent.send(text); return; } }
-    else {
-    void loadFigureTweak().then(mod => { if (mod.parseFigureRequest(text)) agent.send(text); else if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text); });
-    return;
-    }
+      if (loadedFigureTweakMod) { if (loadedFigureTweakMod.parseFigureRequest(text)) { agent.send(text); return; } }
+      else { void loadFigureTweak().then(m => { if (m.parseFigureRequest(text)) agent.send(text); else if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text); }); return; }
     }
     if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text);
   }, [agent, effectiveBrain.available, runBrainConversation, setCopilotOpen]);
-  const performAction = useCallback((action: AgentAction) => {
-    if (action.type === 'say') dispatchUserMessage(action.text); else agent.perform(action);
-  }, [agent, dispatchUserMessage]);
+  const performAction = useCallback((a: AgentAction) => { if (a.type === 'say') dispatchUserMessage(a.text); else agent.perform(a); }, [agent, dispatchUserMessage]);
   const sendRef = useRef(dispatchUserMessage);
   useLayoutEffect(() => { sendRef.current = dispatchUserMessage; }, [dispatchUserMessage]);
   const handoffTextRef = useRef<string | null>(null);
   useEffect(() => {
     if (!owner) return;
     let dispose: (() => void) | null = null, alive = true;
-    void loadColdBridge().then(m => {
-      if (!alive) return;
-      dispose = m.consumeInitialAgentHandoffCold({ storageKey: HANDOFF_STORAGE_KEY, readBuffered: () => handoffTextRef.current, writeBuffered: v => { handoffTextRef.current = v; }, onDispatch: text => { setStage('chat'); sendRef.current(text); } });
-    });
+    void loadColdBridge().then(m => { if (alive) dispose = m.consumeInitialAgentHandoffCold({ storageKey: HANDOFF_STORAGE_KEY, readBuffered: () => handoffTextRef.current, writeBuffered: v => { handoffTextRef.current = v; }, onDispatch: t => { setStage('chat'); sendRef.current(t); } }); });
     return () => { alive = false; dispose?.(); };
   }, [owner, setStage]);
-  const insertIntoSection = useCallback((items: InsertItem[]) => {
-    void loadColdBridge().then(m => m.executeInsertIntoSectionCold({ visibleCandidateBusy: !!visibleCandidate, sections: paperContent.report, pickedSection, items, sendToReport }));
-  }, [paperContent.report, pickedSection, sendToReport, visibleCandidate]);
-  const sayFromTool = useCallback((text: string) => { setCopilotOpen(true); dispatchUserMessage(text); }, [dispatchUserMessage, setCopilotOpen]);
-  const sendFromDock = useCallback((text: string) => dispatchUserMessage(text), [dispatchUserMessage]);
+  const insertIntoSection = useCallback((items: InsertItem[]) => { void loadColdBridge().then(m => m.executeInsertIntoSectionCold({ visibleCandidateBusy: !!visibleCandidate, sections: paperContent.report, pickedSection, items, sendToReport })); }, [paperContent.report, pickedSection, sendToReport, visibleCandidate]);
+  const sayFromTool = useCallback((t: string) => { setCopilotOpen(true); dispatchUserMessage(t); }, [dispatchUserMessage, setCopilotOpen]);
+  const sendFromDock = useCallback((t: string) => dispatchUserMessage(t), [dispatchUserMessage]);
   const pendingLookup = useMemo(() => book.threads.flatMap(t => t.messages).find(m => m.role === 'pending'), [book]);
   const { ready: knowledgeReady, search } = knowledge;
   useEffect(() => {
@@ -1456,11 +1395,11 @@ export default function AgentShell() {
     void loadColdBridge().then(m => m.executePendingKnowledgeLookupCold({ id: pendingLookup.id, query: pendingLookup.query, explicit: pendingLookup.explicit, search, isLive: () => live }));
     return () => { live = false; };
   }, [pendingLookup, knowledgeReady, search]);
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const startX = event.clientX, startWidth = Math.min(panelWidth, available), sideReserve = sideOpen ? (activeStudio ? 412 : SIDEBAR) : 0;
-    void loadComposerDeferred().then(mod => mod.beginShellPanelResizeDrag({ startX, startWidth, sideReserve, panelKey: PANEL_KEY, setDragging, setPanelWidth }));
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault(); const h = e.currentTarget, pid = e.pointerId; try { h.setPointerCapture?.(pid); } catch {}
+    void loadComposerDeferred().then(m => m.beginShellPanelResizeDrag({ startX: e.clientX, startWidth: Math.min(panelWidth, available), sideReserve: sideOpen ? (activeStudio ? 412 : SIDEBAR) : 0, panelKey: PANEL_KEY, panelEl: artifactPanelRef.current, handleEl: h, pointerId: pid, setDragging, setPanelWidth }));
   };
+  const resetResize = () => { void loadComposerDeferred().then(m => m.resetShellPanelResizeWidth({ panelEl: artifactPanelRef.current, panelKey: PANEL_KEY, defaultWidth: defPanelW, setPanelWidth })); };
   const services = eligibleModelServices('research', lists.services).map(s => ({ id: s.id, label: s.label, detail: `${s.model} · v${s.revision}` }));
   const email = account?.user?.email ?? '';
   const here = panel ? roomById(panel) : null, lit = panel ? findRoomLight(light, panel) : null;
@@ -1532,7 +1471,7 @@ export default function AgentShell() {
         ) : undefined} />}
       <main className={styles.main} aria-label={stage === 'paper' ? '报告' : stage === 'advisors' ? '专家顾问' : stage === 'library' ? '资料库' : '对话'} data-stage={stage} data-stage-dir={stageDirection} data-dialog-background>
         <header className={styles.top}>
-          {!sideOpen && <button type="button" className={styles.iconButton} aria-label="展开侧栏（Ctrl B）" title="展开侧栏（Ctrl B）" onClick={() => setSideOpen(true)}><ShellGlyph name="sidebar" /></button>}
+          {!sideOpen && <button type="button" className={styles.iconButton} aria-label={`展开侧栏（${modKey} B）`} title={`展开侧栏（${modKey} B）`} onClick={() => setSideOpen(true)}><ShellGlyph name="sidebar" /></button>}
           {(!sideOpen || expanded) && <Link href="/workspace" className={styles.backWorkbench} aria-label="返回研究工作台">← 工作台</Link>}
           {(() => {
             const primaryTitle = stage === 'paper' ? paperContent.title : thread?.title ?? '新对话';
@@ -1551,8 +1490,8 @@ export default function AgentShell() {
               <i aria-hidden="true" />{liveWriting?.active ? `实时撰稿中 · ${liveWriting.completed}/${liveWriting.total} 节` : running?.model ? `推理中 · 第 ${running.model.step} 步 · ${running.model.service}` : '查阅知识镜'}
             </span>
           )}
-          <button type="button" className={styles.lightGaugePill} data-illuminating={lightPulsing ? 'true' : undefined} onClick={() => go('overview')} aria-label={`查看全站证据照度与盲区全景（当前照度 ${percent(light.overall)}）`} title="查看全站证据照度与盲区全景">
-            <LightBar score={light.overall} /><span>照度 {percent(light.overall)}</span>{light.blind.length > 0 && <em>盲区 {light.blind.length}</em>}
+          <button type="button" className={styles.lightGaugePill} data-illuminating={lightPulsing ? 'true' : undefined} aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')} aria-label={`查看全站证据照度与盲区全景（当前照度 ${percent(light.overall)}）`} title="查看全站证据照度与盲区全景">
+            <LightBar score={light.overall} /><span>照度 {percent(light.overall)}</span>{light.blind.length > 0 && !(light.overall === 0 && messages.length === 0 && !projectId) && <em>盲区 {light.blind.length}</em>}
           </button>
           <button type="button" className={styles.enginePill} data-online={effectiveBrain.available ? 'true' : 'false'} onClick={() => setBrainModalOpen(true)} aria-label="打开模型连接与助手设置" title="模型连接与助手设置">
             <i aria-hidden="true" /><span>{chatService ? `${chatService.label}` : effectiveBrain.available ? `${effectiveBrain.provider} · ${effectiveBrain.model}` : brainStatus === null ? '连接中…' : '基础模式'}</span>
@@ -1560,14 +1499,14 @@ export default function AgentShell() {
           {idleReady || artifactOpen || artifactCount > 0 ? <ShelfLauncherBtn count={artifactCount} open={artifactOpen} className={styles.iconButton} onClick={openArtifactShelf} /> : <button type="button" className={styles.iconButton} aria-label="展开研究素材架" aria-expanded={artifactOpen} title="研究素材架" onClick={openArtifactShelf}><ShellGlyph name="page-grid" size={16} /></button>}
           <span className={styles.spacer} />
           {!accountLoading && !account?.authenticated && <Link href="/login?next=/agent" className={`${styles.chip} ${styles.chipPrimary} ${styles.topLoginBtn}`}>邮箱登录</Link>}
-          <button type="button" className={`${styles.chip} ${styles.topConfigBtn}`} onClick={() => go('services')} aria-label="模型配置">模型配置</button>
+          <button type="button" className={`${styles.chip} ${styles.topConfigBtn}`} aria-pressed={panel === 'services'} onClick={() => panel === 'services' ? closePanel() : go('services')} aria-label="模型配置">模型配置</button>
           <details className={styles.topMore} onToggle={event => setTopMoreOpen(event.currentTarget.open)} onKeyDown={event => {
             if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); }
           }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false; }}>
             <summary aria-label="更多对话操作" title="更多对话操作"><ShellGlyph name="more" /></summary>
             {topMoreOpen && <AgentTopMoreMenuBody chatMode={chatMode} chatService={chatService} spent={spent} showCode={showCode} onToggleShowCode={() => setShowCode(!showCode)} onExportThread={exportThread} />}
           </details>
-          {!panel && lastPanel && <button type="button" className={styles.iconButton} aria-label={`重新打开${roomById(lastPanel.room).name}（Ctrl \\）`} title={`重新打开${roomById(lastPanel.room).name}（Ctrl \\）`} onClick={() => { window.location.hash = lastPanel.hash; }}><ShellGlyph name="panel" /></button>}
+          {!panel && lastPanel && <button type="button" className={styles.iconButton} aria-label={`重新打开${roomById(lastPanel.room).name}（${modKey} \\）`} title={`重新打开${roomById(lastPanel.room).name}（${modKey} \\）`} onClick={() => { window.location.hash = lastPanel.hash; }}><ShellGlyph name="panel" /></button>}
         </header>
         {(!panel || artifactOpen) && <ResearchRouteBar current={displayedResearchStage} overviewActive={researchOpen && !artifactOpen} onSelect={openResearchStage} onOverview={openResearchOverview} />}
         {(stage === 'advisors' || stage === 'library') && (
@@ -1604,14 +1543,14 @@ export default function AgentShell() {
         {!artifactOpen && inspecting && (
           <AgentInspectorPanelMount paperContent={paperContent} pickedSection={pickedSection} paperBenchmark={paperBenchmark} hired={hired} authenticated={!!account?.authenticated} reportService={reportService} effectiveBrain={effectiveBrain} visibleCandidateExists={!!visibleCandidate} panel={panel} light={light} traces={traces} held={held} customBrain={customBrain} readReportScope={readReportScope} design={design ?? null} commitStudioReport={commitStudioReport} sayFromTool={sayFromTool} handlePaperEdit={handlePaperEdit} setStage={setStage} stage={stage} pickSection={pickSection} revisionProps={revisionFullProps} />
         )}
-        <div className={styles.resize} data-dragging={dragging} role="separator" aria-orientation="vertical" aria-label="拖动调整面板宽度" onPointerDown={startResize} />
+        {!artifactOpen && !inspecting && <div className={styles.resize} data-dragging={dragging} role="separator" aria-orientation="vertical" aria-label="拖动调整面板宽度（双击恢复默认宽度）" title="拖动调整宽度，双击恢复默认" onPointerDown={startResize} onDoubleClick={resetResize} />}
         {!artifactOpen && here && <header className={styles.panelHead}>
           <h2 ref={headingRef} tabIndex={-1}>{researchStage ? STAGE_LABELS[researchStage] : here.name}</h2>
           {lit && <span className={styles.panelLight}><LightBar score={lit.score} /><b>{percent(lit.score)}</b>{lit.summary}</span>}
           <span className={styles.spacer} />
           {panel !== 'overview' && !expanded && <button type="button" className={styles.codeToggle} onClick={() => setExpanded(true)}><ShellGlyph name="edit" />展开编辑</button>}
           <button type="button" className={styles.iconButton} aria-pressed={expanded} aria-label={expanded ? '还原，显示对话' : '铺满，暂时收起对话'} title={expanded ? '还原，显示对话' : '铺满，暂时收起对话'} onClick={() => setExpanded(!expanded)}><ShellGlyph name={expanded ? 'shrink' : 'expand'} /></button>
-          <button type="button" className={styles.iconButton} aria-label="关闭面板（Ctrl \）" title="关闭面板（Ctrl \）" onClick={closePanel}><ShellGlyph name="close" /></button>
+          <button type="button" className={styles.iconButton} aria-label={`关闭面板（${modKey} \\）`} title={`关闭面板（${modKey} \\）`} onClick={closePanel}><ShellGlyph name="close" /></button>
         </header>}
         {panel && (!artifactOpen || expanded) && <ResearchRouteBar current={displayedResearchStage} overviewActive={researchOpen && !artifactOpen} onSelect={openResearchStage} onOverview={openResearchOverview} />}
         {!artifactOpen && output && (

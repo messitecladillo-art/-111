@@ -110,9 +110,19 @@ export default function PitchRehearsal({total, reserve, weights, corpusVersion, 
       setNotice('已发起下载，请确认彩排记录已保存。'); setError('');
     } catch {setError('导出失败，页面内的记录仍保留，请重试。');}
   };
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearCancelRef = useRef<HTMLButtonElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!confirmClear) return;
+    clearCancelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setConfirmClear(false); queueMicrotask(() => clearTriggerRef.current?.focus()); } };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmClear]);
   const clear = () => {
     if (isActive(records.current.at(-1)) || !records.current.length) return;
-    if (!window.confirm('清空本页全部彩排记录？未下载的记录无法恢复。请先确认已保存彩排备份文件；答辩笔记不会被清空。')) return;
+    setConfirmClear(false);
     publish([]); setNow(0); setError(''); setNotice('已清空本页彩排记录。已下载的文件及答辩笔记未受影响。');
   };
 
@@ -143,7 +153,7 @@ export default function PitchRehearsal({total, reserve, weights, corpusVersion, 
     </>}
     {(error || clockError) && <p className={styles.error} role="alert">{error || clockError}</p>}
     <p className={styles.notice} role="status">{notice}</p>
-    {!!sessions.length && <footer className={styles.footer}><span>本页保留 {sessions.length} / {MAX_ROUNDS} 轮 · 历史不会被新计划覆盖</span><button type="button" onClick={download} disabled={active}>导出全部彩排记录</button><button type="button" onClick={clear} disabled={active}>清空彩排记录…</button></footer>}
+    {!!sessions.length && <footer className={styles.footer}><span>本页保留 {sessions.length} / {MAX_ROUNDS} 轮 · 历史不会被新计划覆盖</span><button type="button" onClick={download} disabled={active}>导出全部彩排记录</button>{confirmClear ? <span role="group" aria-label="确认清空全部彩排记录" style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}><span>仅清空本页彩排，不影响答辩笔记</span><button type="button" onClick={clear} disabled={active}>确认清空</button><button ref={clearCancelRef} type="button" onClick={() => { setConfirmClear(false); queueMicrotask(() => clearTriggerRef.current?.focus()); }}>取消</button></span> : <button ref={clearTriggerRef} type="button" onClick={() => setConfirmClear(true)} disabled={active}>清空彩排记录</button>}</footer>}
     {sessions.length > 1 && <details className={styles.history}><summary>查看前 {sessions.length-1} 轮</summary>{sessions.slice(0,-1).map((session, index) => <p key={session.id}>第 {index+1} 轮 · {session.reportVersion} · {session.status === 'completed' ? '五段已记录' : '未完成'} · 讲述 {duration(summarizePitch(session).actualMs)} · 中断 {session.pauseCount} 次</p>)}</details>}
   </section>;
 }

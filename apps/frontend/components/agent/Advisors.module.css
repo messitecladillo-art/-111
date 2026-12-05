@@ -122,7 +122,7 @@
   color: var(--c-text, #071a2b);
   animation: deal 0.42s var(--ease-glide, cubic-bezier(0.16, 1, 0.3, 1)) both;
   animation-delay: calc(var(--i, 0) * 40ms);
-  transition: transform 160ms var(--ease-settle, ease), border-color 160ms ease, box-shadow 160ms ease;
+  transition: transform var(--motion-fast) var(--ease-apple-spring), border-color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive);
 }
 
 .card:hover {
@@ -153,7 +153,7 @@
   opacity: 0.065;
   pointer-events: none;
   user-select: none;
-  transition: opacity 180ms ease, transform 180ms ease;
+  transition: opacity var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring);
 }
 
 .card[data-hired="true"] .watermarkGlyph {
@@ -292,7 +292,7 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 140ms, border-color 140ms, color 140ms, transform 120ms;
+  transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), transform var(--motion-instant) var(--ease-apple-spring);
 }
 
 .hireBtn {

@@ -66,7 +66,7 @@ p.hosted-empty[role=status]{overflow:hidden}
 .hosted-project-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:18px}
 .hosted-project-directory,.hosted-service-directory{position:relative;min-width:0}
 .hosted-project-card{position:relative;display:block;min-width:0;padding:26px 24px 22px;overflow:hidden;overflow-wrap:anywhere;color:var(--wb-text)!important;text-decoration:none;transition:transform var(--motion-slow) var(--wb-ease),border-color var(--motion-slow) var(--ease-arrive),box-shadow var(--motion-slow) var(--ease-arrive)}
-.hosted-project-card::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--evx-gold),var(--evx-teal));transform:scaleX(0);transform-origin:left;transition:transform .5s var(--wb-ease)}
+.hosted-project-card::before{content:"";position:absolute;inset:0 0 auto;height:2px;background:linear-gradient(90deg,var(--evx-gold),var(--evx-teal));transform:scaleX(0);transform-origin:left;transition:transform var(--motion-spatial) var(--ease-fluid)}
 .hosted-project-card h3{font:700 20px/1.5 var(--wb-serif);letter-spacing:.02em;margin:16px 0 8px}
 .hosted-project-card p{font-size:13px;color:var(--wb-muted);margin:0}
 .hosted-project-card>div{border-top:1px solid var(--wb-line);padding-top:16px;margin-top:22px;display:flex;justify-content:space-between;font-size:12px;color:var(--wb-muted)}

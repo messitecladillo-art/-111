@@ -64,6 +64,8 @@ export default function LoginClient() {
   const locationNext = useSyncExternalStore(subscribeNoop, readLocationNext, () => null);
   const referrerAgent = useSyncExternalStore(subscribeNoop, readReferrerIsAgent, () => false);
   const sentEmail = useRef('');
+  const codeInputRef = useRef<HTMLInputElement>(null);
+  const autoSubmittedKey = useRef('');
 
   useEffect(() => {
     let active = true;
@@ -87,6 +89,15 @@ export default function LoginClient() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (!challenge) {
+      autoSubmittedKey.current = '';
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => codeInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [challenge]);
 
   const eduEligible = policy.allowEduCnSelfSignup && isEduCnEmail(email);
   const destination = queryNext ?? locationNext ?? (referrerAgent ? '/agent' : '/projects');
@@ -130,21 +141,21 @@ export default function LoginClient() {
     }
   }
 
-  async function verify(e: FormEvent) {
-    e.preventDefault();
+  async function submitVerification(targetCode: string) {
     if (!pledged) {
       setError('请先勾选确认学术诚信与一手数据真实性承诺。');
       return;
     }
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
       if (sentEmail.current !== email.trim().toLowerCase()) throw Error('邮箱已经改变，请重新获取验证码。');
-      if (!/^\d{6}$/.test(code)) throw Error('请输入六位验证码。');
+      if (!/^\d{6}$/.test(targetCode)) throw Error('请输入六位验证码。');
       const value = parseSession(
         await hostedRequest('/api/auth/verify', {
           method: 'POST',
-          body: { challengeId: challenge, code },
+          body: { challengeId: challenge, code: targetCode },
         }),
       );
       auth.accept(value);
@@ -157,6 +168,11 @@ export default function LoginClient() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function verify(e: FormEvent) {
+    e.preventDefault();
+    await submitVerification(code);
   }
 
   const resendLocked = Boolean(challenge) && resendCooldown > 0;
@@ -260,15 +276,43 @@ export default function LoginClient() {
         {challenge && (
           <form onSubmit={verify} aria-busy={busy}>
             <label>
-              <span ref={codeLabel}>六位验证码</span>
+              <span ref={codeLabel}>六位验证码（粘贴短信或邮件后自动识别验证）</span>
               <input
+                ref={codeInputRef}
                 value={code}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
                 required
                 disabled={busy}
-                onChange={e => setCode(e.target.value)}
+                onPaste={e => {
+                  const raw = e.clipboardData?.getData('text') || '';
+                  if (!raw) return;
+                  const exactSix = raw.match(/(?<!\d)\d{6}(?!\d)/gu);
+                  const digitsOnly = raw.replace(/\D+/gu, '');
+                  const extracted = exactSix?.length === 1 ? exactSix[0] : digitsOnly.length === 6 ? digitsOnly : '';
+                  if (!extracted) return;
+                  e.preventDefault();
+                  setCode(extracted);
+                  if (pledged && !busy && challenge) {
+                    const attemptKey = `${challenge}:${extracted}`;
+                    if (autoSubmittedKey.current !== attemptKey) {
+                      autoSubmittedKey.current = attemptKey;
+                      void submitVerification(extracted);
+                    }
+                  }
+                }}
+                onChange={e => {
+                  const cleaned = e.target.value.replace(/\D+/gu, '').slice(0, 6);
+                  setCode(cleaned);
+                  if (cleaned.length === 6 && pledged && !busy && challenge) {
+                    const attemptKey = `${challenge}:${cleaned}`;
+                    if (autoSubmittedKey.current !== attemptKey) {
+                      autoSubmittedKey.current = attemptKey;
+                      void submitVerification(cleaned);
+                    }
+                  }
+                }}
               />
             </label>
             <button type="submit" className="hosted-primary" data-pending={busy || undefined} disabled={busy || code.length !== 6 || !pledged}>

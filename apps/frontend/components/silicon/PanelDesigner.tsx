@@ -20,6 +20,7 @@ const ROSTER_PREVIEW = 18;
 
 export default function PanelDesigner({ config, update, personas, selectedId, onSelect }: Props) {
   const [showAll, setShowAll] = useState(false);
+  const [previousTemplate, setPreviousTemplate] = useState<{ template: string; attributes: PersonaAttribute[] } | null>(null);
   const visiblePersonas = showAll ? personas : personas.slice(0, ROSTER_PREVIEW);
   const rosterRef = useKeyedListMotion<HTMLUListElement>({ ids: visiblePersonas.map(p => p.id), activeId: selectedId });
   const templateRef = useKeyedListMotion<HTMLDivElement>({ ids: Object.keys(PANEL_TEMPLATES), activeId: config.template, markerAxis: 'horizontal' });
@@ -28,17 +29,26 @@ export default function PanelDesigner({ config, update, personas, selectedId, on
   const risks = personas.map(fidelityRisk);
   const elevated = risks.filter(r => r.level === 'elevated').length;
   const reasons = [...new Set(risks.flatMap(r => r.reasons))];
-  const setAttributes = (attributes: PersonaAttribute[]) => update({ attributes });
+  const setAttributes = (attributes: PersonaAttribute[]) => { setPreviousTemplate(null); update({ attributes }); };
   const editAttr = (index: number, patch: Partial<PersonaAttribute>) => setAttributes(config.attributes.map((a, i) => i === index ? { ...a, ...patch } : a));
   const applyTemplate = (key: string) => {
     if (key === config.template) return;
-    if (!window.confirm(`换成“${PANEL_TEMPLATES[key].label}”模板？当前的属性与配额会被替换（个人外观设置保留）。`)) return;
+    setPreviousTemplate({ template: config.template, attributes: JSON.parse(JSON.stringify(config.attributes)) });
     update({ template: key, attributes: JSON.parse(JSON.stringify(PANEL_TEMPLATES[key].attributes)) });
+  };
+  const undoTemplate = () => {
+    if (!previousTemplate) return;
+    const prev = previousTemplate;
+    setPreviousTemplate(null);
+    update({ template: prev.template, attributes: prev.attributes });
   };
 
   return <div className={styles.designer}>
     <section className={styles.block} aria-labelledby="sx-template">
-      <div className={styles.blockHead}><h3 id="sx-template">画像模板</h3></div>
+      <div className={styles.blockHead}>
+        <h3 id="sx-template">画像模板</h3>
+        {previousTemplate && <button type="button" className={styles.linkButton} onClick={undoTemplate}>撤回上次模板切换</button>}
+      </div>
       <div ref={templateRef} className={styles.templateRow} role="radiogroup" aria-label="画像模板"><span className={styles.motionMarker} data-motion-marker aria-hidden="true"/>
         {Object.entries(PANEL_TEMPLATES).map(([key, t]) => <button type="button" key={key} data-motion-id={key} role="radio" aria-checked={config.template === key} className={styles.templateCard} onClick={() => applyTemplate(key)}>
           <strong>{t.label}</strong><small>{t.description}</small><span>{t.attributes.map(a => a.label).join(' · ')}</span>

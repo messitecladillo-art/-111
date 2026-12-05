@@ -10,12 +10,12 @@
 .root button:disabled { cursor: not-allowed; opacity: .55; transform: none; }
 .root button:focus-visible, .root input:focus-visible { outline: 2px solid var(--wb-accent, #00796f); outline-offset: 3px; }
 .label { display: block; margin: 0 0 7px; color: inherit; font-size: 13px; font-weight: 550; }
-.control { display: flex; align-items: stretch; border: 1px solid var(--wb-line-strong, #c7cecd); border-radius: var(--wb-radius, 7px); background: var(--wb-solid, #fffefa); transition: border-color 180ms ease, box-shadow 180ms ease; }
+.control { display: flex; align-items: stretch; border: 1px solid var(--wb-line-strong, #c7cecd); border-radius: var(--wb-radius, 7px); background: var(--wb-solid, #fffefa); transition: border-color var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive); }
 .control:focus-within { border-color: var(--wb-accent, #00796f); box-shadow: 0 0 0 3px var(--wb-accent-soft, #e8f3ef); }
 .root .trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 9px 11px; border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: left; font-size: 15px; font-weight: 400; }
 .trigger > span:first-child { overflow-wrap: anywhere; }
 .trigger [data-empty] { color: var(--wb-muted, #55687a); }
-.chevron { flex: none; color: var(--wb-muted, #55687a); transition: transform 180ms ease; }
+.chevron { flex: none; color: var(--wb-muted, #55687a); transition: transform var(--motion-fast) var(--ease-apple-spring); }
 .trigger[aria-expanded=true] .chevron { transform: rotate(180deg); }
 .root .clear { flex: none; width: 34px; margin: 7px 0; padding: 0; border: 0; border-left: 1px solid var(--wb-line, #d7dfd9); background: transparent; color: var(--wb-muted, #55687a); font-size: 20px; }
 .root .clear:hover:not(:disabled) { color: var(--wb-accent, #00796f); }
@@ -37,7 +37,7 @@
 .root .column h5 { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin: 0; padding: 10px 11px; border-bottom: 1px solid var(--wb-line, #d7dfd9); background: var(--wb-well, #f4f2ea); color: inherit; font-size: 13px; font-weight: 550; }
 .column h5 span { color: var(--wb-muted, #55687a); font-size: 13px; font-weight: 400; white-space: nowrap; }
 .columnList { height: 264px; overflow: auto; overscroll-behavior: contain; padding: 5px; scrollbar-width: thin; scrollbar-color: var(--wb-line-strong, #c7cecd) transparent; }
-.root .columnList button { display: flex; align-items: center; justify-content: space-between; gap: 5px; width: 100%; min-height: 36px; margin: 1px 0; padding: 6px 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font-size: 15px; font-weight: 400; text-align: left; transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease; }
+.root .columnList button { display: flex; align-items: center; justify-content: space-between; gap: 5px; width: 100%; min-height: 36px; margin: 1px 0; padding: 6px 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font-size: 15px; font-weight: 400; text-align: left; transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .columnList button > span:first-child { overflow-wrap: anywhere; }
 .columnList button > span:last-child { flex: none; color: var(--wb-muted, #55687a); }
 .root .columnList button:hover { background: var(--wb-well, #f4f2ea); }
@@ -53,7 +53,7 @@
 .legacyCandidates button span { white-space: nowrap; color: var(--wb-accent, #00796f); }
 .root .resultCount { margin: 12px 0 8px; color: var(--wb-muted, #55687a); font-size: 13px; }
 .results { min-height: 160px; max-height: 308px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.root .result button { display: block; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-bottom-color: var(--wb-line, #d7dfd9); border-radius: 4px; background: transparent; color: inherit; text-align: left; transition: background-color 180ms ease, border-color 180ms ease; }
+.root .result button { display: block; width: 100%; padding: 10px 11px; border: 1px solid transparent; border-bottom-color: var(--wb-line, #d7dfd9); border-radius: 4px; background: transparent; color: inherit; text-align: left; transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .root .result[aria-selected=true] button, .root .result button:hover { border-color: var(--wb-accent, #00796f); background: var(--wb-accent-soft, #e8f3ef); }
 .result button > span { display: flex; align-items: center; gap: 8px; }
 .result strong { font-size: 15px; font-weight: 550; }
@@ -67,7 +67,7 @@
 .root .coverage { margin: 10px 0 14px; color: var(--wb-muted, #55687a); font-size: 13px; line-height: 1.7; }
 .panelFooter { display: flex; align-items: center; justify-content: flex-end; gap: 9px; }
 .panelFooter > span { margin-right: auto; color: var(--wb-muted, #55687a); font-size: 13px; }
-.root .panelFooter button { min-height: 38px; padding: 7px 14px; border: 1px solid var(--wb-line-strong, #c7cecd); border-radius: var(--wb-radius, 7px); background: transparent; color: inherit; font-size: 15px; font-weight: 500; transition: background-color 180ms ease, border-color 180ms ease; }
+.root .panelFooter button { min-height: 38px; padding: 7px 14px; border: 1px solid var(--wb-line-strong, #c7cecd); border-radius: var(--wb-radius, 7px); background: transparent; color: inherit; font-size: 15px; font-weight: 500; transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .root .panelFooter button:hover:not(:disabled) { border-color: var(--wb-accent, #00796f); background: var(--wb-accent-soft, #e8f3ef); }
 .root .panelFooter .confirm, .root .panelFooter .confirm:hover:not(:disabled) { border-color: var(--wb-accent, #00796f); background: var(--wb-accent, #00796f); color: var(--wb-accent-text, #fff); }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

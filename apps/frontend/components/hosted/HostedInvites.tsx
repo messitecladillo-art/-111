@@ -54,10 +54,32 @@ function InvitePanel() {
     if (!fresh) return;
     try { await navigator.clipboard.writeText(fresh.code); setNotice('已复制邀请码。'); } catch { setNotice('无法自动复制，请手动选中邀请码复制。'); }
   }
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
+  const revokeCancelRef = useRef<HTMLButtonElement>(null);
+  const revokeTriggerRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  useEffect(() => {
+    if (!confirmRevokeId) return;
+    revokeCancelRef.current?.focus();
+    const id = confirmRevokeId;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmRevokeId(null);
+        queueMicrotask(() => revokeTriggerRefs.current.get(id)?.focus());
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('keydown', onKey);
+    return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
+  }, [confirmRevokeId]);
   async function revoke(invite: Invite) {
-    if (!window.confirm(`作废“${invite.label}”的邀请码？已用它注册的账号不受影响，之后不能再用它注册。`)) return;
+    const nextActiveId = invites.find(item => item.status === 'active' && item.id !== invite.id)?.id ?? null;
+    setConfirmRevokeId(null);
     setBusy(true); setError('');
-    try { await auth.mutate(`/api/invites/${invite.id}/revoke`, {}); setNotice('邀请码已作废。'); await reload(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+    try {
+      await auth.mutate(`/api/invites/${invite.id}/revoke`, {});
+      setNotice('邀请码已作废。');
+      await reload();
+      if (nextActiveId) queueMicrotask(() => revokeTriggerRefs.current.get(nextActiveId)?.focus());
+    } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
   }
 
   if (loading) return <p className="hosted-empty" role="status">正在读取邀请码…</p>;
@@ -79,7 +101,7 @@ function InvitePanel() {
       <h3>已发放的邀请码</h3>
       {invites.length ? <div className="hosted-table-wrap"><table><thead><tr><th>用途</th><th>已用 / 可用</th><th>状态</th><th>有效至</th><th>管理</th></tr></thead><tbody>
         {invites.map(invite => <tr key={invite.id}><td>{invite.label}</td><td>{invite.uses} / {invite.maxUses}</td><td>{STATUS_LABELS[invite.status]}</td><td>{day(invite.expiresAt)}</td>
-          <td>{invite.status === 'active' ? <button type="button" className="hosted-secondary" aria-label={`作废 ${invite.label} 的邀请码`} disabled={busy} onClick={() => void revoke(invite)}>作废</button> : '—'}</td></tr>)}
+          <td>{invite.status === 'active' ? (confirmRevokeId === invite.id ? <span role="group" aria-label={`确认作废 ${invite.label} 的邀请码`} style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}><span className="hosted-small">作废后未注册者不可再用</span><button type="button" className="hosted-danger" aria-label={`确认作废 ${invite.label} 的邀请码`} disabled={busy} onClick={() => void revoke(invite)}>确认作废</button><button ref={revokeCancelRef} type="button" className="hosted-secondary" onClick={() => { setConfirmRevokeId(null); queueMicrotask(() => revokeTriggerRefs.current.get(invite.id)?.focus()); }}>取消</button></span> : <button ref={el => { revokeTriggerRefs.current.set(invite.id, el); }} type="button" className="hosted-secondary" aria-label={`作废 ${invite.label} 的邀请码`} disabled={busy} onClick={() => setConfirmRevokeId(invite.id)}>作废</button>) : '—'}</td></tr>)}
       </tbody></table></div> : <p className="hosted-small">还没有发放邀请码。</p>}
     </section>
   </>;

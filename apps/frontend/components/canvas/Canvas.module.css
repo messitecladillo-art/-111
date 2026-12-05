@@ -2,11 +2,11 @@
    tokens below, so "reduced" shortens and flattens everything and "off" removes it in one place. */
 
 .canvas {
-  --t-hover: 120ms; --t-press-in: 90ms; --t-press-out: 160ms; --t-select: 180ms; --t-reveal: 220ms; --t-morph: 240ms;
-  --t-group: 260ms; --t-layout: 300ms; --t-focus: 260ms; --t-pulse: 300ms; --t-exit: 160ms; --t-settle: 180ms; --t-draw: 180ms;
-  --cv-ease: var(--ease-arrive);
-  --cv-ease-out: cubic-bezier(.16, 1, .3, 1);
-  --cv-ease-in: cubic-bezier(.4, 0, 1, 1);
+  --t-hover: var(--motion-fast); --t-press-in: var(--motion-instant); --t-press-out: var(--motion-fast); --t-select: var(--motion-fast); --t-reveal: var(--motion-base); --t-morph: var(--motion-base);
+  --t-group: var(--motion-spatial); --t-layout: var(--motion-slow); --t-focus: var(--motion-spatial); --t-pulse: var(--motion-slow); --t-exit: var(--motion-fast); --t-settle: var(--motion-fast); --t-draw: var(--motion-fast);
+  --cv-ease: var(--ease-apple-spring);
+  --cv-ease-out: var(--ease-apple-spring);
+  --cv-ease-in: var(--ease-exit);
   --cv-lift: 1;
   --cv-glass: .84;
   --cv-left: 16px;

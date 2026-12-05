@@ -19,13 +19,13 @@
 .cardHeading { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; }
 .cardHeading h2 { margin:0; font-size:14px; font-weight:650; }
 .cardHeading span { font-size:11px; color:var(--pf-muted); }
-.drop { border:1px dashed var(--pf-line); border-radius:9px; min-height:190px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:18px 8px; transition:border-color var(--motion-fast) var(--ease-arrive),background var(--motion-fast) var(--ease-arrive); }
+.drop { border:1px dashed var(--pf-line); border-radius:9px; min-height:190px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:18px 8px; transition:border-color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive); }
 .dropActive { border-color:var(--pf-accent); background:var(--pf-soft); }
 .fileIcon { border:1px solid var(--pf-line); width:44px; height:48px; border-radius:7px 14px 7px 7px; display:grid; place-items:center; font-size:26px; color:var(--pf-accent); background:var(--pf-card); margin-bottom:4px; }
 .drop strong { font-size:14px; font-weight:600; }
 .drop>span { color:var(--pf-muted); font-size:11px; }
 .root button,.root a.primary { font:inherit; cursor:pointer; }
-.primary,.secondary { display:inline-flex; align-items:center; justify-content:center; border-radius:7px; border:1px solid var(--pf-line); min-height:38px; padding:8px 14px; font-size:13px!important; font-weight:600!important; white-space:nowrap; transition:background var(--motion-fast) var(--ease-arrive),box-shadow var(--motion-fast) var(--ease-arrive),transform var(--motion-fast) var(--ease-arrive); }
+.primary,.secondary { display:inline-flex; align-items:center; justify-content:center; border-radius:7px; border:1px solid var(--pf-line); min-height:38px; padding:8px 14px; font-size:13px!important; font-weight:600!important; white-space:nowrap; transition:background var(--motion-fast) var(--ease-arrive), box-shadow var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-arrive); }
 .primary { background:var(--pf-accent); color:#fff; border-color:var(--pf-accent); }
 .root[data-theme="dark"] .primary { color:#062720; }
 .secondary { background:var(--pf-card); color:var(--pf-ink); }
@@ -35,7 +35,7 @@
 .root button:disabled { opacity:.45; cursor:default; }
 .hiddenInput { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 .fileList { display:grid; gap:8px; margin-top:15px; }
-.fileItem { display:flex; align-items:center; border:1px solid transparent; border-radius:8px; min-width:0; transition:background var(--motion-fast) var(--ease-arrive),border-color var(--motion-fast) var(--ease-arrive); }
+.fileItem { display:flex; align-items:center; border:1px solid transparent; border-radius:8px; min-width:0; transition:background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive); }
 .selected { background:var(--pf-soft); border-color:color-mix(in srgb,var(--pf-accent) 25%,transparent); }
 .fileSelect { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:10px 8px; border:0; background:none; text-align:left; color:var(--pf-ink); }
 .fileSelect>span:last-child { min-width:0; flex:1; }
@@ -88,7 +88,7 @@
 .sectionTitle h3 { font-weight:650; margin:0; font-size:14px; }
 .sectionTitle>span { color:var(--pf-muted); font-size:11px; }
 .filters { display:flex; align-items:center; gap:2px; padding:3px; background:var(--pf-paper); border-radius:7px; }
-.filters button { border:0; border-radius:5px; background:none; color:var(--pf-muted); font-size:11px; padding:4px 9px; transition:background var(--motion-fast) var(--ease-arrive),color var(--motion-fast) var(--ease-arrive); }
+.filters button { border:0; border-radius:5px; background:none; color:var(--pf-muted); font-size:11px; padding:4px 9px; transition:background var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .filters button[aria-pressed="true"] { background:var(--pf-card); color:var(--pf-accent); box-shadow:0 1px 4px #0001; }
 .issue { display:flex; align-items:flex-start; gap:13px; padding:18px 0; border-top:1px solid var(--pf-line); }
 .issue>div { min-width:0; flex:1; }

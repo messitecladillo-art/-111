@@ -4,7 +4,7 @@
 .agentBadge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: var(--wb-accent); color: var(--wb-solid); font: 700 11px/1.3 var(--wb-sans); white-space: nowrap; }
 .agentCopy { font: 550 12px/1.5 var(--wb-sans); color: var(--wb-text); min-width: 0; overflow-wrap: anywhere; }
 .agentControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1 1 260px; justify-content: flex-end; }
-.autoBtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; border: 1px solid var(--wb-line-strong); border-radius: 8px; background: var(--wb-surface); color: var(--wb-muted); font: 600 12px/1 var(--wb-sans); cursor: pointer; white-space: nowrap; transition: border-color 150ms, color 150ms, background 150ms; }
+.autoBtn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; border: 1px solid var(--wb-line-strong); border-radius: 8px; background: var(--wb-surface); color: var(--wb-muted); font: 600 12px/1 var(--wb-sans); cursor: pointer; white-space: nowrap; transition: border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), background var(--motion-fast) var(--ease-arrive); }
 .autoBtn[aria-pressed="true"] { border-color: var(--wb-accent); background: var(--wb-accent-soft); color: var(--wb-accent); }
 .promptRow { display: flex; align-items: center; gap: 6px; flex: 1 1 210px; max-width: 340px; min-width: 0; }
 .promptInput { flex: 1; min-width: 0; height: 32px; min-height: 32px; padding: 0 10px; border: 1px solid var(--wb-line-strong); border-radius: 8px; background: var(--wb-surface); color: var(--wb-text); font: 500 12px/30px var(--wb-sans); box-sizing: border-box; }
@@ -14,7 +14,7 @@
 .heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .heading strong { font: 650 13px/1.4 var(--wb-sans); color: var(--wb-text); }
 .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
-.shape { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 74px; padding: 7px 5px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-surface); color: var(--wb-muted); font: 600 12px/1.3 var(--wb-sans); cursor: pointer; transition: background 180ms ease, border-color 180ms ease, color 180ms ease; }
+.shape { display: grid; justify-items: center; align-content: center; gap: 5px; min-height: 74px; padding: 7px 5px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-surface); color: var(--wb-muted); font: 600 12px/1.3 var(--wb-sans); cursor: pointer; transition: background var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive); }
 .shape:hover { border-color: var(--wb-accent); color: var(--wb-text); }
 .shape[aria-pressed="true"] { border-color: var(--wb-accent); background: var(--wb-accent-soft); color: var(--wb-accent); box-shadow: inset 0 0 0 1px var(--wb-accent); }
 .shape svg { display: block; width: min(100%, 60px); height: 36px; overflow: visible; }

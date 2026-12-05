@@ -48,6 +48,60 @@ export function parseSurveyCsv(input: string, delimiter: Delimiter = ","): Surve
   return { headers, rows: records.slice(1), skippedBlankLines, delimiter };
 }
 
+/** Auto-detect UTF-8 (with or without BOM) vs GB18030/GBK per file; explicit overrides stay strict. */
+export function sniffTextEncoding(
+  raw: ArrayBuffer,
+  preferred: "auto" | "utf-8" | "gb18030" = "auto",
+): { text: string; encoding: "utf-8" | "gb18030"; autoSwitched: boolean } {
+  if (preferred !== "auto") {
+    try {
+      const text = new TextDecoder(preferred, { fatal: true }).decode(raw);
+      return { text, encoding: preferred, autoSwitched: false };
+    } catch {
+      throw new Error(`无法按所选编码（${preferred.toUpperCase()}）解析该文件，请切回“自动识别”或更换编码后重试。`);
+    }
+  }
+  const order: readonly ("utf-8" | "gb18030")[] = ["utf-8", "gb18030"];
+  for (const enc of order) {
+    try {
+      const text = new TextDecoder(enc, { fatal: true }).decode(raw);
+      return { text, encoding: enc, autoSwitched: enc !== "utf-8" };
+    } catch {
+      /* Try next encoding candidate */
+    }
+  }
+  throw new Error("无法自动识别文件编码，请确认文件为 UTF-8 或 GB18030 / GBK 文本表后重试。");
+}
+
+/** Auto-detect comma, tab, or semicolon delimiter in "auto" mode; explicit overrides parse strictly once. */
+export function sniffCsvDelimiter(
+  text: string,
+  preferred: Delimiter | "auto" = "auto",
+): { table: SurveyTable; delimiter: Delimiter; autoSwitched: boolean } {
+  if (preferred !== "auto") {
+    const table = parseSurveyCsv(text, preferred);
+    return { table, delimiter: preferred, autoSwitched: false };
+  }
+  const candidates: readonly Delimiter[] = [",", "\t", ";"];
+  let singleColumnFallback: { table: SurveyTable; delimiter: Delimiter } | null = null;
+  let firstError: unknown = null;
+  for (const cand of candidates) {
+    try {
+      const parsed = parseSurveyCsv(text, cand);
+      if (parsed.headers.length >= 2) {
+        return { table: parsed, delimiter: cand, autoSwitched: cand !== "," };
+      }
+      if (!singleColumnFallback) singleColumnFallback = { table: parsed, delimiter: cand };
+    } catch (err) {
+      if (!firstError) firstError = err;
+    }
+  }
+  if (singleColumnFallback) {
+    return { table: singleColumnFallback.table, delimiter: singleColumnFallback.delimiter, autoSwitched: false };
+  }
+  throw firstError instanceof Error ? firstError : new Error("CSV 格式无法解析。");
+}
+
 export function parseMissingCodes(input: string): string[] {
   const codes = [...new Set(input.split(";").map(x => x.trim()).filter(Boolean))];
   if (codes.length > 20 || codes.some(c => c.length > 40)) throw new Error("最多 20 个缺失代码，每个不超过 40 字，用英文分号分隔。");

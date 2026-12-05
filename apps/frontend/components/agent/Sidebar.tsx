@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { turnText } from '@/lib/agent/chat';
 import { EvixIcon, Icon, ROOM_EVIX_ICON, STUDIO_HUB_EVIX_ICON } from './icons';
 import { tidyTitle as tidy, type Book, type Thread } from './threads';
@@ -66,7 +66,11 @@ function excerpt(thread: Thread, wanted: string): string | null {
  * them, then the rest by recency. Search reads titles and what was said. A conversation can be renamed in place;
  * deleting asks once more in place and removes the conversation only, never project work.
  */
+const subscribeNoop = () => () => {};
+const detectModKey = (): '⌘' | 'Ctrl' => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl');
+
 export default function Sidebar({ book, projectId, projects, account, email, failed, onRetry, notice, onNew, onSelect, onRemove, onRename, onCollapse, stages, openRoom, onRoom, outputs, openOutput, onOutput, todayTokens, onModels, onExport, onLogout, nav, activeStudio = null, onOpenStudio, studioContent, steeringCount = 0, brainStatus }: Props) {
+  const modKey = useSyncExternalStore(subscribeNoop, detectModKey, () => 'Ctrl' as const);
   const currentProjectId = projectId !== undefined ? projectId : (book.threads.find(t => t.id === book.active)?.projectId ?? book.draftProject);
   const displayProjects = useMemo(() => {
     const counts = new Map<string, number>();
@@ -169,7 +173,7 @@ export default function Sidebar({ book, projectId, projects, account, email, fai
       <Link href="/workspace" className={styles.sideBackLink} title="返回研究工作台">← 工作台</Link>
       <span className={styles.spacer} />
       <button type="button" className={styles.iconButton} aria-label="搜索对话" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" /></button>
-      <button type="button" className={styles.iconButton} aria-label="收起侧栏（Ctrl B）" title="收起侧栏（Ctrl B）" onClick={onCollapse}><Icon name="sidebar" /></button>
+      <button type="button" className={styles.iconButton} aria-label={`收起侧栏（${modKey} B）`} title={`收起侧栏（${modKey} B）`} onClick={onCollapse}><Icon name="sidebar" /></button>
     </div>
     {searching && <input className={styles.sideSearch} autoFocus value={query} placeholder="搜索对话标题与内容" aria-label="搜索对话标题与内容" onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); setSearching(false); setQuery(''); } }} />}
     <nav className={styles.sideScroll} aria-label={nav ? "报告" : "对话"}>
