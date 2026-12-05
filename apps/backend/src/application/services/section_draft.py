@@ -60,7 +60,7 @@ class SectionDraftService:
         unknown = select(Operation.key).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key != op.key, Operation.response['status'].as_string() == 'outcome_unknown', Operation.response['inputFingerprint'].as_string() == domain.input_fingerprint(data)).exists()
         if session.scalar(select(unknown)):
             raise ApiError(409, 'outcome_unknown', '同样的拟稿有一次结果尚未明确，请先核对原回执。')
-        config, key, _ = resolve_service_execution_target(self.settings, service)
+        config, key, _ = resolve_service_execution_target(self.settings, service, action="section_draft")
         message = domain.draft_prompt(data)
         if key in message or domain.contains_secret({name: data[name] for name in ('section', 'project', 'facts', 'findings', 'existing', 'outline') if name in data}, key):
             raise ApiError(422, 'sensitive_input', '资料包含服务密钥，请移除后重试。')

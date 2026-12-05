@@ -64,7 +64,7 @@ class FullReportSectionService:
         self._project(session, user, data["projectId"], edit=True)
         service = self._service(session, user, data)
         check_session(session, lock=True)
-        _, key, _ = resolve_service_execution_target(self.settings, service)
+        _, key, _ = resolve_service_execution_target(self.settings, service, action="full_report_section")
         try:
             if domain.contains_secret(canonical(data), key) or domain.contains_secret(canonical(config_view(service)), key):
                 raise ApiError(422, "sensitive_input", "运行信息包含模型服务密钥，请移除后再试。")
@@ -161,7 +161,7 @@ class FullReportSectionService:
             session.commit()
             return result
         rate_scope = self._reserve_limits(session, user, data, op)
-        config, key, _ = resolve_service_execution_target(self.settings, service)
+        config, key, _ = resolve_service_execution_target(self.settings, service, action="full_report_section")
         config["maxOutputTokens"] = min(config["maxOutputTokens"], domain.MAX_OUTPUT_TOKENS)
         prompt = domain.section_prompt(data)
         if domain.contains_secret(data["prompt"], key) or domain.contains_secret(prompt, key):

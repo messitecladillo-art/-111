@@ -261,6 +261,64 @@ def test_operator_voucher_mint_list_redeem_and_revoke():
         # Operator revokes voucher
         revoked = revoke_credit_voucher(session, settings, admin, minted["id"])
         assert revoked["status"] == "revoked"
-        assert len(CREDIT_SCHEDULE) >= 6
+        assert len(CREDIT_SCHEDULE) >= 7
         assert action_credit_cost("agent_chat", flagship=False)[0] == 1
         assert action_credit_cost("agent_chat", flagship=True)[0] == 2
+        assert action_credit_cost("neural_audit", flagship=False)[0] == 5
+
+
+def test_action_based_hybrid_routing_splits_chat_and_specialized_loras():
+    from application.services.managed_compute import build_managed_neural_critic
+
+    engine = _setup_db()
+    hybrid_settings = _make_settings(provider_mode="live", fallback_key="sk-cloud-deepseek-key")
+    hybrid_settings.managed_vllm_base_url = "https://vllm-lora.evix.edu.cn/v1"
+    hybrid_settings.managed_vllm_api_key = "sk-vllm-internal-key"
+    hybrid_settings.compatible_bases = ["https://vllm-lora.evix.edu.cn/v1"]
+
+    with DBSession(engine, expire_on_commit=False) as session:
+        user, _, _ = _seed_user_team(session)
+        access = AccessControl()
+        provision_user_managed_services(session, hybrid_settings, user, lock_user=access.lock_user)
+        rows = session.execute(select(Service).where(Service.user_id == user.id)).scalars().all()
+        std = next(r for r in rows if r.model == MANAGED_STANDARD_MODEL)
+        flg = next(r for r in rows if r.model == MANAGED_FLAGSHIP_MODEL)
+
+        # Open-ended tool-calling chat prefers cloud frontier API when both are configured
+        chat_std, key_chat, _ = resolve_service_execution_target(hybrid_settings, std, action="agent_chat")
+        chat_flg, _, _ = resolve_service_execution_target(hybrid_settings, flg, action="agent_chat")
+        assert chat_std["model"] == "deepseek-chat"
+        assert chat_flg["model"] == "deepseek-reasoner"
+        assert key_chat == "sk-cloud-deepseek-key"
+
+        # Specialized actions automatically dispatch to dedicated Colab Multi-LoRA adapters
+        sil_cfg, key_sil, _ = resolve_service_execution_target(hybrid_settings, std, action="silicon_run")
+        assert sil_cfg["model"] == "evix-silicon-14b"
+        assert key_sil == "sk-vllm-internal-key"
+
+        sec_std, _, _ = resolve_service_execution_target(hybrid_settings, std, action="section_draft")
+        sec_flg, _, _ = resolve_service_execution_target(hybrid_settings, flg, action="section_draft")
+        assert sec_std["model"] == "evix-writer-v3-14b"
+        assert sec_flg["model"] == "evix-humanizer-14b"
+
+        full_std, _, _ = resolve_service_execution_target(hybrid_settings, std, action="full_report_section")
+        full_flg, _, _ = resolve_service_execution_target(hybrid_settings, flg, action="full_report_section")
+        assert full_std["model"] == "evix-core-14b"
+        assert full_flg["model"] == "evix-writer-v3-14b"
+
+        prop_cfg, _, _ = resolve_service_execution_target(hybrid_settings, std, action="questionnaire_proposal")
+        assert prop_cfg["model"] == "evix-core-14b"
+
+        audit_cfg, _, _ = resolve_service_execution_target(hybrid_settings, std, action="neural_audit")
+        assert audit_cfg["model"] == "evix-critic-v2-14b"
+
+        # Stateless preflight-audit neural critic builder activates cleanly on live vLLM
+        critic_fn = build_managed_neural_critic(hybrid_settings)
+        assert callable(critic_fn)
+
+        # vLLM-only deployment seamlessly routes agent_chat to evix-core-14b
+        vllm_only = _make_settings(provider_mode="live", fallback_key="")
+        vllm_only.managed_vllm_base_url = "https://vllm-lora.evix.edu.cn/v1"
+        vllm_only.managed_vllm_api_key = "sk-vllm-only"
+        vllm_chat, _, _ = resolve_service_execution_target(vllm_only, std, action="agent_chat")
+        assert vllm_chat["model"] == "evix-core-14b"

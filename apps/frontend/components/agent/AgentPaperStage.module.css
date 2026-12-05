@@ -1,0 +1,110 @@
+.deaiNudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--wb-amber, #b45309) 28%, transparent);
+  background: color-mix(in srgb, var(--wb-amber, #b45309) 7%, var(--wb-surface, #ffffff));
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--wb-text);
+}
+
+.deaiBody {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.deaiBadge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--wb-amber, #b45309);
+  background: color-mix(in srgb, var(--wb-amber, #b45309) 14%, transparent);
+}
+
+.deaiText {
+  color: var(--wb-text);
+  overflow-wrap: anywhere;
+}
+
+.deaiText small {
+  margin-left: 6px;
+  color: var(--wb-muted);
+  font-size: 12px;
+}
+
+.deaiActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.deaiPrimary,
+.deaiDismiss {
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-arrive), border-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive);
+}
+
+.deaiPrimary {
+  border: 1px solid var(--wb-accent);
+  background: var(--wb-accent);
+  color: var(--wb-accent-text, #ffffff);
+}
+
+.deaiPrimary:hover {
+  filter: brightness(1.06);
+}
+
+.deaiDismiss {
+  border: 1px solid var(--wb-line-strong);
+  background: transparent;
+  color: var(--wb-muted);
+}
+
+.deaiDismiss:hover {
+  color: var(--wb-text);
+  border-color: var(--wb-accent);
+}
+
+@media (forced-colors: active) {
+  .deaiNudge {
+    background: Canvas;
+    color: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .deaiBadge {
+    background: Canvas;
+    color: Highlight;
+    border: 1px solid Highlight;
+  }
+
+  .deaiPrimary {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: Highlight;
+  }
+
+  .deaiDismiss {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+}

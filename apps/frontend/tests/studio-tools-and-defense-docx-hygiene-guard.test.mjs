@@ -6049,7 +6049,7 @@ test('CI-FE-30.212 — Critic-v2 返回 neural_needle_defect 逐字引证命中�
     .find((n) => n.props?.['data-testid'] === 'neural-critic-result-panel');
   assert.ok(resultPanel);
   const txt = extractNodeText(resultPanel);
-  assert.match(txt, /Critic-v2 逐字引证与 34 条规则已核验/u);
+  assert.match(txt, /评委视角逐字引证与 34 条规则已核验/u);
   assert.match(txt, /原文逐字引证：“表 5-2 显示配送时效系数为 -0\.18/u);
   assert.match(txt, /修正正文中“正向关联”的矛盾表述/u);
 });

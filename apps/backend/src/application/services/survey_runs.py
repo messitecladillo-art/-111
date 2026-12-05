@@ -278,7 +278,7 @@ class SurveyRunService:
         names, services = ([], [])
         managed_primary = None
         for s in chosen:
-            config, key, is_managed = resolve_service_execution_target(self.settings, s)
+            config, key, is_managed = resolve_service_execution_target(self.settings, s, action="silicon_run")
             if is_managed and managed_primary is None:
                 managed_primary = s
             if key in canonical(plan) or pretest and has_secret(plan, key):

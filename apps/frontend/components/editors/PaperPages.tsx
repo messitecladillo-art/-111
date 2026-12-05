@@ -33,7 +33,7 @@ export type LiveTypingState = {
 };
 export type LiveReviewState = { sectionId: string; badPhrase: string; goodPhrase: string; reason: string; step: 'flag' | 'rewrite' | 'done'; typedGood: string };
 export type PaperAnnotation = { id: string; sectionId: string; quote: string; note: string; status: 'open' | 'applied' };
-export type PaperSelectionAction = { sectionId: string; text: string; action: 'annotate' | 'rewrite' | 'qa' };
+export type PaperSelectionAction = { sectionId: string; text: string; action: 'annotate' | 'rewrite' | 'deai' | 'qa' };
 
 type Kind = 'cover' | 'title' | 'special' | 'entry' | 'heading' | 'para' | 'ref' | 'figure' | 'caption' | 'table' | 'equation' | 'small' | 'note' | 'review';
 type Item = {
@@ -1306,7 +1306,7 @@ const PaperPages = memo(function PaperPages({
       sectionId,
       text,
       top: Math.max(8, rect.top - host.top - 42),
-      left: Math.max(16, Math.min(host.width - 280, rect.left - host.left + rect.width / 2 - 125)),
+      left: Math.max(16, Math.min(host.width - 360, rect.left - host.left + rect.width / 2 - 170)),
     });
   };
   const openNoteCounts = useMemo(() => {
@@ -1453,6 +1453,9 @@ const PaperPages = memo(function PaperPages({
           </button>
           <button type="button" aria-label="按想法重写选中段落" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'rewrite' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
             ✨ 按想法重写
+          </button>
+          <button type="button" aria-label="去除选中段落模板套话并锁死数字重铸" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'deai' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
+            🪶 去套话重铸
           </button>
           <button type="button" aria-label="对选中文本执行问辩核查" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'qa' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
             🔍 问辩核查

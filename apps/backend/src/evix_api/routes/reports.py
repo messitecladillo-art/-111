@@ -5,6 +5,7 @@ from multi_agent.agents.writing_agent.services import reports as domain
 from multi_agent.agents.writing_agent.services.cover_assembly import assemble_cover_request
 from multi_agent.agents.writing_agent.services.pre_submission_gate import run_preflight_audit
 from multi_agent.agents.writing_agent.services.word_cloud_render import render_dense_wordcloud
+from application.services.managed_compute import build_managed_neural_critic
 from application.services.reports import ReportService
 from application.services.report_ai_usage import ReportAiUsageService
 from shared.contracts import object_fields, strict_json
@@ -66,7 +67,7 @@ async def _optional_json_body(request: Request, optional: tuple[str, ...], *, li
     return object_fields(strict_json(decoded), (), optional)
 
 
-def register_reports(app, *, auth, db, owned_project, operation):
+def register_reports(app, *, auth, db, owned_project, operation, settings=None):
     service = ReportService(owned_project=owned_project, operation=operation)
     usage_service = ReportAiUsageService(owned_project=owned_project)
 
@@ -93,7 +94,8 @@ def register_reports(app, *, auth, db, owned_project, operation):
         if request.headers.get('sec-fetch-site') == 'cross-site':
             raise ApiError(403, 'origin_forbidden', '请从当前研究工作台页面发起操作。')
         data = await body(request, (), PREFLIGHT_AUDIT_OPTIONAL, limit=2_500_000)
-        audited = await asyncio.to_thread(run_preflight_audit, data)
+        critic = build_managed_neural_critic(settings) if settings is not None else None
+        audited = await asyncio.to_thread(run_preflight_audit, data, neural_critic=critic)
         response.headers['cache-control'] = 'no-store'
         return audited
 

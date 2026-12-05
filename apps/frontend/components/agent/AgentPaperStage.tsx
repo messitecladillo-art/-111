@@ -1,17 +1,19 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import type { ComponentProps, RefObject } from 'react';
+import { useState, type ComponentProps, type RefObject } from 'react';
 import type { DocFormatMode, PaperAnnotation, PaperSelectionAction } from '@/components/editors/ReportPaper';
 import type { EditorContent } from '@/lib/editor-model';
 import type { InsertItem } from '@/lib/report-insert';
 import { blueprintNode } from '@/lib/report-blueprint';
+import { detectAiFlavor } from '@/lib/agent/interview-corpus-deai';
 import { reportWorkState, type LiveWritingStatus, type ReportWorkState } from '@/lib/agent/report-work';
 import type { PaperSectionDiff } from '@/lib/agent/paper-diff';
 import type { FullReportGenerationResult, FullReportPack, ProjectResearchMode } from '@/lib/agent/full-report-pipeline';
 import type { reportChanges } from '@/lib/agent/report-run';
 import type { useLiveReportChoreography } from './useLiveReportChoreography';
 import styles from './AgentShell.module.css';
+import pStyles from './AgentPaperStage.module.css';
 
 const AgentRunReview = dynamic(() => import('./AgentRunReview'), {
   ssr: false,
@@ -92,8 +94,37 @@ export type AgentPaperStageProps = {
   qaHighlightTerms: string[];
   annotations: PaperAnnotation[];
   onSelectionAction: (sel: PaperSelectionAction) => void;
+  onHumanizeSection?: (sectionId: string, quote: string, hitLabels: string) => void;
   watermarkText: string | null;
 };
+
+function pickDeaiCandidate(
+  sections: EditorContent['report'],
+  pickedSection: string | null,
+  dismissedKeys: readonly string[],
+) {
+  const ordered = pickedSection
+    ? [
+        ...sections.filter(s => s.id === pickedSection),
+        ...sections.filter(s => s.id !== pickedSection),
+      ]
+    : sections;
+  for (const sec of ordered) {
+    const body = sec.body.trim();
+    if (body.length < 24) continue;
+    const key = `${sec.id}:${body.length}`;
+    if (dismissedKeys.includes(key)) continue;
+    const report = detectAiFlavor(body);
+    if (report.score >= 18 && report.hits.length > 0) {
+      const hitLabels = report.hits.slice(0, 3).map(h => `“${h.phrase}”`).join('、');
+      const firstPhrase = report.hits[0].phrase;
+      const idx = body.indexOf(firstPhrase);
+      const quote = idx >= 0 ? body.slice(Math.max(0, idx - 12), Math.min(body.length, idx + 48)) : body.slice(0, 60);
+      return { key, section: sec, report, hitLabels, quote };
+    }
+  }
+  return null;
+}
 
 export default function AgentPaperStage({
   paperRef,
@@ -134,8 +165,15 @@ export default function AgentPaperStage({
   qaHighlightTerms,
   annotations,
   onSelectionAction,
+  onHumanizeSection,
   watermarkText,
 }: AgentPaperStageProps) {
+  const [dismissedDeaiKeys, setDismissedDeaiKeys] = useState<string[]>([]);
+  const deaiCandidate =
+    visibleCandidate || liveWriting?.active || paperSectionDiffs.length > 0 || !onHumanizeSection
+      ? null
+      : pickDeaiCandidate(paperContent.report, pickedSection, dismissedDeaiKeys);
+
   return (
     <div
       ref={paperRef}
@@ -173,6 +211,36 @@ export default function AgentPaperStage({
         steeringControls={steeringControls}
       />
       {reviewNotice && <p className={styles.reviewNotice} role="status">{reviewNotice}</p>}
+      {deaiCandidate && onHumanizeSection && (
+        <aside className={pStyles.deaiNudge} data-testid="paper-deai-nudge" aria-label="实证学术语感提示">
+          <div className={pStyles.deaiBody}>
+            <span className={pStyles.deaiBadge}>语感提示</span>
+            <span className={pStyles.deaiText}>
+              《{deaiCandidate.section.title}》检出 {deaiCandidate.hitLabels} 等 {deaiCandidate.report.hits.length} 处套话痕迹
+              <small>可按国奖实证语感重铸并锁死原统计数字</small>
+            </span>
+          </div>
+          <div className={pStyles.deaiActions}>
+            <button
+              type="button"
+              className={pStyles.deaiPrimary}
+              onClick={() => {
+                onPickSection(deaiCandidate.section.id);
+                onHumanizeSection(deaiCandidate.section.id, deaiCandidate.quote, deaiCandidate.hitLabels);
+              }}
+            >
+              一键锁数重铸本节
+            </button>
+            <button
+              type="button"
+              className={pStyles.deaiDismiss}
+              onClick={() => setDismissedDeaiKeys(prev => [...prev, deaiCandidate.key])}
+            >
+              忽略
+            </button>
+          </div>
+        </aside>
+      )}
       {visibleCandidate && (
         <>
           <AgentRunReview

@@ -101,7 +101,22 @@ CREDIT_SCHEDULE: tuple[dict[str, Any], ...] = (
         "flagshipCredits": 4,
         "unit": "节",
     },
+    {
+        "action": "neural_audit",
+        "label": "评委视角深度审稿与表文矛盾核查",
+        "standardCredits": 5,
+        "flagshipCredits": 5,
+        "unit": "次",
+    },
 )
+
+ACTION_TO_LORA_MODEL: dict[str, tuple[str, str]] = {
+    "silicon_run": ("evix-silicon-14b", "evix-silicon-14b"),
+    "section_draft": ("evix-writer-v3-14b", "evix-humanizer-14b"),
+    "full_report_section": ("evix-core-14b", "evix-writer-v3-14b"),
+    "questionnaire_proposal": ("evix-core-14b", "evix-core-14b"),
+    "neural_audit": ("evix-critic-v2-14b", "evix-critic-v2-14b"),
+}
 
 _CREDIT_BY_ACTION: dict[str, dict[str, Any]] = {item["action"]: item for item in CREDIT_SCHEDULE}
 
@@ -133,14 +148,19 @@ def action_credit_cost(action: str, *, flagship: bool = False) -> tuple[int, str
     return (cost, str(spec["label"]))
 
 
-def _resolve_upstream_credentials(settings: Any, *, flagship: bool) -> tuple[str, str, str, str] | None:
-    """Resolve real operator upstream `(provider, base_url, model, api_key)` without storing keys in DB."""
+def _resolve_vllm_credentials(
+    settings: Any, *, flagship: bool, action: str
+) -> tuple[str, str, str, str] | None:
     vllm_url = str(getattr(settings, "managed_vllm_base_url", "") or "").strip()
     vllm_key = str(getattr(settings, "managed_vllm_api_key", "") or "").strip()
     if vllm_url and (vllm_key or getattr(settings, "provider_mode", "live") == "fixture"):
-        served = "evix-core-14b"
+        lora_pair = ACTION_TO_LORA_MODEL.get(action, ("evix-core-14b", "evix-core-14b"))
+        served = lora_pair[1] if flagship else lora_pair[0]
         return ("compatible", vllm_url, served, vllm_key or "fixture-managed-vllm-key")
+    return None
 
+
+def _resolve_cloud_credentials(settings: Any, *, flagship: bool) -> tuple[str, str, str, str] | None:
     fb_provider = str(getattr(settings, "managed_fallback_provider", "") or "").strip()
     fb_key = str(getattr(settings, "managed_fallback_api_key", "") or "").strip()
     fb_url = str(getattr(settings, "managed_fallback_base_url", "") or "").strip()
@@ -167,6 +187,34 @@ def _resolve_upstream_credentials(settings: Any, *, flagship: bool) -> tuple[str
         if env_key:
             override_model = os.environ.get("EVIX_BRAIN_MODEL", "").strip()
             return (provider, base_url, override_model or default_model, env_key)
+    return None
+
+
+def _resolve_upstream_credentials(
+    settings: Any, *, flagship: bool, action: str = "agent_chat"
+) -> tuple[str, str, str, str] | None:
+    """Resolve real operator upstream `(provider, base_url, model, api_key)` without storing keys in DB.
+
+    Specialized competition actions (`silicon_run`, `section_draft`, `full_report_section`,
+    `questionnaire_proposal`, `neural_audit`) prefer self-hosted Multi-LoRA adapters when
+    `managed_vllm_base_url` is configured and fall back to cloud APIs seamlessly.
+    Open-ended `agent_chat` prefers cloud general models for 19-tool orchestration when available,
+    falling back to `evix-core-14b` on vLLM-only deployments.
+    """
+    if action in ACTION_TO_LORA_MODEL:
+        vllm_target = _resolve_vllm_credentials(settings, flagship=flagship, action=action)
+        if vllm_target is not None:
+            return vllm_target
+        cloud_target = _resolve_cloud_credentials(settings, flagship=flagship)
+        if cloud_target is not None:
+            return cloud_target
+    else:
+        cloud_target = _resolve_cloud_credentials(settings, flagship=flagship)
+        if cloud_target is not None:
+            return cloud_target
+        vllm_target = _resolve_vllm_credentials(settings, flagship=flagship, action=action)
+        if vllm_target is not None:
+            return vllm_target
 
     if getattr(settings, "provider_mode", "live") == "fixture":
         return (
@@ -182,7 +230,38 @@ def managed_pool_ready(settings: Any) -> bool:
     return _resolve_upstream_credentials(settings, flagship=False) is not None
 
 
-def resolve_service_execution_target(settings: Any, service: Any) -> tuple[dict[str, Any], str, bool]:
+def configured_cloud_ready(settings: Any) -> bool:
+    """Return True when real cloud fallback or live env API keys are configured (ignores synthetic fixture pool)."""
+    if getattr(settings, "provider_mode", "live") == "fixture":
+        fb_provider = str(getattr(settings, "managed_fallback_provider", "") or "").strip()
+        return bool(fb_provider)
+    return _resolve_cloud_credentials(settings, flagship=False) is not None
+
+
+def build_managed_neural_critic(settings: Any) -> Any | None:
+    """Construct a zero-config `evix-critic-v2-14b` callback when a live vLLM Multi-LoRA gateway is configured."""
+    if getattr(settings, "provider_mode", "live") != "live":
+        return None
+    vllm_url = str(getattr(settings, "managed_vllm_base_url", "") or "").strip()
+    vllm_key = str(getattr(settings, "managed_vllm_api_key", "") or "").strip()
+    if not vllm_url or not vllm_key:
+        return None
+    from application.providers import compatible_neural_critic
+
+    try:
+        return compatible_neural_critic(
+            settings,
+            base_url=vllm_url,
+            api_key=vllm_key,
+            model="evix-critic-v2-14b",
+        )
+    except ValueError:
+        return None
+
+
+def resolve_service_execution_target(
+    settings: Any, service: Any, *, action: str = "agent_chat"
+) -> tuple[dict[str, Any], str, bool]:
     """Return `(config_dict, api_key, is_managed)` for a `Service` row."""
     if not is_managed_service_row(service):
         return (config_view(service), decrypt(settings, service), False)
@@ -192,7 +271,7 @@ def resolve_service_execution_target(settings: Any, service: Any) -> tuple[dict[
         raise ApiError(403, "invalid_managed_service", "托管算力配置校验失败，请重新启用平台托管算力。")
 
     flagship = is_flagship_managed_service(service)
-    resolved = _resolve_upstream_credentials(settings, flagship=flagship)
+    resolved = _resolve_upstream_credentials(settings, flagship=flagship, action=action)
     if resolved is None:
         raise ApiError(503, "managed_compute_unconfigured", "平台统一算力池暂未配置上游连接，请联系管理员开启。")
     provider, base_url, upstream_model, api_key = resolved

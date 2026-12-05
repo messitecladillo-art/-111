@@ -2196,23 +2196,26 @@ export function AgentPaperStageMount({
         onPickSection(sel.sectionId);
         return;
       }
+      const isRewrite = sel.action === 'rewrite' || sel.action === 'deai';
       const idea =
-        quickSteeringDraft.trim() ||
-        (sel.action === 'rewrite' ? '增强因果分析密度与数据佐证，精简空泛套话' : '待复核论据与统计口径');
+        sel.action === 'deai'
+          ? '清除模板套话与空泛过渡词，恢复平实严谨的实证学术语感，严格锁死原段落全部统计数字不变'
+          : quickSteeringDraft.trim() ||
+            (sel.action === 'rewrite' ? '增强因果分析密度与数据佐证，精简空泛套话' : '待复核论据与统计口径');
       setAnnotations(prev => [
         {
           id: `ann-${Date.now().toString(36)}`,
           sectionId: sel.sectionId,
           quote: sel.text,
           note: idea,
-          status: sel.action === 'rewrite' ? 'applied' : 'open',
+          status: isRewrite ? 'applied' : 'open',
         },
         ...prev.slice(0, 29),
       ]);
       setSideOpen(true);
       setActiveStudio('steering');
-      if (sel.action === 'rewrite') {
-        setQuickSteeringDraft('');
+      if (isRewrite) {
+        if (sel.action === 'rewrite') setQuickSteeringDraft('');
         rewriteSectionWithIdea(sel.sectionId, sel.text, idea);
       }
     },
@@ -2398,6 +2401,13 @@ export function AgentPaperStageMount({
       qaHighlightTerms={qaHighlightTerms}
       annotations={annotations}
       onSelectionAction={handleSelectionAction}
+      onHumanizeSection={(sectionId, quote, hitLabels) => {
+        rewriteSectionWithIdea(
+          sectionId,
+          quote,
+          `清除${hitLabels}等模板套话，按国奖实证学术语感重写，严格锁死全部样本量与统计数字不变`,
+        );
+      }}
       watermarkText={watermarkEnabled ? `证见 EVI-X · ${email || '内部审阅副本'} · 防未授权摘抄与外传` : null}
     />
   );

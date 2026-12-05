@@ -53,7 +53,7 @@ class ProposalService:
             raise ApiError(429, 'call_active', '已有生成请求正在处理。')
         if session.scalar(select(func.count()).select_from(Proposal).where(Proposal.user_id == user.id, Proposal.created_at > now() - timedelta(hours=1))) >= 12:
             raise ApiError(429, 'call_rate_limit', '每小时最多12次生成请求。')
-        config, key, _ = resolve_service_execution_target(self.settings, s)
+        config, key, _ = resolve_service_execution_target(self.settings, s, action="questionnaire_proposal")
         if key in brief:
             raise ApiError(422, 'sensitive_input', '研究需求不能包含服务密钥。')
         credit_res = reserve_managed_credits(

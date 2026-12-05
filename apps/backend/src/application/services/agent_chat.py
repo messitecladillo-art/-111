@@ -61,7 +61,7 @@ class AgentChatService:
         unknown = select(Operation.key).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key != op.key, Operation.response['status'].as_string() == 'outcome_unknown', Operation.response['inputFingerprint'].as_string() == domain.input_fingerprint(data)).exists()
         if session.scalar(select(unknown)):
             raise ApiError(409, 'outcome_unknown', '同样的话有一轮结果尚未明确，请先核对原回执。')
-        config, key, _ = resolve_service_execution_target(self.settings, service)
+        config, key, _ = resolve_service_execution_target(self.settings, service, action="agent_chat")
         message = domain.agent_prompt(data)
         if key in message or domain.contains_secret({'message': data['message'], 'history': data['history'], 'context': data['context'], 'toolResults': data.get('toolResults')}, key):
             raise ApiError(422, 'sensitive_input', '对话包含服务密钥，请移除后重试。')

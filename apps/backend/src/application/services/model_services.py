@@ -9,6 +9,7 @@ from infrastructure.database.models import Service, new_id
 from infrastructure.security import config_view, encrypt, decrypt
 from application.services.managed_compute import (
     CREDIT_SCHEDULE,
+    configured_cloud_ready,
     create_credit_voucher,
     is_managed_service_row,
     list_credit_vouchers,
@@ -66,6 +67,7 @@ class ModelConfigurationService:
         fb_has_key = bool(self.settings.managed_fallback_api_key)
         fb_ready = bool(fb_provider and (fb_has_key or (self.settings.provider_mode == "fixture" and fb_provider != "")))
         pool_ready = managed_pool_ready(self.settings)
+        cloud_ready = fb_ready or configured_cloud_ready(self.settings)
 
         if vllm_ready and fb_ready:
             active_mode = "dual_active"
@@ -73,7 +75,7 @@ class ModelConfigurationService:
         elif vllm_ready:
             active_mode = "managed_vllm"
             mode_label = "平台单卡多适配器专精微调网关已就绪"
-        elif fb_ready or pool_ready:
+        elif cloud_ready:
             active_mode = "cloud_fallback"
             mode_label = "平台统一托管算力池已就绪，免配密钥即开即用"
         else:

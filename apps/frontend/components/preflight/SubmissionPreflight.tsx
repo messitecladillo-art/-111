@@ -1043,7 +1043,7 @@ export default function SubmissionPreflight({
         fallbackUsed: false,
         ruleCount: 34,
         modeLabel: hasNeuralCheck
-          ? 'Critic-v2 逐字引证与 34 条规则已核验'
+          ? '评委视角逐字引证与 34 条规则已核验'
           : '服务端 34 条确定性统计与合规规则已核验',
         noticeText:
           parsedFindings.length === 0
@@ -1255,21 +1255,21 @@ export default function SubmissionPreflight({
         <section
           className={styles.card}
           data-testid="neural-critic-optin-card"
-          aria-label="显式授权 Critic-v2 语义针刺复核卡"
+          aria-label="评委视角深度语义审稿卡"
         >
           <div className={styles.cardHeading}>
-            <h2>显式授权 Critic-v2 深度语义针刺复核</h2>
+            <h2>评委视角深度审稿 · 排查表文矛盾与推断硬伤</h2>
             <span data-testid="neural-critic-status-badge">
               {criticReview
                 ? criticReview.modeLabel
                 : criticOptIn
-                  ? '已显式授权 · 待发起复核'
+                  ? '已开启 · 待开始审稿'
                   : '默认关闭 · 仅确定性规则'}
             </span>
           </div>
           <div className={styles.coverageItem}>
             <span className={criticOptIn ? styles.checked : styles.manual}>
-              {criticOptIn ? '已授权开启' : '按需显式授权'}
+              {criticOptIn ? '已开启' : '按需启用'}
             </span>
             <div>
               <label htmlFor="neural-critic-optin-checkbox">
@@ -1277,7 +1277,7 @@ export default function SubmissionPreflight({
                   id="neural-critic-optin-checkbox"
                   data-testid="neural-critic-optin-checkbox"
                   type="checkbox"
-                  aria-label="显式授权启用 Critic-v2 深度语义针刺复核"
+                  aria-label="开启评委视角深度审稿，逐字排查表文矛盾与统计推断硬伤"
                   checked={criticOptIn}
                   onChange={(event) => {
                     const nextChecked = event.target.checked;
@@ -1288,11 +1288,11 @@ export default function SubmissionPreflight({
                   }}
                 />{' '}
                 <strong>
-                  我已知悉并显式授权启用 Critic-v2 专精审稿模型开展逐字引证语义针刺复核
+                  开启评委视角深度审稿：逐字核查表文矛盾、截面强因果与抽样推断硬伤
                 </strong>
               </label>
               <p>
-                未勾选时绝不发起任何外部审稿请求；勾选授权后将基于原文逐字引证核查表文矛盾、截面强因果越界与微样本强跑因子分析，若服务连接失败或离线自动无损回退至确定性 34 条规则。
+                未勾选时绝不发起任何外部审稿请求；勾选启用后将基于原文逐字引证核查表文矛盾、截面强因果越界与微样本强跑因子分析，若连接暂不可达或离线自动无损回退至确定性 34 条规则。
               </p>
             </div>
           </div>
@@ -1317,7 +1317,7 @@ export default function SubmissionPreflight({
                   disabled={criticRunning}
                   onClick={() => void runNeuralCriticReview()}
                 >
-                  {criticRunning ? '正在执行语义针刺复核…' : '立即执行 Critic-v2 语义针刺复核'}
+                  {criticRunning ? '正在按评委标准逐字审稿…' : '开始评委视角深度审稿'}
                 </button>
               </div>
             </>

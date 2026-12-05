@@ -34,7 +34,7 @@ def create_app(settings=None, mail=None, provider=None, engine=None, knowledge_c
     agent_chat.register_agent_chat(app, settings, deps.db, deps.session_user, deps.lock_user, deps.operation, deps.owned_service, runtime.generator)
     full_report_section.register_full_report_sections(app, settings=settings, db=deps.db, session_user=deps.session_user, lock_user=deps.lock_user, operation=deps.operation, owned_project=deps.owned_project, owned_service=deps.owned_service, generator=runtime.generator)
     topic_projects.register_topic_projects(app, auth=deps.auth, db=deps.db, owned_project=deps.owned_project, operation=deps.operation)
-    reports.register_reports(app, auth=deps.auth, db=deps.db, owned_project=deps.owned_project, operation=deps.operation)
+    reports.register_reports(app, auth=deps.auth, db=deps.db, owned_project=deps.owned_project, operation=deps.operation, settings=settings)
     latex.register_latex(app, settings=settings, auth=deps.auth, db=deps.db, owned_project=deps.owned_project)
     agent_tasks.register_routes(app, db=deps.db, auth=deps.auth, owned_project=deps.owned_project,
         session_user=deps.session_user, owned_service=deps.owned_service,
