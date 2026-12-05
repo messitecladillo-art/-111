@@ -1323,7 +1323,8 @@ test('W46-43: TypeScript compiler reports 0 syntactic/semantic diagnostics acros
   const configFile = ts.readConfigFile(configPath, ts.sys.readFile);
   const parsed = ts.parseJsonConfigFileContent(configFile.config, ts.sys, FRONTEND_ROOT);
   const targets = [SERVICES_REL, LOGIN_REL, MEMBERS_REL].map(rel => path.resolve(FRONTEND_ROOT, rel));
-  const program = ts.createProgram([...targets, path.resolve(FRONTEND_ROOT, 'next-env.d.ts')], { ...parsed.options, noEmit: true });
+  // CI runs this before Next generates next-env.d.ts. Load the framework's ambient types from tsconfig.
+  const program = ts.createProgram(targets, { ...parsed.options, noEmit: true });
   const diags = [];
   for (const file of targets) {
     const sf = program.getSourceFile(file);

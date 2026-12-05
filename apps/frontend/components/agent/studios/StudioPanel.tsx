@@ -163,6 +163,7 @@ export default function StudioPanel({
       <div key={activeTab} className={styles.studioPaneBody} role="region" aria-label={activeTabTitle}>
       {activeTab === 'draw' && (
         <DrawDiagramStudio
+          key={projectId ?? 'local'}
           content={content}
           onUpdateReport={onUpdateReport}
           onSaveArtifact={onSaveArtifact}
@@ -170,10 +171,12 @@ export default function StudioPanel({
       )}
       {activeTab === 'image' && (
         <ImageWorkshopStudio
+          key={projectId ?? 'local'}
           content={content}
           onUpdateReport={onUpdateReport}
           onSaveArtifact={onSaveArtifact}
           onJumpToSection={onJumpToSection}
+          onOpenDiagramStudio={() => onSelectTab('draw')}
         />
       )}
       {activeTab === 'crossref' && (

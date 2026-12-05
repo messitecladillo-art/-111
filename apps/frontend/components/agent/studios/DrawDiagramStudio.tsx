@@ -1,7 +1,7 @@
 'use client';
 
 import '@xyflow/react/dist/style.css';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   addEdge,
   Background,
@@ -20,6 +20,7 @@ import {
   DIAGRAM_PRESETS,
   diagramSnapshotSVG,
   fromDrawioXml,
+  parseDiagramSpec,
   toDrawioXml,
   type DiagramGraphSpec,
   type DiagramNodeRole,
@@ -34,6 +35,7 @@ import {
   toDiagramGraphSpec,
 } from '@/lib/resource-library/diagram-catalog';
 import styles from './Studio.module.css';
+import FrameworkArtPanel from './FrameworkArtPanel';
 
 function toFlow(spec: DiagramGraphSpec): { nodes: Node[]; edges: Edge[] } {
   const laid = spec.nodes.some(n => typeof n.x !== 'number' || typeof n.y !== 'number')
@@ -83,7 +85,7 @@ function fromFlow(nodes: Node[], edges: Edge[], direction: 'TB' | 'LR'): Diagram
         id: n.id,
         label: lines[0] || n.id,
         sublabel: data.rawSublabel || (lines[1] ? lines[1].replace(/^[（(]|[）)]$/g, '') : undefined),
-        stage: data.stage,
+        stage: data.stage === '流程环节' ? undefined : data.stage,
         role: data.role ?? 'process',
         x: Math.round(n.position.x),
         y: Math.round(n.position.y),
@@ -110,10 +112,19 @@ export default function DrawDiagramStudio({
   onUpdateReport: (next: EditorContent, message: string) => void;
   onSaveArtifact?: (title: string, svg: string) => void;
 }) {
-  const [presetId, setPresetId] = useState(DIAGRAM_PRESETS[0].id);
-  const [direction, setDirection] = useState<'TB' | 'LR'>(DIAGRAM_PRESETS[0].spec.direction ?? 'TB');
-  const [title, setTitle] = useState(DIAGRAM_PRESETS[0].name);
-  const initialFlow = useMemo(() => toFlow(DIAGRAM_PRESETS[0].spec), []);
+  const [initial] = useState(() => {
+    const existing = content.quality?.results.find(r => r.method === 'framework' && r.rows.length);
+    const graph: DiagramGraphSpec = existing ? parseDiagramSpec(existing) : {
+      direction: 'LR',
+      nodes: [{ id: 'scope', label: '界定研究问题' }, { id: 'materials', label: '核对可用材料' }, { id: 'decision', label: '比较行动方案' }],
+      edges: [{ id: 'scope-materials', source: 'scope', target: 'materials' }, { id: 'materials-decision', source: 'materials', target: 'decision' }],
+    };
+    return { existing, title: existing?.title ?? '调查研究框架（拟议）', direction: graph.direction ?? 'TB', flow: toFlow(graph) };
+  });
+  const [presetId, setPresetId] = useState('');
+  const [direction, setDirection] = useState<'TB' | 'LR'>(initial.direction);
+  const [title, setTitle] = useState(initial.title);
+  const initialFlow = initial.flow;
   const [nodes, setNodes, onNodesChange] = useNodesState(initialFlow.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialFlow.edges);
   const [newNodeLabel, setNewNodeLabel] = useState('');
@@ -366,11 +377,13 @@ export default function DrawDiagramStudio({
           </select>
         </div>
 
-        <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={insertIntoReport}>
-          ✦ 一键生成高清矢量图并插入报告
+        <button type="button" className={styles.btn} onClick={insertIntoReport}>
+          将可编辑矢量图插入报告
         </button>
       </div>
 
+      <FrameworkArtPanel content={content} canvas={{ title, graph: fromFlow(nodes, edges, direction), original: initial.existing }}
+        sectionId={targetSectionId || undefined} onUpdateReport={onUpdateReport}/>
       <div className={styles.statusBar} role="status" aria-live="polite">{status}</div>
     </div>
   );

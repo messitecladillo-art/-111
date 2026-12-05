@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as figurePalette from '../lib/figure-palette.ts';
 import * as model from '../lib/editor-model.ts';
 import * as format from '../lib/report-format.ts';
 import * as permission from '../lib/report-permission.ts';
@@ -44,7 +45,7 @@ function harness(source = editorSource, overrides = {}) {
   const defaultModule = name => ({ __esModule: true, default: name });
   const modules = {
     react: hooks, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
-    '@/lib/editor-model': model, '@/lib/report-format': format,
+    '@/lib/figure-palette': figurePalette, '@/lib/editor-model': model, '@/lib/report-format': format,
     '@/lib/report-permission': permission,
     '@/lib/agent/section-revision': revision,
     // Pure report-engine modules run for real: numbering, references, inserts and appendices.

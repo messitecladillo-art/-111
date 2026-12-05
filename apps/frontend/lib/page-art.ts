@@ -32,6 +32,7 @@ import {
 } from './page-art-schema.ts';
 
 export * from './page-art-schema.ts';
+import { frameImageColors } from './frame-cloud-palette.ts';
 export {
   A4_ASPECT,
   A4_PAGE_PX,
@@ -199,26 +200,14 @@ export function deriveBlindSafeTeamName(title = ''): string {
 
 /** Sanitizes a caller-supplied team name for strict blind-review compliance (`参赛团队：teamName` without school/real names). */
 export function sanitizeBlindSafeTeamName(teamName?: string, fallbackTitle = ''): string {
-  const raw = (teamName ?? '')
-    .replace(/^(?:参赛团队|参赛队伍|队伍名称|团队名称|团队|队伍)\s*[:：]?\s*/u, '')
-    .replace(COVER_BANNED_META_RX, '')
-    .replace(BLIND_REVIEW_INSTITUTION_RX, '')
-    .replace(/[\u0000-\u001f\u007f"“”'‘’《》\u3010\u3011\u300c\u300d\u300e\u300f\[\]()（）]/gu, '')
-    .replace(/\s+/gu, '')
-    .trim();
-  const cjkOnly = raw.replace(/[^\u4e00-\u9fa5A-Za-z0-9]/gu, '');
-  if (cjkOnly.length < 2) {
+  const name = (teamName ?? '').replace(/^(?:参赛团队|参赛队伍|队伍名称|团队名称|团队|队伍)\s*[:：]\s*/u, '').trim();
+  const personalLabel = /^(?:姓名|队长|成员|负责人)\s*[:：]/u.test(name);
+  const personalName = /^[王李张刘陈杨黄赵吴周孙徐马朱胡林郭何高罗][\u3400-\u9fff]{1,2}$/u.test(name) && !/[队组团社]$/u.test(name);
+  const placeholder = /测试数据|测试样本|模拟样本|模拟数据|教学模拟|示例队名|样例队名/u.test(name);
+  if (!name || personalLabel || personalName || placeholder || name.replace(BLIND_REVIEW_INSTITUTION_RX, '') !== name) {
     return deriveBlindSafeTeamName(fallbackTitle);
   }
-  const hasCollectiveSuffix = /(?:调研队|实践队|课题组|调研团|研学队|探索队|观察团|小分队|团队|小组)$/u.test(cjkOnly);
-  if (!hasCollectiveSuffix) {
-    // Bare 2–3 CJK chars without a team collective suffix risk looking like a personal name; convert to topic or suffix safely.
-    if (/^[\u4e00-\u9fa5]{2,3}$/u.test(cjkOnly)) {
-      return deriveBlindSafeTeamName(fallbackTitle);
-    }
-    return `${cjkOnly.slice(0, 8)}调研队`;
-  }
-  return cjkOnly.slice(0, 14);
+  return normalizeCoverQuotes(name).replace(/[\u0000-\u001f\u007f]/gu, ' ').trim() || deriveBlindSafeTeamName(fallbackTitle);
 }
 
 /** Validates and normalizes the 3 mandatory cover text elements + non-rigid calligraphy layout (`horizontal | vertical`). */
@@ -234,25 +223,27 @@ export function normalizeCoverTextSpec(input: CoverTextSpecInput = {}): Normaliz
 
   const rawComp = normalizeCoverQuotes(
     (input.competitionName ?? '')
-      .replace(COVER_BANNED_META_RX, '')
       .replace(/[“"\u300c\u300e]?正大杯[”"\u300d\u300f]?\s*第十七届/gu, '“益普索杯”第十七届'),
   )
     .replace(/[\u0000-\u001f\u007f]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
-  const competitionName = rawComp.length >= 6 ? rawComp.slice(0, 48) : DEFAULT_COVER_COMPETITION_NAME;
+  const competitionName = rawComp || DEFAULT_COVER_COMPETITION_NAME;
 
-  const rawTitle = normalizeCoverQuotes((input.title ?? '').replace(COVER_BANNED_META_RX, ''))
+  const rawTitle = normalizeCoverQuotes(input.title ?? '')
     .replace(/[\u0000-\u001f\u007f]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim();
-  const mainTitle = (rawTitle || '社会民生与消费体验专题实证研究').slice(0, 52);
-
-  const subtitle = normalizeCoverQuotes((input.subtitle ?? '').replace(COVER_BANNED_META_RX, ''))
+  const suppliedSubtitle = normalizeCoverQuotes(input.subtitle ?? '')
     .replace(/[\u0000-\u001f\u007f]/gu, ' ')
     .replace(/\s+/gu, ' ')
-    .trim()
-    .slice(0, 56);
+    .trim();
+  // A double em dash splits a frozen Chinese full title into its two typographic roles.
+  // Keep both fields intact if the user supplied a different, independent subtitle.
+  const compound = /^(.+?)\s*——\s*(.+)$/u.exec(rawTitle);
+  const split = compound && (!suppliedSubtitle || suppliedSubtitle === compound[2].trim());
+  const mainTitle = split ? compound[1].trim() : rawTitle || '调查研究报告';
+  const subtitle = split ? compound[2].trim() : suppliedSubtitle;
 
   const teamName = sanitizeBlindSafeTeamName(input.teamName, mainTitle);
   return {
@@ -294,15 +285,15 @@ export function buildCoverTypographyPrompt(
     `1. 顶部置顶眉栏以优雅小字精确书写赛事届次全称"${spec.competitionName}"；`,
     `2. 选题核心主标题采用${layoutClause}，严禁使用死板机械的电脑印刷黑体或印刷宋体，精确书写"${displayMainTitle}"（${inkClause}，每一笔偏旁清晰可辨零错字）；`,
     ...(displaySubtitle
-      ? [`3. 选题副标题置入低干扰安静区域（可配主色 ${accentHex} 淡雅色带、细线导引或竖列排布），以清晰易读字体精确书写"${displaySubtitle}"，完整承托实证选题范围；`]
+      ? [`3. 选题副标题置入低干扰安静区域（可配主色 ${accentHex} 淡雅色带、细线导引或竖列排布），以清晰易读字体精确书写"${displaySubtitle}"，完整保留课题的研究范围；`]
       : []),
     `${displaySubtitle ? '4' : '3'}. 封面底部居中或右下角盲审合规署名栏以端秀小字精确书写"${spec.teamLabel}"（仅限课题队名，绝不含学校或个人真实姓名）。`,
-    '画面内严格且仅允许渲染上述双引号内指定的文字要素，严禁添加自述文种身份的冗余报告类别词，严禁出现虚构演练免责声明、机器合成标识、校徽院徽、高校名称或个人真实姓名。',
+    '画面内严格且仅允许渲染上述双引号内指定的文字要素，严禁添加自述文种身份的冗余报告类别词，不另加学校、个人署名或未提供的文案。',
   ].join('\n');
 }
 
 /** Builds the source-stage ultra-narrow 4%–6% perimeter prompt clause for page frames (zero inner feather-blur). */
-export function buildFramePerimeterPromptClause(params: { accentHex?: string; topic?: string } = {}): string {
+export function buildFramePerimeterPromptClause(params: { accentHex?: string; secondary?: string; topic?: string } = {}): string {
   const accentHex = params.accentHex ?? '#0F766E';
   const cleanTopic =
     normalizeCoverQuotes((params.topic ?? '').replace(COVER_BANNED_META_RX, ''))
@@ -310,7 +301,7 @@ export function buildFramePerimeterPromptClause(params: { accentHex?: string; to
       .trim()
       .slice(0, 26) || '学术实证调查';
   return [
-    `围绕“${cleanTopic}”设计 A4 竖版（210:297）极细外缘透明装饰页框（主色 ${accentHex} 搭配暖金 #C99A3E 细线）。`,
+    `围绕“${cleanTopic}”设计 A4 竖版（210:297）极细外缘透明装饰页框（主色 ${accentHex} 搭配${params.secondary ?? '暖金 #C99A3E'}细线）。`,
     '1. 所有边框双细线与四角纹样须严格紧贴页面最外缘 4%–6%（距纸边 8.5mm–12.5mm）的极窄边带内，角饰紧收在最外角绝不向内蔓延侵入；',
     '2. 四周留白核心区不少于 88%×88% 保持 100% 纯白或全透明净空，底部正中央页码区自然留空断开；',
     '3. 严禁任何边缘羽化虚化、白雾渐变遮罩或半透明模糊过渡，所有几何折线、回纹角花与植物细线须保持笔触 100% 锐利闭合、干净利落，且画面零内嵌文字。',
@@ -478,7 +469,9 @@ export async function frameImageFromFile(file: File, note: string): Promise<Fram
   }
   const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob || blob.size > PAGE_ART_LIMITS.frame.bytes) return fail('页框图超过 600 KB，请用 150 dpi 的透明 PNG。');
-  return parseFrameImage({ schema: 'FrameImage/v1', mime: 'image/png', data: await base64Of(blob), widthPx: canvas.width, heightPx: canvas.height, note });
+  const frame = parseFrameImage({ schema: 'FrameImage/v1', mime: 'image/png', data: await base64Of(blob), widthPx: canvas.width, heightPx: canvas.height, note });
+  const palette = await frameImageColors(frame);
+  return palette ? { ...frame, palette } : frame;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

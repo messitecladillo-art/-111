@@ -1,3 +1,4 @@
+import { type FigureInk } from './figure-palette.ts';
 import type { ChartSnapshot } from './chart-types.ts';
 import type { ResultSnapshot } from './research-quality.ts';
 import {
@@ -79,8 +80,18 @@ export function niceScale(low:number,high:number,most=5):{min:number;max:number;
   const min=clean(Math.floor(lo/step+1e-9)*step),max=clean(Math.max(Math.ceil(hi/step-1e-9)*step,min+step));
   return {min,max,ticks:Array.from({length:Math.round((max-min)/step)+1},(_,i)=>clean(min+i*step))};
 }
-export function reportFigureSVG(value:ReportFigure,style:ProjectVisualStyle):string {
-  const f=parseReportFigure(value),palette=projectPalette(style),colors=palette.colors,ink='#263D4D';assertFormalFigureCapacity(f);
+export function reportSeriesColors(style: ProjectVisualStyle, ink?: FigureInk): readonly string[] {
+  if (!ink || typeof ink === 'string') return projectPalette(style).colors;
+  const base = [ink.primary, ink.secondary, ink.opposite];
+  const tints = base.map(color => '#' + [1, 3, 5].map(start => {
+    const value = parseInt(color.slice(start, start + 2), 16);
+    return Math.round(value + (255 - value) * 0.42).toString(16).padStart(2, '0');
+  }).join('').toUpperCase());
+  return [...base, ...tints];
+}
+
+export function reportFigureSVG(value:ReportFigure,style:ProjectVisualStyle,projectInk?:FigureInk):string {
+  const f=parseReportFigure(value),colors=reportSeriesColors(style,projectInk),ink='#263D4D';assertFormalFigureCapacity(f);
   const cleanTitle=normalizeAcademicPunctuation(f.title),cleanNote=normalizeAcademicPunctuation(f.note);
   const out=[`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700" role="img" aria-label="${escape(cleanTitle)}"><desc>${escape(cleanNote)}</desc><rect width="1000" height="700" fill="#FFFFFF"/>`];
   const label=(s:string,x:number,y:number,size=20,anchor='middle',fill=ink)=>out.push(`<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="${fill}">${escape(normalizeAcademicPunctuation(s))}</text>`);

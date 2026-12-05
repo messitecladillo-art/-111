@@ -11,6 +11,7 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import sharp from 'sharp';
 import ts from 'typescript';
+import { loadEditorComponent } from './helpers/render-editor-component.mjs';
 import { buildDocx, buildPptx } from '../lib/editor-export.ts';
 import { createEditorContent } from '../lib/editor-model.ts';
 import * as figurePaletteMod from '../lib/figure-palette.ts';
@@ -129,6 +130,7 @@ function loadPaperBlocksModule() {
     ['@/lib/typography', typographyMod],
     ['../math/TexLazy', texStub],
     ['./PaperBlocks.module.css', cssProxy],
+    ['./AmosDiagramDownload', loadEditorComponent('AmosDiagramDownload')],
   ]);
 
   const fallbackRequire = createRequire(import.meta.url);

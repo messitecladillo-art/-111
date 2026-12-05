@@ -13,7 +13,9 @@ export type CoverImage = {
   heightPx: number;
   note: string;
 };
+export type FrameInk = { primary: string; secondary: string; opposite: string };
 export type FrameImage = {
+  palette?: FrameInk;
   schema: 'FrameImage/v1';
   mime: 'image/png';
   data: string;
@@ -25,6 +27,8 @@ export type SectionIllustration = {
   schema: 'SectionIllustration/v1';
   id: string;
   resultId: string;
+  nativeSource?: 'AMOS' | 'Stata';
+  resultHash?: string;
   mime: PageArtMime;
   data: string;
   widthPx: number;
@@ -122,6 +126,15 @@ function parseArt(value: unknown, kind: 'cover' | 'frame'): PageArt {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return invalid(kind);
   const x = value as Record<string, unknown>;
   const keys = ['schema', 'mime', 'data', 'widthPx', 'heightPx', 'note'];
+  let palette: FrameInk | undefined;
+  if (kind === 'frame' && Object.hasOwn(x, 'palette')) {
+    const value = x.palette as Record<string, unknown> | null;
+    const swatch = (v: unknown): v is string => typeof v === 'string' && /^#[0-9A-F]{6}$/u.test(v);
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3 ||
+        !swatch(value.primary) || !swatch(value.secondary) || !swatch(value.opposite)) return invalid(kind);
+    palette = { primary: value.primary, secondary: value.secondary, opposite: value.opposite };
+    keys.push('palette');
+  }
   if (Object.keys(x).length !== keys.length || Object.keys(x).some((k) => !keys.includes(k)) || x.schema !== schema) {
     return invalid(kind);
   }
@@ -143,7 +156,7 @@ function parseArt(value: unknown, kind: 'cover' | 'frame'): PageArt {
     && !/[\u0000-\u001f\u007f]/u.test(x.note)
       ? x.note
       : invalid(kind);
-  return { schema, mime, data: x.data, widthPx: size.width, heightPx: size.height, note } as PageArt;
+  return { schema, mime, data: x.data, widthPx: size.width, heightPx: size.height, note, ...(palette ? { palette } : {}) } as PageArt;
 }
 
 export const parseCoverImage = (value: unknown) => parseArt(value, 'cover') as CoverImage;
@@ -165,8 +178,8 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
   const x = value as Record<string, unknown>;
   const keys = ['schema', 'id', 'resultId', 'mime', 'data', 'widthPx', 'heightPx', 'note'];
   if (
-    Object.keys(x).length !== keys.length
-    || Object.keys(x).some((k) => !keys.includes(k))
+    keys.some((key) => !(key in x))
+    || Object.keys(x).some((k) => !keys.includes(k) && k !== 'nativeSource' && k !== 'resultHash')
     || x.schema !== 'SectionIllustration/v1'
   ) {
     return invalidIllustration();
@@ -177,6 +190,8 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
       : null;
   const id = cleanToken(x.id);
   const resultId = cleanToken(x.resultId);
+  if ('resultHash' in x && (typeof x.resultHash !== 'string' || !/^[a-f0-9]{64}$/u.test(x.resultHash))) return invalidIllustration();
+  if ('nativeSource' in x && ((x.nativeSource !== 'AMOS' && x.nativeSource !== 'Stata') || !x.resultHash)) return invalidIllustration();
   if (!id || !resultId) return invalidIllustration();
   if (x.mime !== 'image/png' && x.mime !== 'image/jpeg') return invalidIllustration();
   const mime = x.mime as PageArtMime;
@@ -202,7 +217,12 @@ export function parseSectionIllustration(value: unknown): SectionIllustration {
     && !/[\u0000-\u001f\u007f]/u.test(x.note)
       ? x.note.trim()
       : invalidIllustration();
-  return { schema: 'SectionIllustration/v1', id, resultId, mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
+  return { schema: 'SectionIllustration/v1', id, resultId, ...(x.nativeSource ? { nativeSource: x.nativeSource as 'AMOS' | 'Stata' } : {}), ...(x.resultHash ? { resultHash: x.resultHash as string } : {}), mime, data: x.data, widthPx: size.width, heightPx: size.height, note };
+}
+
+export function currentSectionIllustration(illustrations: readonly SectionIllustration[] | undefined, result?: { id: string; resultHash: string }) {
+  if (!result) return undefined;
+  return illustrations?.find(item => item.resultId === result.id && (!item.resultHash || item.resultHash === result.resultHash));
 }
 
 export const sectionIllustrationDataUrl = (art: SectionIllustration): string => `data:${art.mime};base64,${art.data}`;

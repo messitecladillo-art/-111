@@ -18,11 +18,11 @@ async function fixtures(){
  for(const data of [await sample('类别\n甲\n乙\n甲','frequency'),await sample('组,选择\n甲,是\n甲,否\n乙,是\n乙,是\n乙,否','crosstab',0,1),await sample('数值\n0\n1\n2\n3\n100','numeric')])for(const kind of REPORT_FIGURE_KINDS){try{out.push(figureFromSnapshot(data.snapshot,kind,{id:`f-${out.length}`,resultId:data.result.id,resultHash:data.result.resultHash,title:data.result.title}));}catch{ /* Unsupported forms are intentionally absent, never fabricated. */ }}
  return out;
 }
-function python(figures,visual=style){
- const script='import json,sys\nfrom multi_agent.agents.writing_agent.services.report_figure_template import figure_tex_preamble\nx=json.load(sys.stdin)\njson.dump(figure_tex_preamble(x["figures"],x["style"]),sys.stdout,ensure_ascii=False)';
+function python(figures,visual=style,colors){
+ const script='import json,sys\nfrom multi_agent.agents.writing_agent.services.report_figure_template import figure_tex_preamble\nx=json.load(sys.stdin)\njson.dump(figure_tex_preamble(x["figures"],x["style"],x.get("colors")),sys.stdout,ensure_ascii=False)';
  const venv=fileURLToPath(new URL(process.platform==='win32'?'../../backend/.venv/Scripts/python.exe':'../../backend/.venv/bin/python',import.meta.url));
  const runtime=process.env.EVIX_PYTHON||(existsSync(venv)?venv:process.platform==='win32'?'python':'python3');
- const run=spawnSync(runtime,['-B','-X','utf8','-c',script],{input:JSON.stringify({figures,style:visual}),encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:4_000_000,env:{...process.env,PYTHONPATH:fileURLToPath(new URL('../../backend/src/',import.meta.url)),PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1'}});
+ const run=spawnSync(runtime,['-B','-X','utf8','-c',script],{input:JSON.stringify({figures,style:visual,colors}),encoding:'utf8',windowsHide:true,timeout:20000,maxBuffer:4_000_000,env:{...process.env,PYTHONPATH:fileURLToPath(new URL('../../backend/src/',import.meta.url)),PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1'}});
  assert.equal(run.status,0,run.error?.message||run.stderr);return JSON.parse(run.stdout);
 }
 
@@ -30,6 +30,15 @@ test('all eight trusted TeX renderers and project colours are byte-identical acr
  const figures=await fixtures();assert.deepEqual(new Set(figures.map(f=>f.kind)),new Set(REPORT_FIGURE_KINDS));
  for(const paletteId of ['blue','forest','ref_zhihu_14']){const visual={...style,paletteId},front=figureTexPreamble(figures,visual),back=python(figures,visual);assert.deepEqual(back,front);}
  const source=figureTexPreamble(figures,style).join('\n');assert.match(source,/\\ResearchFigure/);assert.match(source,/ResearchFigureColour0\}\{HTML\}\{255D87/);assert.match(source,/\\toprule\[1.5bp\]/);assert.match(source,/\\midrule\[0.75bp\]/);assert.match(source,/\\bottomrule\[1.5bp\]/);assert.match(source,/\\begin\{tabular\}\{ccccc\}/);
+});
+
+test('project cover inks produce identical named TeX colours on both export paths',async()=>{
+ const figures=await fixtures();
+ const colors=['#793528','#614633','#28493E','#B68A78','#B1A196','#849D90'];
+ const front=figureTexPreamble(figures,style,colors);
+ assert.deepEqual(python(figures,style,colors),front);
+ assert.ok(front.some(line=>line.includes('{ResearchFigureColour0}{HTML}{793528}')));
+ assert.throws(()=>figureTexPreamble(figures,style,[...colors,'#AAAAAA']));
 });
 
 test('literal labels cannot become body commands or alter trusted macro definitions',async()=>{

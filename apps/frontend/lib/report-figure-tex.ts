@@ -62,10 +62,13 @@ function drawing(value:ReportFigure):string[]{
 }
 
 /** Only this trusted preamble emits drawing commands; user body uses an index. */
-export function figureTexPreamble(figures:ReportFigure[],style:ProjectVisualStyle):string[]{
- registryMacroNames(figures.length);const palette=projectPalette(style),out=['\\definecolor{ResearchFigureInk}{HTML}{263D4D}','\\definecolor{ResearchFigureGrid}{HTML}{E4E9EC}','\\definecolor{ResearchFigureWhite}{HTML}{FFFFFF}'];
+export function figureTexPreamble(figures:ReportFigure[],style:ProjectVisualStyle,figureColors?:readonly string[]):string[]{
+ registryMacroNames(figures.length);
+ const defaultColors=projectPalette(style).colors;
+ if(figureColors && (figureColors.length!==6 || !figureColors.every(color=>/^#[0-9A-F]{6}$/u.test(color)))) throw Error('图表色板无效。');
+ const colors=figureColors??defaultColors,out=['\\definecolor{ResearchFigureInk}{HTML}{263D4D}','\\definecolor{ResearchFigureGrid}{HTML}{E4E9EC}','\\definecolor{ResearchFigureWhite}{HTML}{FFFFFF}'];
  // Names cycle for palettes with <20 colours while every series keeps its index.
- for(let i=0;i<20;i++)out.push(`\\definecolor{ResearchFigureColour${i}}{HTML}{${palette.colors[i%palette.colors.length].slice(1)}}`);
+ for(let i=0;i<20;i++)out.push(`\\definecolor{ResearchFigureColour${i}}{HTML}{${colors[i%colors.length].slice(1)}}`);
  out.push('\\providecommand{\\ResearchFigure}[1]{\\ifcsname ResearchFigure#1\\endcsname\\csname ResearchFigure#1\\endcsname\\else\\PackageError{researchfigure}{Unknown figure index}{}\\fi}');
  figures.forEach((figure,i)=>out.push(`\\expandafter\\def\\csname ${macroName(i)}\\endcsname{`,...drawing(figure),'}'));
  return out;

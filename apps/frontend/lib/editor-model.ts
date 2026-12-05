@@ -3,7 +3,7 @@ import { parseReportFormatSettings, type ReportFormatSettings } from './report-f
 import { parseReferences, type ReferenceEntry } from './references.ts';
 import { qualityText, QUALITY_LAYOUTS, parseResearchQuality, parseReportBlock, parseSlideObject, type ResearchQuality, type ReportBlock, type SlideObject, type QualityLayout } from './research-quality.ts';
 import { parseProjectVisualStyle, parseReportFigure, projectPalette, type ProjectVisualStyle, type ReportFigure } from './report-figure-schema.ts';
-import { parseReportFrame, buildFramePrimitives, type ReportFrameStyle } from './report-frame.ts';
+import { artworkFramePaletteId, parseReportFrame, buildFramePrimitives, type ReportFrameStyle } from './report-frame.ts';
 import { SECTION_ILLUSTRATION_LIMITS, parseCoverImage, parseFrameImage, parseSectionIllustration, type CoverImage, type FrameImage, type SectionIllustration } from './page-art-schema.ts';
 export type { SectionIllustration };
 import { parseFigurePalette, type FigurePalette } from './figure-palette.ts';
@@ -41,7 +41,7 @@ export function applyReportFrame(content: EditorContent, frame: ReportFrameStyle
   if (frame) {
     delete next.frameImage;
     next.reportFrame = frame;
-    next.visualStyle ??= { schema: 'ProjectVisualStyle/v1', paletteId: frame.palette.id as ProjectVisualStyle['paletteId'], version: frame.palette.version };
+    if (frame.palette.id !== artworkFramePaletteId(frame.palette)) next.visualStyle ??= { schema: 'ProjectVisualStyle/v1', paletteId: frame.palette.id as ProjectVisualStyle['paletteId'], version: frame.palette.version };
   } else delete next.reportFrame;
   return parseEditorContent(next);
 }
@@ -63,7 +63,12 @@ export function applyFrameImage(content: EditorContent, frame: FrameImage | unde
 }
 
 export function applySectionIllustration(content: EditorContent, illustration: SectionIllustration): EditorContent {
-  const valid = parseSectionIllustration(illustration);
+  const parsed = parseSectionIllustration(illustration);
+  const result = content.quality?.results.find(r => r.id === parsed.resultId);
+  if ((parsed.resultHash && parsed.resultHash !== result?.resultHash) || (parsed.nativeSource && result?.method !== 'diagram')) {
+    throw Error('统计结果已更改，请先核对图片与当前结果。');
+  }
+  const valid = result ? { ...parsed, resultHash: result.resultHash } : parsed;
   const kept = (content.illustrations ?? []).filter(item => item.resultId !== valid.resultId && item.id !== valid.id);
   if (kept.length >= SECTION_ILLUSTRATION_LIMITS.maxCount) throw Error(`每份报告最多保存 ${SECTION_ILLUSTRATION_LIMITS.maxCount} 幅章节配图。`);
   return parseEditorContent({ ...content, version: 3 as const, illustrations: [...kept, valid] });
@@ -217,11 +222,13 @@ export function parseEditorContent(value: unknown): EditorContent {
     buildFramePrimitives(parsed.reportFrame);
     const p = parsed.reportFrame.paper, m = parsed.reportFrame.marginsMm, c = parsed.reportFrame.palette;
     if (p.widthMm !== 210 || p.heightMm !== 297 || m.top !== 25.4 || m.bottom !== 25.4 || m.left !== 31.8 || m.right !== 31.8) throw Error('页框几何须与当前 A4 排版设置一致。');
-    const colors = projectPalette(parseProjectVisualStyle({ schema: 'ProjectVisualStyle/v1', paletteId: c.id, version: c.version })).colors;
-    if ([c.primary, c.secondary, c.accent].some((color, i) => color.toUpperCase() !== colors[(i * 2) % colors.length])) throw Error('页框颜色须与其配色版本一致。');
-    if (parsed.reportFrame.status === 'approved') {
-      const s = parsed.visualStyle;
-      if (!s || s.paletteId !== c.id || s.version !== c.version) throw Error('页框配色已变化，请重新预览应用。');
+    if (c.id !== artworkFramePaletteId(c)) {
+      const colors = projectPalette(parseProjectVisualStyle({ schema: 'ProjectVisualStyle/v1', paletteId: c.id, version: c.version })).colors;
+      if ([c.primary, c.secondary, c.accent].some((color, i) => color.toUpperCase() !== colors[(i * 2) % colors.length])) throw Error('页框颜色须与其配色版本一致。');
+      if (parsed.reportFrame.status === 'approved') {
+        const s = parsed.visualStyle;
+        if (!s || s.paletteId !== c.id || s.version !== c.version) throw Error('页框配色已变化，请重新预览应用。');
+      }
     }
   }
   for (const item of [...parsed.report.flatMap(s => s.blocks ?? []), ...parsed.slides.flatMap(s => s.objects ?? [])]) {

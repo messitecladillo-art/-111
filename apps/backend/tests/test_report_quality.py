@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import pytest
 from shared.errors import ApiError
-from multi_agent.agents.writing_agent.services.reports import report_content
+from multi_agent.agents.writing_agent.services.reports import report_content, slide_object
 from multi_agent.agents.writing_agent.tools import latex
 from tests.test_reports import content
 
@@ -423,3 +423,12 @@ def test_composition_new_fields_reject_duplicate_raw_json_before_validation(frag
     with pytest.raises(ApiError) as error:
         strict_json('{"content":{"nested":{'+fragment+'}}}')
     assert error.value.code=='duplicate_members'
+
+
+def test_theme_color_is_explicit_for_editable_slide_text_and_shapes():
+    original = v2()['slides'][0]['objects'][0]
+    for kind in ('text', 'shape'):
+        slide_object({**original, 'kind': kind, 'themeColor': 'primary'})
+    for patch in ({'kind': 'chart', 'themeColor': 'primary'}, {'kind': 'text', 'themeColor': 'other'}):
+        with pytest.raises(ApiError):
+            slide_object({**original, **patch})

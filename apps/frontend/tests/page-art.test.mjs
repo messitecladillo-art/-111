@@ -1,3 +1,4 @@
+import { figureInk } from '../lib/figure-palette.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
@@ -169,6 +170,23 @@ test('cover typography spec enforces edition competition name, non-rigid calligr
   assert.throws(() => normalizeCoverTextSpec({ title: '题目', titleLayout: 'diagonal' }));
 });
 
+test('approved report names keep both title roles without inventing a research subtitle', () => {
+  const main = '一餐的距离';
+  const sub = '社区老年人助餐服务可达性与餐食需求研究';
+  const full = main + '——' + sub;
+  for (const fields of [{title:full}, {title:main,subtitle:sub}, {title:full,subtitle:sub}]) {
+    const spec = normalizeCoverTextSpec(fields);
+    assert.deepEqual([spec.mainTitle,spec.subtitle],[main,sub]);
+    const text = [...buildCoverTypographyPrompt(fields).matchAll(/"([^"]+)"/gu)].map(m => m[1]);
+    assert.deepEqual(text.slice(1,3),[main,sub]);
+  }
+  const direct = normalizeCoverTextSpec({title:sub});
+  assert.deepEqual([direct.mainTitle,direct.subtitle],[sub,'']);
+  for (const teamName of ['拾径','夜航','云图研究社','王者队']) assert.equal(normalizeCoverTextSpec({ title:main,teamName }).teamName,teamName);
+  assert.equal(normalizeCoverTextSpec({title:main,teamName:'王小明'}).teamName,deriveBlindSafeTeamName(main));
+  assert.equal(normalizeCoverTextSpec({title:full,subtitle:'团队另拟的副标题'}).mainTitle,full);
+});
+
 test('frame perimeter clause locks 4%-6% outer band and retractFrameRgbaCrisply avoids feather-blur bite', () => {
   assert.equal(FRAME_OUTER_BAND_SPEC.minRatio, 0.04);
   assert.equal(FRAME_OUTER_BAND_SPEC.maxRatio, 0.06);
@@ -215,4 +233,20 @@ test('frame perimeter clause locks 4%-6% outer band and retractFrameRgbaCrisply 
   for (let i = 3; i < outRetracted.length; i += 4) {
     assert.ok(outRetracted[i] === 0 || outRetracted[i] === 255, 'zero blurry semi-transparent feather pixels');
   }
+});
+
+test('replacing and removing a PNG frame updates its saved colours, retaining any explicit cover or manual choice', () => {
+  const palette = { primary: '#486420', secondary: '#CCAA55', opposite: '#75509A' };
+  const updated = { primary: '#AA2244', secondary: '#803353', opposite: '#CA8375' };
+  const content = applyFrameImage(createEditorContent(), parseFrameImage(frame({ palette })));
+  assert.deepEqual(figureInk(parseEditorContent(JSON.parse(JSON.stringify(content)))), palette);
+  const replaced = applyFrameImage(content, parseFrameImage(frame({ palette: updated })));
+  assert.deepEqual(figureInk(replaced), updated);
+  assert.deepEqual(figureInk(applyFrameImage(replaced, undefined)), figureInk(createEditorContent()));
+  for (const source of ['manual', 'cover']) {
+    const explicit = { ...palette, schema: 'FigurePalette/v1', source };
+    assert.deepEqual(figureInk(applyFrameImage({ ...content, figurePalette: explicit }, replaced.frameImage)), explicit);
+  }
+  assert.throws(() => parseFrameImage(frame({ palette: { ...palette, secondary: 'red' } })));
+  assert.throws(() => parseFrameImage(frame({ palette: { ...palette, extra: true } })));
 });

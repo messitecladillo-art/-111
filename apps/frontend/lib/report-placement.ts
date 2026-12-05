@@ -30,7 +30,8 @@ export function suggestedNode(r: ResultSnapshot): string {
       if (/conclusion|finding|发现|结论/iu.test(tag)) return 'conclusion.findings';
       return 'intro.significance';
     }
-    case 'cooccurrence': case 'wordcloud': return 'intro.literature';
+    case 'cooccurrence': return /文献|书目/u.test(r.sourceName) ? 'intro.literature' : 'sample.descriptive';
+    case 'wordcloud': return 'intro.literature';
     case 'meta': return 'intro.literature';
     case 'framework': case 'diagram': return 'design.content';
     case 'infographic': return 'sample.descriptive';
@@ -160,7 +161,7 @@ export function resultPlaced(content: EditorContent, r: ResultSnapshot): boolean
 /** Method names as the result catalogue shows them. */
 export const METHOD_LABELS: Record<string, string> = {
   'macro-trend': '宏观背景双轴趋势图', 'summary-card': '结构化路径与总结框架图',
-  cooccurrence: '文献关键词共现聚类网络', wordcloud: '文献与语料关键词词云', framework: '研究技术路线图', diagram: '研究结构流程图', infographic: '描述性统计复合信息图',
+  cooccurrence: '词项共现网络', wordcloud: '文献与语料关键词词云', framework: '研究技术路线图', diagram: '研究结构流程图', infographic: '描述性统计复合信息图',
   frequency: '频数分析', crosstab: '交叉分析与卡方检验', groups: '分组均值比较', numeric: '数值描述', pearson: 'Pearson 相关', spearman: 'Spearman 相关',
   'bootstrap-ci': 'Bootstrap 95% 置信区间', 'spearman-matrix': 'Spearman 秩相关稳健矩阵', 'mann-whitney': "Mann-Whitney U 与 Cliff's δ 非参数检验",
   alpha: '信度分析', efa: 'KMO 与因子适宜性', 'quality-control': '问卷质量筛查', 'sampling-frame': '抽样设计',

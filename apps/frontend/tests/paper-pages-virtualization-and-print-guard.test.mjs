@@ -16,6 +16,7 @@ import * as ReactDOM from 'react-dom';
 import * as jsxRuntime from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { loadEditorComponent } from './helpers/render-editor-component.mjs';
 
 import * as advisorsMod from '../lib/agent/advisors.ts';
 import * as reportWorkMod from '../lib/agent/report-work.ts';
@@ -176,6 +177,7 @@ function loadPaperBlocksModule() {
     ['@/lib/typography', typographyMod],
     ['../math/TexLazy', texStub],
     ['./PaperBlocks.module.css', cssProxy],
+    ['./AmosDiagramDownload', loadEditorComponent('AmosDiagramDownload')],
   ]);
   const fallbackRequire = createRequire(import.meta.url);
   const customRequire = id => (moduleMap.has(id) ? moduleMap.get(id) : fallbackRequire(id));

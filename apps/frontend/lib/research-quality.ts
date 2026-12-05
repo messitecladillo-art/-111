@@ -28,6 +28,7 @@ export type SlideObject = {
   x: number; y: number; width: number; height: number; rotation: number; opacity: number;
   locked: boolean; groupId: string;
   text: string; fontSize: number; color: string; align: 'left' | 'center' | 'right';
+  themeColor?: 'primary';
   bold?:boolean; sourceBlockId?:string; sourceSectionId?:string; figureId?:string;
   evidenceId: string; valueColumn: number; chartType: 'bar' | 'line' | 'pie';
   assetId: string; shape: 'rect' | 'ellipse' | 'line';
@@ -98,17 +99,24 @@ export function parseReportBlock(value:unknown):ReportBlock {
   return {id:qualityText(b.id,80,true),kind:b.kind as ReportBlock['kind'],text:qualityText(b.text,12000),evidenceId:qualityText(b.evidenceId,80),valueColumn:finite(b.valueColumn,0,29,true),...(Object.hasOwn(b,'figureId')?{figureId:qualityText(b.figureId,80,true)}:{})};
 }
 export function parseSlideObject(value:unknown):SlideObject {
-  const o=qualityRecord(value,['id','kind','x','y','width','height','rotation','opacity','locked','groupId','text','fontSize','color','align','evidenceId','valueColumn','chartType','assetId','shape','bold','sourceBlockId','sourceSectionId','figureId']);
+  const o=qualityRecord(value,['id','kind','x','y','width','height','rotation','opacity','locked','groupId','text','fontSize','color','align','evidenceId','valueColumn','chartType','assetId','shape','bold','sourceBlockId','sourceSectionId','figureId','themeColor']);
   if(Object.hasOwn(o,'bold')&&typeof o.bold!=='boolean')return fail();
   if(Object.hasOwn(o,'figureId')&&!['chart','table'].includes(o.kind as string))return fail();
   if(Object.hasOwn(o,'sourceSectionId')&&(!Object.hasOwn(o,'sourceBlockId')||!['chart','table'].includes(o.kind as string)))return fail();
-  const optional={...(Object.hasOwn(o,'bold')?{bold:o.bold as boolean}:{}),...(Object.hasOwn(o,'sourceBlockId')?{sourceBlockId:qualityText(o.sourceBlockId,80,true)}:{}),...(Object.hasOwn(o,'sourceSectionId')?{sourceSectionId:qualityText(o.sourceSectionId,80,true)}:{}),...(Object.hasOwn(o,'figureId')?{figureId:qualityText(o.figureId,80,true)}:{})};
+  if (Object.hasOwn(o,'themeColor') && (o.themeColor !== 'primary' || (o.kind !== 'text' && o.kind !== 'shape'))) return fail();
+  const optional={...(o.themeColor === 'primary' ? { themeColor: 'primary' as const } : {}),...(Object.hasOwn(o,'bold')?{bold:o.bold as boolean}:{}),...(Object.hasOwn(o,'sourceBlockId')?{sourceBlockId:qualityText(o.sourceBlockId,80,true)}:{}),...(Object.hasOwn(o,'sourceSectionId')?{sourceSectionId:qualityText(o.sourceSectionId,80,true)}:{}),...(Object.hasOwn(o,'figureId')?{figureId:qualityText(o.figureId,80,true)}:{})};
   if(!['text','chart','table','vector','shape'].includes(o.kind as string)||typeof o.locked!=='boolean'||!['left','center','right'].includes(o.align as string)||!['bar','line','pie'].includes(o.chartType as string)||!['rect','ellipse','line'].includes(o.shape as string)||typeof o.color!=='string'||!/^#[a-fA-F0-9]{6}$/.test(o.color))return fail();
   if((o.kind==='vector'||o.assetId!=='')&&!['mosaic-edge','focus-loop','path-ribbon','prism-compass','xiejian-seal'].includes(o.assetId as string))return fail();
   const x=finite(o.x,0,100),y=finite(o.y,0,100),width=finite(o.width,.1,100),height=finite(o.height,.1,100);
   if(x+width>100.001||y+height>100.001)return fail();
   return {id:qualityText(o.id,80,true),kind:o.kind as SlideObject['kind'],x,y,width,height,rotation:finite(o.rotation,-180,180),opacity:finite(o.opacity,0,1),locked:o.locked,groupId:qualityText(o.groupId,80),text:qualityText(o.text,6000),fontSize:finite(o.fontSize,10,72),color:o.color,align:o.align as SlideObject['align'],evidenceId:qualityText(o.evidenceId,80),valueColumn:finite(o.valueColumn,0,29,true),chartType:o.chartType as SlideObject['chartType'],assetId:qualityText(o.assetId,80),shape:o.shape as SlideObject['shape'],...optional};
 }
+export function editSlideObject(object: SlideObject, patch: Partial<SlideObject>): SlideObject {
+  const next = { ...object, ...patch };
+  if (Object.hasOwn(patch, 'color')) delete next.themeColor;
+  return next;
+}
+
 export function makeSlideObject(kind:SlideObject['kind'],patch:Partial<SlideObject>={}):SlideObject {
   return parseSlideObject({id:crypto.randomUUID(),kind,x:7,y:25,width:60,height:50,rotation:0,opacity:1,locked:false,groupId:'',text:'',fontSize:22,color:'#255D87',align:'left',evidenceId:'',valueColumn:1,chartType:'bar',assetId:'',shape:'rect',...patch});
 }

@@ -4,6 +4,7 @@ This does not parse or execute user TeX. Callers validate a body containing only
 the numeric ResearchFigure index token; this builder owns the drawing language.
 """
 import math
+import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from .report_visuals import _figure, _visual_style, VISUAL_PALETTES
 
@@ -186,11 +187,16 @@ def _drawing(value):
     return out
 
 
-def figure_tex_preamble(figures, style):
+def figure_tex_preamble(figures, style, figure_colors=None):
     if not isinstance(figures,list):
         raise ValueError('图形目录无效。')
     registry_macro_names(len(figures))
     palette=VISUAL_PALETTES[_visual_style(style)['paletteId']]
+    if figure_colors is not None:
+        if (not isinstance(figure_colors, list) or len(figure_colors) != 6 or
+                any(not isinstance(color, str) or not re.fullmatch(r'#[0-9A-F]{6}', color) for color in figure_colors)):
+            raise ValueError('Invalid report figure palette')
+        palette = figure_colors
     out=[r'\definecolor{ResearchFigureInk}{HTML}{263D4D}',r'\definecolor{ResearchFigureGrid}{HTML}{E4E9EC}',r'\definecolor{ResearchFigureWhite}{HTML}{FFFFFF}']
     for i in range(20):
         out.append(f'\\definecolor{{ResearchFigureColour{i}}}{{HTML}}{{{palette[i%len(palette)][1:]}}}')

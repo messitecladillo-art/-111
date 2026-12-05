@@ -5,10 +5,20 @@
  * hue's lightness ramp; only unordered categories cycle the hues (research-chart-production: 分类色克制，连续值单向明度).
  */
 import { ACCENTS, type EditorContent } from './editor-model.ts';
+import type { FrameImage } from './page-art-schema.ts';
+import { knownFrameColors } from './frame-cloud-palette.ts';
+import { projectPalette } from './report-figure-schema.ts';
 
 export type FigurePalette = { schema: 'FigurePalette/v1'; primary: string; secondary: string; opposite: string; source: 'cover' | 'manual' };
 /** What a figure is drawn with: the project accent alone, or a full palette. */
-export type FigureInk = string | FigurePalette;
+export type FigureInk = string | FigurePalette | Pick<FigurePalette, 'primary' | 'secondary' | 'opposite'>;
+
+/** Only objects explicitly created with a theme role follow subsequent cover changes. */
+export function slideObjectInk<T extends { color: string; themeColor?: 'primary' }>(object: T, ink?: FigureInk): T {
+  if (object.themeColor !== 'primary' || !ink) return object;
+  return { ...object, color: typeof ink === 'string' ? ink : ink.primary };
+}
+
 
 const HEX = /^#[0-9A-F]{6}$/u;
 export function parseFigurePalette(value: unknown): FigurePalette {
@@ -19,8 +29,35 @@ export function parseFigurePalette(value: unknown): FigurePalette {
   return { schema: 'FigurePalette/v1', primary: x.primary as string, secondary: x.secondary as string, opposite: x.opposite as string, source: x.source };
 }
 
-/** The ink a report's figures are drawn with: its palette, or else its accent colour. */
-export const figureInk = (content: Pick<EditorContent, 'accent' | 'figurePalette'>): FigureInk => content.figurePalette ?? `#${ACCENTS[content.accent]}`;
+const imageFrames = new WeakMap<object, FrameImage>();
+
+export async function resolveFrameInk(ink: FigureInk): Promise<FigureInk> {
+  const frame = typeof ink === 'string' ? undefined : imageFrames.get(ink);
+  if (!frame) return ink;
+  const { frameImageColors } = await import('./frame-cloud-palette.ts');
+  return (await frameImageColors(frame)) ?? ink;
+}
+
+export const wordCloudInk = resolveFrameInk;
+
+/** Use the chosen cover colours, then the applied layout palette, including on older drafts. */
+export function figureInk(content: Pick<EditorContent, 'accent' | 'figurePalette' | 'reportFrame' | 'frameImage' | 'visualStyle'>): FigureInk {
+  if (content.figurePalette) return content.figurePalette;
+  const sampled = content.frameImage && knownFrameColors(content.frameImage);
+  if (sampled) return sampled;
+  const frame = content.reportFrame;
+  if (frame && (frame.status === 'approved' || !content.visualStyle)) {
+    return { primary: frame.palette.primary, secondary: frame.palette.secondary, opposite: frame.palette.accent };
+  }
+  const colors = content.visualStyle ? projectPalette(content.visualStyle).colors : undefined;
+  const accent = `#${ACCENTS[content.accent]}`;
+  if (!colors && !content.frameImage) return accent;
+  const ink = colors
+    ? { primary: colors[0], secondary: colors[2 % colors.length], opposite: colors[4 % colors.length] }
+    : { primary: accent, secondary: accent, opposite: accent };
+  if (content.frameImage) imageFrames.set(ink, content.frameImage);
+  return ink;
+}
 
 const channels = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const toHex = (c: readonly number[]) => `#${c.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
