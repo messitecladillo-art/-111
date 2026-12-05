@@ -10,7 +10,11 @@ from datetime import timedelta
 from sqlalchemy import func, select, text as sql_text
 
 from infrastructure.database.models import Member, Operation, RateEvent, now
-from infrastructure.security import config_view, decrypt, keyed
+from infrastructure.security import config_view, keyed
+from application.services.managed_compute import (
+    reserve_managed_credits,
+    resolve_service_execution_target,
+)
 from multi_agent.agents.writing_agent.services import full_report_section as domain
 from shared.contracts import canonical, uuid_string
 from shared.errors import ApiError, ProviderFailure
@@ -60,7 +64,7 @@ class FullReportSectionService:
         self._project(session, user, data["projectId"], edit=True)
         service = self._service(session, user, data)
         check_session(session, lock=True)
-        key = decrypt(self.settings, service)
+        _, key, _ = resolve_service_execution_target(self.settings, service)
         try:
             if domain.contains_secret(canonical(data), key) or domain.contains_secret(canonical(config_view(service)), key):
                 raise ApiError(422, "sensitive_input", "运行信息包含模型服务密钥，请移除后再试。")
@@ -157,11 +161,21 @@ class FullReportSectionService:
             session.commit()
             return result
         rate_scope = self._reserve_limits(session, user, data, op)
-        config, key = config_view(service), decrypt(self.settings, service)
+        config, key, _ = resolve_service_execution_target(self.settings, service)
         config["maxOutputTokens"] = min(config["maxOutputTokens"], domain.MAX_OUTPUT_TOKENS)
         prompt = domain.section_prompt(data)
         if domain.contains_secret(data["prompt"], key) or domain.contains_secret(prompt, key):
             raise ApiError(422, "sensitive_input", "资料包含模型服务密钥，请移除后再试。")
+        credit_res = reserve_managed_credits(
+            session,
+            self.settings,
+            user,
+            service=service,
+            action="full_report_section",
+            operation_key=op.key,
+            project_id=data.get("projectId"),
+            detail_note=str(data.get("nodeId", "") or "")[:32],
+        )
         session.add(RateEvent(scope=rate_scope))
         op.response = domain.section_receipt(data, run)
         # No database transaction remains open during the potentially billable I/O.
@@ -210,6 +224,11 @@ class FullReportSectionService:
             current.response = {**current.response, "usage": usage}
         result = deepcopy(current.response)
         session.commit()
+        if credit_res is not None:
+            if result.get("status") == "ready":
+                credit_res.settle(session, usage=usage)
+            else:
+                credit_res.refund(session, reason=access_error.code if access_error else failure.code if failure else "not_ready")
         if cancelled:
             raise asyncio.CancelledError()
         if access_error:

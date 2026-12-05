@@ -4,7 +4,11 @@ from sqlalchemy import func, select, text as sql_text
 from shared.errors import ApiError, ProviderFailure
 from shared.contracts import uuid_string
 from infrastructure.database.models import Operation, RateEvent, now
-from infrastructure.security import config_view, decrypt, keyed
+from infrastructure.security import keyed
+from application.services.managed_compute import (
+    reserve_managed_credits,
+    resolve_service_execution_target,
+)
 from multi_agent.agents.research_agent.services.topics import iso
 from multi_agent.agents.research_agent.services import agent_chat as domain
 
@@ -57,10 +61,19 @@ class AgentChatService:
         unknown = select(Operation.key).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key != op.key, Operation.response['status'].as_string() == 'outcome_unknown', Operation.response['inputFingerprint'].as_string() == domain.input_fingerprint(data)).exists()
         if session.scalar(select(unknown)):
             raise ApiError(409, 'outcome_unknown', '同样的话有一轮结果尚未明确，请先核对原回执。')
-        config, key = (config_view(service), decrypt(self.settings, service))
+        config, key, _ = resolve_service_execution_target(self.settings, service)
         message = domain.agent_prompt(data)
         if key in message or domain.contains_secret({'message': data['message'], 'history': data['history'], 'context': data['context'], 'toolResults': data.get('toolResults')}, key):
             raise ApiError(422, 'sensitive_input', '对话包含服务密钥，请移除后重试。')
+        credit_res = reserve_managed_credits(
+            session,
+            self.settings,
+            user,
+            service=service,
+            action='agent_chat',
+            operation_key=op.key,
+            detail_note=f"第 {data.get('step', 1)} 步",
+        )
         session.add(RateEvent(scope=scope))
         op.response = domain.turn_receipt(data, self.settings.provider_mode)
         session.commit()
@@ -91,5 +104,10 @@ class AgentChatService:
                                 'actions': reply['actions'] if reply else [], 'droppedActions': reply['droppedActions'] if reply else 0,
                                 'errorCode': failure.code if failure else None, 'usage': usage, 'finishedAt': iso(now())}
         session.commit()
+        if credit_res is not None:
+            if current.response.get('status') == 'ready':
+                credit_res.settle(session, usage=usage)
+            else:
+                credit_res.refund(session, reason=failure.code if failure else 'not_ready')
         check_session(session)
         return current.response

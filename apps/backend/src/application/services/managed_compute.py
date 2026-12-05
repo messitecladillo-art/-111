@@ -1,0 +1,524 @@
+"""Platform-managed compute pool, sentinel-backed service provisioning, and atomic credit metering.
+
+Design invariants:
+- Real operator API keys NEVER enter PostgreSQL (`services.ciphertext` holds only an encrypted sentinel).
+- Existing BYOK `Service` rows continue to work identically via `decrypt(settings, service)`.
+- Managed service executions atomically `reserve -> settle` against the team's `TeamCreditWallet`
+  and automatically `refund` on any upstream provider error or timeout so failed calls cost 0 credits.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+from typing import Any
+
+from sqlalchemy import func, select, text as sql_text
+
+from application.access import AccessControl
+from application.services.quotas import (
+    PLAN_TIER_LABELS,
+    TeamQuotaService,
+    issue_redeem_code,
+)
+from infrastructure.database.models import (
+    CreditRedeemCode,
+    Member,
+    Project,
+    Service,
+    new_id,
+    now,
+)
+from infrastructure.security import config_view, decrypt, encrypt
+from infrastructure.settings import BASES
+from shared.contracts import integer, text, uuid_string
+from shared.errors import ApiError
+
+MANAGED_SENTINEL_KEY: str = "__EVIX_PLATFORM_MANAGED_POOL_V1__"
+MANAGED_BASE_URL: str = "https://managed.evix.edu.cn/v1"
+MANAGED_STANDARD_MODEL: str = "evix-managed-standard"
+MANAGED_FLAGSHIP_MODEL: str = "evix-managed-flagship"
+MANAGED_MODELS: frozenset[str] = frozenset({MANAGED_STANDARD_MODEL, MANAGED_FLAGSHIP_MODEL})
+
+MANAGED_SERVICE_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "label": "证见标准算力 · 日常极速",
+        "provider": "compatible",
+        "base_url": MANAGED_BASE_URL,
+        "model": MANAGED_STANDARD_MODEL,
+        "max_output_tokens": 2048,
+        "capabilities": ["research", "questionnaire", "report", "defense"],
+    },
+    {
+        "label": "证见旗舰算力 · 国赛精修",
+        "provider": "compatible",
+        "base_url": MANAGED_BASE_URL,
+        "model": MANAGED_FLAGSHIP_MODEL,
+        "max_output_tokens": 4096,
+        "capabilities": ["research", "questionnaire", "report", "defense"],
+    },
+)
+
+CREDIT_SCHEDULE: tuple[dict[str, Any], ...] = (
+    {
+        "action": "local_compute",
+        "label": "本地统计检验、图表绘制与快捷指令",
+        "standardCredits": 0,
+        "flagshipCredits": 0,
+        "unit": "次",
+    },
+    {
+        "action": "agent_chat",
+        "label": "智能研究对话与方法追问",
+        "standardCredits": 1,
+        "flagshipCredits": 2,
+        "unit": "轮",
+    },
+    {
+        "action": "questionnaire_proposal",
+        "label": "智能起草结构化调查问卷",
+        "standardCredits": 5,
+        "flagshipCredits": 8,
+        "unit": "次",
+    },
+    {
+        "action": "section_draft",
+        "label": "单章学术精修与摘要重铸",
+        "standardCredits": 8,
+        "flagshipCredits": 12,
+        "unit": "节",
+    },
+    {
+        "action": "silicon_run",
+        "label": "硅基受访者预测试模拟",
+        "standardCredits": 15,
+        "flagshipCredits": 20,
+        "unit": "轮",
+    },
+    {
+        "action": "full_report_section",
+        "label": "国赛整稿章节并发锻造（全稿约 80 积分）",
+        "standardCredits": 3,
+        "flagshipCredits": 4,
+        "unit": "节",
+    },
+)
+
+_CREDIT_BY_ACTION: dict[str, dict[str, Any]] = {item["action"]: item for item in CREDIT_SCHEDULE}
+
+
+def _bind_rls_if_postgres(session: Any, user_id: str) -> None:
+    bind = session.get_bind()
+    if bind is not None and getattr(bind.dialect, "name", "") == "postgresql":
+        session.execute(
+            sql_text("SELECT set_config('evix.user_id', :user_id, true)"),
+            {"user_id": user_id},
+        )
+
+
+def is_managed_service_row(service: Any) -> bool:
+    model = str(getattr(service, "model", "") or "")
+    base_url = str(getattr(service, "base_url", "") or "")
+    return model in MANAGED_MODELS or base_url == MANAGED_BASE_URL
+
+
+def is_flagship_managed_service(service: Any) -> bool:
+    return str(getattr(service, "model", "") or "") == MANAGED_FLAGSHIP_MODEL
+
+
+def action_credit_cost(action: str, *, flagship: bool = False) -> tuple[int, str]:
+    spec = _CREDIT_BY_ACTION.get(action)
+    if spec is None:
+        return (1, "平台算力调用")
+    cost = int(spec["flagshipCredits"] if flagship else spec["standardCredits"])
+    return (cost, str(spec["label"]))
+
+
+def _resolve_upstream_credentials(settings: Any, *, flagship: bool) -> tuple[str, str, str, str] | None:
+    """Resolve real operator upstream `(provider, base_url, model, api_key)` without storing keys in DB."""
+    vllm_url = str(getattr(settings, "managed_vllm_base_url", "") or "").strip()
+    vllm_key = str(getattr(settings, "managed_vllm_api_key", "") or "").strip()
+    if vllm_url and (vllm_key or getattr(settings, "provider_mode", "live") == "fixture"):
+        served = "evix-core-14b"
+        return ("compatible", vllm_url, served, vllm_key or "fixture-managed-vllm-key")
+
+    fb_provider = str(getattr(settings, "managed_fallback_provider", "") or "").strip()
+    fb_key = str(getattr(settings, "managed_fallback_api_key", "") or "").strip()
+    fb_url = str(getattr(settings, "managed_fallback_base_url", "") or "").strip()
+    fb_model = str(getattr(settings, "managed_fallback_model", "") or "").strip()
+    if fb_provider and (fb_key or getattr(settings, "provider_mode", "live") == "fixture"):
+        default_base = (BASES.get(fb_provider) or ("https://api.deepseek.com/v1",))[0]
+        resolved_base = fb_url or default_base
+        default_models = {
+            "deepseek": ("deepseek-reasoner" if flagship else "deepseek-chat"),
+            "openai": ("gpt-4o" if flagship else "gpt-4o-mini"),
+            "qwen": ("qwen-max" if flagship else "qwen-plus"),
+        }
+        resolved_model = fb_model or default_models.get(fb_provider, "deepseek-chat")
+        return (fb_provider, resolved_base, resolved_model, fb_key or "fixture-managed-fb-key")
+
+    env_candidates = (
+        ("DEEPSEEK_API_KEY", "deepseek", "https://api.deepseek.com/v1", "deepseek-reasoner" if flagship else "deepseek-chat"),
+        ("OPENAI_API_KEY", "openai", "https://api.openai.com/v1", "gpt-4o" if flagship else "gpt-4o-mini"),
+        ("DASHSCOPE_API_KEY", "qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max" if flagship else "qwen-plus"),
+        ("QWEN_API_KEY", "qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-max" if flagship else "qwen-plus"),
+    )
+    for env_name, provider, base_url, default_model in env_candidates:
+        env_key = os.environ.get(env_name, "").strip()
+        if env_key:
+            override_model = os.environ.get("EVIX_BRAIN_MODEL", "").strip()
+            return (provider, base_url, override_model or default_model, env_key)
+
+    if getattr(settings, "provider_mode", "live") == "fixture":
+        return (
+            "deepseek",
+            "https://api.deepseek.com/v1",
+            "deepseek-reasoner" if flagship else "deepseek-chat",
+            "fixture-managed-pool-key",
+        )
+    return None
+
+
+def managed_pool_ready(settings: Any) -> bool:
+    return _resolve_upstream_credentials(settings, flagship=False) is not None
+
+
+def resolve_service_execution_target(settings: Any, service: Any) -> tuple[dict[str, Any], str, bool]:
+    """Return `(config_dict, api_key, is_managed)` for a `Service` row."""
+    if not is_managed_service_row(service):
+        return (config_view(service), decrypt(settings, service), False)
+
+    stored_token = decrypt(settings, service)
+    if stored_token != MANAGED_SENTINEL_KEY:
+        raise ApiError(403, "invalid_managed_service", "托管算力配置校验失败，请重新启用平台托管算力。")
+
+    flagship = is_flagship_managed_service(service)
+    resolved = _resolve_upstream_credentials(settings, flagship=flagship)
+    if resolved is None:
+        raise ApiError(503, "managed_compute_unconfigured", "平台统一算力池暂未配置上游连接，请联系管理员开启。")
+    provider, base_url, upstream_model, api_key = resolved
+    cfg = {
+        **config_view(service),
+        "provider": provider,
+        "baseUrl": base_url,
+        "model": upstream_model,
+    }
+    return (cfg, api_key, True)
+
+
+def resolve_billing_team_id(session: Any, user: Any, project_id: str | None = None) -> str:
+    """Find the editable team wallet to bill for a user's managed compute action."""
+    if project_id:
+        project = session.execute(select(Project).where(Project.id == project_id)).scalar_one_or_none()
+        if project is not None:
+            return str(project.team_id)
+
+    members = (
+        session.execute(select(Member).where(Member.user_id == user.id))
+        .scalars()
+        .all()
+    )
+    if not members:
+        raise ApiError(403, "no_team_wallet", "当前账号尚未加入研究团队，暂无法扣减算力积分。")
+
+    rank = {"owner": 0, "editor": 1, "reviewer": 2, "advisor": 3, "viewer": 4}
+    members_sorted = sorted(members, key=lambda m: (rank.get(m.role, 9), m.team_id))
+    for member in members_sorted:
+        if member.role in ("owner", "editor"):
+            return str(member.team_id)
+    raise ApiError(403, "permission_denied", "当前团队角色为只读或审阅，暂不能扣减团队算力积分。")
+
+
+def _short_meter_key(prefix: str, scope: str, operation_key: str) -> str:
+    digest = hashlib.sha256(f"{scope}:{operation_key}".encode("utf-8")).hexdigest()[:32]
+    return f"{prefix}-{digest}"
+
+
+def _quota_service(settings: Any) -> TeamQuotaService:
+    access = AccessControl()
+    return TeamQuotaService(settings=settings, membership=access.membership)
+
+
+class ManagedCreditReservation:
+    """Tracks an active managed-compute credit reservation for deterministic settle/refund."""
+
+    def __init__(
+        self,
+        *,
+        settings: Any,
+        team_id: str,
+        user: Any,
+        reservation_key: str,
+        amount: int,
+        model_id: str,
+        note: str,
+    ) -> None:
+        self.settings = settings
+        self.team_id = team_id
+        self.user = user
+        self.reservation_key = reservation_key
+        self.amount = amount
+        self.model_id = model_id
+        self.note = note
+        self._closed = False
+
+    def settle(self, session: Any, *, usage: dict[str, Any] | None = None) -> None:
+        if self._closed or self.amount <= 0:
+            return
+        self._closed = True
+        _bind_rls_if_postgres(session, self.user.id)
+        prompt_tokens = 0
+        completion_tokens = 0
+        if isinstance(usage, dict):
+            prompt_tokens = max(0, int(usage.get("inputTokens") or usage.get("prompt_tokens") or 0))
+            completion_tokens = max(0, int(usage.get("outputTokens") or usage.get("completion_tokens") or 0))
+        settle_key = f"stl-{self.reservation_key[4:]}"
+        try:
+            _quota_service(self.settings).record_ledger_operation(
+                team_id=self.team_id,
+                user=self.user,
+                session=session,
+                data={
+                    "kind": "settle",
+                    "amount": self.amount,
+                    "idempotencyKey": settle_key,
+                    "reservationKey": self.reservation_key,
+                    "promptTokens": prompt_tokens,
+                    "completionTokens": completion_tokens,
+                    "modelId": self.model_id[:80],
+                    "note": self.note[:160],
+                },
+            )
+        except ApiError as err:
+            if err.code not in ("reservation_already_closed", "reservation_not_found"):
+                raise
+
+    def refund(self, session: Any, *, reason: str = "") -> None:
+        if self._closed or self.amount <= 0:
+            return
+        self._closed = True
+        _bind_rls_if_postgres(session, self.user.id)
+        refund_key = f"rfd-{self.reservation_key[4:]}"
+        note = f"{self.note}未完成自动退回" if not reason else f"{self.note}失败退回（{reason[:40]}）"
+        try:
+            _quota_service(self.settings).record_ledger_operation(
+                team_id=self.team_id,
+                user=self.user,
+                session=session,
+                data={
+                    "kind": "refund",
+                    "amount": self.amount,
+                    "idempotencyKey": refund_key,
+                    "reservationKey": self.reservation_key,
+                    "modelId": self.model_id[:80],
+                    "note": note[:160],
+                },
+            )
+        except ApiError as err:
+            if err.code not in ("reservation_already_closed", "reservation_not_found"):
+                raise
+
+
+def reserve_managed_credits(
+    session: Any,
+    settings: Any,
+    user: Any,
+    *,
+    service: Any,
+    action: str,
+    operation_key: str,
+    project_id: str | None = None,
+    detail_note: str = "",
+) -> ManagedCreditReservation | None:
+    """Atomically reserve flat action credits before calling upstream LLM for managed services."""
+    if not is_managed_service_row(service):
+        return None
+    flagship = is_flagship_managed_service(service)
+    cost, default_label = action_credit_cost(action, flagship=flagship)
+    if cost <= 0:
+        return None
+
+    team_id = resolve_billing_team_id(session, user, project_id=project_id)
+    res_key = _short_meter_key("res", action, operation_key)
+    note = f"{default_label}{f' · {detail_note}' if detail_note else ''}"[:160]
+    try:
+        _quota_service(settings).record_ledger_operation(
+            team_id=team_id,
+            user=user,
+            session=session,
+            data={
+                "kind": "reserve",
+                "amount": cost,
+                "idempotencyKey": res_key,
+                "modelId": str(getattr(service, "model", "") or "")[:80],
+                "note": note,
+            },
+        )
+    except ApiError as err:
+        if err.code == "insufficient_credits":
+            raise ApiError(
+                409,
+                "insufficient_credits",
+                f"赛队可用算力积分不足（本次“{default_label}”需 {cost} 积分），请使用充值激活码补充积分或联系管理员发放额度。",
+            ) from None
+        raise
+
+    return ManagedCreditReservation(
+        settings=settings,
+        team_id=team_id,
+        user=user,
+        reservation_key=res_key,
+        amount=cost,
+        model_id=str(getattr(service, "model", "") or ""),
+        note=note,
+    )
+
+
+def provision_user_managed_services(session: Any, settings: Any, user: Any, *, lock_user: Any) -> dict[str, Any]:
+    """Idempotently provision platform-managed compute services and initialize primary team wallet."""
+    _bind_rls_if_postgres(session, user.id)
+    lock_user(session, user)
+    existing = (
+        session.execute(
+            select(Service).where(Service.user_id == user.id, Service.deleted.is_(False))
+        )
+        .scalars()
+        .all()
+    )
+    existing_models = {row.model for row in existing}
+    current_count = len(existing)
+    created: list[Service] = []
+
+    for profile in MANAGED_SERVICE_PROFILES:
+        if profile["model"] in existing_models:
+            continue
+        if current_count >= 8:
+            break
+        row = Service(
+            id=new_id(),
+            user_id=user.id,
+            revision=1,
+            label=profile["label"],
+            provider=profile["provider"],
+            base_url=profile["base_url"],
+            model=profile["model"],
+            max_output_tokens=profile["max_output_tokens"],
+            capabilities=list(profile["capabilities"]),
+        )
+        encrypt(settings, row, MANAGED_SENTINEL_KEY)
+        session.add(row)
+        created.append(row)
+        current_count += 1
+
+    session.commit()
+
+    # Best-effort initialize primary team credit wallet so trial credits appear immediately.
+    wallet_view: dict[str, Any] | None = None
+    try:
+        team_id = resolve_billing_team_id(session, user, project_id=None)
+        wallet_view = _quota_service(settings).get_credits(team_id=team_id, user=user, session=session)
+    except ApiError:
+        wallet_view = None
+
+    all_rows = (
+        session.execute(
+            select(Service).where(Service.user_id == user.id, Service.deleted.is_(False))
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "provisioned": True,
+        "createdCount": len(created),
+        "managedPoolReady": managed_pool_ready(settings),
+        "services": [config_view(s) for s in all_rows],
+        "wallet": wallet_view.get("wallet") if isinstance(wallet_view, dict) else None,
+    }
+
+
+def _require_operator(settings: Any, user: Any) -> None:
+    if user.email not in settings.invited_emails:
+        raise ApiError(403, "operator_only", "仅平台管理员可管理算力充值码。")
+
+
+def _voucher_status(row: CreditRedeemCode, current_ts: Any) -> str:
+    if row.revoked_at is not None:
+        return "revoked"
+    if row.uses >= row.max_uses:
+        return "used_up"
+    expires_at = row.expires_at
+    if expires_at.tzinfo is None and current_ts.tzinfo is not None:
+        current_cmp = current_ts.replace(tzinfo=None)
+    else:
+        current_cmp = current_ts
+    if expires_at <= current_cmp:
+        return "expired"
+    return "active"
+
+
+def list_credit_vouchers(session: Any, settings: Any, user: Any) -> dict[str, Any]:
+    _require_operator(settings, user)
+    ts = now()
+    rows = (
+        session.execute(
+            select(CreditRedeemCode)
+            .order_by(CreditRedeemCode.created_at.desc(), CreditRedeemCode.id.desc())
+            .limit(50)
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "vouchers": [
+            {
+                "id": row.id,
+                "label": row.label,
+                "planTier": row.plan_tier,
+                "planLabel": PLAN_TIER_LABELS.get(row.plan_tier, "赛队冲奖季卡"),
+                "creditsAmount": int(row.credits_amount),
+                "maxUses": int(row.max_uses),
+                "uses": int(row.uses),
+                "status": _voucher_status(row, ts),
+                "createdAt": row.created_at.isoformat(),
+                "expiresAt": row.expires_at.isoformat(),
+                "revokedAt": row.revoked_at.isoformat() if row.revoked_at else None,
+            }
+            for row in rows
+        ]
+    }
+
+
+def create_credit_voucher(session: Any, settings: Any, user: Any, data: dict[str, Any]) -> dict[str, Any]:
+    _require_operator(settings, user)
+    label = text(data.get("label", "赛季算力充值码"), 80, 1).strip()
+    credits_amount = integer(data.get("creditsAmount"), 1, 1_000_000)
+    plan_tier = str(data.get("planTier") or "season_pass")
+    max_uses = integer(data.get("maxUses", 1), 1, 1000)
+    days = integer(data.get("days", 90), 1, 365)
+    issued = issue_redeem_code(
+        session,
+        settings,
+        label=label,
+        credits_amount=credits_amount,
+        plan_tier=plan_tier,
+        max_uses=max_uses,
+        days=days,
+        created_by=user.id,
+        commit=True,
+    )
+    return {
+        **issued,
+        "planLabel": PLAN_TIER_LABELS.get(plan_tier, "赛队冲奖季卡"),
+        "status": "active",
+    }
+
+
+def revoke_credit_voucher(session: Any, settings: Any, user: Any, voucher_id: str) -> dict[str, Any]:
+    _require_operator(settings, user)
+    uuid_string(voucher_id)
+    row = session.execute(select(CreditRedeemCode).where(CreditRedeemCode.id == voucher_id)).scalar_one_or_none()
+    if row is None:
+        raise ApiError(404, "not_found", "算力充值码不存在。")
+    if row.revoked_at is None:
+        row.revoked_at = now()
+        session.commit()
+    return {"id": row.id, "status": "revoked", "revokedAt": row.revoked_at.isoformat()}

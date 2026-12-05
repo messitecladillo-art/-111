@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties, type Dispatch, type SetStateAction } from 'react';
 import type { Service } from '@evix/shared';
 import type { Questionnaire } from '@/lib/questionnaire';
 import type { BrainPresetId, BrainStatus, CustomBrainOverride } from '@/lib/agent/brain-client';
@@ -11,8 +11,12 @@ import type { AtypicaFlowBlueprint } from '@/lib/silicon/live-flow';
 import type { DatasetHandoff } from '@/components/silicon/ResultsBoard';
 import type { PersonaAttribute } from '@/lib/silicon/persona';
 import type { RunSettings } from '@/lib/silicon/run';
+import { errorMessage, hostedRequest } from '@/components/hosted/api-client';
+import { useHostedSession } from '@/components/hosted/HostedSession';
+import { MODEL_SERVICES_UPDATED } from '@/lib/agent/model-routing';
 import { Icon } from './icons';
 import styles from './AgentShell.module.css';
+import mStyles from './AgentModelConfigModal.module.css';
 
 const AnatomyPrismMark = dynamic(
   () => import('@/components/figures/report-workstation/AnatomyPrismMark'),
@@ -44,23 +48,175 @@ export type AgentModelConfigModalProps = {
   setBrainKeyDraft: (key: string) => void;
   customBrain: CustomBrainOverride | null;
   setCustomBrain: (override: CustomBrainOverride | null) => void;
+  onOpenServices?: () => void;
   onClose: () => void;
 };
+
+type QuickWalletState = {
+  teamId: string;
+  teamName: string;
+  planLabel: string;
+  balanceCredits: number;
+  reservedCredits: number;
+};
+
+const CREDIT_SCHEDULE_ITEMS = [
+  { label: '本地统计检验与三线表绘图', cost: '0 积分', note: '永久免费' },
+  { label: '智能研究对话与方法追问', cost: '1–2 积分', note: '每轮' },
+  { label: '智能起草结构化调查问卷', cost: '5 积分', note: '每次' },
+  { label: '单章学术精修与摘要重铸', cost: '8 积分', note: '每节' },
+  { label: '硅基受访者预测试模拟', cost: '15 积分', note: '每轮' },
+  { label: '整稿并发锻造与红队审校', cost: '约 80 积分', note: '全稿封顶' },
+] as const;
+
+const CAPABILITY_ITEMS = [
+  {
+    title: '选题与问卷设计',
+    summary: '梳理研究背景、构建构念与题项映射矩阵，并核查地区田野调研参考资料。',
+  },
+  {
+    title: '深度实证分析',
+    summary: '自动核查样本质量、规避统计陷阱，检验人群差异并提炼核心实证发现。',
+  },
+  {
+    title: '学术图表与素材架',
+    summary: '生成学术三线表与高清统计配图，支持一键收存至素材架并规范插入正文。',
+  },
+  {
+    title: '文献核验与全稿锻造',
+    summary: '核对真实学术文献信息，按国赛规范生成严谨章节初稿并给出答辩建议。',
+  },
+] as const;
 
 export function AgentModelConfigModal({
   chatService,
   effectiveBrain,
-  brainStatus,
-  brainPresetDraft,
-  setBrainPresetDraft,
-  brainModelDraft,
-  setBrainModelDraft,
-  brainKeyDraft,
-  setBrainKeyDraft,
   customBrain,
   setCustomBrain,
+  onOpenServices,
   onClose,
 }: AgentModelConfigModalProps) {
+  const auth = useHostedSession();
+  const signedIn = Boolean(auth.session?.authenticated && auth.session.user?.id);
+  const [wallet, setWallet] = useState<QuickWalletState | null>(null);
+  const [walletLoading, setWalletLoading] = useState(false);
+  const [redeemCode, setRedeemCode] = useState('');
+  const [busyAction, setBusyAction] = useState<'redeem' | 'provision' | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+
+  const selectedTier: 'standard' | 'flagship' =
+    chatService?.model === 'evix-managed-flagship' || customBrain?.model === 'deepseek-reasoner'
+      ? 'flagship'
+      : 'standard';
+
+  const loadWallet = useCallback(async () => {
+    if (!signedIn) {
+      setWallet(null);
+      return;
+    }
+    setWalletLoading(true);
+    try {
+      const teamsRaw = (await hostedRequest('/api/teams')) as { teams?: Array<{ id?: string; name?: string; role?: string }> };
+      const teams = Array.isArray(teamsRaw?.teams) ? teamsRaw.teams.filter(t => t?.id) : [];
+      const primary = teams.find(t => t.role === 'owner' || t.role === 'editor') ?? teams[0];
+      if (!primary?.id) {
+        setWallet(null);
+        return;
+      }
+      const creditsRaw = (await hostedRequest(`/api/teams/${primary.id}/credits`)) as {
+        wallet?: { planLabel?: string; planTier?: string; balanceCredits?: number; reservedCredits?: number };
+        planLabel?: string;
+        planTier?: string;
+        balanceCredits?: number;
+        reservedCredits?: number;
+      };
+      const w = creditsRaw.wallet ?? creditsRaw;
+      const tierLabel =
+        w.planLabel || (w.planTier === 'season_pass' ? '国赛冲奖季卡' : '高校体验版');
+      setWallet({
+        teamId: primary.id,
+        teamName: primary.name || '当前研究团队',
+        planLabel: tierLabel,
+        balanceCredits: Number(w.balanceCredits ?? 0),
+        reservedCredits: Number(w.reservedCredits ?? 0),
+      });
+    } catch {
+      setWallet(null);
+    } finally {
+      setWalletLoading(false);
+    }
+  }, [signedIn]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadWallet();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadWallet]);
+
+  async function handleRedeem() {
+    const clean = redeemCode.trim();
+    if (!clean || !wallet) return;
+    setBusyAction('redeem');
+    setNotice(null);
+    try {
+      const res = (await auth.mutate(`/api/teams/${wallet.teamId}/credits/redeem`, {
+        code: clean,
+        idempotencyKey: crypto.randomUUID(),
+      })) as { wallet?: { balanceCredits?: number; reservedCredits?: number; planLabel?: string; planTier?: string }; redeemedCredits?: number };
+      const next = res.wallet;
+      setWallet(prev =>
+        prev && next
+          ? {
+              ...prev,
+              balanceCredits: Number(next.balanceCredits ?? prev.balanceCredits),
+              reservedCredits: Number(next.reservedCredits ?? prev.reservedCredits),
+              planLabel: next.planLabel || (next.planTier === 'season_pass' ? '国赛冲奖季卡' : prev.planLabel),
+            }
+          : prev,
+      );
+      setRedeemCode('');
+      setNotice({
+        tone: 'ok',
+        text: `充值码兑换成功${res.redeemedCredits ? `，已到账 +${res.redeemedCredits} 积分` : ''}。`,
+      });
+    } catch (err) {
+      setNotice({ tone: 'err', text: errorMessage(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSelectTier(tier: 'standard' | 'flagship') {
+    setNotice(null);
+    if (signedIn && !chatService) {
+      setBusyAction('provision');
+      try {
+        await auth.mutate('/api/services/managed-provision', {});
+        window.dispatchEvent(
+          new CustomEvent(MODEL_SERVICES_UPDATED, {
+            detail: { ownerId: auth.session?.user?.id, identityEpoch: auth.identityEpoch },
+          }),
+        );
+      } catch {
+        // Optional endpoint fallback.
+      } finally {
+        setBusyAction(null);
+      }
+    }
+    setCustomBrain(
+      tier === 'flagship'
+        ? { preset: 'deepseek', model: 'deepseek-reasoner' }
+        : null,
+    );
+    setNotice({
+      tone: 'ok',
+      text: tier === 'flagship' ? '已切换至国赛旗舰精修算力档位。' : '已切换至标准极速研究算力档位。',
+    });
+  }
+
+  const computeOnline = Boolean(chatService || effectiveBrain.available || signedIn);
+
   return (
     <div
       className={styles.brainModalBackdrop}
@@ -68,141 +224,181 @@ export function AgentModelConfigModal({
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       onKeyDown={event => { if (event.key === 'Escape') onClose(); }}
     >
-      <section className={styles.brainModal} role="dialog" aria-modal="true" aria-label="模型连接与助手设置">
+      <section className={styles.brainModal} role="dialog" aria-modal="true" aria-label="研究算力与积分中心">
         <header className={styles.brainModalHead}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <AnatomyPrismMark size={54} running={effectiveBrain.available} />
+            <AnatomyPrismMark size={48} running={computeOnline} />
             <div>
-              <h2>模型连接设置</h2>
+              <span className={styles.brainModalEyebrow}>PLATFORM MANAGED COMPUTE</span>
+              <h2>证见研究算力与积分中心</h2>
             </div>
           </div>
-          <button type="button" autoFocus className={styles.iconButton} aria-label="关闭设置" onClick={onClose}>
+          <button type="button" autoFocus className={styles.iconButton} aria-label="关闭算力与积分中心" onClick={onClose}>
             <Icon name="close" />
           </button>
         </header>
 
         <div className={styles.brainModalBody}>
-          <div className={styles.brainEngineBox}>
-            <div className={styles.brainEngineRow}>
+          <div className={mStyles.creditHero}>
+            <div className={mStyles.creditHeroTop}>
               <div>
-                <strong className={styles.brainEngineTitle}>
-                  {chatService
-                    ? `${chatService.label}（${chatService.model}）`
-                    : effectiveBrain.available
-                      ? `${effectiveBrain.provider} · ${effectiveBrain.model}`
-                      : '当前使用基础向导模式'}
-                </strong>
-                <p className={styles.brainEngineSub}>
-                  {chatService
-                    ? '已选定在线对话服务，支持全程研究协作与报告辅助。'
-                    : effectiveBrain.source === 'custom'
-                      ? '正在使用当前会话专属服务连接，关闭或刷新页面后自动失效。'
-                      : effectiveBrain.available
-                        ? '在线研究助手已就绪，可直接协助选题构思、数据分析、配图与成文撰写。'
-                        : '如需开启自然语言深度协作，可在下方填写当前会话连接信息，或登录后在“模型设置”中保存常用服务。'}
-                </p>
-              </div>
-              <span className={styles.brainEngineBadge} data-online={effectiveBrain.available ? 'true' : 'false'}>
-                {effectiveBrain.available ? '已连接' : '未连接'}
-              </span>
-            </div>
-
-            {!chatService && (
-              <div className={styles.brainByokForm}>
-                <div className={styles.brainByokFields}>
-                  <label>
-                    <span>服务商预设</span>
-                    <select value={brainPresetDraft} onChange={e => setBrainPresetDraft(e.target.value as BrainPresetId)}>
-                      <option value="deepseek">DeepSeek（deepseek-chat / deepseek-reasoner）</option>
-                      <option value="openai">OpenAI（gpt-4o-mini / gpt-4.1）</option>
-                      <option value="qwen">通义千问（qwen-plus / qwen-max）</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>指定模型名称（选填）</span>
-                    <input
-                      type="text"
-                      value={brainModelDraft}
-                      onChange={e => setBrainModelDraft(e.target.value)}
-                      placeholder={brainPresetDraft === 'openai' ? 'gpt-4o-mini' : brainPresetDraft === 'qwen' ? 'qwen-plus' : 'deepseek-chat'}
-                    />
-                  </label>
-                  <label>
-                    <span>当前会话访问凭证（仅本次有效，不保存至本地磁盘）</span>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={brainKeyDraft}
-                      onChange={e => setBrainKeyDraft(e.target.value)}
-                      placeholder={brainStatus?.available ? '留空则沿用已配置服务' : '输入服务商访问凭证'}
-                    />
-                  </label>
-                </div>
-                <div className={styles.brainByokActions}>
-                  {brainPresetDraft === 'deepseek' && (
+                <span className={mStyles.creditKicker}>
+                  {signedIn ? `${wallet?.teamName ?? '当前研究团队'} · ${wallet?.planLabel ?? '平台托管算力'}` : '免配密钥 · 平台统一算力池'}
+                </span>
+                <div className={mStyles.creditMetricRow}>
+                  {signedIn ? (
                     <>
-                      <button type="button" className={styles.chip} onClick={() => setBrainModelDraft('deepseek-chat')}>deepseek-chat</button>
-                      <button type="button" className={styles.chip} onClick={() => setBrainModelDraft('deepseek-reasoner')}>deepseek-reasoner（深度思考）</button>
+                      <strong className={mStyles.creditNumber}>
+                        {walletLoading ? '…' : wallet ? wallet.balanceCredits : 200}
+                      </strong>
+                      <span className={mStyles.creditUnit}>可用算力积分</span>
+                      {wallet && wallet.reservedCredits > 0 && (
+                        <span className={mStyles.creditReservedTag}>执行预扣 {wallet.reservedCredits}</span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <strong className={mStyles.creditNumber}>200</strong>
+                      <span className={mStyles.creditUnit}>高校新队免费体验积分</span>
                     </>
                   )}
-                  <span className={styles.spacer} />
-                  {customBrain && (
-                    <button
-                      type="button"
-                      className={styles.chip}
-                      onClick={() => { setCustomBrain(null); setBrainModelDraft(''); setBrainKeyDraft(''); }}
-                    >
-                      恢复默认设置
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={`${styles.chip} ${styles.chipPrimary}`}
-                    onClick={() => {
-                      const cleanModel = brainModelDraft.trim() || undefined;
-                      const cleanKey = brainKeyDraft.trim() || undefined;
-                      if (!cleanModel && !cleanKey) setCustomBrain(null);
-                      else setCustomBrain({ preset: brainPresetDraft, ...(cleanModel ? { model: cleanModel } : {}), ...(cleanKey ? { apiKey: cleanKey } : {}) });
-                      onClose();
-                    }}
-                  >
-                    应用至当前会话
-                  </button>
                 </div>
+                <p className={styles.brainEngineSub}>
+                  所有研究对话、问卷起草、硅基预测试与整稿精修均由平台统一算力池驱动，无需自备第三方服务密钥。
+                </p>
+              </div>
+              <div className={mStyles.creditBadgeCol}>
+                <span className={styles.brainEngineBadge} data-online={computeOnline ? 'true' : 'false'}>
+                  {computeOnline ? '算力就绪' : '待登录激活'}
+                </span>
+                <span className={mStyles.creditGuarantee}>中断或失败自动退回</span>
+              </div>
+            </div>
+
+            {signedIn ? (
+              <div className={mStyles.creditRedeemRow}>
+                <input
+                  type="text"
+                  aria-label="输入 12 位积分充值码"
+                  className={mStyles.creditRedeemInput}
+                  value={redeemCode}
+                  onChange={e => setRedeemCode(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleRedeem();
+                    }
+                  }}
+                  placeholder="输入 12 位充值码（如 EVIX-XXXX-XXXX-XXXX）"
+                  disabled={busyAction !== null || !wallet}
+                />
+                <button
+                  type="button"
+                  className={`${styles.chip} ${styles.chipPrimary}`}
+                  disabled={busyAction !== null || !redeemCode.trim() || !wallet}
+                  onClick={() => void handleRedeem()}
+                >
+                  {busyAction === 'redeem' ? '核销中…' : '立即兑换积分'}
+                </button>
+              </div>
+            ) : (
+              <div className={mStyles.creditGuestActions}>
+                <Link href="/login?next=/agent" className={`${styles.chip} ${styles.chipPrimary}`} onClick={onClose}>
+                  邮箱登录领取 200 体验积分 ↗
+                </Link>
+                <span className={mStyles.creditGuestHint}>支持高校 .edu.cn 邮箱免邀请码直接注册</span>
               </div>
             )}
+
+            {notice && (
+              <p className={mStyles.creditNotice} data-tone={notice.tone} role={notice.tone === 'err' ? 'alert' : 'status'}>
+                {notice.text}
+              </p>
+            )}
+          </div>
+
+          <div className={styles.brainToolsSection}>
+            <div className={styles.brainToolsHead}>
+              <strong>选择算力档位</strong>
+              <span className={mStyles.brainToolsHint}>按研究任务实时切换，无需配置任何接口参数</span>
+            </div>
+            <div className={mStyles.creditTierGrid}>
+              <button
+                type="button"
+                className={mStyles.creditTierCard}
+                data-selected={selectedTier === 'standard' ? 'true' : 'false'}
+                disabled={busyAction !== null}
+                onClick={() => void handleSelectTier('standard')}
+              >
+                <div className={mStyles.creditTierTop}>
+                  <strong>标准极速算力</strong>
+                  <span className={mStyles.creditTierCost}>1 积分 / 轮</span>
+                </div>
+                <p>响应迅速，适合选题探讨、问卷初稿、方法答疑与日常统计解读。</p>
+              </button>
+              <button
+                type="button"
+                className={mStyles.creditTierCard}
+                data-selected={selectedTier === 'flagship' ? 'true' : 'false'}
+                disabled={busyAction !== null}
+                onClick={() => void handleSelectTier('flagship')}
+              >
+                <div className={mStyles.creditTierTop}>
+                  <strong>国赛旗舰精修</strong>
+                  <span className={mStyles.creditTierCost}>2 积分 / 轮</span>
+                </div>
+                <p>深度逻辑推理与学术润色，适合摘要重铸、实证机理分析与整稿冲奖打磨。</p>
+              </button>
+            </div>
+          </div>
+
+          <div className={styles.brainToolsSection}>
+            <div className={styles.brainToolsHead}>
+              <strong>透明积分消耗标准</strong>
+              <span className={mStyles.brainToolsHint}>所有本地统计计算、图表重绘与格式导出永久 0 积分</span>
+            </div>
+            <div className={mStyles.creditScheduleGrid}>
+              {CREDIT_SCHEDULE_ITEMS.map(item => (
+                <div key={item.label} className={mStyles.creditScheduleItem}>
+                  <span className={mStyles.creditScheduleName}>{item.label}</span>
+                  <strong className={mStyles.creditScheduleCost}>
+                    {item.cost}
+                    <small>{item.note}</small>
+                  </strong>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className={styles.brainToolsSection}>
             <div className={styles.brainToolsHead}>
               <strong>研究助手核心能力</strong>
             </div>
-
             <div className={styles.brainToolGrid}>
-              {[
-                {
-                  title: '选题与问卷设计',
-                  summary: '梳理研究背景、构建概念与题项映射矩阵，并核查地区田野调研参考资料。',
-                },
-                {
-                  title: '深度数据分析',
-                  summary: '自动核查样本质量、规避统计陷阱，检验人群差异并提炼核心实证发现。',
-                },
-                {
-                  title: '图表与素材制作',
-                  summary: '生成学术三线表与高清统计配图，支持一键收存至素材架并规范插入报告。',
-                },
-                {
-                  title: '文献核验与报告撰写',
-                  summary: '核对真实学术文献信息，按章节规范生成严谨报告初稿并给出答辩审阅建议。',
-                },
-              ].map((cap, index) => (
+              {CAPABILITY_ITEMS.map((cap, index) => (
                 <div key={cap.title} className={styles.brainToolCard} style={{ '--stagger-i': index } as CSSProperties}>
                   <strong>{cap.title}</strong>
                   <p>{cap.summary}</p>
                 </div>
               ))}
             </div>
+          </div>
+
+          <div className={mStyles.creditModalFoot}>
+            <button
+              type="button"
+              className={styles.chip}
+              onClick={() => {
+                onClose();
+                if (onOpenServices) onOpenServices();
+                else window.location.assign('/services');
+              }}
+            >
+              前往完整账单与充值中心 →
+            </button>
+            <button type="button" className={`${styles.chip} ${styles.chipPrimary}`} onClick={onClose}>
+              完成
+            </button>
           </div>
         </div>
       </section>

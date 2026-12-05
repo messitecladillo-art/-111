@@ -866,7 +866,7 @@ export function AgentRailMenus({
           项目门户
         </button>
         <button type="button" role="menuitem" className={styles.menuItem} onClick={() => { go('services'); setRailMenu(null); }}>
-          模型服务
+          算力与积分
         </button>
         <button type="button" role="menuitem" className={styles.menuItem} onClick={openResearchOverview}>
           研究路线
@@ -1015,19 +1015,19 @@ export function AgentEmptyWorkbench({
           <h1 tabIndex={-1}>以对话为中枢，按需唤醒整座实证研究工坊</h1>
           <p className={styles.emptyLead}>
             {chatService
-              ? `已连接“${chatService.label}（${chatService.model}）”；当前完成度 ${percent(light.overall)}，随时协助选题、分析与成文。`
+              ? `平台统一托管算力已就绪；当前课题证据照度 ${percent(light.overall)}，随时协助选题推演、统计核查与学术成文。`
               : effectiveBrain.available
-                ? `对话模型“${effectiveBrain.provider} · ${effectiveBrain.model}”已就绪，随时协作推进研究。`
+                ? '证见智能研究算力在线，随时协作推进选题、分析与成文。'
                 : brainStatus === null
-                  ? `正在准备智能助手服务；当前完成度 ${percent(light.overall)}。`
-                  : `当前工作区完成度 ${percent(light.overall)}（基础向导模式）。`}
+                  ? `正在连接研究工作台；当前证据照度 ${percent(light.overall)}。`
+                  : `当前证据照度 ${percent(light.overall)}；本地统计与向导永久 0 积分，邮箱登录即赠 200 算力体验积分。`}
           </p>
         </div>
         <div className={styles.emptyHeaderActions}>
           {!effectiveBrain.available && (
             <button type="button" className={styles.brainSecondaryBtn} onClick={onOpenBrainModal}>
               <Icon name="bolt" />
-              <span>模型配置</span>
+              <span>算力与积分</span>
             </button>
           )}
           <button type="button" className={styles.brainSecondaryBtn} onClick={onOpenResearchOverview}>

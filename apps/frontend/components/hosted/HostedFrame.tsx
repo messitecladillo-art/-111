@@ -42,4 +42,4 @@ export default function HostedFrame({ title, subtitle, children, variant = 'app'
     </div>
   </div></ThemeProvider>;
 }
-export function LoginRequired({ children }: { children: ReactNode }) { const { session, loading, error } = useHostedSession(); if (loading) return <p className="hosted-empty" role="status">正在读取你的工作区…</p>; if (error && !session?.authenticated) return <p className="hosted-alert" role="alert">{error}</p>; if (!session?.authenticated) return <div className="hosted-empty"><h2>建立属于你的研究项目</h2><p>通过受邀邮箱登录后，项目、问卷版本与个人服务将在账号内保存。</p><Link className="hosted-primary" href="/login">使用邮箱登录</Link></div>; return children; }
+export function LoginRequired({ children }: { children: ReactNode }) { const { session, loading, error } = useHostedSession(); if (loading) return <p className="hosted-empty" role="status">正在读取你的工作区…</p>; if (error && !session?.authenticated) return <p className="hosted-alert" role="alert">{error}</p>; if (!session?.authenticated) return <div className="hosted-empty"><h2>建立属于你的研究项目</h2><p>通过高校邮箱或受邀邮箱登录后，项目、问卷版本与赛队算力积分将在账号内同步保存。</p><Link className="hosted-primary" href="/login">使用邮箱登录</Link></div>; return children; }

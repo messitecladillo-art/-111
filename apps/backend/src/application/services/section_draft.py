@@ -4,7 +4,11 @@ from sqlalchemy import func, select, text as sql_text
 from shared.errors import ApiError, ProviderFailure
 from shared.contracts import uuid_string
 from infrastructure.database.models import Operation, RateEvent, now
-from infrastructure.security import config_view, decrypt, keyed
+from infrastructure.security import keyed
+from application.services.managed_compute import (
+    reserve_managed_credits,
+    resolve_service_execution_target,
+)
 from multi_agent.agents.writing_agent.services import section_draft as domain
 
 # A section draft is longer and rarer than a conversation turn, and still billed to the user's own key.
@@ -56,10 +60,19 @@ class SectionDraftService:
         unknown = select(Operation.key).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key != op.key, Operation.response['status'].as_string() == 'outcome_unknown', Operation.response['inputFingerprint'].as_string() == domain.input_fingerprint(data)).exists()
         if session.scalar(select(unknown)):
             raise ApiError(409, 'outcome_unknown', '同样的拟稿有一次结果尚未明确，请先核对原回执。')
-        config, key = (config_view(service), decrypt(self.settings, service))
+        config, key, _ = resolve_service_execution_target(self.settings, service)
         message = domain.draft_prompt(data)
         if key in message or domain.contains_secret({name: data[name] for name in ('section', 'project', 'facts', 'findings', 'existing', 'outline') if name in data}, key):
             raise ApiError(422, 'sensitive_input', '资料包含服务密钥，请移除后重试。')
+        credit_res = reserve_managed_credits(
+            session,
+            self.settings,
+            user,
+            service=service,
+            action='section_draft',
+            operation_key=op.key,
+            detail_note=str(data.get('section', {}).get('title', '') or '')[:32],
+        )
         session.add(RateEvent(scope=scope))
         op.response = domain.draft_receipt(data, self.settings.provider_mode)
         session.commit()
@@ -90,5 +103,10 @@ class SectionDraftService:
                                 'droppedParagraphs': draft['droppedParagraphs'] if draft else 0,
                                 'errorCode': failure.code if failure else None, 'usage': usage, 'finishedAt': domain.iso(now())}
         session.commit()
+        if credit_res is not None:
+            if current.response.get('status') == 'ready':
+                credit_res.settle(session, usage=usage)
+            else:
+                credit_res.refund(session, reason=failure.code if failure else 'not_ready')
         check_session(session)
         return current.response

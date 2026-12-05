@@ -46,11 +46,35 @@ type BrainPostBody = {
 };
 
 function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoint: string; model: string; apiKey: string } | null {
+  const managedVllmUrl = (process.env.EVIX_MANAGED_VLLM_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  const managedVllmKey = (process.env.EVIX_MANAGED_VLLM_API_KEY ?? '').trim();
+  if (managedVllmUrl && managedVllmKey && managedVllmUrl.startsWith('https://')) {
+    return {
+      preset: 'deepseek',
+      provider: '证见智能算力',
+      endpoint: `${managedVllmUrl}/chat/completions`,
+      model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || 'evix-core-14b',
+      apiKey: managedVllmKey,
+    };
+  }
+  const managedFbKey = (process.env.EVIX_MANAGED_FALLBACK_API_KEY ?? '').trim();
+  const managedFbProvider = (process.env.EVIX_MANAGED_FALLBACK_PROVIDER ?? 'deepseek').trim().toLowerCase();
+  if (managedFbKey) {
+    const preset: BrainPresetId = managedFbProvider === 'openai' ? 'openai' : managedFbProvider === 'qwen' ? 'qwen' : 'deepseek';
+    const customBase = (process.env.EVIX_MANAGED_FALLBACK_BASE_URL ?? '').trim().replace(/\/+$/, '');
+    return {
+      preset,
+      provider: '证见智能算力',
+      endpoint: customBase && customBase.startsWith('https://') ? `${customBase}/chat/completions` : PRESETS[preset].endpoint,
+      model: (process.env.EVIX_MANAGED_FALLBACK_MODEL ?? process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS[preset].defaultModel,
+      apiKey: managedFbKey,
+    };
+  }
   const deepseekKey = (process.env.DEEPSEEK_API_KEY ?? '').trim();
   if (deepseekKey) {
     return {
       preset: 'deepseek',
-      provider: PRESETS.deepseek.label,
+      provider: '证见智能算力',
       endpoint: PRESETS.deepseek.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.deepseek.defaultModel,
       apiKey: deepseekKey,
@@ -60,7 +84,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
   if (openAiKey) {
     return {
       preset: 'openai',
-      provider: PRESETS.openai.label,
+      provider: '证见智能算力',
       endpoint: PRESETS.openai.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.openai.defaultModel,
       apiKey: openAiKey,
@@ -70,7 +94,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
   if (qwenKey) {
     return {
       preset: 'qwen',
-      provider: PRESETS.qwen.label,
+      provider: '证见智能算力',
       endpoint: PRESETS.qwen.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.qwen.defaultModel,
       apiKey: qwenKey,

@@ -25,7 +25,24 @@ def register_routes(app, *, settings, db, auth, lock_user, operation, settings_i
 
     @app.get('/api/services/managed-status')
     def managed_status(user=Depends(auth)):
-        return service.managed_status()
+        return service.managed_status(user=user)
+
+    @app.post('/api/services/managed-provision')
+    def provision_managed(user=Depends(auth), session=Depends(db)):
+        return service.provision_managed(user=user, session=session)
+
+    @app.get('/api/services/credit-vouchers')
+    def list_credit_vouchers(user=Depends(auth), session=Depends(db)):
+        return service.list_vouchers(user=user, session=session)
+
+    @app.post('/api/services/credit-vouchers', status_code=201)
+    async def create_credit_voucher(request: Request, user=Depends(auth), session=Depends(db)):
+        data = await body(request, ('label', 'creditsAmount'), ('planTier', 'maxUses', 'days'), limit=2048)
+        return service.create_voucher(user=user, session=session, data=data)
+
+    @app.post('/api/services/credit-vouchers/{voucher_id}/revoke')
+    def revoke_credit_voucher(voucher_id: str, user=Depends(auth), session=Depends(db)):
+        return service.revoke_voucher(user=user, session=session, voucher_id=voucher_id)
 
     @app.post('/api/services', status_code=201)
     async def create_service(request: Request, user=Depends(auth), session=Depends(db)):

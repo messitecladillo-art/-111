@@ -40,8 +40,44 @@ function renderMenuItem(
         onClose();
       }}
     >
-      {label}
+      <span className={styles.menuItemLabel}>{label}</span>
       {extra.note && <small>{extra.note}</small>}
+    </button>
+  );
+}
+
+function renderModeCard(
+  key: string,
+  title: string,
+  desc: string,
+  badge: string,
+  checked: boolean,
+  onClick: () => void,
+  onClose: () => void,
+) {
+  return (
+    <button
+      key={key}
+      type="button"
+      role="menuitemradio"
+      aria-checked={checked}
+      className={styles.menuCardItem}
+      data-selected={checked ? 'true' : 'false'}
+      onClick={() => {
+        onClick();
+        onClose();
+      }}
+    >
+      <span className={styles.menuCardBody}>
+        <span className={styles.menuCardTop}>
+          <strong className={styles.menuCardTitle}>{title}</strong>
+          <span className={styles.menuCardCost}>{badge}</span>
+        </span>
+        <span className={styles.menuCardDesc}>{desc}</span>
+      </span>
+      <span className={styles.menuCardCheck} aria-hidden="true">
+        {checked ? '✓' : ''}
+      </span>
     </button>
   );
 }
@@ -115,21 +151,28 @@ export function ProjectPopupMenu({
       aria-describedby={account !== 'ready' ? 'agent-project-note' : undefined}
       style={{ left: 10 }}
     >
+      <div className={styles.menuHead}>
+        <span>归属研究项目</span>
+        <span className={styles.menuStatusPill} data-online={account === 'ready' ? 'true' : 'false'}>
+          {account === 'ready' ? '云端同步' : '本地模式'}
+        </span>
+      </div>
       {account !== 'ready' ? (
         <>
           <p id="agent-project-note" className={styles.menuNote} aria-hidden="true">
-            登录后可将对话归入云端项目，研究提案也会保存在项目内。
+            邮箱登录后自动同步课题、问卷与报告版本，并立赠 200 算力体验积分。
           </p>
-          <Link role="menuitem" className={styles.menuItem} href="/login">
-            邮箱登录 ↗
-          </Link>
+          <div className={styles.menuDivider} role="separator" />
+          <div className={styles.menuFooter}>
+            <Link role="menuitem" className={styles.menuFooterAction} href="/login?next=/agent" onClick={onClose}>
+              <span>邮箱登录领取 200 积分</span>
+              <span aria-hidden="true">↗</span>
+            </Link>
+          </div>
         </>
       ) : (
         <>
-          <div role="group" aria-label="归入项目">
-            <p className={styles.menuLabel} aria-hidden="true">
-              归入项目
-            </p>
+          <div role="group" aria-label="归入项目" className={styles.menuGroup}>
             {renderMenuItem('none', '不归入项目', () => onProject(null), onClose, {
               checked: !projectId,
               note: '本地草稿',
@@ -139,11 +182,15 @@ export function ProjectPopupMenu({
                 checked: p.id === projectId,
               }),
             )}
-            {!projects.length && <p className={styles.menuNote}>还没有项目。</p>}
+            {!projects.length && <p className={styles.menuNote}>还没有云端项目，可先新建一个研究项目。</p>}
           </div>
-          <Link role="menuitem" className={styles.menuItem} href="/projects">
-            新建或管理项目 ↗
-          </Link>
+          <div className={styles.menuDivider} role="separator" />
+          <div className={styles.menuFooter}>
+            <Link role="menuitem" className={styles.menuFooterAction} href="/projects" onClick={onClose}>
+              <span>新建或管理研究项目</span>
+              <span aria-hidden="true">↗</span>
+            </Link>
+          </div>
         </>
       )}
     </div>
@@ -207,14 +254,27 @@ export function AttachPopupMenu({
       aria-label="在右侧打开对应模块添加文件或数据"
       style={{ left: 0 }}
     >
-      <p className={styles.menuLabel} aria-hidden="true">
-        在右侧打开对应模块添加
-      </p>
-      {renderMenuItem('analysis', '导入调查数据', () => onOpen('analysis'), onClose, { note: '数据分析' })}
-      {renderMenuItem('design', '导入或编辑问卷', () => onOpen('design'), onClose, { note: '问卷设计' })}
-      {renderMenuItem('preflight', '检查要提交的文件', () => onOpen('preflight'), onClose, { note: '提交前体检' })}
+      <div className={styles.menuHead}>
+        <span>导入研究素材与数据</span>
+        <span className={styles.menuStatusPill} data-online="true">0 积分</span>
+      </div>
+      <div className={styles.menuGroup}>
+        {renderMenuItem('analysis', '导入调查数据表格', () => onOpen('analysis'), onClose, { note: '数据分析' })}
+        {renderMenuItem('design', '导入或编排调查问卷', () => onOpen('design'), onClose, { note: '问卷设计' })}
+        {renderMenuItem('preflight', '检查待提交参赛文件', () => onOpen('preflight'), onClose, { note: '提交体检' })}
+      </div>
     </div>
   );
+}
+
+function formatServiceTierTitle(label: string): string {
+  return label.replace(/\s*·\s*v\d+$/iu, '').trim();
+}
+
+function formatServiceTierNote(label: string, detail?: string): string {
+  if (/旗舰|精修/u.test(label) || /flagship/iu.test(detail ?? '')) return '2 积分/轮';
+  if (/标准|极速|托管/u.test(label) || /standard/iu.test(detail ?? '')) return '1 积分/轮';
+  return '专属节点';
 }
 
 export function ModelPopupMenu({
@@ -240,94 +300,99 @@ export function ModelPopupMenu({
   onOpen: (room: RoomId) => void;
   onClose: () => void;
 }) {
+  const computeReady = Boolean(chatLabel || brainInfo?.available || services.length > 0);
+
   return (
     <div
-      className={styles.menu}
+      className={`${styles.menu} ${styles.modelMenu}`}
       data-place="above"
       role="menu"
-      aria-label="对话与连接服务"
+      aria-label="对话模式与研究算力"
       aria-describedby="agent-model-note"
       style={{ right: 0 }}
     >
-      <p id="agent-model-note" className={styles.menuLabel} aria-hidden="true">
-        对话与服务连接
-      </p>
-      {account !== 'ready' ? (
+      <div className={styles.menuHead}>
+        <span id="agent-model-note">研究对话模式</span>
+        <span className={styles.menuStatusPill} data-online={computeReady ? 'true' : 'false'}>
+          {computeReady ? '平台算力就绪' : '免积分向导'}
+        </span>
+      </div>
+
+      <div role="group" aria-label="选择对话方式" className={styles.menuCardGroup}>
+        {renderModeCard(
+          'model',
+          '智能研究协作',
+          computeReady
+            ? '由平台统一算力驱动，理解课题、核查统计并联动右侧模块'
+            : '登录领取 200 体验积分即可启用，免配置第三方密钥',
+          '1 积分/轮',
+          mode === 'model',
+          () => onMode('model'),
+          onClose,
+        )}
+        {renderModeCard(
+          'command',
+          '内置快捷指令',
+          '按本地研究向导与 / 指令即时响应，不消耗赛队积分',
+          '0 积分',
+          mode === 'command',
+          () => onMode('command'),
+          onClose,
+        )}
+      </div>
+
+      {account === 'ready' && mode === 'model' && services.length > 0 && (
         <>
-          <div role="group" aria-label="对话方式">
+          <div className={styles.menuDivider} role="separator" />
+          <div role="group" aria-label="算力档位选择" className={styles.menuGroup}>
             <p className={styles.menuLabel} aria-hidden="true">
-              对话方式
+              算力档位
             </p>
-            {renderMenuItem('command', '快捷指令', () => onMode('command'), onClose, {
-              checked: mode === 'command',
-              note: '按内置向导与 / 指令响应',
-            })}
-            {renderMenuItem('model', '智能对话', () => onMode('model'), onClose, {
-              checked: mode === 'model',
-              note: brainInfo?.available ? `${brainInfo.provider} · ${brainInfo.model}` : '可连接在线服务',
-            })}
-          </div>
-          {brainInfo && (
-            <p className={styles.menuNote} aria-hidden="true">
-              {brainInfo.available
-                ? `已连接 ${brainInfo.provider}（${brainInfo.model}），可直接协助研究与写作。`
-                : '支持连接 DeepSeek、OpenAI 或通义千问在线服务。'}
-            </p>
-          )}
-          {brainInfo?.onConfigureBrain &&
-            renderMenuItem(
-              'session-service',
-              brainInfo.source === 'custom' ? '调整或断开当前连接…' : '连接在线对话服务…',
-              () => {
-                brainInfo.onConfigureBrain?.();
-              },
-              onClose,
-            )}
-          <Link role="menuitem" className={styles.menuItem} href="/login">
-            登录托管工作区 ↗
-          </Link>
-          {renderMenuItem('manage', '查看全站服务分工 →', () => onOpen('services'), onClose)}
-        </>
-      ) : (
-        <>
-          <div role="group" aria-label="对话方式">
-            <p className={styles.menuLabel} aria-hidden="true">
-              对话方式
-            </p>
-            {renderMenuItem('command', '快捷指令', () => onMode('command'), onClose, {
-              checked: mode === 'command',
-              note: '按内置向导响应',
-            })}
-            {renderMenuItem('model', '智能对话', () => onMode('model'), onClose, {
-              checked: mode === 'model',
-              note: chatLabel ? '先确认再发送' : brainInfo?.available ? `${brainInfo.provider} 已连接` : '需接入在线服务',
-            })}
-          </div>
-          <div role="group" aria-label="当前对话服务">
             {services.map((s) =>
-              renderMenuItem(s.id, s.label, () => onService(s.id), onClose, {
+              renderMenuItem(s.id, formatServiceTierTitle(s.label), () => onService(s.id), onClose, {
                 checked: s.id === serviceId,
-                note: s.detail,
+                note: formatServiceTierNote(s.label, s.detail),
               }),
             )}
-            {!services.length && (
-              <p className={styles.menuNote}>
-                尚未添加云端对话服务，可在“服务连接设置”中启用当前会话服务。
-              </p>
-            )}
           </div>
-          {brainInfo?.onConfigureBrain &&
-            renderMenuItem(
-              'session-service',
-              brainInfo.source === 'custom' ? '调整或断开当前连接…' : '连接当前会话服务…',
-              () => {
-                brainInfo.onConfigureBrain?.();
-              },
-              onClose,
-            )}
-          {renderMenuItem('manage', '服务设置与任务分工 →', () => onOpen('services'), onClose)}
         </>
       )}
+
+      <div className={styles.menuDivider} role="separator" />
+      <div className={styles.menuFooter}>
+        {brainInfo?.onConfigureBrain && (
+          <button
+            type="button"
+            role="menuitem"
+            className={styles.menuFooterAction}
+            onClick={() => {
+              brainInfo.onConfigureBrain?.();
+              onClose();
+            }}
+          >
+            <span>算力积分与充值兑换</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        )}
+        {account !== 'ready' && (
+          <Link role="menuitem" className={styles.menuFooterAction} href="/login?next=/agent" onClick={onClose}>
+            <span>邮箱登录领 200 体验积分</span>
+            <span aria-hidden="true">↗</span>
+          </Link>
+        )}
+        <button
+          type="button"
+          role="menuitem"
+          className={styles.menuFooterAction}
+          onClick={() => {
+            onOpen('services');
+            onClose();
+          }}
+        >
+          <span>查看赛队账单与额度明细</span>
+          <span aria-hidden="true">→</span>
+        </button>
+      </div>
     </div>
   );
 }

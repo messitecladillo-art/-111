@@ -25,7 +25,7 @@ export const NAV_ITEMS: Array<{ id: Section; title: string; description: string;
   { id: "lifecycle", title: "生命周期作战室", description: "查看各研究阶段进度与质量门禁状态。", icon: "route", group: "项目管理" },
   { id: "rules", title: "规则与门禁", description: "对齐届次、组别、赛区、赛道与阶段。", icon: "shield", group: "质量保障" },
   { id: "preflight", title: "提交前体检", description: "检查身份与编辑残留，定位文件部件并下载记录。", icon: "shield", group: "质量保障" },
-  { id: "services", title: "我的模型服务", description: "配置个人服务密钥，为各研究环节分配服务。", icon: "spark", group: "服务与设置" },
+  { id: "services", title: "算力与积分", description: "查看赛队可用积分、核销充值激活码与消费账单明细。", icon: "spark", group: "服务与设置" },
 ];
 export const NAV_GROUPS = [...new Set(NAV_ITEMS.map(item => item.group))];
 

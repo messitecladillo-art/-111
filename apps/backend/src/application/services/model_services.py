@@ -7,6 +7,15 @@ from multi_agent.neural_model_presets import (
 from shared.contracts import uuid_string, integer, text
 from infrastructure.database.models import Service, new_id
 from infrastructure.security import config_view, encrypt, decrypt
+from application.services.managed_compute import (
+    CREDIT_SCHEDULE,
+    create_credit_voucher,
+    is_managed_service_row,
+    list_credit_vouchers,
+    managed_pool_ready,
+    provision_user_managed_services,
+    revoke_credit_voucher,
+)
 
 class ModelConfigurationService:
 
@@ -48,7 +57,7 @@ class ModelConfigurationService:
     def hybrid_plan(self):
         return {"plan": hybrid_role_binding_plan()}
 
-    def managed_status(self):
+    def managed_status(self, *, user=None):
         presets = list_neural_model_presets(None, verified_only=True)
         vllm_url = str(self.settings.managed_vllm_base_url or "").strip()
         vllm_has_key = bool(self.settings.managed_vllm_api_key)
@@ -56,6 +65,7 @@ class ModelConfigurationService:
         fb_provider = str(self.settings.managed_fallback_provider or "").strip()
         fb_has_key = bool(self.settings.managed_fallback_api_key)
         fb_ready = bool(fb_provider and (fb_has_key or (self.settings.provider_mode == "fixture" and fb_provider != "")))
+        pool_ready = managed_pool_ready(self.settings)
 
         if vllm_ready and fb_ready:
             active_mode = "dual_active"
@@ -63,9 +73,9 @@ class ModelConfigurationService:
         elif vllm_ready:
             active_mode = "managed_vllm"
             mode_label = "平台单卡多适配器专精微调网关已就绪"
-        elif fb_ready:
+        elif fb_ready or pool_ready:
             active_mode = "cloud_fallback"
-            mode_label = "平台云端备用推理通道已就绪"
+            mode_label = "平台统一托管算力池已就绪，免配密钥即开即用"
         else:
             active_mode = "user_service_only"
             mode_label = "当前采用个人或赛队自配模型服务模式"
@@ -82,6 +92,7 @@ class ModelConfigurationService:
             for p in presets
             if p.get("serviceCapabilities")
         ]
+        is_operator = bool(user is not None and getattr(user, "email", "") in self.settings.invited_emails)
         return {
             "schema": "ManagedComputeStatus/v1",
             "managedVllmConfigured": vllm_ready,
@@ -92,6 +103,9 @@ class ModelConfigurationService:
             "fallbackConfigured": fb_ready,
             "fallbackProvider": fb_provider,
             "dualActiveReady": vllm_ready and fb_ready,
+            "managedPoolReady": pool_ready,
+            "isOperator": is_operator,
+            "creditSchedule": list(CREDIT_SCHEDULE),
             "activeMode": active_mode,
             "modeLabel": mode_label,
             "defaultTrialCredits": int(self.settings.default_team_trial_credits),
@@ -99,6 +113,18 @@ class ModelConfigurationService:
             "presets": preset_ids,
             "presetSummaries": preset_summaries,
         }
+
+    def provision_managed(self, *, user, session):
+        return provision_user_managed_services(session, self.settings, user, lock_user=self.lock_user)
+
+    def list_vouchers(self, *, user, session):
+        return list_credit_vouchers(session, self.settings, user)
+
+    def create_voucher(self, *, user, session, data):
+        return create_credit_voucher(session, self.settings, user, data)
+
+    def revoke_voucher(self, *, user, session, voucher_id: str):
+        return revoke_credit_voucher(session, self.settings, user, voucher_id)
 
     def services(self, *, user, session):
         return {'services': [config_view(s) for s in session.execute(select(Service).where(Service.user_id == user.id, Service.deleted.is_(False))).scalars()]}
@@ -125,6 +151,8 @@ class ModelConfigurationService:
         if repeated:
             return op.response
         s = self.owned_service(session, user, service_id, lock=True)
+        if is_managed_service_row(s):
+            raise ApiError(403, 'managed_service_readonly', '平台统一托管算力由系统维护，无需手动修改。')
         if integer(data['expectedRevision'], 1) != s.revision:
             raise ApiError(409, 'revision_conflict', '配置已变化，请刷新。')
         if s.revision >= 2147483647:
@@ -147,6 +175,8 @@ class ModelConfigurationService:
         if repeated:
             return None
         s = self.owned_service(session, user, service_id, lock=True)
+        if is_managed_service_row(s):
+            raise ApiError(403, 'managed_service_readonly', '平台统一托管算力由系统维护，无需手动修改。')
         if integer(data['expectedRevision'], 1) != s.revision:
             raise ApiError(409, 'revision_conflict', '配置已变化，请刷新。')
         s.deleted, s.ciphertext, s.iv = (True, b'', b'')

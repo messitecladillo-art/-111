@@ -185,7 +185,7 @@ export default function LoginClient() {
       <div className="hosted-login-intro">
         <span className="hosted-kicker">证见 EVI-X</span>
         <h2>让研究有据可循。</h2>
-        <p>登录证见 EVI-X 账号后管理团队项目、保存问卷与报告版本，并接入个人模型服务。</p>
+        <p>登录证见 EVI-X 账号后管理团队项目、保存问卷与报告版本，并按积分直接调用平台统一算力。</p>
         <div className="hosted-steps" ref={steps}>
           <i className="hosted-step-marker" data-motion-marker aria-hidden="true" hidden />
           <span data-motion-id="email" data-active={!challenge} aria-current={!challenge ? 'step' : undefined}>

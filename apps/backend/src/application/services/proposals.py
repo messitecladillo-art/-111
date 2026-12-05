@@ -4,7 +4,11 @@ from sqlalchemy import select, func, text as sql_text, update
 from shared.errors import ApiError
 from shared.contracts import uuid_string, text, integer, canonical
 from infrastructure.database.models import Proposal, now, new_id
-from infrastructure.security import keyed, config_view, decrypt
+from infrastructure.security import keyed
+from application.services.managed_compute import (
+    reserve_managed_credits,
+    resolve_service_execution_target,
+)
 from shared.errors import ProviderFailure
 from multi_agent.agents.survey_agent.services.proposals import parse_proposal
 from application.presenters import proposal_view
@@ -49,9 +53,19 @@ class ProposalService:
             raise ApiError(429, 'call_active', '已有生成请求正在处理。')
         if session.scalar(select(func.count()).select_from(Proposal).where(Proposal.user_id == user.id, Proposal.created_at > now() - timedelta(hours=1))) >= 12:
             raise ApiError(429, 'call_rate_limit', '每小时最多12次生成请求。')
-        config, key = (config_view(s), decrypt(self.settings, s))
+        config, key, _ = resolve_service_execution_target(self.settings, s)
         if key in brief:
             raise ApiError(422, 'sensitive_input', '研究需求不能包含服务密钥。')
+        credit_res = reserve_managed_credits(
+            session,
+            self.settings,
+            user,
+            service=s,
+            action='questionnaire_proposal',
+            operation_key=key_id,
+            project_id=p.id,
+            detail_note=brief.splitlines()[0][:32],
+        )
         reserved = Proposal(id=new_id(), user_id=user.id, project_id=p.id, service_id=s.id, service_revision=s.revision, input_revision=p.questionnaire_revision, idempotency_key=key_id, payload_hash=digest, status='running', dispatched_at=now())
         session.add(reserved)
         session.commit()
@@ -77,6 +91,11 @@ class ProposalService:
             result.error_code = failure.code if failure else None
             result.design, result.finished_at = (design, now())
         session.commit()
+        if credit_res is not None:
+            if result.status == 'ready':
+                credit_res.settle(session)
+            else:
+                credit_res.refund(session, reason=failure.code if failure else 'not_ready')
         session.execute(sql_text("SELECT set_config('evix.user_id', :user_id, true)"), {'user_id': user.id})
         check_session(session)
         self.owned_project(session, user, project_id)

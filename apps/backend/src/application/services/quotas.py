@@ -338,7 +338,12 @@ class TeamQuotaService:
         voucher = session.execute(
             select(CreditRedeemCode).where(CreditRedeemCode.code_hash == digest)
         ).scalar_one_or_none()
-        if voucher is None or voucher.revoked_at is not None or voucher.expires_at <= ts or voucher.uses >= voucher.max_uses:
+        voucher_exp = (
+            voucher.expires_at.replace(tzinfo=timezone.utc)
+            if voucher is not None and voucher.expires_at.tzinfo is None
+            else (voucher.expires_at if voucher is not None else None)
+        )
+        if voucher is None or voucher.revoked_at is not None or voucher_exp is None or voucher_exp <= ts or voucher.uses >= voucher.max_uses:
             raise ApiError(404, "redeem_code_unavailable", "激活码无效、已过期或已达兑换上限。")
 
         # Prevent the same team from redeeming a multi-use campus batch voucher more than once
@@ -353,12 +358,13 @@ class TeamQuotaService:
         if already_redeemed is not None:
             raise ApiError(409, "redeem_code_already_used", "当前赛队已兑换过该批次激活码，请勿重复核销。")
 
+        ts_cmp = ts.replace(tzinfo=None) if voucher.expires_at.tzinfo is None else ts
         claimed_id = session.execute(
             update(CreditRedeemCode)
             .where(
                 CreditRedeemCode.id == voucher.id,
                 CreditRedeemCode.revoked_at.is_(None),
-                CreditRedeemCode.expires_at > ts,
+                CreditRedeemCode.expires_at > ts_cmp,
                 CreditRedeemCode.uses < CreditRedeemCode.max_uses,
             )
             .values(uses=CreditRedeemCode.uses + 1)
@@ -453,7 +459,7 @@ class TeamQuotaService:
                 raise ApiError(
                     409,
                     "insufficient_credits",
-                    "赛队可用算力额度不足，请兑换赛季激活码或配置自有服务密钥。",
+                    "赛队可用算力额度不足，请兑换赛季充值码或联系管理员补充积分。",
                 )
             wallet.balance_credits = int(wallet.balance_credits) - amount
             wallet.reserved_credits = int(wallet.reserved_credits) + amount

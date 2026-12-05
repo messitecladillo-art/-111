@@ -1,0 +1,274 @@
+.creditHero {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--c-accent) 24%, var(--c-line));
+  background: linear-gradient(155deg, var(--c-accent-soft), var(--c-side) 58%);
+}
+
+.creditHeroTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.creditKicker {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-accent);
+}
+
+.creditMetricRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.creditNumber {
+  font-size: 32px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-fg);
+}
+
+.creditUnit {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c-dim);
+}
+
+.creditReservedTag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--c-gold-soft);
+  color: var(--c-gold);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.creditBadgeCol {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+  flex: none;
+}
+
+.creditGuarantee {
+  font-size: 11px;
+  color: var(--c-dim);
+  white-space: nowrap;
+}
+
+.creditRedeemRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--c-line-strong);
+}
+
+.creditRedeemInput {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-line-strong);
+  background: var(--c-raise);
+  color: var(--c-fg);
+  font-family: var(--c-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+}
+
+.creditRedeemInput:focus {
+  outline: none;
+  border-color: var(--c-accent);
+  box-shadow: 0 0 0 3px var(--c-accent-soft);
+}
+
+.creditGuestActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--c-line-strong);
+}
+
+.creditGuestActions a {
+  text-decoration: none;
+}
+
+.creditGuestHint {
+  font-size: 12px;
+  color: var(--c-dim);
+}
+
+.creditNotice {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+.creditNotice[data-tone="err"] {
+  background: color-mix(in srgb, var(--c-err) 12%, transparent);
+  color: var(--c-err);
+}
+
+.brainToolsHint {
+  font-size: 11.5px;
+  color: var(--c-dim);
+}
+
+.creditTierGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.creditTierCard {
+  display: grid;
+  gap: 6px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--c-line);
+  background: var(--c-side);
+  color: var(--c-fg);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive), transform var(--motion-fast) var(--ease-apple-spring);
+}
+
+.creditTierCard:hover {
+  border-color: var(--c-line-strong);
+  transform: translate3d(0, -1px, 0);
+}
+
+.creditTierCard[data-selected="true"] {
+  border-color: var(--c-accent);
+  background: var(--c-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-accent) 30%, transparent);
+}
+
+.creditTierTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.creditTierTop strong {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.creditTierCost {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--c-raise);
+  border: 1px solid var(--c-line);
+  color: var(--c-accent);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.creditTierCard p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--c-dim);
+}
+
+.creditScheduleGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.creditScheduleItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--c-line);
+  background: var(--c-side);
+}
+
+.creditScheduleName {
+  font-size: 12px;
+  color: var(--c-fg);
+}
+
+.creditScheduleCost {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-accent);
+  white-space: nowrap;
+}
+
+.creditScheduleCost small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--c-dim);
+}
+
+.creditModalFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--c-line);
+}
+
+@media (max-width: 900px) {
+  .creditTierGrid,
+  .creditScheduleGrid {
+    grid-template-columns: 1fr;
+  }
+  .creditHeroTop {
+    flex-direction: column;
+  }
+  .creditBadgeCol {
+    justify-items: start;
+  }
+  .creditRedeemRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .creditTierCard {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .creditHero,
+  .creditTierCard,
+  .creditScheduleItem,
+  .creditRedeemInput {
+    border-color: CanvasText;
+  }
+}

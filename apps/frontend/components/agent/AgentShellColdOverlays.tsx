@@ -29,6 +29,7 @@ export type AgentColdBrainModalProps = {
   brainStatus: BrainStatus | null;
   customBrain: CustomBrainOverride | null;
   setCustomBrain: (next: CustomBrainOverride | null) => void;
+  onOpenServices?: () => void;
   onClose: () => void;
 };
 
@@ -38,6 +39,7 @@ export function AgentColdBrainModal({
   brainStatus,
   customBrain,
   setCustomBrain,
+  onOpenServices,
   onClose,
 }: AgentColdBrainModalProps) {
   const [brainPresetDraft, setBrainPresetDraft] = useState<BrainPresetId>('deepseek');
@@ -57,6 +59,7 @@ export function AgentColdBrainModal({
       setBrainKeyDraft={setBrainKeyDraft}
       customBrain={customBrain}
       setCustomBrain={setCustomBrain}
+      onOpenServices={onOpenServices}
       onClose={onClose}
     />
   );

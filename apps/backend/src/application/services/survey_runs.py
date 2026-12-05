@@ -6,7 +6,11 @@ from sqlalchemy.orm import Session as DBSession
 from shared.errors import ApiError
 from shared.contracts import uuid_string, integer, canonical, object_fields
 from infrastructure.database.models import SiliconRun, now, new_id
-from infrastructure.security import keyed, config_view, decrypt
+from infrastructure.security import keyed
+from application.services.managed_compute import (
+    reserve_managed_credits,
+    resolve_service_execution_target,
+)
 from shared.errors import ProviderFailure
 from multi_agent.agents.survey_agent.services import interview_pretest, silicon
 from application.presenters import silicon_view
@@ -92,7 +96,7 @@ class SurveyRunService:
             response.update(status='outcome_unknown', answers=[], error='provider_failure')
         return (response, calls)
 
-    async def silicon_worker(self, *, run_id, user_id, plan, services):
+    async def silicon_worker(self, *, run_id, user_id, plan, services, credit_res=None):
         stop, dead, lock = (asyncio.Event(), {}, asyncio.Semaphore(self.settings.silicon_concurrency))
         per_unit = len(plan['design']['questions']) if plan['memory'] == 'independent' else 1
 
@@ -120,6 +124,8 @@ class SurveyRunService:
                 with DBSession(self.engine, expire_on_commit=False) as session:
                     self.scoped(session=session, user_id=user_id)
                     row = session.execute(select(SiliconRun).where(SiliconRun.id == run_id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+                    final_status = None
+                    final_err = None
                     if row is not None and row.status == 'running':
                         failed = sum((r['status'] == 'failed' for r in row.responses))
                         unknown = sum((r['status'] == 'outcome_unknown' for r in row.responses))
@@ -129,13 +135,19 @@ class SurveyRunService:
                             row.status = 'outcome_unknown' if unknown else 'ready'
                         row.error_code = 'unreconciled_calls' if unknown else next((r['error'] for r in row.responses if r['status'] == 'failed'), None) if failed else None
                         row.done, row.finished_at, row.updated_at = (row.total, now(), now())
+                        final_status, final_err = row.status, row.error_code
                         session.commit()
+                    if credit_res is not None and final_status is not None:
+                        if final_status == 'ready':
+                            credit_res.settle(session)
+                        else:
+                            credit_res.refund(session, reason=final_err or final_status)
             await asyncio.to_thread(finish)
         finally:
             services.clear()
 
 
-    async def pretest_worker(self, *, run_id, user_id, project_id, plan, service):
+    async def pretest_worker(self, *, run_id, user_id, project_id, plan, service, credit_res=None):
         meta, config, key = service
         calls = 0
         actor = SimpleNamespace(id=user_id)
@@ -157,6 +169,8 @@ class SurveyRunService:
                     except ApiError as error:
                         row.status, row.error_code, row.finished_at = 'failed', error.code, now()
                         session.commit()
+                        if credit_res is not None:
+                            credit_res.refund(session, reason=error.code)
                         return False
                 if event is not None:
                     row.responses = [*row.responses, event]
@@ -164,6 +178,11 @@ class SurveyRunService:
                     row.status, row.error_code, row.finished_at = status, code, now()
                 row.done, row.updated_at = calls, now()
                 session.commit()
+                if credit_res is not None and status is not None:
+                    if status == 'ready':
+                        credit_res.settle(session)
+                    else:
+                        credit_res.refund(session, reason=code or status)
                 return True
 
         async def ask(stage, payload, prompt):
@@ -257,23 +276,40 @@ class SurveyRunService:
         if session.scalar(select(func.count()).select_from(SiliconRun).where(SiliconRun.user_id == user.id, SiliconRun.created_at > now() - timedelta(hours=1))) >= self.settings.silicon_hourly_runs:
             raise ApiError(429, 'call_rate_limit', f'每小时最多 {self.settings.silicon_hourly_runs} 次硅基样本运行。')
         names, services = ([], [])
+        managed_primary = None
         for s in chosen:
-            config, key = (config_view(s), decrypt(self.settings, s))
+            config, key, is_managed = resolve_service_execution_target(self.settings, s)
+            if is_managed and managed_primary is None:
+                managed_primary = s
             if key in canonical(plan) or pretest and has_secret(plan, key):
                 raise ApiError(422, 'sensitive_input', '画像或问卷内容不能包含服务密钥。')
             name = f'{s.label} · {s.model}'
             name = name if name not in names else f'{name} #{names.count(name) + 1}'
             names.append(name)
             services.append(({'serviceId': s.id, 'serviceRevision': s.revision, 'name': name}, config, key))
+        credit_res = (
+            reserve_managed_credits(
+                session,
+                self.settings,
+                user,
+                service=managed_primary,
+                action='silicon_run',
+                operation_key=key_id,
+                project_id=p.id,
+                detail_note='预测试访谈' if pretest else '硅基样本',
+            )
+            if managed_primary is not None
+            else None
+        )
         run = SiliconRun(id=new_id(), user_id=user.id, project_id=p.id, idempotency_key=key_id, payload_hash=digest, status='running', services=[meta for meta, _, _ in services], plan=plan, total=total, done=0, responses=[])
         session.add(run)
         session.commit()
         if pretest:
             task = asyncio.create_task(self.pretest_worker(
-                run_id=run.id, user_id=user.id, project_id=p.id, plan=plan, service=services[0],
+                run_id=run.id, user_id=user.id, project_id=p.id, plan=plan, service=services[0], credit_res=credit_res,
             ))
         else:
-            task = asyncio.create_task(self.silicon_worker(run_id=run.id, user_id=user.id, plan=plan, services=services))
+            task = asyncio.create_task(self.silicon_worker(run_id=run.id, user_id=user.id, plan=plan, services=services, credit_res=credit_res))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return self.pretest_view(run) if pretest else silicon_view(run)

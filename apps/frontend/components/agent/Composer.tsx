@@ -88,8 +88,9 @@ export default function Composer({ onSend, inputRef, account, onNeedLists, proje
   };
 
   const onlineModel = mode === 'model' && Boolean(chatLabel || brainInfo?.available);
-  const modeDesc = mode === 'model' ? (chatLabel ? `${chatLabel} 对话` : brainInfo?.available ? `${brainInfo.provider} 对话` : '智能对话') : '快捷指令';
-  const modeChipLabel = mode === 'model' ? (chatLabel ? `${chatLabel} · 对话` : brainInfo?.available ? `${brainInfo.provider} · ${brainInfo.model}` : '智能对话') : '快捷指令';
+  const compactTierLabel = chatLabel ? (/旗舰|精修/u.test(chatLabel) ? '旗舰精修' : /标准|极速/u.test(chatLabel) ? '标准算力' : chatLabel) : '';
+  const modeDesc = mode === 'model' ? (compactTierLabel ? `${compactTierLabel}对话` : brainInfo?.available ? '智能研究协作' : '智能对话') : '快捷指令';
+  const modeChipLabel = mode === 'model' ? (compactTierLabel || '智能对话') : '快捷指令';
 
   return <div ref={wrap} className={styles.composerWrap} onPointerEnter={warmDeferred}>
     {controlsMod && (menu !== null || selected >= 0) && (
@@ -117,7 +118,7 @@ export default function Composer({ onSend, inputRef, account, onNeedLists, proje
         </span>
         <span className={styles.modeChip} role="note" title="读取与统计计算直接执行；在生成候选稿、写入报告或修改项目前均会先请你确认。"><G n="info" />改动前确认</span>
         {brainInfo?.onToggleTools && (
-          <button type="button" className={styles.toolsChip} aria-label={`查看助手能力（${brainInfo.available ? '在线服务已就绪' : '快捷指令模式'}）`} onClick={() => { setMenu(null); brainInfo.onToggleTools?.(); }} title="查看研究助手支持的能力与服务设置"><span className={styles.toolsDot} data-online={brainInfo.available ? 'true' : 'false'} aria-hidden="true" />助手能力</button>
+          <button type="button" className={styles.toolsChip} aria-label={`查看算力与助手能力（${onlineModel ? '平台算力已就绪' : '免积分向导模式'}）`} onClick={() => { setMenu(null); brainInfo.onToggleTools?.(); }} title="查看算力积分、计费说明与研究助手能力"><span className={styles.toolsDot} data-online={onlineModel ? 'true' : 'false'} aria-hidden="true" />算力与能力</button>
         )}
         <span className={styles.spacer} />
         <span className={styles.chipSlot}>

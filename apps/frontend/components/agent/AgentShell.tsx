@@ -46,7 +46,7 @@ import type { ReportChange, ReportRunSource } from '@/lib/agent/report-run';
 import type { StudioPublicationIdentity, WorkspaceIdentity } from '@/lib/agent/integration-safety';
 import type { PaperSectionDiff } from '@/lib/agent/paper-diff';
 import type { ReportStreamEvent } from './full-report-client';
-const UNRECORDED_SERVICE = '未记录的服务';
+const UNRECORDED_SERVICE = '未记录服务';
 const DEFAULT_AGENT_TOOLS_COUNT = 19;
 const EMPTY_PAPER_SECTION_DIFFS: PaperSectionDiff[] = [];
 const EMPTY_REPORT_CHANGES: ReportChange[] = [];
@@ -873,7 +873,7 @@ export default function AgentShell() {
     const snap = latest.current;
     void loadColdBridge().then(m => m.executeSiliconTheaterLaunchCold({ opts, snapDesign: snap.design, snapReportTitle: snap.liveReport?.title, loadSiliconRuntime: () => { void loadSecondaryPanels().then(s => s.loadSiliconRuntime()); }, ensureTopicDesign: NOOP, updateConfig: setTheaterConfig, setCopilotOpen }));
   }, [setCopilotOpen, setTheaterConfig]);
-  const closeSiliconTheater = useCallback(() => setTheaterConfig(prev => (prev.open ? { ...prev, open: false } : prev)), [setTheaterConfig]);
+  const closeSiliconTheater = useCallback(() => setTheaterConfig(p => (p.open ? { ...p, open: false } : p)), [setTheaterConfig]);
   const stopChoreography = choreo.stop;
   const stopReportRun = useCallback((reason = '已取消运行；原稿已保留。已发出的调用可能仍计费，请核对回执。') => {
     preparingReport.current = null;
@@ -882,8 +882,8 @@ export default function AgentShell() {
     activeReportRun.current = null; run.controller.abort();
     finishCall(run.messageId);
     threads.patch(run.messageId, message => message.role === 'agent' ? { ...message, model: message.model ? { ...message.model, status: 'unknown' } : undefined, turn: { lines: [[span(reason, 'dim')]], chips: [{ label: '核对本轮运行回执', action: { type: 'href', href: `/api/agent/report-runs/${run.runId}` } }] } } : message);
-    setCandidate(previous => previous?.runId === run.runId ? { ...previous, pending: false, failed: reason } : previous);
-    setReportWriting(run.scope, previous => ({ ...previous, active: false, phase: 'cancelled' }));
+    setCandidate(p => p?.runId === run.runId ? { ...p, pending: false, failed: reason } : p);
+    setReportWriting(run.scope, p => ({ ...p, active: false, phase: 'cancelled' }));
     }
     stopChoreography();
   }, [stopChoreography, finishCall, setReportWriting]);
@@ -1493,13 +1493,13 @@ export default function AgentShell() {
           <button type="button" className={styles.lightGaugePill} data-illuminating={lightPulsing ? 'true' : undefined} aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')} aria-label={`查看全站证据照度与盲区全景（当前照度 ${percent(light.overall)}）`} title="查看全站证据照度与盲区全景">
             <LightBar score={light.overall} /><span>照度 {percent(light.overall)}</span>{light.blind.length > 0 && !(light.overall === 0 && messages.length === 0 && !projectId) && <em>盲区 {light.blind.length}</em>}
           </button>
-          <button type="button" className={styles.enginePill} data-online={effectiveBrain.available ? 'true' : 'false'} onClick={() => setBrainModalOpen(true)} aria-label="打开模型连接与助手设置" title="模型连接与助手设置">
-            <i aria-hidden="true" /><span>{chatService ? `${chatService.label}` : effectiveBrain.available ? `${effectiveBrain.provider} · ${effectiveBrain.model}` : brainStatus === null ? '连接中…' : '基础模式'}</span>
+          <button type="button" className={styles.enginePill} data-online={chatService || effectiveBrain.available ? 'true' : 'false'} onClick={() => setBrainModalOpen(true)} aria-label="算力积分" title="算力与积分">
+            <i aria-hidden="true" /><span>{chatService ? (/旗舰/.test(chatService.label) ? '旗舰算力' : '标准算力') : effectiveBrain.available ? '智能算力' : brainStatus === null ? '连接中' : '本地向导'}</span>
           </button>
           {idleReady || artifactOpen || artifactCount > 0 ? <ShelfLauncherBtn count={artifactCount} open={artifactOpen} className={styles.iconButton} onClick={openArtifactShelf} /> : <button type="button" className={styles.iconButton} aria-label="展开研究素材架" aria-expanded={artifactOpen} title="研究素材架" onClick={openArtifactShelf}><ShellGlyph name="page-grid" size={16} /></button>}
           <span className={styles.spacer} />
           {!accountLoading && !account?.authenticated && <Link href="/login?next=/agent" className={`${styles.chip} ${styles.chipPrimary} ${styles.topLoginBtn}`}>邮箱登录</Link>}
-          <button type="button" className={`${styles.chip} ${styles.topConfigBtn}`} aria-pressed={panel === 'services'} onClick={() => panel === 'services' ? closePanel() : go('services')} aria-label="模型配置">模型配置</button>
+          <button type="button" className={`${styles.chip} ${styles.topConfigBtn}`} aria-pressed={panel === 'services'} onClick={() => panel === 'services' ? closePanel() : go('services')} aria-label="模型配置">算力与积分</button>
           <details className={styles.topMore} onToggle={event => setTopMoreOpen(event.currentTarget.open)} onKeyDown={event => {
             if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); }
           }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false; }}>
@@ -1577,7 +1577,7 @@ export default function AgentShell() {
         )}
         <div className={styles.dockComposerWrap} data-overlay={overlayDock || undefined} hidden={overlayDock && !copilotOpen}>{(!overlayDock || copilotOpen || artifactOpen || idleReady) && composerElement}</div>
       </div>
-      {brainModalOpen && <AgentColdBrainModal chatService={chatService ?? null} effectiveBrain={effectiveBrain} brainStatus={brainStatus} customBrain={customBrain} setCustomBrain={setCustomBrain} onClose={() => setBrainModalOpen(false)} />}
+      {brainModalOpen && <AgentColdBrainModal chatService={chatService ?? null} effectiveBrain={effectiveBrain} brainStatus={brainStatus} customBrain={customBrain} setCustomBrain={setCustomBrain} onOpenServices={openRevisionSettings} onClose={() => setBrainModalOpen(false)} />}
       {theaterConfig.open && <AgentTheaterOverlay theaterConfig={theaterConfig} setTheaterConfig={setTheaterConfig} design={design ?? null} projectId={projectId} effectiveBrainAvailable={effectiveBrain.available} paperContent={paperContent} closeSiliconTheater={closeSiliconTheater} sendSiliconToAnalysis={sendSiliconToAnalysis} commitStudioReport={commitStudioReport} pickSection={pickSection} />}
     </div>
   </WorkbenchNavProvider>;

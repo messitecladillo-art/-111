@@ -105,6 +105,7 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
   // up (two effects in one commit) share the read already under way.
   const reading = useRef(false);
   const queuedRefresh=useRef(false), latestLoad=useRef<(retry?:boolean)=>void>(()=>{});
+  const managedProvisionScope = useRef('');
   const load = useCallback((retry = false) => {
     if (!owner || (!retry && lists.state !== 'idle')) return;
     if(reading.current){queuedRefresh.current=true;return;}
@@ -112,12 +113,27 @@ export function useGeneration(onProposal: (proposal: AgentQuestionnaireProposal)
     reading.current = true;
     setLists(value => ({ ...value, state: 'loading', error: '' }));
     Promise.all([hostedRequest('/api/projects'), hostedRequest('/api/services')])
-      .then(([projects, services]) => {
-        if (current()) setLists({ state: 'ready', projects: parseCollection(projects, 'projects', parseProject), services: parseCollection(services, 'services', parseService, 8).filter(s => s.capabilities.includes('questionnaire') || s.capabilities.includes('research') || s.capabilities.includes('report')), error: '' });
+      .then(async ([projects, services]) => {
+        if (!current()) return;
+        const parsedProjects = parseCollection(projects, 'projects', parseProject);
+        let parsedServices = parseCollection(services, 'services', parseService, 8).filter(s => s.capabilities.includes('questionnaire') || s.capabilities.includes('research') || s.capabilities.includes('report'));
+        const scopeKey = `${owner}:${epoch}`;
+        if (parsedServices.length === 0 && managedProvisionScope.current !== scopeKey) {
+          managedProvisionScope.current = scopeKey;
+          try {
+            const provisioned = await mutate('/api/services/managed-provision', {});
+            if (current() && provisioned && typeof provisioned === 'object' && Array.isArray((provisioned as { services?: unknown }).services)) {
+              parsedServices = parseCollection(provisioned, 'services', parseService, 8).filter(s => s.capabilities.includes('questionnaire') || s.capabilities.includes('research') || s.capabilities.includes('report'));
+            }
+          } catch {
+            // Optional endpoint on older servers or mocked tests; fall back cleanly.
+          }
+        }
+        if (current()) setLists({ state: 'ready', projects: parsedProjects, services: parsedServices, error: '' });
       })
       .catch(failure => { if (current()) setLists(value => ({ ...value, state: 'error', error: reason(failure) })); })
       .finally(() => { reading.current = false;if(queuedRefresh.current){queuedRefresh.current=false;latestLoad.current(true);} });
-  }, [owner, identityEpoch, isCurrentAccount, lists.state]);
+  }, [owner, identityEpoch, isCurrentAccount, lists.state, mutate]);
   useLayoutEffect(()=>{latestLoad.current=load;},[load]);
   useEffect(()=>{
     if(typeof window==='undefined'||!owner)return;
