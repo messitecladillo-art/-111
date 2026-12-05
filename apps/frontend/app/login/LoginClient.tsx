@@ -38,16 +38,6 @@ function readLocationNext(): string | null {
   }
 }
 
-function readReferrerIsAgent(): boolean {
-  try {
-    if (!document.referrer) return false;
-    const refUrl = new URL(document.referrer);
-    return refUrl.origin === window.location.origin && (refUrl.pathname === '/agent' || refUrl.pathname.startsWith('/agent/'));
-  } catch {
-    return false;
-  }
-}
-
 export default function LoginClient() {
   const auth = useHostedSession();
   const [email, setEmail] = useState('');
@@ -62,7 +52,6 @@ export default function LoginClient() {
   const [error, setError] = useState('');
   const [queryNext, setQueryNext] = useState<string | null>(null);
   const locationNext = useSyncExternalStore(subscribeNoop, readLocationNext, () => null);
-  const referrerAgent = useSyncExternalStore(subscribeNoop, readReferrerIsAgent, () => false);
   const sentEmail = useRef('');
   const codeInputRef = useRef<HTMLInputElement>(null);
   const autoSubmittedKey = useRef('');
@@ -100,7 +89,7 @@ export default function LoginClient() {
   }, [challenge]);
 
   const eduEligible = policy.allowEduCnSelfSignup && isEduCnEmail(email);
-  const destination = queryNext ?? locationNext ?? (referrerAgent ? '/agent' : '/projects');
+  const destination = queryNext ?? locationNext ?? '/agent';
   const fromAgent = destination === '/agent' || destination.startsWith('/agent/') || destination.startsWith('/agent?') || destination.startsWith('/agent#');
 
   const steps = useKeyedListMotion<HTMLDivElement>({

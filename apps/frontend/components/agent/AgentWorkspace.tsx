@@ -662,12 +662,12 @@ function Rail({ authenticated, email, theme, onNewSession }: { authenticated: bo
     <Link href="/agent" className={styles.railBrand} aria-label="研究助手首页"><BrandMark size={30}/></Link>
     <button type="button" className={styles.railButton} data-active={authenticated ? 'true' : undefined} onClick={onNewSession} disabled={!authenticated} title="新会话" aria-label="新会话"><NavIcon kind="plus"/></button>
     <div className={styles.railDivider}/>
-    <Link href="/projects" className={styles.railButton} title="我的项目" aria-label="我的项目"><NavIcon kind="folder"/></Link>
+    <Link href="/agent#workspace" className={styles.railButton} title="我的项目" aria-label="我的项目"><NavIcon kind="folder"/></Link>
     <Link href="/knowledge" className={styles.railButton} title="知识索引" aria-label="知识索引"><NavIcon kind="search"/></Link>
     <Link href="/services" className={styles.railButton} title="服务配置" aria-label="服务配置"><NavIcon kind="target"/></Link>
     <div className={styles.railSpacer}/>
     <ThemeToggle theme={theme}/>
-    {authenticated && <Link href="/projects" className={styles.avatar} title={email} aria-label={`当前账号 ${email}`}>{(email || '证').slice(0, 1).toUpperCase()}</Link>}
+    {authenticated && <Link href="/agent#workspace" className={styles.avatar} title={email} aria-label={`当前账号 ${email}`}>{(email || '证').slice(0, 1).toUpperCase()}</Link>}
   </aside>;
 }
 
@@ -864,7 +864,7 @@ function ArtifactCard({ artifact, projectId, fresh }: { artifact: AgentArtifact;
     </dl>
     <details className={styles.artifactQuestions}><summary>查看题目</summary><ol>{artifact.questions.map(question => <li key={question.id}><b>{question.text || '题干待填写'}</b><small>{question.type}</small></li>)}</ol></details>
     <div className={styles.artifactActions}>
-      {projectId && <Link href={`/projects/${projectId}`}>打开问卷设计</Link>}
+      {projectId && <Link href={`/agent#workspace/${encodeURIComponent(projectId)}`}>打开问卷设计</Link>}
       <button type="button" onClick={() => downloadQuestionnaire(artifact.design, `${artifact.title.replace(/[\\/:*?"<>|]/g, '-') || '问卷提案'}.json`)}>导出问卷结构文件</button>
     </div>
     <p className={styles.artifactNote}>提案不会自动写入项目，应用、编辑与保存仍需在问卷设计里确认。</p>
@@ -872,7 +872,7 @@ function ArtifactCard({ artifact, projectId, fresh }: { artifact: AgentArtifact;
 }
 
 function PlanPanel({ projectId, hasArtifact, inProgress }: { projectId: string | null; hasArtifact: boolean; inProgress: boolean }) {
-  const href = projectId ? `/projects/${projectId}` : '/projects';
+  const href = projectId ? `/agent#workspace/${encodeURIComponent(projectId)}` : '/agent#workspace';
   return <section className={styles.planPanel}>
     <span className={styles.panelKicker}>研究路径</span>
     <h3>研究流程</h3>
@@ -897,7 +897,7 @@ function ContextPanel({ project, headRevision, services, serviceState, storageBl
       <div><dt>待核对调用</dt><dd>{hasPending ? '1 个' : '无'}</dd></div>
       <div><dt>会话存储</dt><dd>{storageBlocked ? '本地存储不可用' : '仅此浏览器'}</dd></div>
     </dl>
-    <div className={styles.contextLinks}>{project && <Link href={`/projects/${project.id}`}>打开项目协作 →</Link>}<Link href="/agent#services">算力与积分 →</Link><Link href="/agent">返回智能研究台 →</Link></div>
+    <div className={styles.contextLinks}>{project && <Link href={`/agent#workspace/${encodeURIComponent(project.id)}`}>打开项目协作 →</Link>}<Link href="/agent#services">算力与积分 →</Link><Link href="/agent">返回智能研究台 →</Link></div>
     <p className={styles.panelNote}>研究助手不会虚构受访者、原始答卷、文献引用或统计结果，视觉配图也不会混作调研证据。</p>
   </section>;
 }

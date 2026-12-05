@@ -41,9 +41,15 @@ export function researchStageFromHash(hash: string): ResearchStageId | null {
   return RESEARCH_STAGES.find(stage => researchStageHash(stage.id) === hash)?.id ?? null;
 }
 
+export function agentWorkspaceProjectFromHash(hash: string): string | null {
+  const match = /^#workspace\/([A-Za-z0-9_-]{1,128})$/u.exec(hash);
+  return match ? match[1] : null;
+}
+
 export function agentPanelFromHash(hash: string): RoomId | null {
   const stage = researchStageFromHash(hash);
   if (stage) return RESEARCH_ROOMS[stage];
+  if (agentWorkspaceProjectFromHash(hash) !== null) return 'workspace';
   const room = hash.slice(1);
   return room === 'lifecycle' ? 'workspace' : isRoomId(room) ? room : null;
 }

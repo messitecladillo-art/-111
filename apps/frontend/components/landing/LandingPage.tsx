@@ -111,7 +111,7 @@ export default function LandingPage() {
   const handleBelowFoldReady = useCallback(() => setBelowFoldReady(true), []);
   const motion = mounted && !reducedMotion && !paused && pageVisible;
   const signedIn = !!auth.session?.authenticated;
-  const loginHref = signedIn ? '/projects' : '/login';
+  const loginHref = signedIn ? '/agent#workspace' : '/login?next=/agent';
 
   useEffect(() => {
     if (paused || reducedMotion || !pageVisible) rootRef.current?.setAttribute('data-entry-settled', 'true');

@@ -161,6 +161,7 @@ const researchStageFromHash = (h: string): ResearchStageId | null => {
 const agentPanelFromHash = (h: string): RoomId | null => {
   const st = researchStageFromHash(h);
   if (st) return STAGE_TO_ROOM[st];
+  if (/^#workspace\/[A-Za-z0-9_-]{1,128}$/u.test(h)) return 'workspace';
   const r = h.slice(1);
   return r === 'lifecycle' ? 'workspace' : Object.hasOwn(ROOM_INFO, r) ? (r as RoomId) : null;
 };

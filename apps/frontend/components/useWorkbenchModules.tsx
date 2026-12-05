@@ -548,7 +548,7 @@ export function useWorkbenchModules(
       silicon: <SiliconLab designSnapshot={effectiveDesignSnapshot} onSendToAnalysis={sendSiliconToAnalysis} />,
       design: <QuestionnaireStudio key={`${workspaceScope}:${benchmarkEpoch}:${Boolean(storedDesign)}`} initialDesign={effectiveDesign} content={sharedContent} onUpdateReport={sharedUpdateReport} localOnly agentProposal={exchange.pending.questionnaire?.payload ?? null} onAgentHandled={proposalHandled} briefSource={exchange.pending.brief?.payload} onBriefHandled={briefHandled} onSnapshot={designChanged} onAnalyze={snapshot => { if (!currentScope()) return; handoffs.setDesign(snapshot); if (!isBlankDefaultQuestionnaire(snapshot.design)) { markDesignScopeEdited(workspaceScope); if (draftOwner) { storedDesignRef.current = snapshot.design; writeStoredQuestionnaire(draftOwner, projectId, snapshot.design); } } handoffs.publish('design', { id: crypto.randomUUID(), snapshot }); }} />,
       diagnose: <DiagnosisPanelLazy projectPaletteId={report?.visualStyle?.paletteId} incomingSource={topicInput?.scope === workspaceScope ? topicInput.source : null} requestedMode={routedDiagnosis} literature={exchange.literature} onLiterature={receiveLiterature} onBriefSource={source => { if (!currentScope()) return; if (source) handoffs.publish('brief', source); else briefHandled(); }} />,
-      workspace: <ProjectPortal />,
+      workspace: <ProjectPortal activeProjectId={projectId} />,
       rules: <RuleWorkbenchLazy />,
       services: <section className="section"><HostedServices /></section>,
     };

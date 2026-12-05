@@ -179,7 +179,7 @@ export default function ChroniclePage() {
   const [reducedMotion, setReducedMotion] = useState(false), [ready, setReady] = useState(false), [mounted, setMounted] = useState(false);
   const [narrowViewport, setNarrowViewport] = useState(false);
   const staticVisual = reducedMotion || narrowViewport;
-  const loginHref = auth.session?.authenticated ? '/projects' : '/login';
+  const loginHref = auth.session?.authenticated ? '/agent#workspace' : '/login?next=/agent';
   const startLabel = auth.session?.authenticated ? '继续我的研究' : '开始我的研究';
   const onReady = useCallback((value: boolean) => setReady(value), []);
   const sections = () => Array.from(rootRef.current?.querySelectorAll<HTMLElement>('main > [data-stage]') ?? []);

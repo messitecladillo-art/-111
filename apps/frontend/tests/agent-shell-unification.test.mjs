@@ -88,7 +88,7 @@ test('research routes distinguish subviews that share a panel and preserve legac
     if (name === './research-stages') return catalog;
     throw Error('Unexpected route dependency: ' + name);
   } });
-  const { researchStageHash, researchStageFromHash, agentPanelFromHash } = exports;
+  const { researchStageHash, researchStageFromHash, agentPanelFromHash, agentWorkspaceProjectFromHash } = exports;
   const locations = catalog.RESEARCH_STAGES.map(stage => researchStageHash(stage.id));
   assert.equal(new Set(locations).size, catalog.RESEARCH_STAGES.length);
   assert.deepEqual(locations.map(researchStageFromHash), catalog.RESEARCH_STAGES.map(stage => stage.id));
@@ -97,6 +97,10 @@ test('research routes distinguish subviews that share a panel and preserve legac
   assert.equal(agentPanelFromHash('#research/report'), null);
   assert.equal(agentPanelFromHash('#research/review'), 'editor');
   assert.equal(agentPanelFromHash('#lifecycle'), 'workspace');
+  assert.equal(agentPanelFromHash('#workspace/proj-123'), 'workspace');
+  assert.equal(agentWorkspaceProjectFromHash('#workspace/proj-123'), 'proj-123');
+  assert.equal(agentWorkspaceProjectFromHash('#workspace'), null);
+  assert.equal(agentWorkspaceProjectFromHash('#workspace/bad/path'), null);
   assert.equal(agentPanelFromHash('#output/123'), null);
   assert.equal(researchStageFromHash('#research/design'), null);
 });
