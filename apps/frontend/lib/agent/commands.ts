@@ -8,7 +8,7 @@ export const COMMANDS: readonly Command[] = [
   { name: '下一步', line: '按研究动线给出最该做的一件事', words: ['next'] },
   { name: '自主探索', line: '自动核查问卷数据质量、关键结论与统计风险', words: ['autonomous', 'react'] },
   { name: '全报告', args: '课题或留空', line: '根据当前研究资料起草报告候选稿，保留逐节回执供审阅', words: ['fullreport', 'autoreport'] },
-  { name: '密钥', line: '打开个人服务设置，安全配置报告服务', words: ['apikey', 'key'] },
+  { name: '密钥', line: '打开算力与积分面板，查看额度或兑换充值码', words: ['apikey', 'key', 'credits'] },
   { name: '铸造', args: '任意课题或留空', line: '生成一套教学模拟研究，涵盖问卷、模拟作答以及基于模拟数据实际计算的结果与报告', words: ['forge', 'award', 'benchmark', 'demo'] },
   { name: '硅基推演', args: '人群或课题', line: '在当前流程内唤起样本预测试演播室（分层受访画像、一对一深访、焦点小组与预测试诊断）', words: ['atypica', 'theater', 'silicon'] },
   { name: '备赛', line: '市调大赛备赛八个阶段与下一步', words: ['coach', 'guide'] },
@@ -29,7 +29,6 @@ export const COMMANDS: readonly Command[] = [
   { name: '夜', line: '切换到深色主题', words: ['dark'] },
   { name: '昼', line: '切换到浅色主题', words: ['day'] },
   { name: '清空', line: '删除这段对话，项目数据不受影响', words: ['clear'] },
-  { name: '经典', line: '打开经典工作台', words: ['classic'] },
   { name: '帮助', line: '全部命令与常用说法', words: ['help', '?'] },
 ];
 

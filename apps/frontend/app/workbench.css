@@ -364,8 +364,8 @@
 }
 /* Keep the ink column continuous when a page is taller than the sticky sidebar. */
 @media (min-width: 900px) {
-  .workbench:not(.hosted-auth) { background: linear-gradient(90deg, #091a2b 0 240px, var(--wb-bg) 240px); }
-  .workbench[data-theme="dark"]:not(.hosted-auth) { background: linear-gradient(90deg, #050d17 0 240px, var(--wb-bg) 240px); }
+  .workbench:not(.hosted-auth):not(.hosted-single-shell) { background: linear-gradient(90deg, #091a2b 0 240px, var(--wb-bg) 240px); }
+  .workbench[data-theme="dark"]:not(.hosted-auth):not(.hosted-single-shell) { background: linear-gradient(90deg, #050d17 0 240px, var(--wb-bg) 240px); }
 }
 @media (max-width: 1200px) {
   .workbench .section-heading { grid-template-columns: 1fr; gap: 12px; }

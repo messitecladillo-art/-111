@@ -398,7 +398,7 @@ test('Home-11: LandingPage SSR tree renders skip-link, header nav, Hero h1, Hero
 
   assert.match(fullText, /跳到产品介绍/u);
   assert.match(fullText, /让每个问题，都循证抵达行动/u);
-  assert.match(fullText, /免登录试用工作台/u);
+  assert.match(fullText, /免登录进入研究台/u);
   assert.match(fullText, /登录团队项目/u);
   assert.match(fullText, /探索完整研究流程/u);
   assert.match(fullText, /从选题到答辩，一个工作台就够/u);
@@ -461,7 +461,7 @@ test('Home-15: LandingBelowFold scrolls to deep hash anchor (e.g. #calendar) whe
   assert.deepEqual(vmBelow.scrolledIds, ['calendar']);
 });
 
-test('Home-16: Tour component renders all 5 workbench steps (01..05) with lazy-loaded WebP screenshots and /workspace#<id> links', () => {
+test('Home-16: Tour component renders all 5 workbench steps (01..05) with lazy-loaded WebP screenshots and /agent#<id> links', () => {
   const vmBelow = createVmRenderer(BELOW_FOLD_REL);
   const tree = vmBelow.render(vmBelow.exports.Tour);
   const links = [];
@@ -471,11 +471,11 @@ test('Home-16: Tour component renders all 5 workbench steps (01..05) with lazy-l
     if (node.$$elem && node.type === 'img') imgs.push(node.props);
   });
   assert.deepEqual(links, [
-    '/workspace#design',
-    '/workspace#analysis',
-    '/workspace#editor',
-    '/workspace#defense',
-    '/workspace#cases',
+    '/agent#design',
+    '/agent#analysis',
+    '/agent#editor',
+    '/agent#defense',
+    '/agent#cases',
   ]);
   assert.equal(imgs.length, 10, '5 inline mobile WebPs + 5 stage desktop WebPs');
   assert.ok(imgs.every(img => img.loading === 'lazy' && img.decoding === 'async'));

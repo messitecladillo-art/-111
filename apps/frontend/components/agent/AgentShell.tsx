@@ -56,9 +56,9 @@ const ABOUT_FIGURE_RE = /图|配色|颜色|色系|小数|数值|标签|网格|�
 const HANDOFF_STORAGE_KEY = 'evix.agent.handoff.v1';
 function canonicalJson(v: unknown): string { return Array.isArray(v) ? `[${v.map(canonicalJson).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonicalJson((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v); }
 function reportSourceKey(s: ReportRunSource): string { return canonicalJson(s); }
-type ShellGlyphName = 'judge-qa' | 'overview' | 'ipa' | 'literature' | 'editorial' | 'causal-scale' | 'page-grid' | 'home' | 'sun' | 'moon' | 'sidebar' | 'more' | 'panel' | 'edit' | 'shrink' | 'expand' | 'close';
+type ShellGlyphName = 'judge-qa' | 'overview' | 'ipa' | 'literature' | 'editorial' | 'causal-scale' | 'page-grid' | 'sun' | 'moon' | 'sidebar' | 'more' | 'panel' | 'edit' | 'shrink' | 'expand' | 'close';
 const MONO_GLYPHS: Partial<Record<ShellGlyphName, string>> = {
-  home: 'M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19v-8.5ZM9.5 20.5v-6h5v6', moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z', edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z', edit: 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4',
   expand: 'M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5', shrink: 'M4 14h6v6M20 10h-6V4M20 4l-6 6M4 20l6-6', close: 'm6 6 12 12M18 6 6 18',
 };
 function ShellGlyph({ name, size = 16, variant = 'duotone' }: { name: ShellGlyphName; size?: number; variant?: 'outline' | 'duotone' }) {
@@ -134,7 +134,7 @@ const ROOM_INFO: Readonly<Record<RoomId, readonly [string, string]>> = {
   overview: ['项目全景', '全'], diagnose: ['选题诊断', '选'], rules: ['规则门禁', '规'], design: ['问卷设计', '问'],
   sampling: ['抽样设计', '抽'], analysis: ['数据分析', '析'], canvas: ['研究画布', '画'], editor: ['报告与 PPT', '报'],
   defense: ['路演答辩', '答'], cases: ['获奖案例', '案'], silicon: ['硅基样本', '硅'], exam: ['网赛刷题', '网'],
-  preflight: ['提交前体检', '提'], workspace: ['项目门户', '项'], services: ['模型服务', '模'],
+  preflight: ['提交前体检', '提'], workspace: ['项目门户', '项'], services: ['算力与积分', '模'],
 };
 const roomById = (id: RoomId) => ({ id, name: ROOM_INFO[id][0], glyph: ROOM_INFO[id][1] });
 const STAGE_LABELS: Readonly<Record<ResearchStageId, string>> = {
@@ -1454,7 +1454,6 @@ export default function AgentShell() {
         <button ref={modulesRef} type="button" className={styles.railButton} aria-label="模块" title="模块" aria-haspopup="dialog" aria-expanded={railMenu === 'modules'} aria-pressed={!!panel && panel !== 'overview'} onClick={() => setRailMenu(railMenu === 'modules' ? null : 'modules')}><ShellGlyph name="overview" size={18} variant={!!panel && panel !== 'overview' ? 'duotone' : 'outline'} /></button>
         <button type="button" className={styles.railButton} aria-label="项目全景" title="项目全景" aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')}><ShellGlyph name="ipa" size={18} variant={panel === 'overview' ? 'duotone' : 'outline'} /></button>
         <button type="button" className={styles.railButton} aria-label={`知识镜搜索（${shortcut}）`} title={`知识镜搜索（${shortcut}）`} onClick={knowledge.openSearch}><ShellGlyph name="literature" size={18} variant="duotone" /></button>
-        <Link href="/workspace" className={styles.railButton} aria-label="返回研究工作台" title="返回经典工作台"><ShellGlyph name="home" size={18} /></Link>
         <span className={styles.spacer} />
         <button type="button" className={styles.railButton} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={theme === 'dark' ? '浅色' : '深色'} onClick={event => switchTheme(theme === 'dark' ? 'light' : 'dark', event)}><ShellGlyph name={theme === 'dark' ? 'sun' : 'moon'} /></button>
         {owner && owner !== 'guest'
@@ -1472,7 +1471,6 @@ export default function AgentShell() {
       <main className={styles.main} aria-label={stage === 'paper' ? '报告' : stage === 'advisors' ? '专家顾问' : stage === 'library' ? '资料库' : '对话'} data-stage={stage} data-stage-dir={stageDirection} data-dialog-background>
         <header className={styles.top}>
           {!sideOpen && <button type="button" className={styles.iconButton} aria-label={`展开侧栏（${modKey} B）`} title={`展开侧栏（${modKey} B）`} onClick={() => setSideOpen(true)}><ShellGlyph name="sidebar" /></button>}
-          {(!sideOpen || expanded) && <Link href="/workspace" className={styles.backWorkbench} aria-label="返回研究工作台">← 工作台</Link>}
           {(() => {
             const primaryTitle = stage === 'paper' ? paperContent.title : thread?.title ?? '新对话';
             const showSubProject = !!projectLabel && primaryTitle.trim() !== projectLabel.trim() && primaryTitle.trim() !== (activeProject?.rawTitle?.trim() ?? '');

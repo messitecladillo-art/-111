@@ -285,7 +285,7 @@ export default function WorkflowExecutionPanel({ task, taskKind = 'full_research
                 {onOpenSilicon ? (
                   <button type="button" className={styles.textButton} onClick={onOpenSilicon}>用模拟样本预测试这套问卷</button>
                 ) : (
-                  <a className={styles.textButton} href="/workspace#silicon">前往模拟样本预测试 ↗</a>
+                  <a className={styles.textButton} href="/agent#silicon">前往模拟样本预测试 ↗</a>
                 )}
               </div>
             )}
@@ -318,7 +318,7 @@ export default function WorkflowExecutionPanel({ task, taskKind = 'full_research
           {onOpenSilicon ? (
             <button type="button" className={styles.textButton} onClick={onOpenSilicon}>唤起问卷预测试流程</button>
           ) : (
-            <a className={styles.textButton} href="/workspace#silicon">前往模拟样本预测试 ↗</a>
+            <a className={styles.textButton} href="/agent#silicon">前往模拟样本预测试 ↗</a>
           )}
         </div></div>}
       {task.status === 'blocked' && !unknown && !cancelled && <p className={styles.notice}>流程暂时停止。请核对已有成果、待补材料与执行记录，再决定下一步。</p>}

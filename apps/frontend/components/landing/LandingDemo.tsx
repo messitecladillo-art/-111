@@ -235,7 +235,7 @@ export default function LandingDemo() {
             <div className={styles.reportSection}><span>02</span><div><h5>证据与适用范围</h5><p>当前 {sample.total} 条合成记录覆盖 {sample.areas} 个区域、{sample.periods} 个时段。{distributed ? '区域与时段更分散，仍需验证招募方式和目标人群覆盖。' : '记录全部来自门店周边的雨天午间，无法描述其他情境。'}</p><details className={styles.evidence}><summary>查看样本依据 S1</summary><ul>{sample.rows.map(row => <li key={row.label}>{row.label}计午间 {row.noon} 条、晚间 {row.evening} 条。</li>)}</ul><small>数据取自本页固定合成示例，与“样本核验”所选方式实时同步。</small></details></div></div>
             <div className={styles.reportSection}><span>03</span><div><h5>下一步行动</h5><p>{distributed ? '检查未到店人群与拒访记录，再决定是否追加样本。收到真实作答后，按情境比较选择因素。' : '先补充其他时段、其他区域及未到店人群的观察，再比较不同情境下的选择因素。'}</p></div></div>
           </div>
-          <div className={styles.reportEnd}><span>问题 → 输入 → 判断 → 下一步</span><p>正式工作台可编辑报告并本地导出可编辑文档。</p><a href="/workspace#editor">打开报告编辑工具 <span aria-hidden="true">↗</span></a></div>
+          <div className={styles.reportEnd}><span>问题 → 输入 → 判断 → 下一步</span><p>在智能研究台可实时编辑报告并本地导出可编辑文档。</p><a href="/agent#editor">打开报告编辑工具 <span aria-hidden="true">↗</span></a></div>
         </div>}
         {view === 'live' && liveTheaterBundle && <div style={{ padding: 12 }} role="region" aria-label="实时预测试演播室">
           <AtypicaLiveTheater

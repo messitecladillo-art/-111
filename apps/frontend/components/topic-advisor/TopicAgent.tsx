@@ -286,7 +286,7 @@ function TopicAgentSession({ profile, projectId = null, cacheNamespace = 'global
       const existing = readPending(ownerId, 'global', 'global');
       if (existingRaw && (!existing || existing.request.idempotencyKey !== pending.request.idempotencyKey || stableStringify(existing.request) !== stableStringify(pending.request) || stableStringify(existing.sourceVersions) !== stableStringify(pending.sourceVersions))) throw Error('独立讨论中已有待核对的调用，请先核对那份记录。');
       sessionStorage.setItem(pendingKey(ownerId, 'global'), JSON.stringify({ ...pending, namespace: 'global', context: `recovered-independent:${pending.request.idempotencyKey}` }));
-      if (auth.navigate('/workspace#diagnose')) storePending(null);
+      if (auth.navigate('/agent#diagnose')) storePending(null);
     } catch (failure) { setError(errorMessage(failure)); }
   }
   function canAdopt(entry: Entry, item: TopicRefinement) {
@@ -333,7 +333,7 @@ function TopicAgentSession({ profile, projectId = null, cacheNamespace = 'global
       {unresolved && <div className={styles.pending} role="status"><div><strong>原调用结果待核对</strong><span>核对只读取回执，不会重新调用模型。</span></div><button type="button" disabled={busy} onClick={() => void reconcile()}>核对原请求</button></div>}
       {pending && legacyPending && <div className={styles.recovery}><strong>旧版独立讨论的待核对调用</strong><p>这份调用未绑定项目，完整内容在独立讨论中保留。</p><button type="button" disabled={busy} onClick={openIndependentRecovery}>到独立讨论核对</button></div>}
       {pending && missingReceipt && !legacyPending && <div className={styles.recovery}><strong>服务器暂未找到原回执</strong><details><summary>查看冻结的原材料</summary><p>{clean(pending.request.message)}</p><p>地区：{clean(pending.request.profile.city || pending.request.profile.region || '未限定')} · 服务配置 v{pending.request.serviceRevision}</p></details><label><input type="checkbox" aria-label="确认按原材料重试同一请求" checked={retryStamp === frozenRetryKey} disabled={busy || readOnly} onChange={event => setRetryStamp(event.target.checked ? frozenRetryKey : '')} />确认按原材料重试同一请求，使用原模型额度。</label><button type="button" disabled={busy || readOnly || retryStamp !== frozenRetryKey} onClick={() => void retryFrozen()}>重试原请求</button></div>}
-      {recoveredLegacy && <p className={styles.notice} role="status">旧版独立讨论 · {TURN_STATUS[recoveredLegacy.status]} · {recoveredLegacy.id.slice(0, 8)} <Link href="/workspace#diagnose">查看独立讨论 ↗</Link></p>}
+      {recoveredLegacy && <p className={styles.notice} role="status">旧版独立讨论 · {TURN_STATUS[recoveredLegacy.status]} · {recoveredLegacy.id.slice(0, 8)} <Link href="/agent#diagnose">查看独立讨论 ↗</Link></p>}
       {error && <p role="alert" className={styles.error}>{clean(error)}</p>}{notice && <p role="status" className={styles.notice}>{clean(notice)}</p>}
       <div className={styles.composer}>
         <div className={styles.intents} aria-label="这轮研究目标">{INTENTS.map((item, index) => <button type="button" key={item.id} aria-pressed={intent === item.id} disabled={readOnly || busy || unresolved} onClick={() => { setIntent(item.id); setIntentExplicit(true); if (!message.trim()) ask(PROMPTS[index]); else invalidateAdoption(); setConsentStamp(''); }}>{item.label}</button>)}</div>

@@ -253,7 +253,7 @@ export default function ChroniclePage() {
       <nav aria-label="产品导航">
         <a href="#era-oracle" className={styles.navWide}>循证三千年</a>
         <Link href="/explore">了解证见</Link>
-        <Link href="/workspace" className={styles.navWide}>研究工具</Link>
+        <Link href="/agent" className={styles.navWide}>智能研究台</Link>
         <Link href={loginHref} className={styles.login} data-magnetic>{auth.session?.authenticated ? '进入项目' : '登录'}<span aria-hidden="true">↗</span></Link>
       </nav>
     </header>
@@ -359,13 +359,13 @@ export default function ChroniclePage() {
         <div className={`${styles.actions} ${styles.reveal}`}>
           <Link href={loginHref} className={styles.primary} data-magnetic>{startLabel}<span aria-hidden="true">↗</span></Link>
           <Link href="/explore" className={styles.ghost} data-magnetic>了解证见</Link>
-          <Link href="/workspace" className={styles.ghost} data-magnetic>打开研究工具<span aria-hidden="true">↗</span></Link>
+          <Link href="/agent" className={styles.ghost} data-magnetic>进入智能研究台<span aria-hidden="true">↗</span></Link>
         </div>
       </section>
     </main>
 
     <footer className={styles.footer}>
-      <div className={styles.footerTop}><span>证见 EVI-X</span><Link href="/explore">产品与说明</Link><Link href="/workspace">研究工具 ↗</Link></div>
+      <div className={styles.footerTop}><span>证见 EVI-X</span><Link href="/explore">产品与说明</Link><Link href="/agent">智能研究台 ↗</Link></div>
       <p>引文出处：《礼记·中庸》；《论语·八佾》及朱熹《论语集注》；许慎《说文解字》；《后汉书·舆服志》；《汉书·河间献王传》（实事求是）；梁启超《清代学术概论》。引文据通行本，繁简依所引原文。</p>
     </footer>
   </div>;

@@ -1132,7 +1132,7 @@ export default function SubmissionPreflight({
   const manualCount = report?.coverage.filter(item => item.status !== 'checked').length || 0;
   return <div className={styles.root + (standalone ? ' ' + styles.standalone : '')} data-theme={theme}>
     {standalone && <a className="skip-link" href="#preflight-main">跳到主要内容</a>}
-    {standalone && <header className={styles.siteNav}><Link className={styles.brand} href="/">证见 <span>EVI-X</span></Link><nav aria-label="页面导航"><Link href="/workspace">研究工作台 ↗</Link><ThemeToggle theme={theme}/></nav></header>}
+    {standalone && <header className={styles.siteNav}><Link className={styles.brand} href="/">证见 <span>EVI-X</span></Link><nav aria-label="页面导航"><Link href="/agent">智能研究台 ↗</Link><ThemeToggle theme={theme}/></nav></header>}
     {standalone && <div className={styles.intro}><div><p className={styles.eyebrow}>提交准备 · 文稿体检</p><h1>提交前体检<span>。</span></h1><p className={styles.subtitle}>检查作者信息、批注、隐藏页与身份残留，核对第十七届正本 65 页与独立附录分卷规范。</p></div><div className={styles.introTag}><span aria-hidden="true">↗</span> 本地检查 · 免费使用</div></div>}
     <section
       className={styles.card}
@@ -1169,7 +1169,7 @@ export default function SubmissionPreflight({
       <div className={styles.actions}>
         <Link
           className={styles.primary}
-          href="/workspace"
+          href="/agent"
           data-testid="preflight-goto-workspace-link"
         >
           进入研究工作台 ↗

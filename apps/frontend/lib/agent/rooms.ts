@@ -33,8 +33,8 @@ export const ROOMS: readonly Room[] = [
   { id: 'silicon', name: '硅基样本', glyph: '硅', group: 'gallery', line: '按设定人群特征模拟预答问卷，并可随时启动实时一对一深访与焦点小组预测试推演。', command: '硅基', aliases: ['硅基样本', '硅基', '模拟作答', '预答', '预测试', '虚拟样本', '模拟人群', '\u0061typica', '硅基推演', '深访推演', '焦点小组', '硅基访谈', '实时推演'] },
   { id: 'exam', name: '网赛刷题', glyph: '网', group: 'tools', line: '按章节练习，重做错题，用模拟自测掌握调查方法。', command: '题库', aliases: ['网赛刷题', '网赛题库', '网赛', '刷题', '题库', '错题', '练习'] },
   { id: 'preflight', name: '提交前体检', glyph: '提', group: 'tools', line: '检查身份与编辑残留，定位文件部件并下载记录。', command: '提交', aliases: ['提交前体检', '提交前', '提交检查', '匿名检查', '编辑残留', '元数据'] },
-  { id: 'workspace', name: '项目门户', glyph: '项', group: 'tools', line: '创建团队项目，保存协作登记与问卷版本。', command: '项目', aliases: ['项目门户', '团队项目', '协作', '生命周期'] },
-  { id: 'services', name: '模型服务', glyph: '模', group: 'tools', line: '接入个人服务密钥，为各研究环节分配服务。', command: '模型', aliases: ['模型服务', '密钥', 'API \u004bey', '接入模型'] },
+  { id: 'workspace', name: '项目门户', glyph: '项', group: 'tools', line: '创建团队项目，保存协作登记、邀请成员与全周期进度。', command: '项目', aliases: ['项目门户', '团队项目', '协作', '生命周期', '生命周期作战室', '作战室'] },
+  { id: 'services', name: '算力与积分', glyph: '模', group: 'tools', line: '查看赛队算力积分、兑换充值码与算力消耗明细。', command: '模型', aliases: ['算力与积分', '模型服务', '算力', '积分', '充值', '配额', '密钥', 'API \u004bey', '接入模型'] },
 ];
 
 export const roomById = (id: RoomId): Room => ROOMS.find(r => r.id === id)!;

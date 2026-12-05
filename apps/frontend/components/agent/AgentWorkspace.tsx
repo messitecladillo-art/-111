@@ -663,7 +663,6 @@ function Rail({ authenticated, email, theme, onNewSession }: { authenticated: bo
     <button type="button" className={styles.railButton} data-active={authenticated ? 'true' : undefined} onClick={onNewSession} disabled={!authenticated} title="新会话" aria-label="新会话"><NavIcon kind="plus"/></button>
     <div className={styles.railDivider}/>
     <Link href="/projects" className={styles.railButton} title="我的项目" aria-label="我的项目"><NavIcon kind="folder"/></Link>
-    <Link href="/workspace" className={styles.railButton} title="研究工作台" aria-label="研究工作台"><NavIcon kind="nodes"/></Link>
     <Link href="/knowledge" className={styles.railButton} title="知识索引" aria-label="知识索引"><NavIcon kind="search"/></Link>
     <Link href="/services" className={styles.railButton} title="服务配置" aria-label="服务配置"><NavIcon kind="target"/></Link>
     <div className={styles.railSpacer}/>
@@ -898,7 +897,7 @@ function ContextPanel({ project, headRevision, services, serviceState, storageBl
       <div><dt>待核对调用</dt><dd>{hasPending ? '1 个' : '无'}</dd></div>
       <div><dt>会话存储</dt><dd>{storageBlocked ? '本地存储不可用' : '仅此浏览器'}</dd></div>
     </dl>
-    <div className={styles.contextLinks}>{project && <Link href={`/projects/${project.id}`}>打开项目工作台 →</Link>}<Link href="/services">服务配置 →</Link><Link href="/workspace">研究工具 →</Link></div>
+    <div className={styles.contextLinks}>{project && <Link href={`/projects/${project.id}`}>打开项目协作 →</Link>}<Link href="/agent#services">算力与积分 →</Link><Link href="/agent">返回智能研究台 →</Link></div>
     <p className={styles.panelNote}>研究助手不会虚构受访者、原始答卷、文献引用或统计结果，视觉配图也不会混作调研证据。</p>
   </section>;
 }
@@ -910,7 +909,7 @@ function LoginPanel({ error, onRefresh }: { error: string; onRefresh: () => void
       <div className={styles.loginBrand}><BrandMark size={34}/><span className={styles.panelKicker}>证见 · 研究对话空间</span></div>
       <h2>把研究任务交给一段对话</h2>
       <p>登录后，会话按账号隔离保存在这个浏览器。生成问卷时会读取项目版本，并在发起请求前征求确认。</p>
-      <div className={styles.loginActions}><Link className={styles.primaryButton} href="/login">邮箱登录</Link><Link className={styles.ghostButton} href="/workspace">先看研究工具</Link></div>
+      <div className={styles.loginActions}><Link className={styles.primaryButton} href="/login">邮箱登录</Link><Link className={styles.ghostButton} href="/agent">进入智能研究台</Link></div>
       {error && <p className={styles.loginError} role="alert">{error}<button type="button" onClick={onRefresh}>重试</button></p>}
     </section>
   </div>;

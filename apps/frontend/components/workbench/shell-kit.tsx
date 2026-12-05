@@ -31,9 +31,9 @@ export const NAV_GROUPS = [...new Set(NAV_ITEMS.map(item => item.group))];
 
 /** In-workspace sections are hash routes; project and service pages are their own routes. */
 export function navHref(id: Section, inWorkspace: boolean): string {
-  if (id === "workspace") return "/projects";
-  if (id === "services") return "/services";
-  return inWorkspace ? `#${id}` : `/workspace#${id}`;
+  if (id === "workspace") return inWorkspace ? "#workspace" : "/agent#workspace";
+  if (id === "services") return inWorkspace ? "#services" : "/agent#services";
+  return inWorkspace ? `#${id}` : `/agent#${id}`;
 }
 
 const ThemeContext = createContext<Theme>("light");
@@ -192,8 +192,8 @@ export function WorkbenchSidebar({ active, inWorkspace, open, setOpen, menuRef, 
   const brand = <><BrandMark size={34} className="wb-brand-mark"/><span><strong>证见 EVI-X</strong><small>实证调查研究工作台</small></span></>;
   return <aside className="workbench-sidebar" data-open={open} data-dialog-background onKeyDown={onKeyDown}>
     {inWorkspace
-      ? <a className="wb-brand" href="#overview" title="返回工作台概览" onClick={close}>{brand}</a>
-      : <Link className="wb-brand" href="/workspace" title="返回工作台概览" onClick={close}>{brand}</Link>}
+      ? <a className="wb-brand" href="#overview" title="返回项目全景" onClick={close}>{brand}</a>
+      : <Link className="wb-brand" href="/agent" title="返回智能研究台" onClick={close}>{brand}</Link>}
     <button className="wb-menu" ref={menuRef} type="button" aria-controls="workbench-navigation" aria-expanded={open} onClick={() => setOpen(value => !value)} aria-label={open ? "关闭导航" : "打开导航"}><NavIcon kind={open ? "close" : "menu"}/></button>
     {onSearch && <button type="button" className="wb-sidebar-search" onPointerDown={event => event.preventDefault()} onClick={onSearch} title={`搜索知识、方法、资料与功能（${modKey} K）`}><NavIcon kind="search"/><span>全局搜索</span><kbd>{modKey} K</kbd></button>}
     <Link className="wb-agent-entry" href="/agent" onClick={close} title="打开对话式研究工作台">
@@ -223,11 +223,11 @@ export function WorkbenchFooter() {
   return null;
 }
 
-export function PageHeading({ title, headingRef, actions }: { group: string; title: string; description: string; headingRef?: RefObject<HTMLHeadingElement | null>; actions: ReactNode }) {
+export function PageHeading({ title, headingRef, actions }: { group: string; title: string; description: string; headingRef?: RefObject<HTMLHeadingElement | null>; actions?: ReactNode }) {
   return <header className="workbench-topbar">
     <div className="wb-page-heading" key={title}>
       <h1 className="wb-page-title" ref={headingRef} tabIndex={-1}>{title}</h1>
     </div>
-    <div className="wb-top-actions">{actions}</div>
+    {actions && <div className="wb-top-actions">{actions}</div>}
   </header>;
 }

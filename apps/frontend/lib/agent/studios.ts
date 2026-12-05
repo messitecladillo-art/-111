@@ -983,7 +983,7 @@ export function buildSiliconTheaterTurn(ctx: RouterContext, query = ''): AgentTu
         },
         primary: true,
       }),
-      { label: '前往工作台样本预测试 ↗', action: { type: 'href', href: '/workspace#silicon' } },
+      { label: '打开样本预测试面板', action: { type: 'open', room: 'silicon' } },
       say('生成教学模拟全案', `生成《${studio.shortTitle}》教学模拟研究`),
     ],
   };

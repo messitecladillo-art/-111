@@ -1,7 +1,6 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import Link from 'next/link';
 import {
   cloneElement,
   useCallback,
@@ -551,7 +550,7 @@ export function useWorkbenchModules(
       diagnose: <DiagnosisPanelLazy projectPaletteId={report?.visualStyle?.paletteId} incomingSource={topicInput?.scope === workspaceScope ? topicInput.source : null} requestedMode={routedDiagnosis} literature={exchange.literature} onLiterature={receiveLiterature} onBriefSource={source => { if (!currentScope()) return; if (source) handoffs.publish('brief', source); else briefHandled(); }} />,
       workspace: <ProjectPortal />,
       rules: <RuleWorkbenchLazy />,
-      services: <><p className="hosted-notice"><Link href="/services">打开个人模型服务页面 →</Link></p><HostedServices /></>,
+      services: <section className="section"><HostedServices /></section>,
     };
     return Object.fromEntries(Object.entries(entries).map(([key, panel]) => [key, cloneElement(panel as ReactElement, { key: `${workspaceScope}:${(panel as ReactElement).key ?? key}` })])) as Record<WorkbenchPanel, ReactNode>;
   }, [exchange, activeRegMod, handoffs, resultHandled, briefHandled, proposalHandled, reportInsert, observeReport, reportChanged, draftOwner, storedDraft, storedDesign, effectiveDesign, effectiveDesignSnapshot, report, benchmarkEpoch, figureTweak, figureTweakHandled, workspaceScope, projectId, currentScope, setReportInsert, datasetChanged, designChanged, markDesignScopeEdited, datasetDelivery, datasetHandled, revisionInputVersion, topicInput, receiveLiterature, requestedResearchStage, researchStageVisit, routedDiagnosis, sendSiliconToAnalysis]);

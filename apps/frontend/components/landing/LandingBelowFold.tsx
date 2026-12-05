@@ -27,11 +27,11 @@ export type LandingBelowFoldProps = {
 
 /** Scroll tour: each image is a screenshot of the workbench running on teaching or simulated data. */
 const TOUR = [
-  { id: 'design', no: '01', label: '问卷设计', title: '把研究问题，落到每一道题', text: '研究问题、题项、变量与计划分析逐一对齐。改动即时预览，结构问题实时提示。', facts: ['题干、变量编码与问卷预览同屏', '按回答预演整条跳转路径', '导出问卷草稿与变量字典'], href: '/workspace#design', caption: '教学示例问卷“校园服务体验”', alt: '证见问卷设计界面，左侧为题目目录，中间编辑题干、变量编码与题型，右侧实时预览问卷。' },
-  { id: 'analysis', no: '02', label: '数据分析', title: '先查数据，再下结论', text: '读取 CSV 后先完成数据体检，逐项列出记录数、变量、缺失代码与完全重复行，再进入分析。', facts: ANALYSIS_BLOCKS.map(block => block.title), chips: true, href: '/workspace#analysis', caption: '12 行模拟数据的读取检查', alt: '证见数据分析界面，展示模拟数据的已读取记录、变量列、缺失比例与重复行。' },
-  { id: 'editor', no: '03', label: '报告与 PPT', title: '边写边看，分镜直接成稿', text: '章节目录、正文编辑与 A4 实时预览在一屏；从报告分镜挑选证据，编排成幻灯片。', facts: ['章节编辑与 A4 实时预览', '从报告分镜挑选证据并制作 PPT', '导出 Word 报告正文与 PPTX'], href: '/workspace#editor', caption: '默认报告模板', alt: '证见报告编辑界面，同屏展示章节目录、章节编辑区与 A4 实时预览。' },
-  { id: 'defense', no: '04', label: '路演答辩', title: '把追问，练到有据可答', text: '按主题演练评委常见追问，先正面作答，再定位证据，最后完成计时彩排。', facts: ['13 个追问主题', '练习笔记与成果卡可导入导出', '按段落设置时间检查点'], href: '/workspace#defense', caption: '追问主题与回答要点', alt: '证见路演与答辩界面，左侧为追问主题列表，右侧为当前主题的回答要点。' },
-  { id: 'cases', no: '05', label: '案例与规则', title: '规则先锁定，案例可回查', text: '按届次、组别、赛区、赛道与阶段匹配规则；完整案例提供原报告、研究方法与逐页阅读线索。', facts: ['每条规则附来源与核验日期', `${REPORT_LIBRARY_STATS.total} 份完整原报告`, '从研究设计直接读到分析与建议'], href: '/workspace#cases', caption: '报告案例库', alt: '证见报告案例库界面，展示完整报告、研究主题与阅读入口。' },
+  { id: 'design', no: '01', label: '问卷设计', title: '把研究问题，落到每一道题', text: '研究问题、题项、变量与计划分析逐一对齐。改动即时预览，结构问题实时提示。', facts: ['题干、变量编码与问卷预览同屏', '按回答预演整条跳转路径', '导出问卷草稿与变量字典'], href: '/agent#design', caption: '教学示例问卷“校园服务体验”', alt: '证见问卷设计界面，左侧为题目目录，中间编辑题干、变量编码与题型，右侧实时预览问卷。' },
+  { id: 'analysis', no: '02', label: '数据分析', title: '先查数据，再下结论', text: '读取 CSV 后先完成数据体检，逐项列出记录数、变量、缺失代码与完全重复行，再进入分析。', facts: ANALYSIS_BLOCKS.map(block => block.title), chips: true, href: '/agent#analysis', caption: '12 行模拟数据的读取检查', alt: '证见数据分析界面，展示模拟数据的已读取记录、变量列、缺失比例与重复行。' },
+  { id: 'editor', no: '03', label: '报告与 PPT', title: '边写边看，分镜直接成稿', text: '章节目录、正文编辑与 A4 实时预览在一屏；从报告分镜挑选证据，编排成幻灯片。', facts: ['章节编辑与 A4 实时预览', '从报告分镜挑选证据并制作 PPT', '导出 Word 报告正文与 PPTX'], href: '/agent#editor', caption: '默认报告模板', alt: '证见报告编辑界面，同屏展示章节目录、章节编辑区与 A4 实时预览。' },
+  { id: 'defense', no: '04', label: '路演答辩', title: '把追问，练到有据可答', text: '按主题演练评委常见追问，先正面作答，再定位证据，最后完成计时彩排。', facts: ['13 个追问主题', '练习笔记与成果卡可导入导出', '按段落设置时间检查点'], href: '/agent#defense', caption: '追问主题与回答要点', alt: '证见路演与答辩界面，左侧为追问主题列表，右侧为当前主题的回答要点。' },
+  { id: 'cases', no: '05', label: '案例与规则', title: '规则先锁定，案例可回查', text: '按届次、组别、赛区、赛道与阶段匹配规则；完整案例提供原报告、研究方法与逐页阅读线索。', facts: ['每条规则附来源与核验日期', `${REPORT_LIBRARY_STATS.total} 份完整原报告`, '从研究设计直接读到分析与建议'], href: '/agent#cases', caption: '报告案例库', alt: '证见报告案例库界面，展示完整报告、研究主题与阅读入口。' },
 ] as const;
 
 const QDIA = [
@@ -397,7 +397,7 @@ export default function LandingBelowFold({ motion, signedIn, loginHref, onReady 
             {SILICON_FACTS.map(([value, unit, text]) => <div key={unit} data-spot><dt><b>{value}</b>{unit}</dt><dd>{text}</dd></div>)}
           </dl>
           <p className={styles.caution}><i className={styles.dotGold} aria-hidden="true" />硅基模拟 · 问卷预测试</p>
-          <Link href="/workspace#silicon" className={styles.buttonGhost}>打开硅基样本<span aria-hidden="true">↗</span></Link>
+          <Link href="/agent#silicon" className={styles.buttonGhost}>打开硅基样本<span aria-hidden="true">↗</span></Link>
         </div>
         <div className={styles.splitArt} data-reveal>
           <SiliconOrbit />
@@ -432,7 +432,7 @@ export default function LandingBelowFold({ motion, signedIn, loginHref, onReady 
             </div>
           ))}
         </div>
-        <p className={styles.sectionFoot} data-reveal><Link href="/workspace#cases">打开报告案例库 ↗</Link></p>
+        <p className={styles.sectionFoot} data-reveal><Link href="/agent#cases">打开报告案例库 ↗</Link></p>
       </section>
 
       <section id="corpus" className={styles.section} aria-labelledby="corpus-title">
@@ -492,7 +492,7 @@ export default function LandingBelowFold({ motion, signedIn, loginHref, onReady 
           <h2 id="start-title" className={styles.finaleTitle}>下一段证据，<br /><span className={styles.foil}>从你的问题开始</span></h2>
         </div>
         <ul className={styles.ctaCards}>
-          <li data-spot data-reveal><Link href="/workspace"><b>免登录工作台</b><span>问卷、硅基样本、数据分析与报告编辑，打开即用。</span><i aria-hidden="true">↗</i></Link></li>
+          <li data-spot data-reveal><Link href="/agent"><b>免登录智能研究台</b><span>对话协同、问卷、硅基样本、数据分析与报告成稿，打开即用。</span><i aria-hidden="true">↗</i></Link></li>
           <li data-spot data-reveal style={{ '--i': 1 } as CSSProperties}><Link href={loginHref}><b>{signedIn ? '我的项目' : '团队项目'}</b><span>邮箱登录后与队友协作，保存问卷提案与云端版本。</span><i aria-hidden="true">↗</i></Link></li>
           <li data-spot data-reveal style={{ '--i': 2 } as CSSProperties}><Link href="/explore"><b>了解证见</b><span>动手试一遍交互演示，看看常见问题。</span><i aria-hidden="true">↗</i></Link></li>
         </ul>

@@ -30,7 +30,7 @@ export default function QualityExample() {
           </span>
           <h1 style={{ fontSize: 28, margin: '8px 0' }}>研究成果与矢量编排样板</h1>
         </div>
-        <Link href="/workspace#analysis">进入数据分析</Link>
+        <Link href="/agent#analysis">进入数据分析</Link>
       </header>
       <QualityExampleCanvas />
     </main>

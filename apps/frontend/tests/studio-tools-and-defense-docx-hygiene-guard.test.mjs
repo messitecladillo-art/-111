@@ -5864,7 +5864,7 @@ test('CI-FE-30.204 — preflight-campus-funnel-strip 在独立公开页展示零
   );
   assert.ok(wsLink);
   assert.ok(svcLink);
-  assert.equal(wsLink.props.href, '/workspace');
+  assert.equal(wsLink.props.href, '/agent');
   assert.equal(svcLink.props.href, '/services');
   assert.match(extractNodeText(wsLink), /进入研究工作台/u);
   assert.match(extractNodeText(svcLink), /赛队模型与配额设置/u);

@@ -292,7 +292,7 @@ export default function GlobalAgentDockPanel() {
           ref={brandBtnRef}
           type="button"
           className={styles.brandToggle}
-          title={inlineTurn ? '展开或收起上次回复' : '打开证见研究主工作台'}
+          title={inlineTurn ? '展开或收起上次回复' : '打开证见智能研究台'}
           aria-label="证见研究助手"
           aria-expanded={inlineTurn ? openDrawer : undefined}
           onClick={() => (inlineTurn ? setOpenDrawer((open) => !open) : router.push('/agent'))}
@@ -353,7 +353,7 @@ export default function GlobalAgentDockPanel() {
         />
 
         <Link href="/agent" className={styles.agentLink}>
-          研究工作台
+          智能研究台
         </Link>
 
         <button type="submit" className={styles.sendBtn} disabled={!value.trim()} aria-label="发送研究指令">

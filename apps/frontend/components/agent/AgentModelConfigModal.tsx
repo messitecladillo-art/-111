@@ -391,10 +391,10 @@ export function AgentModelConfigModal({
               onClick={() => {
                 onClose();
                 if (onOpenServices) onOpenServices();
-                else window.location.assign('/services');
+                else window.location.assign('/agent#services');
               }}
             >
-              前往完整账单与充值中心 →
+              打开赛队积分与账单面板 →
             </button>
             <button type="button" className={`${styles.chip} ${styles.chipPrimary}`} onClick={onClose}>
               完成
@@ -476,9 +476,16 @@ export function AgentSiliconTheaterModal({
               >
                 {mobileTheaterControls ? '收起 ▴' : '队列 ▾'}
               </button>
-              <Link href="/workspace#silicon" className={styles.theaterRibbonBtn} onClick={closeSiliconTheater}>
+              <button
+                type="button"
+                className={styles.theaterRibbonBtn}
+                onClick={() => {
+                  closeSiliconTheater();
+                  window.location.hash = 'silicon';
+                }}
+              >
                 去“硅基样本”↗
-              </Link>
+              </button>
               <button type="button" autoFocus className={styles.theaterCloseBtn} aria-label="关闭硅基推演窗口" onClick={closeSiliconTheater}>
                 <Icon name="close" />
               </button>

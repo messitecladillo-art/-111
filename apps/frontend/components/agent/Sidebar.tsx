@@ -170,7 +170,6 @@ export default function Sidebar({ book, projectId, projects, account, email, fai
   return <aside className={styles.sidebar} aria-label="对话与项目">
     <div className={styles.sideHead}>
       <span className={styles.brandName}><EvixIcon name="prism" size={16} />证见<small>EVI-X</small></span>
-      <Link href="/workspace" className={styles.sideBackLink} title="返回研究工作台">← 工作台</Link>
       <span className={styles.spacer} />
       <button type="button" className={styles.iconButton} aria-label="搜索对话" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" /></button>
       <button type="button" className={styles.iconButton} aria-label={`收起侧栏（${modKey} B）`} title={`收起侧栏（${modKey} B）`} onClick={onCollapse}><Icon name="sidebar" /></button>

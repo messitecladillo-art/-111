@@ -668,6 +668,9 @@ function buildRenderSandboxPlotToolTurn(
 
 function slash(body: string, ctx: RouterContext): Routed {
   const [head = '', ...rest] = body.split(/\s+/u), arg = rest.join(' ').trim(), word = head.toLowerCase();
+  if (head === '经典' || word === 'classic') {
+    return { turn: { lines: [[t('全部研究模块已统一迁入当前智能研究台，可在右侧面板或输入 / 直接调出。')]], chips: [{ label: '打开项目全景', action: { type: 'open', room: ctx.room ?? 'overview' } }] } };
+  }
   const command = COMMANDS.find(c => c.name === head || c.words.includes(word));
   if (!command) {
     const near = matchCommands(head.slice(0, 1));
@@ -701,7 +704,6 @@ function slash(body: string, ctx: RouterContext): Routed {
     case '夜': return { turn: ctx.theme === 'dark' ? { lines: [[t('现在就是深色主题。')]] } : { lines: [[t('已切换到深色主题。')]], act: { type: 'theme', theme: 'dark' } } };
     case '昼': return { turn: ctx.theme === 'light' ? { lines: [[t('现在就是浅色主题。')]] } : { lines: [[t('已切换到浅色主题。')]], act: { type: 'theme', theme: 'light' } } };
     case '清空': return { turn: { lines: [[t('删除之前请先确认。')]], cards: [{ kind: 'confirm', title: '删除这段对话', lines: [[t('只删除这段对话记录；问卷、数据与报告都不受影响。', 'dim')]], confirm: { label: '删除', action: { type: 'clear' } }, cancel: '保留' }] } };
-    case '经典': return { turn: { lines: [[t('经典工作台保留了全部模块的原样排布。')]], chips: [{ label: '打开经典工作台 ↗', action: { type: 'href', href: ctx.room ? `/workspace#${ctx.room}` : '/workspace' } }] } };
     default: return { turn: help() };
   }
 }

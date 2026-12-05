@@ -644,7 +644,7 @@ export default function QuickSurveyStudio({
               >
                 ⚡ 全流程预测试演播室
               </button>
-              <a className={styles.btn} href="/workspace#silicon">
+              <a className={styles.btn} href="/agent#silicon">
                 空间舞台 ↗
               </a>
             </div>

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import EviXPlatform from '@/components/EviXPlatform';
+import WorkspaceRedirect from '@/components/agent/WorkspaceRedirect';
 
 export const metadata: Metadata = {
   title: '研究工具｜证见 EVI-X',
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function WorkspacePage() {
-  return <EviXPlatform />;
+  return <WorkspaceRedirect />;
 }

@@ -247,7 +247,7 @@ export default function LandingPage() {
           </nav>
           <div className={styles.headerActions}>
             <Link href={loginHref} className={styles.textLink}>{signedIn ? '我的项目' : '登录'}</Link>
-            <Link href="/workspace" className={styles.buttonSmall}>进入工作台</Link>
+            <Link href="/agent" className={styles.buttonSmall}>进入研究台</Link>
           </div>
           <span className={styles.scrollProgress} aria-hidden="true" />
         </div>
@@ -273,7 +273,7 @@ export default function LandingPage() {
               </h1>
               <p className={styles.heroLead}>面向正大杯参赛团队的智能辅助研究工作台。问卷设计、硅基样本预测试、数据分析、报告与答辩，都在同一条证据链上完成。</p>
               <div className={styles.heroActions}>
-                <Link href="/workspace" className={styles.buttonPrimary}><span>免登录试用工作台</span><span aria-hidden="true">↗</span></Link>
+                <Link href="/agent" className={styles.buttonPrimary}><span>免登录进入研究台</span><span aria-hidden="true">↗</span></Link>
                 <Link href={loginHref} className={styles.buttonGhost}>{signedIn ? '继续我的研究' : '登录团队项目'}</Link>
               </div>
             </div>
@@ -325,9 +325,9 @@ export default function LandingPage() {
         <div className={styles.footerTop}>
           <Link href="/" className={styles.brand} aria-label="证见 EVI-X 首页"><BrandMark size={26} /><strong>证见</strong><span>EVI-X</span></Link>
           <nav aria-label="页脚导航">
-            <Link href="/workspace">工作台</Link>
+            <Link href="/agent">智能研究台</Link>
             <Link href={loginHref}>{signedIn ? '我的项目' : '登录'}</Link>
-            <Link href="/services">我的模型服务</Link>
+            <Link href="/agent#services">算力与积分</Link>
             <Link href="/explore">了解证见</Link>
             <Link href="/explore#questions">常见问题</Link>
           </nav>

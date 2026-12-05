@@ -186,10 +186,18 @@ export function ProjectPopupMenu({
           </div>
           <div className={styles.menuDivider} role="separator" />
           <div className={styles.menuFooter}>
-            <Link role="menuitem" className={styles.menuFooterAction} href="/projects" onClick={onClose}>
+            <button
+              type="button"
+              role="menuitem"
+              className={styles.menuFooterAction}
+              onClick={() => {
+                onClose();
+                window.location.hash = 'workspace';
+              }}
+            >
               <span>新建或管理研究项目</span>
-              <span aria-hidden="true">↗</span>
-            </Link>
+              <span aria-hidden="true">→</span>
+            </button>
           </div>
         </>
       )}

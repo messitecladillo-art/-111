@@ -320,7 +320,7 @@ export default function KnowledgeDrawerPortal({
       detail: item.description,
       action: () => {
         onCloseCommand();
-        const href = navHref(item.id, pathname === '/workspace');
+        const href = navHref(item.id, pathname === '/agent');
         if (href.startsWith('#')) location.hash = item.id;
         else auth.navigate(href);
       },
