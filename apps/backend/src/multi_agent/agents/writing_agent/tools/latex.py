@@ -28,19 +28,19 @@ COMMANDS = frozenset((
     "section subsection subsubsection paragraph subparagraph par clearpage newline linebreak textbf textit emph textrm textsf texttt textnormal underline textsuperscript textsubscript "
     "item caption tag label ref eqref centering toprule midrule bottomrule multicolumn small noindent hangindent hangafter addcontentsline listoftables listoffigures endfirsthead endhead "
     "textbackslash textasciitilde textasciicircum textdegree textendash textemdash textquotedblleft textquotedblright "
-    "frac dfrac tfrac sqrt overline widehat widetilde hat bar vec dot ddot tilde acute grave breve check mathrm mathbf mathit mathsf mathtt mathcal mathbb mathop operatorname text "
+    "frac dfrac tfrac sqrt overline widehat widetilde hat bar vec dot ddot tilde acute grave breve check mathrm mathbf mathit mathsf mathtt mathcal mathbb boldsymbol mathop operatorname text "
     "left right middle big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr "
     "alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega "
     "Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega "
-    "sum prod coprod int iint iiint oint lim limsup liminf max min sup inf sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln exp det gcd Pr "
+    "sum prod coprod int iint iiint oint lim limsup liminf max min sup inf arg sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln exp det gcd Pr "
     "infty partial nabla forall exists nexists neg land lor wedge vee cap cup bigcap bigcup emptyset varnothing in notin ni subset supset subseteq supseteq "
-    "le leq ge geq ne neq approx sim simeq equiv propto ll gg times cdot div pm mp circ bullet star ast oplus otimes perp parallel "
+    "le leq ge geq ne neq approx sim simeq equiv propto ll gg times cdot div pm mp circ bullet star ast oplus otimes perp parallel mid top "
     "to mapsto rightarrow leftarrow leftrightarrow Rightarrow Leftarrow Leftrightarrow iff implies uparrow downarrow "
     "ldots cdots vdots ddots dots langle rangle lvert rvert lVert rVert vert Vert lceil rceil lfloor rfloor "
     "quad qquad enspace thinspace negthinspace displaystyle textstyle scriptstyle scriptscriptstyle limits nolimits underbrace overbrace underset overset binom dbinom tbinom not hbar ell Re Im angle triangle square degree "
     "begin end addplot definecolor ResearchFigure ResearchImage"
 ).split())
-SYMBOLS = frozenset("\\%&#_${},;:!()[] ")
+SYMBOLS = frozenset("\\%&#_${},;:!()[]| ")
 
 
 def options(value):

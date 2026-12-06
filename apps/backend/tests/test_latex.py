@@ -377,3 +377,20 @@ def test_longtable_listoftables_listoffigures_and_48_image_limits():
     ]:
         with pytest.raises(latex.UnsafeBody):
             latex.validate_body(bad_lt)
+
+
+def test_validate_body_accepts_sampling_grand_finals_math_and_sized_norm_delimiters():
+    math_body = "\n".join([
+        r"\section{（一）抽样与高阶实证公式}",
+        r"内联范数 \(\bigl\|x\bigr\|\) 与条件概率 \(P(A\mid B)\) 均通过编译校验。\par",
+        r"\[",
+        r"n_{\text{发放}}=\left\lceil\frac{385}{80\%}\right\rceil=482 \tag{2-2}",
+        r"\]",
+        r"\[",
+        r"q_{i}(\lambda)=\frac{\exp(-\lambda^{\top}c(X_{i}))}{\sum_{r\in\mathcal{C}}\exp(-\lambda^{\top}c(X_{r}))},\quad \boldsymbol{\beta}=\arg\min_{\beta}\bigl\|y-X\beta\bigr\| \tag{4-1}",
+        r"\]",
+        r"\[",
+        r"\hat{\tau}_{\ell}=\bar{Y}_{\mathrm{est},\ell,1}-\bar{Y}_{\mathrm{est},\ell,0},\quad v(\bar{y}_{pst}\mid n_1,\dots,n_L)=\sum_{h=1}^{L}W_h^{2}\Bigl(1-\frac{n_h}{N_h}\Bigr)\frac{s_h^{2}}{n_h} \tag{5-1}",
+        r"\]",
+    ])
+    latex.validate_body(math_body)

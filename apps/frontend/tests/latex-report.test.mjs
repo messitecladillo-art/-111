@@ -1,9 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createEditorContent, parseEditorContent, applyCoverImage } from '../lib/editor-model.ts';
 import { DEFAULT_REPORT_SETTINGS } from '../lib/report-format.ts';
 import { digestText, resultPayload } from '../lib/research-quality.ts';
 import { parseCoverImage } from '../lib/page-art.ts';
+import { applyReportInsert, sampleSizeInsert } from '../lib/report-insert.ts';
+import { sampleSize } from '../lib/sampling.ts';
 import { buildLatexSource, createLatexReport, escapeLatexParagraphText, escapeLatexText, generateLatexBody, LATEX_IMAGE_LIMITS, LATEX_INSERTS, latexColumns, latexCompileInput, latexCompileKey, latexReportHash, latexSha256 } from '../lib/latex-report.ts';
 
 test('LaTeX is optional and old backups round trip without adding a draft', async () => {
@@ -283,4 +289,101 @@ test('tables with 26-120 rows emit longtable + listoftables, figures emit listof
   overflow.report[0].body = '参见 [[表:tb121]]。';
   overflow.report[0].blocks = [{ id: 'tb121', kind: 'table', text: '超限表', evidenceId: 'tab121', valueColumn: 1 }];
   assert.throws(() => generateLatexBody(overflow), /120 行/);
+});
+
+test('LaTeX export accepts sampling ceiling/floor delimiters, Grand Finals EBAL/Qini operators, and blocks unsafe TeX macros', () => {
+  const plan = {
+    target: 'proportion',
+    confidence: '0.95',
+    margin: 0.05,
+    proportion: 0.5,
+    sd: 1,
+    population: null,
+    designEffect: 1,
+    validRate: 0.8,
+    subgroups: 1,
+  };
+  const sized = sampleSize(plan);
+  const insert = sampleSizeInsert(plan, sized, '按 95% 置信水平与 80% 有效回收率测算样本量。');
+  let content = createEditorContent();
+  content.version = 2;
+  content.title = '抽样与高阶实证公式 LaTeX 导出回归';
+  content.report = [
+    { id: 'sec-sampling', title: '（一）抽样设计', body: '', source: '' },
+    {
+      id: 'sec-models',
+      title: '（一）高阶实证与稳健性检验',
+      body: '参见下列准实验与靶向增益公式，并核验内联范数 $\\bigl\\|x\\bigr\\|$ 与参数 $\\boldsymbol{\\beta}=\\arg\\min_{\\beta}\\|y-X\\beta\\|$。',
+      source: '',
+      blocks: [
+        {
+          id: 'eq-ebal',
+          kind: 'formula',
+          text: String.raw`q_{i}(\lambda)=\frac{\exp(-\lambda^{\top}c(X_{i}))}{\sum_{r\in\mathcal{C}}\exp(-\lambda^{\top}c(X_{r}))}`,
+          evidenceId: '',
+          valueColumn: 0,
+        },
+        {
+          id: 'eq-qini',
+          kind: 'formula',
+          text: String.raw`\hat{\tau}_{\ell}=\bar{Y}_{\mathrm{est},\ell,1}-\bar{Y}_{\mathrm{est},\ell,0},\quad \mathrm{AUUC}=\int_{0}^{1}\bigl(Q(p)-p\cdot Q(1)\bigr)dp`,
+          evidenceId: '',
+          valueColumn: 0,
+        },
+        {
+          id: 'eq-est',
+          kind: 'formula',
+          text: String.raw`v(\bar{y}_{pst}\mid n_1,\dots,n_L)=\sum_{h=1}^{L}W_h^{2}\Bigl(1-\frac{n_h}{N_h}\Bigr)\frac{s_h^{2}}{n_h},\quad m=\left\lfloor\frac{C}{c_1}\right\rfloor\Rightarrow n=240`,
+          evidenceId: '',
+          valueColumn: 0,
+        },
+      ],
+    },
+  ];
+  content = applyReportInsert(content, insert, 'sec-sampling').content;
+  const body = generateLatexBody(content);
+  assert.match(body, /\\left\\lceil\\frac\{n\}\{r\}\\right\\rceil/u);
+  assert.match(body, /\\lambda\^\{\\top\}/u);
+  assert.match(body, /\\mathcal\{C\}/u);
+  assert.match(body, /\\hat\{\\tau\}_\{\\ell\}/u);
+  assert.match(body, /\\bigl\(Q\(p\)/u);
+  assert.match(body, /\\mid n_1/u);
+  assert.match(body, /\\tag\{/u);
+
+  const source = buildLatexSource({
+    title: content.title,
+    subtitle: '',
+    body,
+    options: { part: 'main', includeCover: true, includeToc: true, firstLineChars: 2, numberPages: true },
+  });
+  assert.match(source, /\\documentclass\[UTF8,a4paper,zihao=-4\]\{ctexart\}/u);
+  assert.match(body, /\\\(\\bigl\\\|x\\bigr\\\|\\\)/u);
+
+  // Cross-language parity: every generated body (including \lceil, \top, \mathcal, \ell, \mid, \bigl\|, \boldsymbol, \arg)
+  // must pass backend tools/latex.py validate_body directly.
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const backendPy = path.join(repoRoot, 'apps', 'backend', '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+  const pyExe = fs.existsSync(backendPy) ? backendPy : 'python';
+  const pyCheck = spawnSync(
+    pyExe,
+    [
+      '-c',
+      'import sys; sys.path.insert(0, sys.argv[1]); from multi_agent.agents.writing_agent.tools import latex; latex.validate_body(sys.stdin.read())',
+      path.join(repoRoot, 'apps', 'backend', 'src'),
+    ],
+    { input: body, encoding: 'utf8' },
+  );
+  assert.equal(pyCheck.status, 0, `backend validate_body rejected generated LaTeX body: ${pyCheck.stderr}`);
+
+  for (const unsafe of [
+    String.raw`\write18{id}`,
+    String.raw`\input{/etc/passwd}`,
+    String.raw`\def\x{1}`,
+    String.raw`\catcode`,
+    String.raw`\usepackage{shellesc}`,
+  ]) {
+    const bad = structuredClone(content);
+    bad.report[1].blocks = [{ id: 'eq-bad', kind: 'formula', text: unsafe, evidenceId: '', valueColumn: 0 }];
+    assert.throws(() => generateLatexBody(bad), /公式块包含非数学命令/, `unsafe macro must remain blocked: ${unsafe}`);
+  }
 });

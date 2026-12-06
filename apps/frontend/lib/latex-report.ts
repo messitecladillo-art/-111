@@ -64,7 +64,13 @@ export function latexReportHash(content: EditorContent): Promise<string> { retur
 type Cites = { labels: Map<string, BlockLabel>; citations: ReadonlyMap<string, number> };
 /** Math-mode commands a formula may use, each also on the compiler's list (tools/latex.py COMMANDS). */
 const MATH_COMMANDS = new Set(['frac','sqrt','sum','prod','int','iint','iiint','lim','log','ln','sin','cos','tan','exp','alpha','beta','gamma','delta','mu','sigma','theta','lambda','pi','rho','eta','epsilon','chi','omega','Delta','Sigma','Omega','zeta','iota','kappa','nu','xi','tau','upsilon','phi','varphi','psi','vartheta','varpi','varrho','varsigma','Gamma','Theta','Lambda','Xi','Pi','Upsilon','Phi','Psi','cdot','times','le','leq','ge','geq','neq','approx','simeq','equiv','propto','pm','mp','in','infty','partial','perp','parallel','left','right','overline','underline','hat','bar','vec','mathrm','mathbf','mathit','text',
-  'varepsilon','lVert','rVert','lvert','rvert','max','min','ne','qquad','quad','dfrac','tfrac','operatorname','sim','tilde','widehat','dots','cdots','ldots']);
+  'varepsilon','lVert','rVert','lvert','rvert','max','min','ne','qquad','quad','dfrac','tfrac','operatorname','sim','tilde','widehat','dots','cdots','ldots',
+  'lceil','rceil','lfloor','rfloor','bigl','bigr','Bigl','Bigr','biggl','biggr','Biggl','Biggr','big','Big','bigg','Bigg','middle',
+  'Rightarrow','rightarrow','leftarrow','Leftarrow','Leftrightarrow','to','mapsto','iff','implies',
+  'widetilde','mathbb','mathcal','mathsf','mathtt','boldsymbol','dot','ddot',
+  'subseteq','supseteq','subset','supset','cap','cup','forall','exists','nabla',
+  'binom','dbinom','tbinom','underbrace','overbrace','underset','overset','vdots','ddots',
+  'langle','rangle','vert','Vert','limsup','liminf','sup','inf','arg','Pr','det','not','notin','mid','top','ell']);
 const mathCommandsAllowed = (tex: string) => !/[%#&]|\\[^A-Za-z{}|,;:! ]/u.test(tex.replace(/\\[A-Za-z]+/gu, '')) && [...tex.matchAll(/\\([A-Za-z]+)/g)].every(m => MATH_COMMANDS.has(m[1]));
 function stripNonCommandBraces(text: string): string {
   const kept: string[] = [];
