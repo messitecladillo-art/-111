@@ -388,7 +388,14 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
             className={styles.paperChip}
             draggable={!renamingPaper}
             onDragStart={event => handlePaperDragStart(event, paper)}
-            title="点击文献标题直接重命名，或将此文献拖入左侧对话框"
+            onKeyDown={event => {
+              if (event.key === 'F2' && !locked && !renamingPaper) {
+                event.preventDefault();
+                setPaperTitleDraft(paper.title);
+                setRenamingPaper(true);
+              }
+            }}
+            title="点击或按 F2 直接重命名，或将此文献拖入左侧对话框"
           >
             {renamingPaper ? (
               <input

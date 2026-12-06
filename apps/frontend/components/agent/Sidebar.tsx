@@ -152,7 +152,19 @@ export default function Sidebar({ book, projectId, projects, account, email, fai
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); finishRename(thread.id, event.currentTarget.value); }
               if (event.key === 'Escape') { event.preventDefault(); finishRename(thread.id, null); }
             }} />
-        : <button type="button" onClick={() => onSelect(thread.id)} onDoubleClick={() => startRename(thread)} aria-current={thread.id === book.active ? 'true' : undefined} title={thread.title}>
+        : <button
+            type="button"
+            onClick={() => onSelect(thread.id)}
+            onDoubleClick={() => startRename(thread)}
+            onKeyDown={event => {
+              if (event.key === 'F2') {
+                event.preventDefault();
+                startRename(thread);
+              }
+            }}
+            aria-current={thread.id === book.active ? 'true' : undefined}
+            title={`${thread.title}（双击或按 F2 重命名）`}
+          >
             {thread.title}{words && <small>{words}</small>}
           </button>}
       {renaming !== thread.id && <span className={styles.threadMenu} data-confirming={confirming === thread.id}>

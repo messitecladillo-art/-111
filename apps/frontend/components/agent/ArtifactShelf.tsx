@@ -31,6 +31,9 @@ export type ArtifactShelfProps = {
   busy: boolean;
   error: string | null;
   unavailableReason?: string;
+  offlineGuestActive?: boolean;
+  onEnableOfflineGuest?: () => void;
+  onToggleOfflineShelf?: () => void;
   onSelect: (id: string) => void;
   onClose: () => void;
   onUse: (id: string) => void;
@@ -120,7 +123,7 @@ function shelfStemLength(name: string): number {
   return m && m.index > 0 ? m.index : name.length;
 }
 
-function shelfItemDragPayload(item: ArtifactShelfItem) {
+function shelfItemDragPayload(item: ArtifactShelfItem, ephemeral = false) {
   const thumb = item.thumbnailUrl && SAFE_THUMB_RE.test(item.thumbnailUrl) && item.thumbnailUrl.length <= 120_000
     ? item.thumbnailUrl
     : undefined;
@@ -144,13 +147,14 @@ function shelfItemDragPayload(item: ArtifactShelfItem) {
     ...(item.fingerprint ? { artifactHash: item.fingerprint } : {}),
     ...(thumb ? { previewDataUrl: thumb } : {}),
     ...(item.detail ? { excerpt: cleanShelfText(item.detail) } : {}),
+    ...(ephemeral ? { ephemeral: true } : {}),
   };
 }
 
-function handleShelfDragStart(event: DragEvent<HTMLElement>, item: ArtifactShelfItem) {
+function handleShelfDragStart(event: DragEvent<HTMLElement>, item: ArtifactShelfItem, ephemeral = false) {
   const dt = event.dataTransfer;
   if (!dt) return;
-  const payload = shelfItemDragPayload(item);
+  const payload = shelfItemDragPayload(item, ephemeral);
   try {
     dt.effectAllowed = 'copy';
     dt.setData('application/x-evix-asset', JSON.stringify(payload));
@@ -161,7 +165,7 @@ function handleShelfDragStart(event: DragEvent<HTMLElement>, item: ArtifactShelf
 }
 
 /** Presentation only: supplied objects and callbacks remain owned by the active workspace. */
-export default function ArtifactShelf({ items, selectedId, preview, busy, error, unavailableReason, onSelect, onClose, onUse, onEdit, onRename, onSendToChat, onExport, onArchive, onCommand, onImport, onCapture, onExample, onLocate }: ArtifactShelfProps) {
+export default function ArtifactShelf({ items, selectedId, preview, busy, error, unavailableReason, offlineGuestActive, onEnableOfflineGuest, onToggleOfflineShelf, onSelect, onClose, onUse, onEdit, onRename, onSendToChat, onExport, onArchive, onCommand, onImport, onCapture, onExample, onLocate }: ArtifactShelfProps) {
   const headingId = useId();
   const searchId = useId();
   const versionId = useId();
@@ -225,7 +229,7 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
       return;
     }
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
-      const payload = shelfItemDragPayload(item);
+      const payload = shelfItemDragPayload(item, Boolean(offlineGuestActive));
       window.dispatchEvent(new CustomEvent('evix:attach-to-chat', {
         detail: [{ id: `artifact-${item.id}`, ...payload }],
       }));
@@ -236,7 +240,13 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
     <header className={styles.header}>
       <div className={styles.heading}>
         <span className={styles.headingMark}><StackMark /></span>
-        <div><h2 id={headingId}>素材架</h2><p>{items.length ? `${families.length} 项素材 · ${items.length} 个版本` : '留在手边，随时取用'}</p></div>
+        <div>
+          <h2 id={headingId} style={offlineGuestActive ? { display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } : undefined}>
+            素材架
+            {offlineGuestActive && <span className={styles.offlineBadge}>本地临时空间</span>}
+          </h2>
+          <p>{items.length ? `${families.length} 项素材 · ${items.length} 个版本` : '留在手边，随时取用'}</p>
+        </div>
       </div>
       <button type="button" className={styles.iconButton} onClick={onClose} aria-label="收起素材架" title="收起素材架"><Icon name="panel" /></button>
     </header>
@@ -245,6 +255,11 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
       <label className={styles.search} htmlFor={searchId}><Icon name="search" /><span className={styles.srOnly}>搜索素材</span><input id={searchId} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索名称、来源或内容" /></label>
       <div className={styles.filterRow}>
         <span className={styles.resultCount} role="status">{query.trim() || kind !== 'all' ? `找到 ${visibleFamilies.length} 项` : `${families.length} 项素材`}</span>
+        {onToggleOfflineShelf && (
+          <button type="button" className={styles.historyToggle} onClick={onToggleOfflineShelf}>
+            {offlineGuestActive ? '返回正式素材架' : '查看本页临时素材'}
+          </button>
+        )}
         <button type="button" className={styles.historyToggle} aria-pressed={showHistory} onClick={() => setShowHistory(value => !value)}><Icon name="book" />历史版本</button>
       </div>
       {families.length > 0 && <div className={styles.kindFilters} role="group" aria-label="素材分类">
@@ -255,7 +270,22 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
 
     <div className={styles.content}>
       {error && <p className={styles.error} role="alert"><Icon name="info" /><span>{error}</span></p>}
-      {unavailableReason && <p className={styles.error} role="status"><Icon name="info" /><span>{unavailableReason}</span></p>}
+      {unavailableReason && (
+        <div className={styles.error} role="status">
+          <Icon name="info" />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <span>{unavailableReason}</span>
+            {onEnableOfflineGuest && (
+              <div className={styles.offlineGuestAction}>
+                <button type="button" className={styles.offlineGuestBtn} onClick={onEnableOfflineGuest}>
+                  启用本页本地临时素材架
+                </button>
+                <small>仅保存在当前标签页内存中，关闭页面自动清空，不与登录账号混用</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {busy && <p className={styles.busy} role="status">正在处理素材…</p>}
       <section className={styles.library} aria-label="素材列表">
         {visibleFamilies.length > 0 ? <ul className={styles.families}>
@@ -268,12 +298,19 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
                   className={styles.item}
                   aria-pressed={selectedId === item.id}
                   draggable
-                  onDragStart={event => handleShelfDragStart(event, item)}
+                  onDragStart={event => handleShelfDragStart(event, item, Boolean(offlineGuestActive))}
                   onClick={() => onSelect(item.id)}
                   onDoubleClick={() => { onSelect(item.id); beginRename(item); }}
+                  onKeyDown={event => {
+                    if (event.key === 'F2' && onRename && !blocked) {
+                      event.preventDefault();
+                      onSelect(item.id);
+                      beginRename(item);
+                    }
+                  }}
                 >
                   <ArtifactThumbnail item={item} />
-                  <span className={styles.itemContent}><strong title={`${cleanShelfText(item.title)}（可拖入对话框${onRename ? ' · 双击重命名' : ''}）`}>{cleanShelfText(item.title)}</strong><span className={styles.itemMeta}><span>{KIND_LABELS[item.kind]}</span><span>第 {item.version} 版{!showHistory && latestByFamily.get(item.familyId) !== item.id ? ' · 历史匹配' : !showHistory && family.length > 1 ? ` · 共 ${family.length} 版` : ''}</span></span></span>
+                  <span className={styles.itemContent}><strong title={`${cleanShelfText(item.title)}（可拖入对话框${onRename ? ' · 双击或按 F2 重命名' : ''}）`}>{cleanShelfText(item.title)}</strong><span className={styles.itemMeta}><span>{KIND_LABELS[item.kind]}</span><span>第 {item.version} 版{!showHistory && latestByFamily.get(item.familyId) !== item.id ? ' · 历史匹配' : !showHistory && family.length > 1 ? ` · 共 ${family.length} 版` : ''}</span></span></span>
                   <span className={styles.status} data-status={item.status}>{STATUS_LABELS[item.status]}</span>
                 </button>
               </li>)}
@@ -318,8 +355,14 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
               <button
                 type="button"
                 className={styles.titleRenameButton}
-                title="点击直接重命名（图片自动保留扩展名）"
+                title="点击或按 F2 直接重命名（图片自动保留扩展名）"
                 onClick={() => beginRename(selected)}
+                onKeyDown={event => {
+                  if (event.key === 'F2') {
+                    event.preventDefault();
+                    beginRename(selected);
+                  }
+                }}
               >
                 <span>{cleanShelfText(selected.title)}</span>
                 <Icon name="edit" />
@@ -331,7 +374,7 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
           <label className={styles.versionPicker} htmlFor={versionId}><span className={styles.srOnly}>选择素材版本</span><select id={versionId} value={selected.id} onChange={event => onSelect(event.target.value)}>{selectedVersions.map(item => <option key={item.id} value={item.id}>第 {item.version} 版{item.id === selectedVersions[0]?.id ? ' · 最新' : ''} · {STATUS_LABELS[item.status]}</option>)}</select></label>
         </div>
         {!selectedVisible && <p className={styles.filteredSelection} role="status">所选素材不在当前列表中。<button type="button" onClick={() => { setQuery(''); setKind('all'); setShowHistory(true); }}>显示所选版本</button></p>}
-        <div className={styles.previewShell} draggable onDragStart={event => handleShelfDragStart(event, selected)}>
+        <div className={styles.previewShell} draggable onDragStart={event => handleShelfDragStart(event, selected, Boolean(offlineGuestActive))}>
           <div className={styles.preview} aria-label={`${cleanShelfText(selected.title)}预览`} aria-busy={busy}>{preview == null ? <div className={styles.previewEmpty}><KindIcon kind={selected.kind} /><span>此素材暂无可用预览</span></div> : preview}</div>
           {selectedImage && <button ref={enlargeBtn} type="button" className={styles.enlarge} onClick={() => { if (!imageViewer.current?.open) imageViewer.current?.showModal(); }}><Icon name="expand" />放大查看</button>}
         </div>

@@ -213,47 +213,6 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
     return () => { if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') window.removeEventListener('keydown', onKey); };
   }, [confirmClear]);
 
-  function routeSelectedFile(file: File) {
-    const lower = file.name.toLowerCase();
-    if (lower.endsWith('.xlsx')) {
-      setImportFormat('xlsx');
-      setImportOpen(true);
-      setPendingXlsxFile(file);
-      return;
-    }
-    if (lower.endsWith('.sav')) {
-      setImportFormat('sav');
-      setImportOpen(true);
-      setPendingSavFile(file);
-      return;
-    }
-    void readData(file);
-  }
-  const routeFileRef = useRef(routeSelectedFile);
-  useLayoutEffect(() => { routeFileRef.current = routeSelectedFile; });
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
-    const onOpenChatFile = (event: Event) => {
-      const detail = (event as CustomEvent<EvixOpenChatFileDetail | undefined>).detail;
-      if (!detail || detail.room !== "analysis" || !detail.file) return;
-      setSection("data");
-      routeFileRef.current(detail.file);
-    };
-    window.addEventListener("evix:open-chat-file", onOpenChatFile);
-    if (typeof document !== "undefined") {
-      void import("@/lib/agent/chat-attachments")
-        .then(mod => {
-          const pending = mod.consumePendingChatFileForRoom("analysis");
-          if (pending?.file) {
-            setSection("data");
-            routeFileRef.current(pending.file);
-          }
-        })
-        .catch(() => {});
-    }
-    return () => { window.removeEventListener("evix:open-chat-file", onOpenChatFile); };
-  }, []);
-
   function commitDatasetRename(raw: string) {
     setRenamingDataset(false);
     if (!dataset) return;
@@ -359,6 +318,46 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
     } catch (e) { if (epoch === readEpoch.current) {setError(e instanceof Error ? e.message : "无法读取数据；原有分析未被替换。");if(handoff)onDatasetTransferHandled?.();} }
     finally { if (epoch === readEpoch.current) setReading(false); }
   }
+  function routeSelectedFile(file: File) {
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xlsx')) {
+      setImportFormat('xlsx');
+      setImportOpen(true);
+      setPendingXlsxFile(file);
+      return;
+    }
+    if (lower.endsWith('.sav')) {
+      setImportFormat('sav');
+      setImportOpen(true);
+      setPendingSavFile(file);
+      return;
+    }
+    void readData(file);
+  }
+  const routeFileRef = useRef(routeSelectedFile);
+  useLayoutEffect(() => { routeFileRef.current = routeSelectedFile; });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onOpenChatFile = (event: Event) => {
+      const detail = (event as CustomEvent<EvixOpenChatFileDetail | undefined>).detail;
+      if (!detail || detail.room !== "analysis" || !detail.file) return;
+      setSection("data");
+      routeFileRef.current(detail.file);
+    };
+    window.addEventListener("evix:open-chat-file", onOpenChatFile);
+    if (typeof document !== "undefined") {
+      void import("@/lib/agent/chat-attachments")
+        .then(mod => {
+          const pending = mod.consumePendingChatFileForRoom("analysis");
+          if (pending?.file) {
+            setSection("data");
+            routeFileRef.current(pending.file);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { window.removeEventListener("evix:open-chat-file", onOpenChatFile); };
+  }, []);
   useEffect(() => {
     if (!datasetTransfer || handledTransfer.current === datasetTransfer.id) return;
     const timer = window.setTimeout(() => { handledTransfer.current = datasetTransfer.id; void readData(undefined, false, datasetTransfer); }, 0);
@@ -503,7 +502,14 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
           className={styles.datasetFilePill}
           draggable={!renamingDataset}
           onDragStart={handleDatasetDragStart}
-          title="点击文件名直接重命名，或将此数据表拖入左侧对话框"
+          onKeyDown={event => {
+            if (event.key === "F2" && !renamingDataset) {
+              event.preventDefault();
+              setDatasetNameDraft(dataset.name);
+              setRenamingDataset(true);
+            }
+          }}
+          title="点击或按 F2 直接重命名，或将此数据表拖入左侧对话框"
         >
           {renamingDataset ? (
             <input

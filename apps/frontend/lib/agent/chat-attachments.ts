@@ -4,8 +4,30 @@
  */
 
 export const EVIX_ASSET_DRAG_MIME = 'application/x-evix-asset';
+export const EVIX_COMPOSER_CHIP_MIME = 'application/x-evix-composer-chip';
 export const EVIX_ATTACH_TO_CHAT_EVENT = 'evix:attach-to-chat';
 export const EVIX_OPEN_CHAT_FILE_EVENT = 'evix:open-chat-file';
+
+export function reorderChatAttachments<T extends { id: string }>(
+  list: readonly T[],
+  fromId: string,
+  toId: string,
+  placeAfter = false,
+): T[] {
+  if (!fromId || !toId || fromId === toId) return list as T[];
+  const fromIndex = list.findIndex(item => item.id === fromId);
+  const initialToIndex = list.findIndex(item => item.id === toId);
+  if (fromIndex < 0 || initialToIndex < 0) return list as T[];
+
+  const next = [...list];
+  const [moved] = next.splice(fromIndex, 1);
+  const targetIndex = next.findIndex(item => item.id === toId);
+  if (targetIndex < 0) return list as T[];
+  const insertAt = placeAfter ? targetIndex + 1 : targetIndex;
+  if (insertAt === fromIndex) return list as T[];
+  next.splice(insertAt, 0, moved);
+  return next;
+}
 
 export type EvixAssetCategory =
   | 'image'
@@ -31,6 +53,7 @@ export type ThreadAttachment = {
   artifactHash?: string;
   previewDataUrl?: string;
   excerpt?: string;
+  ephemeral?: boolean;
 };
 
 export type EvixChatAttachment = ThreadAttachment;
@@ -46,6 +69,7 @@ export type EvixDragAssetPayload = {
   artifactHash?: string;
   previewDataUrl?: string;
   excerpt?: string;
+  ephemeral?: boolean;
 };
 
 export type EvixOpenChatFileRoom = 'analysis' | 'diagnose' | 'preflight' | 'design';
@@ -301,6 +325,7 @@ export function serializeEvixDragAsset(dt: DataTransfer | null, payload: EvixDra
       ? { previewDataUrl: compactPreviewForTransfer(payload.previewDataUrl) }
       : {}),
     ...(payload.excerpt ? { excerpt: sanitizeTitleRename('', payload.excerpt, 160) } : {}),
+    ...(payload.ephemeral ? { ephemeral: true } : {}),
   };
   try {
     dt.effectAllowed = 'copy';
@@ -313,11 +338,13 @@ export function serializeEvixDragAsset(dt: DataTransfer | null, payload: EvixDra
 
 export function hasEvixOrFileDrag(dt: DataTransfer | null): boolean {
   if (!dt?.types) return false;
+  let found = false;
   for (let i = 0; i < dt.types.length; i += 1) {
     const t = dt.types[i];
-    if (t === 'Files' || t === EVIX_ASSET_DRAG_MIME) return true;
+    if (t === EVIX_COMPOSER_CHIP_MIME) return false;
+    if (t === 'Files' || t === EVIX_ASSET_DRAG_MIME) found = true;
   }
-  return false;
+  return found;
 }
 
 function classifyFile(file: File): { category: EvixAssetCategory; mime: string } {
@@ -550,6 +577,7 @@ export async function attachmentsFromFiles(
 
 export async function extractDroppedChatAttachments(dt: DataTransfer | null): Promise<EvixChatAttachment[]> {
   if (!dt) return [];
+  if (dt.types && Array.from(dt.types).includes(EVIX_COMPOSER_CHIP_MIME)) return [];
   try {
     const raw = dt.getData(EVIX_ASSET_DRAG_MIME);
     if (raw) {
@@ -577,6 +605,7 @@ export async function extractDroppedChatAttachments(dt: DataTransfer | null): Pr
             ...(typeof parsed.excerpt === 'string' && parsed.excerpt.trim()
               ? { excerpt: sanitizeTitleRename('', parsed.excerpt, 160) }
               : {}),
+            ...(parsed.ephemeral === true ? { ephemeral: true } : {}),
           },
         ];
       }

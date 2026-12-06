@@ -23,7 +23,31 @@ export type ArtifactLibrary = { schema:'ArtifactLibrary/v1'; revision:number; re
 export const ARTIFACT_LIMITS = { records:240, bytes:45_000_000, fileBytes:6_000_000 } as const;
 export const emptyArtifactLibrary = ():ArtifactLibrary => ({schema:'ArtifactLibrary/v1',revision:0,records:[]});
 const GUEST_SCOPE_SYMBOL = Symbol.for('evix.artifact-guest.v1');
+const OFFLINE_GUEST_SCOPE_SYMBOL = Symbol.for('evix.artifact-offline-guest.v1');
+const OFFLINE_GUEST_STORE_SYMBOL = Symbol.for('evix.artifact-offline-guest-store.v1');
+type OfflineStoreSlot = { map: Map<string, ArtifactLibrary>; tail: Map<string, Promise<unknown>> };
+function offlineGuestSlot(): OfflineStoreSlot {
+  const holder = globalThis as Record<symbol, OfflineStoreSlot | undefined>;
+  return (holder[OFFLINE_GUEST_STORE_SYMBOL] ??= { map: new Map(), tail: new Map() });
+}
+export function isOfflineGuestScope(scope: string): boolean {
+  try {
+    const parsed = JSON.parse(scope);
+    return Array.isArray(parsed) && parsed[0] === 'artifact-library/v1' && typeof parsed[1] === 'string' && parsed[1].startsWith('offline-guest:');
+  } catch {
+    return false;
+  }
+}
+export function hasOfflineGuestArtifacts(scope?: string): boolean {
+  const target = scope ?? artifactScope('offline-guest', null);
+  return (offlineGuestSlot().map.get(target)?.records.length ?? 0) > 0;
+}
 function libraryOwner(owner:string):string {
+  if(owner==='offline-guest'){
+    const holder=globalThis as Record<symbol,string|undefined>;
+    holder[OFFLINE_GUEST_SCOPE_SYMBOL]??=crypto.randomUUID();
+    return `offline-guest:${holder[OFFLINE_GUEST_SCOPE_SYMBOL]}`;
+  }
   if(owner!=='guest'||typeof window==='undefined')return owner;
   const holder=globalThis as Record<symbol,string|undefined>;
   if(!holder[GUEST_SCOPE_SYMBOL]){try{holder[GUEST_SCOPE_SYMBOL]=window.sessionStorage.getItem('evix.artifact-guest.v1')??undefined;if(!holder[GUEST_SCOPE_SYMBOL]){holder[GUEST_SCOPE_SYMBOL]=crypto.randomUUID();window.sessionStorage.setItem('evix.artifact-guest.v1',holder[GUEST_SCOPE_SYMBOL]);}}catch{holder[GUEST_SCOPE_SYMBOL]=crypto.randomUUID();}}
@@ -147,6 +171,19 @@ export function mergeArtifacts(library:ArtifactLibrary,items:readonly {seed:Arti
 /** Each mutation reads and commits in the same IndexedDB transaction, so concurrent tabs cannot replace one another. */
 function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const req=indexedDB.open('evix-artifact-library-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('libraries');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(Error('无法打开成果架存储，请检查浏览器空间与权限。'));});}
 export async function updateArtifactLibrary(scope:string,update:(before:ArtifactLibrary)=>ArtifactLibrary):Promise<ArtifactLibrary>{
+  if(isOfflineGuestScope(scope)){
+    const slot=offlineGuestSlot();
+    const prev=slot.tail.get(scope)??Promise.resolve();
+    const run=prev.catch(()=>{}).then(async()=>{
+      const before=validateArtifactLibrary(clone(slot.map.get(scope)??emptyArtifactLibrary()));
+      const result=update(before);
+      if(result!==before){validateArtifactLibrary(result);await verifyArtifactLibrary(result);slot.map.set(scope,clone(result));}
+      else{await verifyArtifactLibrary(result);}
+      return clone(result);
+    });
+    slot.tail.set(scope,run);
+    return run;
+  }
   const db=await database();return new Promise((resolve,reject)=>{
     const tx=db.transaction('libraries','readwrite'),store=tx.objectStore('libraries'),get=store.get(scope);let result:ArtifactLibrary;let failure:unknown;
     get.onsuccess=()=>{try{const before=validateArtifactLibrary(get.result??emptyArtifactLibrary());result=update(before);if(result!==before){validateArtifactLibrary(result);store.put(result,scope);}}catch(error){failure=error;tx.abort();}};

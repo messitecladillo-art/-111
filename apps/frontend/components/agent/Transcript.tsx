@@ -172,6 +172,11 @@ function UserAttachmentChip({
   const size = compactSize(att.sizeBytes);
   const sub = [ATT_CAT_LABELS[att.category] ?? '文件', size, att.origin].filter(Boolean).join(' · ');
 
+  const startEdit = () => {
+    setDraft(att.name);
+    setEditing(true);
+  };
+
   const commit = (raw: string) => {
     setEditing(false);
     const next = safeRenameAtt(att.name, raw);
@@ -181,7 +186,17 @@ function UserAttachmentChip({
   };
 
   return (
-    <div className={styles.msgAttachmentChip} role="listitem" data-editing={editing ? 'true' : undefined}>
+    <div
+      className={styles.msgAttachmentChip}
+      role="listitem"
+      data-editing={editing ? 'true' : undefined}
+      onKeyDown={e => {
+        if (e.key === 'F2' && onRenameAttachment && !editing) {
+          e.preventDefault();
+          startEdit();
+        }
+      }}
+    >
       {safeThumb ? (
         // eslint-disable-next-line @next/next/no-img-element -- validated local base64 image thumbnail
         <img src={safeThumb} alt="" className={styles.attachmentThumb} width={28} height={28} />
@@ -219,10 +234,14 @@ function UserAttachmentChip({
           <button
             type="button"
             className={styles.attachmentNameBtn}
-            title={`${att.name}（点击重命名）`}
-            onClick={() => {
-              setDraft(att.name);
-              setEditing(true);
+            title={`${att.name}（点击或按 F2 重命名）`}
+            onClick={startEdit}
+            onKeyDown={e => {
+              if (e.key === 'F2' && onRenameAttachment && !editing) {
+                e.preventDefault();
+                e.stopPropagation();
+                startEdit();
+              }
             }}
           >
             {att.name}

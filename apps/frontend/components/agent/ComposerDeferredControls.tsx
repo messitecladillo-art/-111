@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type Dispatch,
   type DragEvent,
   type KeyboardEvent,
@@ -32,6 +33,7 @@ import {
 import {
   sectionRevisionArtifact,
   useArtifactLibrary,
+  type ArtifactImportOutcome,
 } from './useArtifactLibrary';
 import { createKeyedListMotion } from '@/lib/workspace-motion';
 import { STAGE_ORDER, useIlluminationPulse, type StageDirection, type StageOrderKey } from './useEvixMotion';
@@ -51,6 +53,7 @@ const LazyComposerAttachmentBar = dynamic(() => import('./ComposerAttachmentBar'
 });
 
 const EVIX_ASSET_DRAG_MIME_LOCAL = 'application/x-evix-asset';
+const EVIX_COMPOSER_CHIP_MIME_LOCAL = 'application/x-evix-composer-chip';
 const EVIX_ATTACH_TO_CHAT_EVENT_LOCAL = 'evix:attach-to-chat';
 
 type ChatAttachmentsModule = typeof import('@/lib/agent/chat-attachments');
@@ -63,8 +66,13 @@ function loadChatAttachments(): Promise<ChatAttachmentsModule> {
   return chatAttachmentsPromise;
 }
 
+function hasComposerChipDragQuick(dt: DataTransfer | null | undefined): boolean {
+  if (!dt?.types) return false;
+  return Array.from(dt.types).includes(EVIX_COMPOSER_CHIP_MIME_LOCAL);
+}
+
 function hasEvixOrFileDragQuick(dt: DataTransfer | null | undefined): boolean {
-  if (!dt) return false;
+  if (!dt || hasComposerChipDragQuick(dt)) return false;
   if (dt.files && dt.files.length > 0) return true;
   const types = dt.types ? Array.from(dt.types) : [];
   return types.includes('Files') || types.includes(EVIX_ASSET_DRAG_MIME_LOCAL);
@@ -350,6 +358,7 @@ export async function onComposerDrop(
   dt: DataTransfer | null,
   setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
 ): Promise<void> {
+  if (hasComposerChipDragQuick(dt)) return;
   const mod = await loadChatAttachments();
   const items = await mod.extractDroppedChatAttachments(dt);
   if (!items.length) return;
@@ -360,7 +369,9 @@ export async function onComposerDropPayload(
   rawAssetJson: string,
   files: readonly File[],
   setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
+  isChipDrop = false,
 ): Promise<void> {
+  if (isChipDrop) return;
   const mod = await loadChatAttachments();
   if (rawAssetJson) {
     const fakeDt = {
@@ -633,13 +644,28 @@ export function LazyGenerationProviderScope({
 
 export type ArtifactImperativeHandle = {
   onProduced: (seed: ArtifactSeed) => void;
-  onImport: (file: File, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta) => void;
+  onImport: (
+    file: File,
+    kind: 'cover' | 'diagram' | 'file',
+    meta?: ArtifactImportMeta,
+    expectedScope?: string | null,
+    onDeferredOutcome?: (outcome: ArtifactImportOutcome) => void,
+  ) => Promise<ArtifactImportOutcome> | ArtifactImportOutcome;
+  readScope?: () => string | null;
 };
 
 export const IDLE_ARTIFACT_HANDLE: ArtifactImperativeHandle = {
   onProduced: NOOP,
-  onImport: NOOP,
+  onImport: () => Promise.resolve('rejected'),
 };
+
+const PENDING_TEMP_SHELF_SYMBOL = Symbol.for('evix.pending-temp-shelf.v1');
+function consumePendingTempShelf(): boolean {
+  const host = globalThis as Record<symbol, unknown>;
+  if (!host[PENDING_TEMP_SHELF_SYMBOL]) return false;
+  delete host[PENDING_TEMP_SHELF_SYMBOL];
+  return true;
+}
 
 export function LazyArtifactLibraryBridge({
   owner,
@@ -648,6 +674,7 @@ export function LazyArtifactLibraryBridge({
   candidate,
   rawSectionCandidate,
   selectedSectionId,
+  canCommitScope,
   readCurrent,
   apply,
   onSay,
@@ -671,6 +698,7 @@ export function LazyArtifactLibraryBridge({
   candidate: { id: string; report: EditorContent } | null;
   rawSectionCandidate: { id: string; anchor: SectionRevisionProposal['anchor']; paragraphs: string[] } | null;
   selectedSectionId: string | null;
+  canCommitScope?: (scope: string) => boolean;
   readCurrent: () => {
     scope: string | null;
     content: EditorContent | null;
@@ -693,6 +721,67 @@ export function LazyArtifactLibraryBridge({
   triggerXrefSynapse: (kind: 'xref' | 'cite', id: string, scroll: boolean) => void;
   onCloseDrawer: () => void;
 }) {
+  const liveScope = readCurrent().scope;
+  const isLocalGuest = owner === 'guest' && projectId === null;
+  const offlineDisconnected = isLocalGuest && liveScope === null;
+  const [shelfMode, setShelfMode] = useState<{
+    consented: boolean;
+    viewingOffline: boolean;
+    prevIsLocalGuest: boolean;
+    prevDisconnected: boolean;
+    prevOpen: boolean;
+  }>(() => {
+    const wantsTemp = artifactOpen && consumePendingTempShelf();
+    return {
+      consented: isLocalGuest && wantsTemp,
+      viewingOffline: isLocalGuest && wantsTemp,
+      prevIsLocalGuest: isLocalGuest,
+      prevDisconnected: offlineDisconnected,
+      prevOpen: artifactOpen,
+    };
+  });
+  const identityOrLinkChanged =
+    shelfMode.prevIsLocalGuest !== isLocalGuest ||
+    shelfMode.prevDisconnected !== offlineDisconnected;
+  if (identityOrLinkChanged || shelfMode.prevOpen !== artifactOpen) {
+    const wantsTemp = artifactOpen && consumePendingTempShelf();
+    const closedWhileConnected = !artifactOpen && !offlineDisconnected;
+    setShelfMode({
+      consented: !isLocalGuest
+        ? false
+        : wantsTemp
+          ? true
+          : identityOrLinkChanged && offlineDisconnected
+            ? false
+            : shelfMode.consented,
+      viewingOffline: !isLocalGuest
+        ? false
+        : wantsTemp
+          ? true
+          : identityOrLinkChanged || closedWhileConnected
+            ? false
+            : shelfMode.viewingOffline,
+      prevIsLocalGuest: isLocalGuest,
+      prevDisconnected: offlineDisconnected,
+      prevOpen: artifactOpen,
+    });
+  }
+  const isLocalGuestRef = useRef(isLocalGuest);
+  useLayoutEffect(() => {
+    isLocalGuestRef.current = isLocalGuest;
+  }, [isLocalGuest]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onOpenTempShelf = () => {
+      consumePendingTempShelf();
+      if (!isLocalGuestRef.current) return;
+      setShelfMode(prev => (prev.consented && prev.viewingOffline ? prev : { ...prev, consented: true, viewingOffline: true }));
+    };
+    window.addEventListener('evix:open-temp-shelf', onOpenTempShelf);
+    return () => window.removeEventListener('evix:open-temp-shelf', onOpenTempShelf);
+  }, []);
+  const offlineGuestActive = isLocalGuest && shelfMode.consented && shelfMode.viewingOffline;
+
   const sectionCandidate = useMemo(
     () =>
       rawSectionCandidate
@@ -711,6 +800,8 @@ export function LazyArtifactLibraryBridge({
     candidate,
     sectionCandidate,
     selectedSectionId,
+    offlineGuestEnabled: offlineGuestActive,
+    canCommitScope,
     readCurrent,
     apply,
     onSay,
@@ -722,6 +813,7 @@ export function LazyArtifactLibraryBridge({
     onBindHandle({
       onProduced: artifacts.onProduced,
       onImport: artifacts.onImport,
+      readScope: artifacts.readScope,
     });
     if (lastCountRef.current !== artifacts.count) {
       lastCountRef.current = artifacts.count;
@@ -743,7 +835,18 @@ export function LazyArtifactLibraryBridge({
       artifacts={artifacts}
       artifactNotice={artifactNotice}
       setArtifactNotice={setArtifactNotice}
-      readCurrentScope={() => readCurrent().scope}
+      readCurrentScope={() => artifacts.readScope?.() ?? readCurrent().scope}
+      offlineGuestActive={offlineGuestActive}
+      onEnableOfflineGuest={
+        offlineDisconnected && !offlineGuestActive && Boolean(artifacts.unavailableReason)
+          ? () => setShelfMode(prev => ({ ...prev, consented: true, viewingOffline: true }))
+          : undefined
+      }
+      onToggleOfflineShelf={
+        isLocalGuest && !offlineDisconnected && (shelfMode.consented || Boolean(artifacts.hasOfflineData))
+          ? () => setShelfMode(prev => ({ ...prev, consented: true, viewingOffline: !prev.viewingOffline }))
+          : undefined
+      }
       paperContent={paperContent}
       paperRef={paperRef}
       stage={stage}

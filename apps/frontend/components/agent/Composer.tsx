@@ -23,7 +23,9 @@ type DefMod=typeof import('./ComposerDeferredControls');
 type MenusMod=typeof import('./ComposerMenus');
 let cDef:DefMod|null=null,dProm:Promise<[DefMod,MenusMod]>|null=null;
 const loadDef=():Promise<[DefMod,MenusMod]>=>dProm??=import('./ComposerDeferredControls').then(async c=>{cDef=c;return [c,await c.preloadComposerMenus()] as [DefMod,MenusMod];}).catch(e=>{dProm=null;throw e;});
-const hd=(d:DataTransfer|null)=>!!d?.types&&Array.from(d.types).some(x=>x==='Files'||x==='application/x-evix-asset');
+const CM='application/x-evix-composer-chip',AM='application/x-evix-asset';
+const ic=(d:DataTransfer|null)=>!!d?.types&&[...d.types].includes(CM);
+const hd=(d:DataTransfer|null)=>!ic(d)&&!!d?.types&&[...d.types].some(x=>x==='Files'||x===AM);
 
 export default function Composer(p:ComposerProps){
   const {onSend,onSendWithAttachments:onSendAtt,inputRef,projects,projectId,mode,chatLabel,brainInfo,onDraftWriter}=p;
@@ -70,44 +72,42 @@ export default function Composer(p:ComposerProps){
     if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send(value);return;}
     if(e.key==='Escape')e.currentTarget.blur();
   };
-  const dO=(e:DragEvent<HTMLFormElement>)=>{if(!hd(e.dataTransfer))return;e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='copy';setDrag(true);warm();};
+  const dO=(e:DragEvent<HTMLFormElement>)=>{const d=e.dataTransfer;if(ic(d)){e.preventDefault();return;}if(!hd(d))return;e.preventDefault();e.stopPropagation();d.dropEffect='copy';setDrag(true);warm();};
   const dL=(e:DragEvent<HTMLFormElement>)=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setDrag(false);};
-  const dP=(e:DragEvent<HTMLFormElement>)=>{if(!hd(e.dataTransfer))return;e.preventDefault();e.stopPropagation();setDrag(false);const r=e.dataTransfer.getData('application/x-evix-asset')||'',f=[...(e.dataTransfer.files??[])];void loadDef().then(([c])=>c.onComposerDropPayload(r,f,setAtts));};
+  const dP=(e:DragEvent<HTMLFormElement>)=>{const d=e.dataTransfer;if(ic(d)){e.preventDefault();e.stopPropagation();setDrag(false);return;}if(!hd(d))return;e.preventDefault();e.stopPropagation();setDrag(false);const r=d.getData(AM)||'',f=[...(d.files??[])];void loadDef().then(([c])=>c.onComposerDropPayload(r,f,setAtts,false));};
   const pick=()=>{void loadDef().then(([c])=>c.triggerComposerFilePicker(setAtts));};
-
   const online=mode==='model'&&Boolean(chatLabel||brainInfo?.available);
   const tier=chatLabel?(/旗舰|精修/u.test(chatLabel)?'旗舰精修':/标准|极速/u.test(chatLabel)?'标准算力':chatLabel):'';
   const chip=mode==='model'?(tier||'智能对话'):'快捷指令',armed=Boolean(value.trim()||atts.length);
-
   return <div ref={wrap} className={s.composerWrap} onPointerEnter={warm}>
-    {cMod&&(menu!==null||sel>=0)&&<cMod.ComposerTopOverlays {...p} menusMod={mMod} menu={menu} setMenu={setMenu} selected={sel} options={opts} setActive={setAct} onPickCommand={i=>cMod.completeSlashCommand({options:opts,index:i,run:true,word,onSend:send,onChange:chg})} wrapRef={wrap} projectBtnRef={pRef} attachBtnRef={aRef} modelBtnRef={mRef} onCloseMenu={close}/>}
-    <form className={s.composer} data-composer-dropzone="true" data-drop-active={drag?'true':undefined} onDragEnter={dO} onDragOver={dO} onDragLeave={dL} onDrop={dP} onSubmit={e=>{e.preventDefault();send(value);}}>
-      <div className={s.composerContextBar}>
-        <button ref={pRef} type="button" className={s.contextInlineBtn} aria-label={proj?`归属项目 ${proj.label}`:'选择项目'} aria-haspopup="menu" aria-expanded={menu==='project'} onClick={()=>tog('project')}><G n="folder"/><span>{proj?proj.label:'选择项目'}</span><G n="down"/></button>
-        <span className={s.contextDivider} aria-hidden="true">·</span>
-        <span className={s.contextBadge} role="status" title={proj?'云端项目同步':'本机草稿'}><G n={proj?'cloud':'monitor'}/>{proj?'云端项目':'本地草稿'}</span>
-        <span className={s.spacer}/>{!(value.length > 20&&!/^[/／]/u.test(value))&&<span className={s.slashInlineHint}>键入 <kbd>/</kbd> 呼出指令</span>}
-      </div>
-      {cMod&&(atts.length>0||drag)&&<cMod.ComposerAttachmentBar attachments={atts} dragging={drag} setAttachments={setAtts} onPickFiles={pick}/>}
-      <textarea ref={inputRef} id="agent-command-line" rows={1} value={value} spellCheck={false} enterKeyHint="send" onFocus={warm}
-        onCompositionStart={()=>{cmp.current=true;}}
-        onCompositionEnd={()=>{cmp.current=false;if(q.current.length){const add=q.current.splice(0),ep=epRef.current;window.setTimeout(()=>{if(ep!==epRef.current)return;const nx=[dv.current,...add].filter(Boolean).join('\n\n');dv.current=nx;setValue(nx);},0);}}}
-        onPaste={e=>{const f=[...(e.clipboardData?.files??[])];if(!f.length)return;e.preventDefault();void loadDef().then(([c])=>c.onComposerPasteFiles(f,setAtts));}}
-        placeholder="交流研究思路、拖入图片或文件，或键入 / 调度模块" aria-label="对证见说" aria-autocomplete="list" aria-controls={opts.length?'agent-commands':undefined} aria-activedescendant={sel>=0?`agent-command-${sel}`:undefined} onChange={e=>chg(e.target.value)} onKeyDown={key}/>
-      <div className={s.toolbar}>
-        <span style={{position:'relative'}}>
-          <button ref={aRef} type="button" className={s.toolButton} aria-label="添加文件或数据" title="添加文件或数据" aria-haspopup="menu" aria-expanded={menu==='attach'} onClick={()=>tog('attach')}><G n="plus"/></button>
-          {menu==='attach'&&cMod&&<cMod.ComposerAttachMenuMount menusMod={mMod} onOpen={p.onOpen} onPickFiles={pick} onClose={close}/>}
-        </span>
-        <span className={s.modeChip} role="note" title="改动前均会先确认"><G n="info"/>改动前确认</span>
-        {brainInfo?.onToggleTools&&<button type="button" className={s.toolsChip} aria-label={`算力与能力（${online?'已就绪':'向导模式'}）`} onClick={()=>{setMenu(null);brainInfo.onToggleTools?.();}}><span className={s.toolsDot} data-online={`${online}`} aria-hidden="true"/>算力与能力</button>}
-        <span className={s.spacer}/>
-        <span className={s.chipSlot}>
-          <button ref={mRef} type="button" className={s.modelChip} data-online={`${online}`} aria-label={`切换对话方式（${chip}）`} aria-haspopup="menu" aria-expanded={menu==='model'} onClick={()=>tog('model')}><G n="bolt"/><span className={s.chipText}>{chip}</span><G n="down"/></button>
-          {menu==='model'&&cMod&&<cMod.ComposerModelMenuMount {...p} menusMod={mMod} onClose={close}/>}
-        </span>
-        <button type="submit" className={s.send} data-armed={`${armed}`} disabled={!armed} aria-label="发送"><G n="up"/></button>
-      </div>
-    </form>
-  </div>;
+{cMod&&(menu!==null||sel>=0)&&<cMod.ComposerTopOverlays {...p} menusMod={mMod} menu={menu} setMenu={setMenu} selected={sel} options={opts} setActive={setAct} onPickCommand={i=>cMod.completeSlashCommand({options:opts,index:i,run:true,word,onSend:send,onChange:chg})} wrapRef={wrap} projectBtnRef={pRef} attachBtnRef={aRef} modelBtnRef={mRef} onCloseMenu={close}/>}
+<form className={s.composer} data-composer-dropzone="true" data-drop-active={drag?'true':undefined} onDragEnter={dO} onDragOver={dO} onDragLeave={dL} onDrop={dP} onSubmit={e=>{e.preventDefault();send(value);}}>
+<div className={s.composerContextBar}>
+<button ref={pRef} type="button" className={s.contextInlineBtn} aria-label={proj?`归属项目 ${proj.label}`:'选择项目'} aria-haspopup="menu" aria-expanded={menu==='project'} onClick={()=>tog('project')}><G n="folder"/><span>{proj?proj.label:'选择项目'}</span><G n="down"/></button>
+<span className={s.contextDivider} aria-hidden="true">·</span>
+<span className={s.contextBadge} role="status" title={proj?'云端项目同步':'本机草稿'}><G n={proj?'cloud':'monitor'}/>{proj?'云端项目':'本地草稿'}</span>
+<span className={s.spacer}/>{!(value.length > 20&&!/^[/／]/u.test(value))&&<span className={s.slashInlineHint}>键入 <kbd>/</kbd> 呼出指令</span>}
+</div>
+{cMod&&(atts.length>0||drag)&&<cMod.ComposerAttachmentBar attachments={atts} dragging={drag} setAttachments={setAtts} onPickFiles={pick}/>}
+<textarea ref={inputRef} id="agent-command-line" rows={1} value={value} spellCheck={false} enterKeyHint="send" onFocus={warm}
+onCompositionStart={()=>{cmp.current=true;}}
+onCompositionEnd={()=>{cmp.current=false;if(q.current.length){const add=q.current.splice(0),ep=epRef.current;window.setTimeout(()=>{if(ep!==epRef.current)return;const nx=[dv.current,...add].filter(Boolean).join('\n\n');dv.current=nx;setValue(nx);},0);}}}
+onPaste={e=>{const f=[...(e.clipboardData?.files??[])];if(!f.length)return;e.preventDefault();void loadDef().then(([c])=>c.onComposerPasteFiles(f,setAtts));}}
+placeholder="交流研究思路、拖入图片或文件，或键入 / 调度模块" aria-label="对证见说" aria-autocomplete="list" aria-controls={opts.length?'agent-commands':undefined} aria-activedescendant={sel>=0?`agent-command-${sel}`:undefined} onChange={e=>chg(e.target.value)} onKeyDown={key}/>
+<div className={s.toolbar}>
+<span style={{position:'relative'}}>
+<button ref={aRef} type="button" className={s.toolButton} aria-label="添加文件或数据" title="添加文件或数据" aria-haspopup="menu" aria-expanded={menu==='attach'} onClick={()=>tog('attach')}><G n="plus"/></button>
+{menu==='attach'&&cMod&&<cMod.ComposerAttachMenuMount menusMod={mMod} onOpen={p.onOpen} onPickFiles={pick} onClose={close}/>}
+</span>
+<span className={s.modeChip} role="note" title="改动前均会先确认"><G n="info"/>改动前确认</span>
+{brainInfo?.onToggleTools&&<button type="button" className={s.toolsChip} aria-label={`算力与能力（${online?'已就绪':'向导模式'}）`} onClick={()=>{setMenu(null);brainInfo.onToggleTools?.();}}><span className={s.toolsDot} data-online={`${online}`} aria-hidden="true"/>算力与能力</button>}
+<span className={s.spacer}/>
+<span className={s.chipSlot}>
+<button ref={mRef} type="button" className={s.modelChip} data-online={`${online}`} aria-label={`切换对话方式（${chip}）`} aria-haspopup="menu" aria-expanded={menu==='model'} onClick={()=>tog('model')}><G n="bolt"/><span className={s.chipText}>{chip}</span><G n="down"/></button>
+{menu==='model'&&cMod&&<cMod.ComposerModelMenuMount {...p} menusMod={mMod} onClose={close}/>}
+</span>
+<button type="submit" className={s.send} data-armed={`${armed}`} disabled={!armed} aria-label="发送"><G n="up"/></button>
+</div>
+</form>
+</div>;
 }

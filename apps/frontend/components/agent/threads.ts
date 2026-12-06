@@ -86,6 +86,7 @@ function cleanAttachments(raw: unknown, allowPreview: boolean): ThreadAttachment
     if (typeof a.id !== 'string' || !a.id || typeof a.name !== 'string' || !a.name.trim()) continue;
     const preview =
       allowPreview &&
+      !a.ephemeral &&
       typeof a.previewDataUrl === 'string' &&
       a.previewDataUrl.length <= MAX_KEPT_PREVIEW_URI_CHARS &&
       SAFE_ATTACHMENT_IMG_RE.test(a.previewDataUrl)
@@ -103,6 +104,7 @@ function cleanAttachments(raw: unknown, allowPreview: boolean): ThreadAttachment
       ...(typeof a.artifactHash === 'string' ? { artifactHash: a.artifactHash } : {}),
       ...(preview ? { previewDataUrl: preview } : {}),
       ...(typeof a.excerpt === 'string' && a.excerpt.trim() ? { excerpt: a.excerpt.slice(0, 160) } : {}),
+      ...(a.ephemeral === true ? { ephemeral: true } : {}),
     });
   }
   return out.length ? out : undefined;
@@ -158,10 +160,92 @@ function read(id: string): Stored {
   }
 }
 
+const PENDING_ARCHIVAL_SPAN_RE = /^正在将 \d+ 张图片核验并同步至素材架…$/u;
+const EPHEMERAL_MEMORY_SPAN_RE =
+  /^其中 \d+ 张图片已(?:暂存在本页内存中，打开素材架启用临时空间后将自动导入|收存至本页临时素材架（关闭或刷新页面后清空）)。$/u;
+
+function collectEphemeralAttachmentIds(messages: readonly Message[]): Set<string> {
+  const ids = new Set<string>();
+  for (const m of messages) {
+    if (m.role !== 'user' || !m.attachments?.length) continue;
+    for (const a of m.attachments) {
+      if (a.ephemeral) ids.add(a.id);
+    }
+  }
+  return ids;
+}
+
+function shelfChipTarget(href: string): { id: string; temp: boolean } | null {
+  if (href.startsWith('#evix-file/shelf-temp/')) {
+    const raw = href.slice('#evix-file/shelf-temp/'.length);
+    try { return { id: decodeURIComponent(raw), temp: true }; } catch { return { id: raw, temp: true }; }
+  }
+  if (href.startsWith('#evix-file/shelf/')) {
+    const raw = href.slice('#evix-file/shelf/'.length);
+    try { return { id: decodeURIComponent(raw), temp: false }; } catch { return { id: raw, temp: false }; }
+  }
+  return null;
+}
+
+function settlePendingArchivalForStorage(m: Message, ephemeralIds?: ReadonlySet<string>): Message {
+  if (m.role !== 'agent') return m;
+  let changed = false;
+  let hadStatusSpan = false;
+  const lines = m.turn.lines.map(line =>
+    line.map(span => {
+      if (PENDING_ARCHIVAL_SPAN_RE.test(span.text)) {
+        changed = true;
+        hadStatusSpan = true;
+        return { ...span, text: '页面刷新时图片同步未完成，请打开素材架确认或重新导入。' };
+      }
+      if (EPHEMERAL_MEMORY_SPAN_RE.test(span.text)) {
+        changed = true;
+        hadStatusSpan = true;
+        return { ...span, text: '本页临时内存中的图片随页面刷新已清空，如需使用请重新拖入或导入。' };
+      }
+      return span;
+    }),
+  );
+  let removedEphemeralChip = false;
+  let keptChips = m.turn.chips;
+  if (m.turn.chips?.length) {
+    const filtered = m.turn.chips.filter(c => {
+      if (c.action.type !== 'href') return true;
+      const target = shelfChipTarget(c.action.href);
+      if (!target) return true;
+      if (target.temp || ephemeralIds?.has(target.id)) {
+        removedEphemeralChip = true;
+        return false;
+      }
+      return true;
+    });
+    if (filtered.length !== m.turn.chips.length) {
+      changed = true;
+      keptChips = filtered;
+    }
+  }
+  if (!changed) return m;
+  const nextLines =
+    removedEphemeralChip && !hadStatusSpan
+      ? [...lines, [{ text: '本页临时素材架中的图片引用随页面刷新已失效，如需使用请重新导入。', mark: 'dim' as const }]]
+      : lines;
+  const nextTurn = { ...m.turn, lines: nextLines };
+  if (keptChips && keptChips.length) nextTurn.chips = keptChips;
+  else {
+    delete nextTurn.chips;
+    delete nextTurn.chipsLabel;
+  }
+  return { ...m, turn: nextTurn };
+}
+
 function kept(thread: Thread): Thread {
+  const ephemeralIds = collectEphemeralAttachmentIds(thread.messages);
   const pruned = thread.messages
     .filter(m => m.role !== 'pending')
-    .map(m => (m.role === 'agent' && m.model?.reportRunId && m.model.status === 'running' ? { ...m, model: { ...m.model, status: 'unknown' as const } } : m));
+    .map(m => {
+      const next = m.role === 'agent' && m.model?.reportRunId && m.model.status === 'running' ? { ...m, model: { ...m.model, status: 'unknown' as const } } : m;
+      return settlePendingArchivalForStorage(next, ephemeralIds);
+    });
   let keptPreviews = 0;
   let keptUserAttachmentPreviews = 0;
   for (let i = pruned.length - 1; i >= 0; i--) {
@@ -384,7 +468,24 @@ export const threads = {
     for (const key of [...LEGACY, ...(visited?.threads.length ? [PREFIX + 'guest'] : [])]) {
       try { window.sessionStorage.removeItem(key); } catch { /* Ignore */ }
     }
-    const carried = new Map([...(visited?.threads ?? []), ...(earlier ? [earlier] : []), ...unbound.threads].map(t => [t.id, t]));
+    const stripGuestEphemeral = (t: Thread): Thread => {
+      if (id === 'guest') return t;
+      const ephemeralIds = collectEphemeralAttachmentIds(t.messages);
+      return {
+        ...t,
+        messages: t.messages.map(m => {
+          if (m.role === 'user' && m.attachments?.some(a => a.ephemeral && a.previewDataUrl)) {
+            return { ...m, attachments: cleanAttachments(m.attachments, true) };
+          }
+          return settlePendingArchivalForStorage(m, ephemeralIds);
+        }),
+      };
+    };
+    const carried = new Map(
+      [...(visited?.threads ?? []), ...(earlier ? [earlier] : []), ...unbound.threads]
+        .map(stripGuestEphemeral)
+        .map(t => [t.id, t]),
+    );
     const wanted = [unbound.active, earlier?.id, visited?.active, restored.active];
     commit({ threads: [...carried.values()], active: wanted.find(Boolean) ?? null, draftProject: readDraftProject(id) });
     const open = wanted.find(t => t && book.threads.some(held => held.id === t)) ?? null;

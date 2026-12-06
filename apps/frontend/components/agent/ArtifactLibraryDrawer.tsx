@@ -150,6 +150,8 @@ export type ArtifactLibraryControllerHandle = {
   busy: boolean;
   error: string | null;
   unavailableReason?: string;
+  hasOfflineData?: boolean;
+  readScope?: () => string | null;
   onSelect: (id: string) => void;
   onUse: (id: string) => void;
   onEdit: (id: string) => void;
@@ -167,6 +169,9 @@ export type ArtifactLibraryDrawerProps = {
   artifactNotice: string | null;
   setArtifactNotice: (notice: string | null) => void;
   readCurrentScope: () => string | null;
+  offlineGuestActive?: boolean;
+  onEnableOfflineGuest?: () => void;
+  onToggleOfflineShelf?: () => void;
   paperContent: EditorContent;
   paperRef: RefObject<HTMLDivElement | null>;
   stage: 'chat' | 'paper' | 'advisors' | 'library';
@@ -182,6 +187,9 @@ export default function ArtifactLibraryDrawer({
   artifactNotice,
   setArtifactNotice,
   readCurrentScope,
+  offlineGuestActive,
+  onEnableOfflineGuest,
+  onToggleOfflineShelf,
   paperContent,
   paperRef,
   stage,
@@ -293,11 +301,12 @@ export default function ArtifactLibraryDrawer({
             ...(item.fingerprint ? { artifactHash: item.fingerprint } : {}),
             ...(mod.isSafeLocalImageDataUrl(item.thumbnailUrl) ? { previewDataUrl: item.thumbnailUrl } : {}),
             ...(item.detail ? { excerpt: item.detail } : {}),
+            ...(offlineGuestActive ? { ephemeral: true } : {}),
           },
         ]);
       });
     },
-    [],
+    [offlineGuestActive],
   );
 
   return (
@@ -308,6 +317,9 @@ export default function ArtifactLibraryDrawer({
       busy={artifacts.busy}
       error={artifacts.error ?? artifactNotice}
       unavailableReason={artifacts.unavailableReason}
+      offlineGuestActive={offlineGuestActive}
+      onEnableOfflineGuest={onEnableOfflineGuest}
+      onToggleOfflineShelf={onToggleOfflineShelf}
       onSelect={artifacts.onSelect}
       onClose={onClose}
       onUse={artifacts.onUse}

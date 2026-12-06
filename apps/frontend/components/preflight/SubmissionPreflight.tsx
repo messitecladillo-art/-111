@@ -1104,9 +1104,11 @@ export default function SubmissionPreflight({
     setNotice([...new Set(problems)].join(' '));
   };
   const addFilesRef = useRef(addFiles);
-  addFilesRef.current = addFiles;
   const authLoadingRef = useRef(auth.loading);
-  authLoadingRef.current = auth.loading;
+  useEffect(() => {
+    addFilesRef.current = addFiles;
+    authLoadingRef.current = auth.loading;
+  });
   const queuedChatFilesRef = useRef<File[]>([]);
   useEffect(() => {
     if (!auth.loading && queuedChatFilesRef.current.length > 0) {

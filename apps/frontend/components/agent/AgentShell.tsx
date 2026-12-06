@@ -21,6 +21,7 @@ import type { ReportRunScope, ReportWorkState } from '@/lib/agent/report-work';
 import { findingNeedsReview } from '@/lib/research-quality';
 import type { Generation } from './generation';
 import type { ArtifactImperativeHandle, GenerationImperativeMethods, SerializableGenerationLists } from './ComposerDeferredControls';
+import type { ArtifactImportOutcome } from './useArtifactLibrary';
 import type { DocFormatMode, PaperAnnotation } from '@/components/editors/ReportPaper';
 import type { LiveWritingStatus } from './ReportWorkspace';
 import type { ChoreoController, ChoreoImperativeMethods, ChoreoVisualState, RevisionImperativeActions, SerializableRevisionSnapshot } from './AgentShellSecondaryPanels';
@@ -699,29 +700,20 @@ export default function AgentShell() {
     if (window.location.hash === hash) setResearchStageVisit(visit => visit + 1);
     else window.location.hash = hash;
   }, []);
-  const openChat = () => { if (!panel && !outputId) { if (!explicitChat) window.location.assign(CHAT_HASH); } else setStage('chat'); };
-  const openResearchOverview = useCallback(() => {
-    setArtifactOpen(false); setCopilotOpen(false); setExpanded(false); setRailMenu(null);
-    if (window.location.hash !== RESEARCH_OVERVIEW_HASH) window.location.hash = RESEARCH_OVERVIEW_HASH;
-    else scrollRef.current?.scrollTo({ top: 0 });
-  }, [setExpanded, setCopilotOpen]);
-  useEffect(() => { if (researchOverview) scrollRef.current?.scrollTo({ top: 0 }); }, [researchOverview]);
-  const revisionScope = useCallback((): ReportRunScope => {
-    const b = threads.view(owner), t = b.threads.find(item => item.id === b.active);
-    if (!owner || owner === 'guest' || !isCurrentAccount(owner, identityEpoch)) return { owner: null, epoch: identityEpoch, thread: t?.id ?? null, project: t ? t.projectId : b.draftProject };
-    return { owner, epoch: identityEpoch, thread: t?.id ?? null, project: t ? t.projectId : b.draftProject };
-  }, [owner, identityEpoch, isCurrentAccount]);
-  const openRevisionSettings = useCallback(() => go('services'), [go]);
-  const [revisionEnvelope, setRevisionEnvelope] = useState<{ state: SerializableRevisionSnapshot; sig: string }>({ state: IDLE_REVISION_SNAP, sig: IDLE_REVISION_SIG });
-  const revisionActionsRef = useRef<RevisionImperativeActions>(IDLE_REVISION_ACTS);
+const openChat=()=>{if(!panel&&!outputId){if(!explicitChat)window.location.assign(CHAT_HASH);}else setStage('chat');};
+  const openResearchOverview=useCallback(()=>{setArtifactOpen(false);setCopilotOpen(false);setExpanded(false);setRailMenu(null);if(window.location.hash!==RESEARCH_OVERVIEW_HASH)window.location.hash=RESEARCH_OVERVIEW_HASH;else scrollRef.current?.scrollTo({top:0});},[setExpanded,setCopilotOpen]);
+  useEffect(()=>{if(researchOverview)scrollRef.current?.scrollTo({top:0});},[researchOverview]);
+  const revisionScope=useCallback(():ReportRunScope=>{const b=threads.view(owner),t=b.threads.find(item=>item.id===b.active);if(!owner||owner==='guest'||!isCurrentAccount(owner,identityEpoch))return{owner:null,epoch:identityEpoch,thread:t?.id??null,project:t?t.projectId:b.draftProject};return{owner,epoch:identityEpoch,thread:t?.id??null,project:t?t.projectId:b.draftProject};},[owner,identityEpoch,isCurrentAccount]);
+  const openRevisionSettings=useCallback(()=>go('services'),[go]);
+  const [revisionEnvelope,setRevisionEnvelope]=useState<{state:SerializableRevisionSnapshot;sig:string}>({state:IDLE_REVISION_SNAP,sig:IDLE_REVISION_SIG});
+  const revisionActionsRef=useRef<RevisionImperativeActions>(IDLE_REVISION_ACTS);
   const bindRevisionActions = useCallback((actions: RevisionImperativeActions) => { revisionActionsRef.current = actions; }, []);
   const syncRevision = useCallback((nextSnap: SerializableRevisionSnapshot, nextSig: string) => {
     setRevisionEnvelope(prev => (prev.sig === nextSig ? prev : { state: nextSnap, sig: nextSig }));
   }, []);
-  const revisionActions = useMemo<RevisionImperativeActions>(() => ({ onPrepare: () => revisionActionsRef.current.onPrepare(), onConfirm: () => revisionActionsRef.current.onConfirm(), onApply: () => revisionActionsRef.current.onApply(), onKeep: () => revisionActionsRef.current.onKeep(), onCheck: () => revisionActionsRef.current.onCheck(), onOpenSettings: () => revisionActionsRef.current.onOpenSettings(),
-  }), []);
-  const revision = revisionEnvelope.state;
-  const revisionFullProps = useMemo<SectionRevisionProps>(() => ({ ...revision, ...revisionActions }), [revision, revisionActions]);
+  const revisionActions=useMemo<RevisionImperativeActions>(()=>({onPrepare:()=>revisionActionsRef.current.onPrepare(),onConfirm:()=>revisionActionsRef.current.onConfirm(),onApply:()=>revisionActionsRef.current.onApply(),onKeep:()=>revisionActionsRef.current.onKeep(),onCheck:()=>revisionActionsRef.current.onCheck(),onOpenSettings:()=>revisionActionsRef.current.onOpenSettings()}),[]);
+  const revision=revisionEnvelope.state;
+  const revisionFullProps=useMemo<SectionRevisionProps>(()=>({...revision,...revisionActions}),[revision,revisionActions]);
   const draftWriter=useRef<{scope:string;write:(text:string)=>boolean}|null>(null);
   const artifactThreadId=`${thread?.id??''}`;
   const artifactProjectId=projectId==null?null:`${projectId}`;
@@ -735,82 +727,43 @@ export default function AgentShell() {
     const fresh=!!owner&&isCurrentIdentity(owner==='guest'?null:owner,identityEpoch)&&(b.active??'')===artifactThreadId&&actualProject===artifactProjectId;
     return {scope:fresh?computeArtifactScope(owner!,artifactProjectId):null,content:readRevisionSnapshot()?.content??view.report,sectionId:pickedSection,blocked:!!activeReportRun.current||!!preparingReport.current||!!visibleCandidate};
   },[owner,identityEpoch,isCurrentIdentity,artifactThreadId,artifactProjectId,readRevisionSnapshot,view.report,pickedSection,visibleCandidate]);
-  const prefillArtifactCommand = useCallback((text: string) => {
-    void loadColdBridge().then(m => m.executePrefillArtifactCommandCold({ text, composerScope, readScope: () => readArtifactCurrent().scope, readWriter: () => draftWriter.current, prepareUi: () => { setArtifactNotice(null); setCopilotOpen(true); if (stage === 'advisors' || stage === 'library') setStage('chat'); }, onConflictNotice: setArtifactNotice }));
-  }, [readArtifactCurrent, stage, setStage, composerScope, setCopilotOpen]);
+  const canCommitImport=useCallback((sc:string)=>{const b=threads.view(owner),t=b.threads.find(i=>i.id===b.active),ap=t?t.projectId:b.draftProject,p=ap==null?null:`${ap}`;if(!owner||p!==artifactProjectId)return false;if(sc.includes('"offline-guest:'))return owner==='guest'&&p===null;return isCurrentIdentity(owner==='guest'?null:owner,identityEpoch)&&computeArtifactScope(owner,p)===sc;},[owner,identityEpoch,isCurrentIdentity,artifactProjectId]);
+  const [artifactCount,setArtifactCount]=useState(0),[artifactNeeded,setArtifactNeeded]=useState(false);
+  const artifactHandleRef=useRef<ArtifactImperativeHandle|null>(null),queuedArtifactOpsRef=useRef<((h:ArtifactImperativeHandle|null)=>void)[]>([]),importEpochRef=useRef(0);
+  useLayoutEffect(()=>{const r=importEpochRef;return()=>{r.current+=1;};},[owner,identityEpoch,artifactProjectId]);
+  const prefillArtifactCommand=useCallback((text:string)=>{void loadColdBridge().then(m=>m.executePrefillArtifactCommandCold({text,composerScope,readScope:()=>artifactHandleRef.current?.readScope?.()??readArtifactCurrent().scope,readWriter:()=>draftWriter.current,prepareUi:()=>{setArtifactNotice(null);setCopilotOpen(true);if(stage==='advisors'||stage==='library')setStage('chat');},onConflictNotice:setArtifactNotice}));},[readArtifactCurrent,stage,setStage,composerScope,setCopilotOpen]);
   const stableArtifactCandidate=useMemo(()=>visibleCandidate?.result&&!visibleCandidate.pending&&!visibleCandidate.failed?{id:visibleCandidate.runId,report:visibleCandidate.preview}:null,[visibleCandidate]);
-  const [artifactCount, setArtifactCount] = useState(0), [artifactNeeded, setArtifactNeeded] = useState(false);
-  const artifactHandleRef = useRef<ArtifactImperativeHandle | null>(null);
-  const queuedArtifactOpsRef = useRef<((h: ArtifactImperativeHandle) => void)[]>([]);
-  const bindArtifactHandle = useCallback((handle: ArtifactImperativeHandle | null) => {
-    artifactHandleRef.current = handle;
-    if (handle && queuedArtifactOpsRef.current.length) for (const fn of queuedArtifactOpsRef.current.splice(0)) fn(handle);
-  }, []);
-  const syncArtifactCount = useCallback((n: number) => setArtifactCount(prev => (prev === n ? prev : n)), []);
-  const onArtifactProduced = useCallback((seed: ArtifactSeed) => {
-    if (artifactHandleRef.current) artifactHandleRef.current.onProduced(seed);
-    else { queuedArtifactOpsRef.current.push(h => h.onProduced(seed)); setArtifactNeeded(true); }
-  }, []);
-  const onArtifactImport = useCallback((file: File, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta) => {
-    if (artifactHandleRef.current) artifactHandleRef.current.onImport(file, kind, meta);
-    else { queuedArtifactOpsRef.current.push(h => h.onImport(file, kind, meta)); setArtifactNeeded(true); }
-  }, []);
+  const bindArtifactHandle=useCallback((h:ArtifactImperativeHandle|null)=>{artifactHandleRef.current=h;if(h&&queuedArtifactOpsRef.current.length)for(const fn of queuedArtifactOpsRef.current.splice(0))fn(h);},[]);
+  useEffect(()=>{const q=queuedArtifactOpsRef;return()=>{for(const fn of q.current.splice(0))fn(null);};},[]);
+  const syncArtifactCount=useCallback((n:number)=>setArtifactCount(p=>(p===n?p:n)),[]);
+  const onArtifactProduced=useCallback((seed:ArtifactSeed)=>{if(artifactHandleRef.current)artifactHandleRef.current.onProduced(seed);else{queuedArtifactOpsRef.current.push(h=>{h?.onProduced(seed);});setArtifactNeeded(true);}},[]);
+  const onArtifactImport=useCallback(async(f:File,k:'cover'|'diagram'|'file',m?:ArtifactImportMeta,es?:string|null,od?:(o:ArtifactImportOutcome)=>void):Promise<ArtifactImportOutcome>=>{if(!f.size||f.size>6e6)return 'invalid-file';if(es===null)return 'rejected';const h=artifactHandleRef.current;if(h)return h.onImport(f,k,m,es,od);const t=es??(readArtifactCurrent().scope??(owner==='guest'&&artifactProjectId===null?'offline-guest':null));if(!t)return 'rejected';const ep=importEpochRef.current;return new Promise<ArtifactImportOutcome>(r=>{queuedArtifactOpsRef.current.push(x=>{if(!x||importEpochRef.current!==ep){r('rejected');return;}void Promise.resolve(x.onImport(f,k,m,t,od)).then(r);});setArtifactNeeded(true);});},[owner,artifactProjectId,readArtifactCurrent]);
   const openArtifactShelf=()=>{setArtifactNeeded(true);setVisited(v=>v.includes('editor')?v:[...v,'editor']);setArtifactOpen(v=>!v);};
-  const hasActiveDiffInputs = Boolean(visibleCandidate && candidateChanges.length > 0) || Boolean(revision.phase === 'ready' && revision.section);
-  const [paperDiffMod, setPaperDiffMod] = useState<PaperDiffModule | null>(() => loadedPaperDiffMod);
-  useEffect(() => {
-    if (!hasActiveDiffInputs || paperDiffMod) return;
-    let active = true;
-    void loadPaperDiff().then(mod => { if (active) setPaperDiffMod(() => mod); }).catch(() => {});
-    return () => { active = false; };
-  }, [hasActiveDiffInputs, paperDiffMod]);
-  useEffect(() => { if (!outputId || loadedFigureTweakMod) return; void loadFigureTweak().catch(() => {}); }, [outputId]);
-  const activePaperDiffMod = paperDiffMod ?? loadedPaperDiffMod;
-  const paperSectionDiffs = useMemo(() => {
-    if (!hasActiveDiffInputs || !activePaperDiffMod) return EMPTY_PAPER_SECTION_DIFFS;
-    return activePaperDiffMod.buildPaperSectionDiffs({ changes: visibleCandidate ? candidateChanges : [], lockedSectionIds, revision: revision.phase === 'ready' && revision.section ? { active: true, sectionId: revision.section.id, title: revision.section.title, original: revision.original, proposed: revision.proposed } : null,
-    });
-  }, [hasActiveDiffInputs, activePaperDiffMod, visibleCandidate, candidateChanges, lockedSectionIds, revision.phase, revision.section, revision.original, revision.proposed]);
-  const artifactPanelRef = useRef<HTMLElement>(null);
-  const openFromCanvas = useCallback((target: Section, nodeId: string, title: string) => { setCanvasReturn({ nodeId, title }); window.location.hash = target; }, [setCanvasReturn]);
-  const showWorkbench = useCallback(() => { window.location.hash = lastModule; }, [lastModule]);
-  const nav = useMemo<WorkbenchNav>(() => ({ section: panel ?? 'overview', openFromCanvas, showWorkbench, canvasFocus }), [panel, openFromCanvas, showWorkbench, canvasFocus]);
-  const backToCanvas = () => {
-    if (canvasReturn) setCanvasFocus({ nodeId: canvasReturn.nodeId, token: Date.now() });
-    setCanvasReturn(null); window.location.hash = 'canvas';
-  };
-  const lastFocusPanel = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (panel !== currentPanel()) return;
-    const destination = researchStage ?? panel;
-    if (lastFocusPanel.current === undefined || lastFocusPanel.current === destination) { lastFocusPanel.current = destination; return; }
-    lastFocusPanel.current = destination;
-    if (!panel || panel === 'canvas' || document.activeElement === inputRef.current) return;
-    const frame = requestAnimationFrame(() => headingRef.current?.focus({ preventScroll: true }));
-    return () => cancelAnimationFrame(frame);
-  }, [panel, researchStage]);
-  const toggleSide = () => setSideOpen(!sideOpen);
-  const report = deferredView.report, design = deferredView.design, dataset = deferredView.dataset, liveReport = view.report;
-  const mountEditor = useCallback(() => setVisited(v => v.includes('editor') ? v : [...v, 'editor']), []);
-  const latestSnap = { projectId, reportScope, reportSource, csrfToken: account?.csrfToken, sessionError, panel, light, theme, knowledge, traces, held, plan, report, liveReport, design, dataset, generation, owner, identityEpoch, isCurrentAccount, readWorkspaceIdentity, lastPanel, toggleSide, chatMode, chatService, reportService, mutate, outputId, tweakFigure, mountEditor, stepSection, steeringNotes, stage, expanded, effectiveBrain, customBrain, applyCandidate, blankReport };
-  const latest = useRef(latestSnap);
-  useLayoutEffect(() => { latest.current = latestSnap; });
-  const saveStudioSvgArtifactRef = useRef<(title: string, svg: string) => void>(() => {});
-  const commitAutonomousRun = useCallback(async (run: AutonomousRunView): Promise<boolean> => (await loadColdBridge()).executeAutonomousCommitCold({ run, readExpected: () => latest.current.reportSource, blankReport, applyCandidate, setReviewNotice }), [applyCandidate, blankReport]);
-  const claimGuestDraftToCloud = useCallback((targetProjectId?: string | null) => {
-    const snap = latest.current;
-    void loadColdBridge().then(m => m.executeShellCloudProjectClaimCold({ projectId: targetProjectId ?? snap.projectId, hostedAuthenticated: snap.generation.account === 'ready', mutate: snap.mutate, questionnaire: snap.design, report: snap.liveReport ?? snap.report, onNotice: setReviewNotice }));
-  }, []);
-  useEffect(() => {
-    const onClaim = (ev: Event) => claimGuestDraftToCloud((ev as CustomEvent<{ projectId?: string | null }>).detail?.projectId);
-    window.addEventListener('evix:claim-guest-draft', onClaim);
-    return () => window.removeEventListener('evix:claim-guest-draft', onClaim);
-  }, [claimGuestDraftToCloud]);
-  const launchSiliconTheater = useCallback((opts?: { topic?: string; templateKey?: SiliconTemplateKey; size?: number; seed?: number; design?: Questionnaire | null; openCopilot?: boolean }) => {
-    const snap = latest.current;
-    void loadColdBridge().then(m => m.executeSiliconTheaterLaunchCold({ opts, snapDesign: snap.design, snapReportTitle: snap.liveReport?.title, loadSiliconRuntime: () => { void loadSecondaryPanels().then(s => s.loadSiliconRuntime()); }, ensureTopicDesign: NOOP, updateConfig: setTheaterConfig, setCopilotOpen }));
-  }, [setCopilotOpen, setTheaterConfig]);
-  const closeSiliconTheater = useCallback(() => setTheaterConfig(p => (p.open ? { ...p, open: false } : p)), [setTheaterConfig]);
+  const hasActiveDiffInputs=Boolean(visibleCandidate&&candidateChanges.length>0)||Boolean(revision.phase==='ready'&&revision.section);
+  const [paperDiffMod,setPaperDiffMod]=useState<PaperDiffModule|null>(()=>loadedPaperDiffMod);
+  useEffect(()=>{if(!hasActiveDiffInputs||paperDiffMod)return;let active=true;void loadPaperDiff().then(mod=>{if(active)setPaperDiffMod(()=>mod);}).catch(()=>{});return()=>{active=false;};},[hasActiveDiffInputs,paperDiffMod]);
+  useEffect(()=>{if(!outputId||loadedFigureTweakMod)return;void loadFigureTweak().catch(()=>{});},[outputId]);
+  const activePaperDiffMod=paperDiffMod??loadedPaperDiffMod;
+  const paperSectionDiffs=useMemo(()=>{if(!hasActiveDiffInputs||!activePaperDiffMod)return EMPTY_PAPER_SECTION_DIFFS;return activePaperDiffMod.buildPaperSectionDiffs({changes:visibleCandidate?candidateChanges:[],lockedSectionIds,revision:revision.phase==='ready'&&revision.section?{active:true,sectionId:revision.section.id,title:revision.section.title,original:revision.original,proposed:revision.proposed}:null});},[hasActiveDiffInputs,activePaperDiffMod,visibleCandidate,candidateChanges,lockedSectionIds,revision.phase,revision.section,revision.original,revision.proposed]);
+  const artifactPanelRef=useRef<HTMLElement>(null);
+  const openFromCanvas=useCallback((target:Section,nodeId:string,title:string)=>{setCanvasReturn({nodeId,title});window.location.hash=target;},[setCanvasReturn]);
+  const showWorkbench=useCallback(()=>{window.location.hash=lastModule;},[lastModule]);
+  const nav=useMemo<WorkbenchNav>(()=>({section:panel??'overview',openFromCanvas,showWorkbench,canvasFocus}),[panel,openFromCanvas,showWorkbench,canvasFocus]);
+  const backToCanvas=()=>{if(canvasReturn)setCanvasFocus({nodeId:canvasReturn.nodeId,token:Date.now()});setCanvasReturn(null);window.location.hash='canvas';};
+  const lastFocusPanel=useRef<string|null|undefined>(undefined);
+  useEffect(()=>{if(panel!==currentPanel())return;const destination=researchStage??panel;if(lastFocusPanel.current===undefined||lastFocusPanel.current===destination){lastFocusPanel.current=destination;return;}lastFocusPanel.current=destination;if(!panel||panel==='canvas'||document.activeElement===inputRef.current)return;const frame=requestAnimationFrame(()=>headingRef.current?.focus({preventScroll:true}));return()=>cancelAnimationFrame(frame);},[panel,researchStage]);
+  const toggleSide=()=>setSideOpen(!sideOpen);
+  const report=deferredView.report,design=deferredView.design,dataset=deferredView.dataset,liveReport=view.report;
+  const mountEditor=useCallback(()=>setVisited(v=>v.includes('editor')?v:[...v,'editor']),[]);
+  const latestSnap={projectId,reportScope,reportSource,csrfToken:account?.csrfToken,sessionError,panel,light,theme,knowledge,traces,held,plan,report,liveReport,design,dataset,generation,owner,identityEpoch,isCurrentAccount,readWorkspaceIdentity,lastPanel,toggleSide,chatMode,chatService,reportService,mutate,outputId,tweakFigure,mountEditor,stepSection,steeringNotes,stage,expanded,effectiveBrain,customBrain,applyCandidate,blankReport};
+  const latest=useRef(latestSnap);
+  useLayoutEffect(()=>{latest.current=latestSnap;});
+  const saveStudioSvgArtifactRef=useRef<(title:string,svg:string)=>void>(()=>{});
+  const commitAutonomousRun=useCallback(async(run:AutonomousRunView):Promise<boolean>=>(await loadColdBridge()).executeAutonomousCommitCold({run,readExpected:()=>latest.current.reportSource,blankReport,applyCandidate,setReviewNotice}),[applyCandidate,blankReport]);
+  const claimGuestDraftToCloud=useCallback((targetProjectId?:string|null)=>{const snap=latest.current;void loadColdBridge().then(m=>m.executeShellCloudProjectClaimCold({projectId:targetProjectId??snap.projectId,hostedAuthenticated:snap.generation.account==='ready',mutate:snap.mutate,questionnaire:snap.design,report:snap.liveReport??snap.report,onNotice:setReviewNotice}));},[]);
+  useEffect(()=>{const onClaim=(ev:Event)=>claimGuestDraftToCloud((ev as CustomEvent<{projectId?:string|null}>).detail?.projectId);window.addEventListener('evix:claim-guest-draft',onClaim);return()=>window.removeEventListener('evix:claim-guest-draft',onClaim);},[claimGuestDraftToCloud]);
+  const launchSiliconTheater=useCallback((opts?:{topic?:string;templateKey?:SiliconTemplateKey;size?:number;seed?:number;design?:Questionnaire|null;openCopilot?:boolean})=>{const snap=latest.current;void loadColdBridge().then(m=>m.executeSiliconTheaterLaunchCold({opts,snapDesign:snap.design,snapReportTitle:snap.liveReport?.title,loadSiliconRuntime:()=>{void loadSecondaryPanels().then(s=>s.loadSiliconRuntime());},ensureTopicDesign:NOOP,updateConfig:setTheaterConfig,setCopilotOpen}));},[setCopilotOpen,setTheaterConfig]);
+  const closeSiliconTheater=useCallback(()=>setTheaterConfig(p=>(p.open?{...p,open:false}:p)),[setTheaterConfig]);
   const stopChoreography = choreo.stop;
   const stopReportRun = useCallback((reason = '已取消运行；原稿已保留。已发出的调用可能仍计费，请核对回执。') => {
     preparingReport.current = null;
@@ -1303,79 +1256,53 @@ export default function AgentShell() {
     const text = raw.trim(); if (!text) return;
     const snap = latest.current;
     if (snap.stage !== 'chat' || snap.expanded) setCopilotOpen(true);
-    if (/^[/／]密钥(?:\s|$)|\bsk-[A-Za-z0-9_-]{12,}/u.test(text) || /^[/／]/u.test(text) || snap.chatMode === 'command' || (snap.generation.account === 'ready' && snap.chatService)) { agent.send(text); return; }
-    const openResult = snap.outputId && snap.liveReport ? snap.liveReport.quality?.results.find(r => r.id === snap.outputId) : undefined;
-    if (openResult && ABOUT_FIGURE_RE.test(text)) {
-      if (loadedFigureTweakMod) { if (loadedFigureTweakMod.parseFigureRequest(text)) { agent.send(text); return; } }
-      else { void loadFigureTweak().then(m => { if (m.parseFigureRequest(text)) agent.send(text); else if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text); }); return; }
+    if(/^[/／]密钥(?:\s|$)|\bsk-[A-Za-z0-9_-]{12,}/u.test(text)||/^[/／]/u.test(text)||snap.chatMode==='command'||(snap.generation.account==='ready'&&snap.chatService)){agent.send(text);return;}
+    const openResult=snap.outputId&&snap.liveReport?snap.liveReport.quality?.results.find(r=>r.id===snap.outputId):undefined;
+    if(openResult&&ABOUT_FIGURE_RE.test(text)){
+      if(loadedFigureTweakMod){if(loadedFigureTweakMod.parseFigureRequest(text)){agent.send(text);return;}}
+      else{void loadFigureTweak().then(m=>{if(m.parseFigureRequest(text))agent.send(text);else if(effectiveBrain.available)void runBrainConversation(text);else agent.send(text);});return;}
     }
-    if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text);
-  }, [agent, effectiveBrain.available, runBrainConversation, setCopilotOpen]);
+    if(effectiveBrain.available)void runBrainConversation(text);else agent.send(text);
+  },[agent,effectiveBrain.available,runBrainConversation,setCopilotOpen]);
   const performAction=useCallback((a:AgentAction)=>{if(a.type==='href'&&a.href.startsWith('#evix-file/')){void loadColdOverlays().then(m=>m.executeOpenChatFileActionCold(a.href,{go,say:agent.say,openArtifactShelf:()=>{setArtifactNeeded(true);mountEditor();setArtifactOpen(true);},setStage}));return;}if(a.type==='say')dispatchUserMessage(a.text);else agent.perform(a);},[agent,dispatchUserMessage,go,mountEditor,setStage]);
-  const sendWithAttachments=useCallback((t:string,atts:ThreadAttachment[])=>{const s=latest.current,w0=JSON.stringify(s.readWorkspaceIdentity());void loadColdOverlays().then(m=>m.executeSendWithAttachmentsCold({text:t,attachments:atts,chatMode:s.chatMode,canDispatchModel:!!(s.effectiveBrain.available||(s.generation.account==='ready'&&s.chatService)),owner:s.owner,say:agent.say,go,isStillSameScope:()=>JSON.stringify(latest.current.readWorkspaceIdentity())===w0,onArtifactImport,dispatchPrompt:dispatchUserMessage,openCopilot:()=>setCopilotOpen(true)}));},[agent,dispatchUserMessage,go,onArtifactImport,setCopilotOpen]);
-  const sendRef = useRef(dispatchUserMessage);
-  useLayoutEffect(() => { sendRef.current = dispatchUserMessage; }, [dispatchUserMessage]);
-  const handoffTextRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!owner) return;
-    let dispose: (() => void) | null = null, alive = true;
-    void loadColdBridge().then(m => { if (alive) dispose = m.consumeInitialAgentHandoffCold({ storageKey: HANDOFF_STORAGE_KEY, readBuffered: () => handoffTextRef.current, writeBuffered: v => { handoffTextRef.current = v; }, onDispatch: t => { setStage('chat'); sendRef.current(t); } }); });
-    return () => { alive = false; dispose?.(); };
-  }, [owner, setStage]);
-  const insertIntoSection = useCallback((items: InsertItem[]) => { void loadColdBridge().then(m => m.executeInsertIntoSectionCold({ visibleCandidateBusy: !!visibleCandidate, sections: paperContent.report, pickedSection, items, sendToReport })); }, [paperContent.report, pickedSection, sendToReport, visibleCandidate]);
-  const sayFromTool = useCallback((t: string) => { setCopilotOpen(true); dispatchUserMessage(t); }, [dispatchUserMessage, setCopilotOpen]);
-  const sendFromDock = useCallback((t: string) => dispatchUserMessage(t), [dispatchUserMessage]);
-  const pendingLookup = useMemo(() => book.threads.flatMap(t => t.messages).find(m => m.role === 'pending'), [book]);
-  const { ready: knowledgeReady, search } = knowledge;
-  useEffect(() => {
-    if (pendingLookup?.role !== 'pending' || !knowledgeReady) return;
-    let live = true;
-    void loadColdBridge().then(m => m.executePendingKnowledgeLookupCold({ id: pendingLookup.id, query: pendingLookup.query, explicit: pendingLookup.explicit, search, isLive: () => live }));
-    return () => { live = false; };
-  }, [pendingLookup, knowledgeReady, search]);
-  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
-    e.preventDefault(); const h = e.currentTarget, pid = e.pointerId; try { h.setPointerCapture?.(pid); } catch {}
-    void loadComposerDeferred().then(m => m.beginShellPanelResizeDrag({ startX: e.clientX, startWidth: Math.min(panelWidth, available), sideReserve: sideOpen ? (activeStudio ? 412 : SIDEBAR) : 0, panelKey: PANEL_KEY, panelEl: artifactPanelRef.current, handleEl: h, pointerId: pid, setDragging, setPanelWidth }));
-  };
-  const resetResize = () => { void loadComposerDeferred().then(m => m.resetShellPanelResizeWidth({ panelEl: artifactPanelRef.current, panelKey: PANEL_KEY, defaultWidth: defPanelW, setPanelWidth })); };
-  const services = eligibleModelServices('research', lists.services).map(s => ({ id: s.id, label: s.label, detail: `${s.model} · v${s.revision}` }));
-  const email = account?.user?.email ?? '';
-  const here = panel ? roomById(panel) : null, lit = panel ? findRoomLight(light, panel) : null;
-  const outputs = [...(held?.results ?? [])].reverse().map(r => ({ id: r.id, title: r.title, detail: `${activeColdBridge?.METHOD_LABELS[r.method] ?? r.method} · 有效样本 ${r.n}` }));
-  const stages = STAGES.map(id => ({ id, name: roomById(id).name, glyph: roomById(id).glyph, score: findRoomLight(light, id)?.score ?? null }));
-  const running = messages.find(m => m.role === 'agent' && m.model?.status === 'running') as Extract<Message, { role: 'agent' }> | undefined;
-  const looking = messages.some(m => m.role === 'pending');
-  const spent = messages.reduce((sum, m) => m.role === 'agent' && m.model?.usage ? { inputTokens: sum.inputTokens + m.model.usage.inputTokens, outputTokens: sum.outputTokens + m.model.usage.outputTokens } : sum, { inputTokens: 0, outputTokens: 0 });
-  const today = useSyncExternalStore(subscribeNothing, startOfToday, () => 0);
-  const todayTokens = book.threads.reduce((total, t) => total + t.messages.reduce((sum, m) => m.role === 'agent' && m.at >= today && m.model?.usage ? sum + m.model.usage.inputTokens + m.model.usage.outputTokens : sum, 0), 0);
-  const exportThread = thread && messages.length > 0 ? () => { void loadAgentShellDeferred().then(mod => mod.exportConversationMarkdownDownload(thread)); } : null;
-  const studioPreviewKey = useMemo(() => JSON.stringify([visibleCandidate?.runId ?? null, paperContent]), [visibleCandidate?.runId, paperContent]);
-  const studioIdentity = useMemo<StudioPublicationIdentity>(() => ({ owner, epoch: identityEpoch, thread: artifactThreadId || null, project: artifactProjectId, sourceKey, previewKey: studioPreviewKey, pending: !!reportSource.inputPending || !!visibleCandidate?.pending || !!liveWriting?.active }), [owner, identityEpoch, artifactThreadId, artifactProjectId, sourceKey, studioPreviewKey, reportSource.inputPending, visibleCandidate?.pending, liveWriting?.active]);
-  const latestStudioIdentity = useRef(studioIdentity);
-  useLayoutEffect(() => { latestStudioIdentity.current = studioIdentity; }, [studioIdentity]);
-  const commitStudioReport = useCallback((nextContent: EditorContent, message: string, nextDesign?: Questionnaire | null) => {
-    const capturedIdentity = studioIdentity, capturedCandidate = visibleCandidate, capturedSource = reportSource;
-    void loadColdBridge().then(m => m.executeStudioReportCommitCold({ capturedIdentity, latestIdentity: () => latestStudioIdentity.current, readWorkspaceIdentity, readLatestSourceKey: () => reportSourceKey(latest.current.reportSource), capturedCandidate, capturedSource, nextContent, message, nextDesign, applyCandidate, setReviewNotice, setStagePaper: () => setStage('paper'), patchCandidatePreview: (cand, next) => setCandidate(prev => prev?.runId === cand.runId && prev.preview === cand.preview ? { ...prev, preview: next, ...(prev.pack ? { pack: { ...prev.pack, report: next } } : {}) } : prev) }));
-  }, [applyCandidate, readWorkspaceIdentity, reportSource, setStage, studioIdentity, visibleCandidate]);
-  const saveStudioSvgArtifact = useCallback((title: string, svg: string) => {
-    const capturedIdentity = studioIdentity;
-    void loadColdBridge().then(m => m.executeStudioSvgSaveCold({ capturedIdentity, latestIdentity: () => latestStudioIdentity.current, readWorkspaceIdentity, readLatestSourceKey: () => reportSourceKey(latest.current.reportSource), title, svg, onImport: file => onArtifactImport(file, 'diagram', { origin: '证见创作工坊', classification: 'simulated' }) }));
-  }, [onArtifactImport, readWorkspaceIdentity, studioIdentity]);
-  useLayoutEffect(() => { saveStudioSvgArtifactRef.current = saveStudioSvgArtifact; });
-  const addSteeringNote = useCallback((raw: string) => { const clean = raw.trim(); if (clean) setSteeringNotes(prev => (prev.includes(clean) ? prev : [...prev.slice(-7), clean])); }, []);
-  const rewriteSectionWithIdea = useCallback((sectionId: string, quote: string, idea: string) => {
-    void loadColdBridge().then(m => m.executeRewriteSectionWithIdeaCold({ sections: paperContent.report, sectionId, quote, idea, addSteeringNote, markAnnotationApplied: (sid, n) => setAnnotations(prev => prev.map(a => a.sectionId === sid && a.note === n ? { ...a, status: 'applied' } : a)), sayFromTool }));
-  }, [paperContent.report, addSteeringNote, sayFromTool]);
-  const handlePaperEdit = useCallback(() => {
-    void loadColdBridge().then(m => m.executePaperEditGuardCold({ hasVisibleCandidate: !!visibleCandidate, scrollTopPaper: () => paperRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), setReviewNotice, goEditor: () => go('editor') }));
-  }, [visibleCandidate, go]);
-  const mountChoreoBridge = visited.includes('editor') || stage === 'paper' || !!liveWriting?.active || artifactOpen;
-  const mountRevisionBridge = visited.includes('editor') || stage === 'paper';
-  const mountGenBridge = generationAccount === 'ready' || needGenBridge || messages.length > 0;
-  const hideChatColumn = stage !== 'chat' || (expanded && !!panel);
-  const overlayDock = hideChatColumn || researchOpen;
-  const hasRightSidePanel = !(expanded && panel) && (panel || output || inspecting || artifactOpen);
-  const dockPanelReserve = hasRightSidePanel ? (artifactOpen ? 360 : inspecting ? INSPECTOR : panelWidth) + 8 : 0;
+  const sendWithAttachments=useCallback((t:string,atts:ThreadAttachment[])=>{const s=latest.current,w0=JSON.stringify(s.readWorkspaceIdentity()),ls=readArtifactCurrent().scope,es=artifactHandleRef.current?.readScope?.()??ls??(!ls&&s.owner==='guest'&&artifactProjectId===null?'offline-guest':null),ep0=importEpochRef.current,o0=s.owner,ie0=s.identityEpoch,p0=artifactProjectId;void loadColdOverlays().then(m=>m.executeSendWithAttachmentsCold({text:t,attachments:atts,chatMode:s.chatMode,canDispatchModel:!!(s.effectiveBrain.available||(s.generation.account==='ready'&&s.chatService)),owner:s.owner,expectedScope:es,isBatchAlive:()=>{if(importEpochRef.current!==ep0)return false;const cur=latest.current,b=threads.view(cur.owner),th=b.threads.find(i=>i.id===b.active),ap=th?th.projectId:b.draftProject;return cur.owner===o0&&cur.identityEpoch===ie0&&(ap==null?null:`${ap}`)===p0;},say:agent.say,go,isStillSameScope:()=>JSON.stringify(latest.current.readWorkspaceIdentity())===w0,onArtifactImport,dispatchPrompt:dispatchUserMessage,openCopilot:()=>setCopilotOpen(true)}));},[agent,artifactProjectId,dispatchUserMessage,go,onArtifactImport,readArtifactCurrent,setCopilotOpen]);
+  const sendRef=useRef(dispatchUserMessage);
+  useLayoutEffect(()=>{sendRef.current=dispatchUserMessage;},[dispatchUserMessage]);
+  const handoffTextRef=useRef<string|null>(null);
+  useEffect(()=>{if(!owner)return;let dispose:(()=>void)|null=null,alive=true;void loadColdBridge().then(m=>{if(alive)dispose=m.consumeInitialAgentHandoffCold({storageKey:HANDOFF_STORAGE_KEY,readBuffered:()=>handoffTextRef.current,writeBuffered:v=>{handoffTextRef.current=v;},onDispatch:t=>{setStage('chat');sendRef.current(t);}});});return()=>{alive=false;dispose?.();};},[owner,setStage]);
+  const insertIntoSection=useCallback((items:InsertItem[])=>{void loadColdBridge().then(m=>m.executeInsertIntoSectionCold({visibleCandidateBusy:!!visibleCandidate,sections:paperContent.report,pickedSection,items,sendToReport}));},[paperContent.report,pickedSection,sendToReport,visibleCandidate]);
+  const sayFromTool=useCallback((t:string)=>{setCopilotOpen(true);dispatchUserMessage(t);},[dispatchUserMessage,setCopilotOpen]);
+  const sendFromDock=useCallback((t:string)=>dispatchUserMessage(t),[dispatchUserMessage]);
+  const pendingLookup=useMemo(()=>book.threads.flatMap(t=>t.messages).find(m=>m.role==='pending'),[book]);
+  const {ready:knowledgeReady,search}=knowledge;
+  useEffect(()=>{if(pendingLookup?.role!=='pending'||!knowledgeReady)return;let live=true;void loadColdBridge().then(m=>m.executePendingKnowledgeLookupCold({id:pendingLookup.id,query:pendingLookup.query,explicit:pendingLookup.explicit,search,isLive:()=>live}));return()=>{live=false;};},[pendingLookup,knowledgeReady,search]);
+  const startResize=(e:ReactPointerEvent<HTMLDivElement>)=>{e.preventDefault();const h=e.currentTarget,pid=e.pointerId;try{h.setPointerCapture?.(pid);}catch{}void loadComposerDeferred().then(m=>m.beginShellPanelResizeDrag({startX:e.clientX,startWidth:Math.min(panelWidth,available),sideReserve:sideOpen?(activeStudio?412:SIDEBAR):0,panelKey:PANEL_KEY,panelEl:artifactPanelRef.current,handleEl:h,pointerId:pid,setDragging,setPanelWidth}));};
+  const resetResize=()=>{void loadComposerDeferred().then(m=>m.resetShellPanelResizeWidth({panelEl:artifactPanelRef.current,panelKey:PANEL_KEY,defaultWidth:defPanelW,setPanelWidth}));};
+  const services=eligibleModelServices('research',lists.services).map(s=>({id:s.id,label:s.label,detail:`${s.model} · v${s.revision}`}));
+  const email=account?.user?.email??'',here=panel?roomById(panel):null,lit=panel?findRoomLight(light,panel):null;
+  const outputs=[...(held?.results??[])].reverse().map(r=>({id:r.id,title:r.title,detail:`${activeColdBridge?.METHOD_LABELS[r.method]??r.method} · 有效样本 ${r.n}`}));
+  const stages=STAGES.map(id=>({id,name:roomById(id).name,glyph:roomById(id).glyph,score:findRoomLight(light,id)?.score??null}));
+  const running=messages.find(m=>m.role==='agent'&&m.model?.status==='running') as Extract<Message,{role:'agent'}>|undefined,looking=messages.some(m=>m.role==='pending');
+  const spent=messages.reduce((sum,m)=>m.role==='agent'&&m.model?.usage?{inputTokens:sum.inputTokens+m.model.usage.inputTokens,outputTokens:sum.outputTokens+m.model.usage.outputTokens}:sum,{inputTokens:0,outputTokens:0});
+  const today=useSyncExternalStore(subscribeNothing,startOfToday,()=>0);
+  const todayTokens=book.threads.reduce((total,t)=>total+t.messages.reduce((sum,m)=>m.role==='agent'&&m.at>=today&&m.model?.usage?sum+m.model.usage.inputTokens+m.model.usage.outputTokens:sum,0),0);
+  const exportThread=thread&&messages.length>0?()=>{void loadAgentShellDeferred().then(mod=>mod.exportConversationMarkdownDownload(thread));}:null;
+  const studioPreviewKey=useMemo(()=>JSON.stringify([visibleCandidate?.runId??null,paperContent]),[visibleCandidate?.runId,paperContent]);
+  const studioIdentity=useMemo<StudioPublicationIdentity>(()=>({owner,epoch:identityEpoch,thread:artifactThreadId||null,project:artifactProjectId,sourceKey,previewKey:studioPreviewKey,pending:!!reportSource.inputPending||!!visibleCandidate?.pending||!!liveWriting?.active}),[owner,identityEpoch,artifactThreadId,artifactProjectId,sourceKey,studioPreviewKey,reportSource.inputPending,visibleCandidate?.pending,liveWriting?.active]);
+  const latestStudioIdentity=useRef(studioIdentity);
+  useLayoutEffect(()=>{latestStudioIdentity.current=studioIdentity;},[studioIdentity]);
+  const commitStudioReport=useCallback((nextContent:EditorContent,message:string,nextDesign?:Questionnaire|null)=>{const capturedIdentity=studioIdentity,capturedCandidate=visibleCandidate,capturedSource=reportSource;void loadColdBridge().then(m=>m.executeStudioReportCommitCold({capturedIdentity,latestIdentity:()=>latestStudioIdentity.current,readWorkspaceIdentity,readLatestSourceKey:()=>reportSourceKey(latest.current.reportSource),capturedCandidate,capturedSource,nextContent,message,nextDesign,applyCandidate,setReviewNotice,setStagePaper:()=>setStage('paper'),patchCandidatePreview:(cand,next)=>setCandidate(prev=>prev?.runId===cand.runId&&prev.preview===cand.preview?{...prev,preview:next,...(prev.pack?{pack:{...prev.pack,report:next}}:{})}:prev)}));},[applyCandidate,readWorkspaceIdentity,reportSource,setStage,studioIdentity,visibleCandidate]);
+  const saveStudioSvgArtifact=useCallback((title:string,svg:string)=>{const capturedIdentity=studioIdentity;void loadColdBridge().then(m=>m.executeStudioSvgSaveCold({capturedIdentity,latestIdentity:()=>latestStudioIdentity.current,readWorkspaceIdentity,readLatestSourceKey:()=>reportSourceKey(latest.current.reportSource),title,svg,onImport:file=>{void onArtifactImport(file,'diagram',{origin:'证见创作工坊',classification:'simulated'});}}));},[onArtifactImport,readWorkspaceIdentity,studioIdentity]);
+  useLayoutEffect(()=>{saveStudioSvgArtifactRef.current=saveStudioSvgArtifact;});
+  const addSteeringNote=useCallback((raw:string)=>{const clean=raw.trim();if(clean)setSteeringNotes(prev=>(prev.includes(clean)?prev:[...prev.slice(-7),clean]));},[]);
+  const rewriteSectionWithIdea=useCallback((sectionId:string,quote:string,idea:string)=>{void loadColdBridge().then(m=>m.executeRewriteSectionWithIdeaCold({sections:paperContent.report,sectionId,quote,idea,addSteeringNote,markAnnotationApplied:(sid,n)=>setAnnotations(prev=>prev.map(a=>a.sectionId===sid&&a.note===n?{...a,status:'applied'}:a)),sayFromTool}));},[paperContent.report,addSteeringNote,sayFromTool]);
+  const handlePaperEdit=useCallback(()=>{void loadColdBridge().then(m=>m.executePaperEditGuardCold({hasVisibleCandidate:!!visibleCandidate,scrollTopPaper:()=>paperRef.current?.scrollTo({top:0,behavior:'smooth'}),setReviewNotice,goEditor:()=>go('editor')}));},[visibleCandidate,go]);
+  const mountChoreoBridge=visited.includes('editor')||stage==='paper'||!!liveWriting?.active||artifactOpen;
+  const mountRevisionBridge=visited.includes('editor')||stage==='paper';
+  const mountGenBridge=generationAccount==='ready'||needGenBridge||messages.length>0;
+  const hideChatColumn=stage!=='chat'||(expanded&&!!panel),overlayDock=hideChatColumn||researchOpen;
+  const hasRightSidePanel=!(expanded&&panel)&&(panel||output||inspecting||artifactOpen);
+  const dockPanelReserve=hasRightSidePanel?(artifactOpen?360:inspecting?INSPECTOR:panelWidth)+8:0;
   const composerElement = <Composer key="persistent-agent-composer" onDraftWriter={registerDraftWriter} onSend={sendFromDock} onSendWithAttachments={sendWithAttachments} inputRef={inputRef} account={generationAccount} onNeedLists={() => loadLists(true)} projects={projects} projectId={projectId} onProject={threads.setProject} services={services} serviceId={chatService?.id ?? ''} onService={id => setStageModelPreference(owner, 'research.conversation', id || null)} mode={chatMode} onMode={setChatMode} chatLabel={chatService?.label ?? ''} onOpen={go} brainInfo={{ available: effectiveBrain.available, provider: effectiveBrain.provider, model: effectiveBrain.model, source: effectiveBrain.source, toolsCount: DEFAULT_AGENT_TOOLS_COUNT, onConfigureBrain: () => setBrainModalOpen(true), onToggleTools: () => setBrainModalOpen(true) }} />;
   const liveCallIds = new Set(activeCalls.filter(c => c.owner === owner && c.epoch === identityEpoch).map(c => c.id));
   return <WorkbenchNavProvider value={nav}>
@@ -1473,34 +1400,26 @@ export default function AgentShell() {
         </div>
         </div>
       </main>
-      <section ref={artifactPanelRef} className={styles.panel} hidden={!panel && !output && !inspecting && !artifactOpen} aria-label={artifactOpen ? '成果架' : here ? here.name : output ? '产出' : inspecting ? '写作检查器' : '模块'} data-dialog-background onKeyDown={event => { if (artifactOpen && event.key === 'Escape') { event.stopPropagation(); setArtifactOpen(false); } }} data-inspector={inspecting || artifactOpen || undefined} style={{ ['--panel-w' as string]: `${artifactOpen ? 360 : inspecting ? INSPECTOR : panelWidth}px` }}>
-        {(artifactOpen || artifactNeeded || (Boolean(owner) && idleReady)) && (
-          <LazyArtifactLibraryBridge owner={owner} projectId={projectId} content={view.report} candidate={stableArtifactCandidate} rawSectionCandidate={revision.artifactCandidate} selectedSectionId={pickedSection} readCurrent={readArtifactCurrent} apply={applyArtifact} onSay={prefillArtifactCommand} onBindHandle={bindArtifactHandle} onSyncCount={syncArtifactCount} artifactOpen={artifactOpen} artifactNotice={artifactNotice} setArtifactNotice={setArtifactNotice} paperContent={paperContent} paperRef={paperRef} stage={stage} setStage={setStage} setPickedSection={setPickedSection} pickSection={pickSection} triggerXrefSynapse={choreo.triggerXrefSynapse} onCloseDrawer={() => setArtifactOpen(false)} />
-        )}
-        {!artifactOpen && inspecting && (
-          <AgentInspectorPanelMount paperContent={paperContent} pickedSection={pickedSection} paperBenchmark={paperBenchmark} hired={hired} authenticated={!!account?.authenticated} reportService={reportService} effectiveBrain={effectiveBrain} visibleCandidateExists={!!visibleCandidate} panel={panel} light={light} traces={traces} held={held} customBrain={customBrain} readReportScope={readReportScope} design={design ?? null} commitStudioReport={commitStudioReport} sayFromTool={sayFromTool} handlePaperEdit={handlePaperEdit} setStage={setStage} stage={stage} pickSection={pickSection} revisionProps={revisionFullProps} />
-        )}
-        {!artifactOpen && !inspecting && <div className={styles.resize} data-dragging={dragging} role="separator" aria-orientation="vertical" aria-label="拖动调整面板宽度（双击恢复默认宽度）" title="拖动调整宽度，双击恢复默认" onPointerDown={startResize} onDoubleClick={resetResize} />}
-        {!artifactOpen && here && <header className={styles.panelHead}>
-          <h2 ref={headingRef} tabIndex={-1}>{researchStage ? STAGE_LABELS[researchStage] : here.name}</h2>
-          {lit && <span className={styles.panelLight}><LightBar score={lit.score} /><b>{percent(lit.score)}</b>{lit.summary}</span>}
-          <span className={styles.spacer} />
-          {panel !== 'overview' && !expanded && <button type="button" className={styles.codeToggle} onClick={() => setExpanded(true)}><ShellGlyph name="edit" />展开编辑</button>}
-          <button type="button" className={styles.iconButton} aria-pressed={expanded} aria-label={expanded ? '还原，显示对话' : '铺满，暂时收起对话'} title={expanded ? '还原，显示对话' : '铺满，暂时收起对话'} onClick={() => setExpanded(!expanded)}><ShellGlyph name={expanded ? 'shrink' : 'expand'} /></button>
-          <button type="button" className={styles.iconButton} aria-label={`关闭面板（${modKey} \\）`} title={`关闭面板（${modKey} \\）`} onClick={closePanel}><ShellGlyph name="close" /></button>
+      <section ref={artifactPanelRef} className={styles.panel} hidden={!panel&&!output&&!inspecting&&!artifactOpen} aria-label={artifactOpen?'成果架':here?here.name:output?'产出':inspecting?'写作检查器':'模块'} data-dialog-background onKeyDown={e=>{if(artifactOpen&&e.key==='Escape'){e.stopPropagation();setArtifactOpen(false);}}} data-inspector={inspecting||artifactOpen||undefined} style={{['--panel-w' as string]:`${artifactOpen?360:inspecting?INSPECTOR:panelWidth}px`}}>
+        {(artifactOpen||artifactNeeded||(Boolean(owner)&&idleReady))&&<LazyArtifactLibraryBridge owner={owner} projectId={projectId} content={view.report} candidate={stableArtifactCandidate} rawSectionCandidate={revision.artifactCandidate} selectedSectionId={pickedSection} canCommitScope={canCommitImport} readCurrent={readArtifactCurrent} apply={applyArtifact} onSay={prefillArtifactCommand} onBindHandle={bindArtifactHandle} onSyncCount={syncArtifactCount} artifactOpen={artifactOpen} artifactNotice={artifactNotice} setArtifactNotice={setArtifactNotice} paperContent={paperContent} paperRef={paperRef} stage={stage} setStage={setStage} setPickedSection={setPickedSection} pickSection={pickSection} triggerXrefSynapse={choreo.triggerXrefSynapse} onCloseDrawer={()=>setArtifactOpen(false)}/>}
+        {!artifactOpen&&inspecting&&<AgentInspectorPanelMount paperContent={paperContent} pickedSection={pickedSection} paperBenchmark={paperBenchmark} hired={hired} authenticated={!!account?.authenticated} reportService={reportService} effectiveBrain={effectiveBrain} visibleCandidateExists={!!visibleCandidate} panel={panel} light={light} traces={traces} held={held} customBrain={customBrain} readReportScope={readReportScope} design={design??null} commitStudioReport={commitStudioReport} sayFromTool={sayFromTool} handlePaperEdit={handlePaperEdit} setStage={setStage} stage={stage} pickSection={pickSection} revisionProps={revisionFullProps}/>}
+        {!artifactOpen && !inspecting&&<div className={styles.resize} data-dragging={dragging} role="separator" aria-orientation="vertical" aria-label="拖动调整面板宽度（双击恢复默认宽度）" title="拖动调整宽度，双击恢复默认" onPointerDown={startResize} onDoubleClick={resetResize}/>}
+        {!artifactOpen&&here&&<header className={styles.panelHead}>
+          <h2 ref={headingRef} tabIndex={-1}>{researchStage?STAGE_LABELS[researchStage]:here.name}</h2>
+          {lit&&<span className={styles.panelLight}><LightBar score={lit.score}/><b>{percent(lit.score)}</b>{lit.summary}</span>}
+          <span className={styles.spacer}/>
+          {panel!=='overview'&&!expanded&&<button type="button" className={styles.codeToggle} onClick={()=>setExpanded(true)}><ShellGlyph name="edit"/>展开编辑</button>}
+          <button type="button" className={styles.iconButton} aria-pressed={expanded} aria-label={expanded?'还原，显示对话':'铺满，暂时收起对话'} title={expanded?'还原，显示对话':'铺满，暂时收起对话'} onClick={()=>setExpanded(!expanded)}><ShellGlyph name={expanded?'shrink':'expand'}/></button>
+          <button type="button" className={styles.iconButton} aria-label={`关闭面板（${modKey} \\）`} title={`关闭面板（${modKey} \\）`} onClick={closePanel}><ShellGlyph name="close"/></button>
         </header>}
-        {panel && (!artifactOpen || expanded) && <ResearchRouteBar current={displayedResearchStage} overviewActive={researchOpen && !artifactOpen} onSelect={openResearchStage} onOverview={openResearchOverview} />}
-        {!artifactOpen && output && (
-          <AgentOutputPanelMount output={output} report={deferredView.report} showCode={showCode} onClose={closePanel} onOpenAnalysis={() => go('analysis')} onSay={sendFromDock} />
-        )}
-        <div className={styles.panelBody} data-room={panel ?? undefined} hidden={!panel || artifactOpen}>
-          {panel && !artifactOpen && (
-            <AgentPanelBodyExtras researchStage={researchStage} panel={panel} projectLabel={projectLabel} projectId={projectId} paperTitle={paperContent.title} authenticated={account?.authenticated === true} csrfToken={account?.csrfToken ?? null} design={view.design} dataset={reportSource.dataset ?? null} light={light} deferredView={deferredView} tracesCount={traces.length} go={go} sendFromDock={sendFromDock} launchSiliconTheater={opts => launchSiliconTheater({ design: opts?.design ?? latest.current.design ?? null })} commitAutonomousRun={commitAutonomousRun} saveStudioSvgArtifact={saveStudioSvgArtifact} openReviewStage={() => openResearchStage('review')} setStage={setStage} />
-          )}
-          {activeShellKit && <activeShellKit.ThemeProvider value={theme}>{(Object.keys(panels) as WorkbenchPanel[]).filter(id => id !== 'overview' && (visited.includes(id) || (id === 'editor' && stage === 'paper'))).map(id =>
-            <div key={id} className={styles.pane} data-workbench-panel={id} hidden={panel !== id || (id === 'workspace' && researchStage === 'collection')}>{panels[id]}</div>)}</activeShellKit.ThemeProvider>}
+        {panel&&(!artifactOpen||expanded)&&<ResearchRouteBar current={displayedResearchStage} overviewActive={researchOpen&&!artifactOpen} onSelect={openResearchStage} onOverview={openResearchOverview}/>}
+        {!artifactOpen&&output&&<AgentOutputPanelMount output={output} report={deferredView.report} showCode={showCode} onClose={closePanel} onOpenAnalysis={()=>go('analysis')} onSay={sendFromDock}/>}
+        <div className={styles.panelBody} data-room={panel??undefined} hidden={!panel||artifactOpen}>
+          {panel&&!artifactOpen&&<AgentPanelBodyExtras researchStage={researchStage} panel={panel} projectLabel={projectLabel} projectId={projectId} paperTitle={paperContent.title} authenticated={account?.authenticated===true} csrfToken={account?.csrfToken??null} design={view.design} dataset={reportSource.dataset??null} light={light} deferredView={deferredView} tracesCount={traces.length} go={go} sendFromDock={sendFromDock} launchSiliconTheater={opts=>launchSiliconTheater({design:opts?.design??latest.current.design??null})} commitAutonomousRun={commitAutonomousRun} saveStudioSvgArtifact={saveStudioSvgArtifact} openReviewStage={()=>openResearchStage('review')} setStage={setStage}/>}
+          {activeShellKit && <activeShellKit.ThemeProvider value={theme}>{(Object.keys(panels) as WorkbenchPanel[]).filter(id=>id!=='overview'&&(visited.includes(id)||(id==='editor'&&stage==='paper'))).map(id=>
+            <div key={id} className={styles.pane} data-workbench-panel={id} hidden={panel!==id||(id==='workspace'&&researchStage==='collection')}>{panels[id]}</div>)}</activeShellKit.ThemeProvider>}
         </div>
-        {canvasReturn && panel && panel !== 'canvas' && <AgentCanvasReturnBar title={canvasReturn.title} onBackToCanvas={backToCanvas} onDismiss={() => setCanvasReturn(null)} />}
+        {canvasReturn&&panel&&panel!=='canvas'&&<AgentCanvasReturnBar title={canvasReturn.title} onBackToCanvas={backToCanvas} onDismiss={()=>setCanvasReturn(null)}/>}
       </section>
       <div className={styles.floatingDock} data-chat-dropzone="true" data-overlay={overlayDock || undefined} data-folded={overlayDock && !copilotOpen ? 'true' : undefined} data-dialog-background>
         {overlayDock && !copilotOpen && <AgentOverlayMiniBar researchOpen={researchOpen} busy={!!running || looking} messageCount={messages.length} onPromptFocus={() => { setCopilotOpen(true); requestAnimationFrame(() => focusInput()); }} onExpandCopilot={() => setCopilotOpen(true)} />}

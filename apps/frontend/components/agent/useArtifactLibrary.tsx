@@ -9,11 +9,46 @@ import type { ArtifactEditDraft, ArtifactImportMeta, CreateElementFn } from '@/l
 import type { ArtifactShelfItem } from './ArtifactShelf';
 
 export type { ArtifactImportMeta };
+export type ArtifactImportOutcome =
+  | 'accepted'
+  | 'queued-offline'
+  | 'overflow-offline'
+  | 'invalid-file'
+  | 'storage-failed'
+  | 'rejected';
 export const ARTIFACT_LIMITS = { records: 240, bytes: 45_000_000, fileBytes: 6_000_000 } as const;
 export const emptyArtifactLibrary = (): ArtifactLibrary => ({ schema: 'ArtifactLibrary/v1', revision: 0, records: [] });
 
+type PendingOfflineEntry = {
+  id: string;
+  file: File;
+  kind: 'cover' | 'diagram' | 'file';
+  meta?: ArtifactImportMeta;
+  inflight?: boolean;
+  onDeferredOutcome?: (outcome: ArtifactImportOutcome) => void;
+};
+
+function getTabOfflineQueue(): PendingOfflineEntry[] {
+  const sym = Symbol.for('evix.artifact-offline-guest-queue.v1');
+  const holder = globalThis as Record<symbol, PendingOfflineEntry[] | undefined>;
+  return (holder[sym] ??= []);
+}
+
+function hasTabOfflineStoreRecords(offlineScope: string): boolean {
+  const sym = Symbol.for('evix.artifact-offline-guest-store.v1');
+  const holder = globalThis as Record<symbol, { map?: Map<string, { records?: unknown[] }> } | undefined>;
+  return (holder[sym]?.map?.get(offlineScope)?.records?.length ?? 0) > 0;
+}
+
 const GUEST_SCOPE_SYMBOL = Symbol.for('evix.artifact-guest.v1');
+const OFFLINE_IMPORT_QUEUE_LIMIT = 16;
 function libraryOwner(owner: string): string {
+  if (owner === 'offline-guest') {
+    const sym = Symbol.for('evix.artifact-offline-guest.v1');
+    const holder = globalThis as Record<symbol, string | undefined>;
+    holder[sym] ??= crypto.randomUUID();
+    return `offline-guest:${holder[sym]}`;
+  }
   if (owner !== 'guest' || typeof window === 'undefined') return owner;
   const holder = globalThis as Record<symbol, string | undefined>;
   if (!holder[GUEST_SCOPE_SYMBOL]) {
@@ -163,6 +198,8 @@ export type ArtifactLibraryOptions = {
   owner: string | null; projectId: string | null; content: EditorContent | null;
   candidate: { id: string; report: EditorContent } | null; selectedSectionId: string | null;
   sectionCandidate?: { id: string; seed: ArtifactSeed } | null;
+  offlineGuestEnabled?: boolean;
+  canCommitScope?: (scope: string) => boolean;
   readCurrent: () => Current;
   apply: (record: ArtifactRecord, sectionId: string | null) => { ok: boolean; reason?: string };
   onSay: (text: string) => void;
@@ -179,38 +216,71 @@ function triggerDownload(blob: Blob, filename: string) {
 
 export function useArtifactLibrary(options: ArtifactLibraryOptions) {
   const readCurrent = options.readCurrent;
-  const scope = options.owner ? artifactScope(options.owner, options.projectId) : null;
+  const liveRaw = readCurrent();
+  const isLocalGuest = options.owner === 'guest' && options.projectId === null;
+  const offlineActive = Boolean(options.offlineGuestEnabled && isLocalGuest);
+  const effectiveOwner = offlineActive ? 'offline-guest' : options.owner;
+  const scope = effectiveOwner ? artifactScope(effectiveOwner, options.projectId) : null;
+  const currentScope = offlineActive ? scope : liveRaw.scope;
   const lease = useMemo<Lease>(() => ({ scope }), [scope]);
   const [state, setState] = useState<State>(() => initialState(lease));
+  const [offlineDataHint, setOfflineDataHint] = useState(false);
+  const [drainTick, setDrainTick] = useState(0);
   const shown = state.lease === lease ? state : initialState(lease);
-  const env = useRef(options), active = useRef<Lease | null>(null), library = useRef(emptyArtifactLibrary()), selected = useRef<string | null>(null), queue = useRef<Promise<unknown>>(Promise.resolve()), pending = useRef(0), initialCaptured = useRef(false), candidates = useRef(new Set<string>());
+  const env = useRef(options), active = useRef<Lease | null>(null), library = useRef(emptyArtifactLibrary()), selected = useRef<string | null>(null), queue = useRef<Promise<unknown>>(Promise.resolve()), pending = useRef(0), initialCaptured = useRef(false), candidates = useRef(new Set<string>()), liveBgCaptured = useRef(false), liveBgCandidates = useRef(new Set<string>()), liveBgInflight = useRef(new Set<string>()), liveBgError = useRef<{ scope: string; message: string } | null>(null);
 
   useLayoutEffect(() => { env.current = options; });
   useLayoutEffect(() => {
     active.current = lease; library.current = emptyArtifactLibrary(); selected.current = null; queue.current = Promise.resolve(); pending.current = 0; initialCaptured.current = false; candidates.current = new Set();
     return () => { if (active.current === lease) active.current = null; };
   }, [lease]);
+  useLayoutEffect(() => {
+    liveBgCaptured.current = false;
+    liveBgCandidates.current = new Set();
+    liveBgInflight.current = new Set();
+    liveBgError.current = null;
+  }, [liveRaw.scope]);
 
-  const current = useCallback(() => !!lease.scope && active.current === lease && env.current.readCurrent().scope === lease.scope, [lease]);
+  useEffect(() => {
+    if (!isLocalGuest) {
+      const discarded = getTabOfflineQueue().splice(0);
+      for (const entry of discarded) entry.onDeferredOutcome?.('rejected');
+    }
+  }, [isLocalGuest]);
+
+  const readEffectiveScope = useCallback(() => {
+    if (env.current.offlineGuestEnabled && env.current.owner === 'guest' && env.current.projectId === null) {
+      return artifactScope('offline-guest', null);
+    }
+    return env.current.readCurrent().scope;
+  }, []);
+
+  const current = useCallback(() => !!lease.scope && active.current === lease && readEffectiveScope() === lease.scope, [lease, readEffectiveScope]);
+  const canCommitToScope = useCallback((target: string) => {
+    if (!lease.scope || active.current !== lease || lease.scope !== target) return false;
+    return env.current.canCommitScope ? env.current.canCommitScope(target) : readEffectiveScope() === target;
+  }, [lease, readEffectiveScope]);
   const patch = useCallback((change: (before: State) => State) => { if (current()) setState(before => change(before.lease === lease ? before : initialState(lease))); }, [current, lease]);
   const publish = useCallback((next: ArtifactLibrary, choose?: string) => {
     if (!current() || next.revision < library.current.revision) return;
     library.current = next;
+    if (lease.scope?.includes('"offline-guest:') && next.records.length > 0) setOfflineDataHint(true);
     const wanted = choose ?? selected.current;
     selected.current = next.records.some(r => r.id === wanted) ? wanted : next.records.at(-1)?.id ?? null;
     patch(before => ({ ...before, library: next, selectedId: selected.current, ready: true }));
-  }, [current, patch]);
+  }, [current, lease, patch]);
 
-  const enqueue = useCallback((work: (target: string) => Promise<ArtifactLibrary | void>) => {
-    if (!current() || !lease.scope) return;
-    pending.current++; patch(before => ({ ...before, busy: true, error: null }));
+  const enqueue = useCallback((work: (target: string) => Promise<ArtifactLibrary | void>, isValid: () => boolean = current) => {
+    if (!isValid() || !lease.scope) return;
+    pending.current++;
+    if (active.current === lease) setState(before => ({ ...(before.lease === lease ? before : initialState(lease)), busy: true, error: null }));
     const job = queue.current.catch(() => {}).then(async () => {
-      try { if (!current()) return; const next = await work(lease.scope!); if (next && current()) publish(next); }
-      catch (error) { patch(before => ({ ...before, error: errMessage(error) })); }
+      try { if (!isValid()) return; const next = await work(lease.scope!); if (next && current()) publish(next); }
+      catch (error) { if (isValid() && active.current === lease) setState(before => ({ ...(before.lease === lease ? before : initialState(lease)), error: errMessage(error) })); }
       finally { if (active.current === lease) { pending.current--; setState(before => (before.lease === lease ? { ...before, busy: pending.current > 0 } : before)); } }
     });
     queue.current = job; return job;
-  }, [current, lease, patch, publish]);
+  }, [current, lease, publish]);
 
   const persist = useCallback(async (seed: ArtifactSeed, target: string, expected?: string) => {
     const lib = await loadLib();
@@ -226,11 +296,37 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
   }, [current, patch, publish]);
 
   useEffect(() => {
-    if (scope && !shown.ready && readCurrent().scope === scope) void enqueue(async t => (await loadLib()).readArtifactLibrary(t));
-  }, [scope, shown.ready, readCurrent, enqueue]);
+    if (scope && !shown.ready && currentScope === scope) {
+      void enqueue(async t => {
+        const next = await (await loadLib()).readArtifactLibrary(t);
+        if (liveBgError.current?.scope === t) {
+          const bgMsg = liveBgError.current.message;
+          liveBgError.current = null;
+          publish(next);
+          patch(before => ({ ...before, error: bgMsg }));
+          return;
+        }
+        return next;
+      });
+    }
+  }, [scope, shown.ready, currentScope, readCurrent, enqueue, publish, patch]);
 
   useEffect(() => {
-    if (!shown.ready || !options.content || !scope) return;
+    if (!options.content) return;
+    if (offlineActive && liveRaw.scope !== null) {
+      const liveTarget = liveRaw.scope;
+      const content = structuredClone(options.content);
+      const timer = setTimeout(() => {
+        if (env.current.readCurrent().scope !== liveTarget) return;
+        const includeText = !liveBgCaptured.current;
+        void loadLib()
+          .then(lib => (env.current.readCurrent().scope === liveTarget ? lib.captureArtifacts(liveTarget, lib.collectReportArtifacts(content, '当前报告', 'adopted', includeText)) : undefined))
+          .then(res => { if (res && env.current.readCurrent().scope === liveTarget) liveBgCaptured.current = true; })
+          .catch(error => { if (env.current.readCurrent().scope === liveTarget) liveBgError.current = { scope: liveTarget, message: errMessage(error) }; });
+      }, liveBgCaptured.current ? 650 : 0);
+      return () => clearTimeout(timer);
+    }
+    if (!shown.ready || !scope) return;
     const content = structuredClone(options.content);
     const timer = setTimeout(() => {
       if (!current()) return;
@@ -238,20 +334,48 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
       void enqueue(async t => { const lib = await loadLib(); return lib.captureArtifacts(t, lib.collectReportArtifacts(content, '当前报告', 'adopted', includeText)); });
     }, initialCaptured.current ? 650 : 0);
     return () => clearTimeout(timer);
-  }, [options.content, shown.ready, scope, current, enqueue]);
+  }, [options.content, shown.ready, scope, offlineActive, liveRaw.scope, current, enqueue]);
 
   useEffect(() => {
-    if (!shown.ready || !options.candidate || !current() || candidates.current.has(options.candidate.id)) return;
+    if (!options.candidate) return;
+    if (offlineActive && liveRaw.scope !== null) {
+      const candidateId = options.candidate.id;
+      if (liveBgCandidates.current.has(candidateId) || liveBgInflight.current.has(candidateId)) return;
+      const liveTarget = liveRaw.scope;
+      const candidate = structuredClone(options.candidate);
+      liveBgInflight.current.add(candidateId);
+      void loadLib()
+        .then(lib => (env.current.readCurrent().scope === liveTarget ? lib.captureArtifacts(liveTarget, lib.collectReportArtifacts(candidate.report, `候选稿 ${candidate.id.slice(0, 8)}`, 'candidate', true)) : undefined))
+        .then(res => { if (res && env.current.readCurrent().scope === liveTarget) liveBgCandidates.current.add(candidateId); })
+        .catch(error => { if (env.current.readCurrent().scope === liveTarget) liveBgError.current = { scope: liveTarget, message: errMessage(error) }; })
+        .finally(() => { liveBgInflight.current.delete(candidateId); });
+      return;
+    }
+    if (!shown.ready || !current() || candidates.current.has(options.candidate.id)) return;
     const candidate = structuredClone(options.candidate); candidates.current.add(candidate.id);
     void enqueue(async t => { const lib = await loadLib(); return lib.captureArtifacts(t, lib.collectReportArtifacts(candidate.report, `候选稿 ${candidate.id.slice(0, 8)}`, 'candidate', true)); });
-  }, [options.candidate, shown.ready, current, enqueue]);
+  }, [options.candidate, shown.ready, offlineActive, liveRaw.scope, current, enqueue]);
 
   useEffect(() => {
     const candidate = options.sectionCandidate;
-    if (!shown.ready || !candidate || !current() || candidates.current.has(candidate.id)) return;
+    if (!candidate) return;
+    if (offlineActive && liveRaw.scope !== null) {
+      const candidateId = candidate.id;
+      if (liveBgCandidates.current.has(candidateId) || liveBgInflight.current.has(candidateId)) return;
+      const liveTarget = liveRaw.scope;
+      const frozen = structuredClone(candidate);
+      liveBgInflight.current.add(candidateId);
+      void loadLib()
+        .then(lib => (env.current.readCurrent().scope === liveTarget ? lib.captureArtifacts(liveTarget, [frozen.seed]) : undefined))
+        .then(res => { if (res && env.current.readCurrent().scope === liveTarget) liveBgCandidates.current.add(candidateId); })
+        .catch(error => { if (env.current.readCurrent().scope === liveTarget) liveBgError.current = { scope: liveTarget, message: errMessage(error) }; })
+        .finally(() => { liveBgInflight.current.delete(candidateId); });
+      return;
+    }
+    if (!shown.ready || !current() || candidates.current.has(candidate.id)) return;
     const frozen = structuredClone(candidate); candidates.current.add(candidate.id);
     void enqueue(async t => (await loadLib()).captureArtifacts(t, [frozen.seed]));
-  }, [options.sectionCandidate, shown.ready, current, enqueue]);
+  }, [options.sectionCandidate, shown.ready, offlineActive, liveRaw.scope, current, enqueue]);
 
   const recordFor = useCallback((id: string) => (!current() || selected.current !== id ? null : library.current.records.find(r => r.id === id) ?? null), [current]);
   const onSelect = useCallback((id: string) => { if (!current() || !library.current.records.some(r => r.id === id)) return; selected.current = id; patch(before => ({ ...before, selectedId: id, edit: null, error: null })); }, [current, patch]);
@@ -275,17 +399,21 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
   const onUse = useCallback((id: string) => {
     const record = recordFor(id); if (!record) return;
     if (record.value.type === 'file') { onExport(id); return; }
-    if (env.current.readCurrent().blocked) { patch(before => ({ ...before, error: '请先完成当前报告操作，再应用素材。' })); return; }
+    const liveNow = env.current.readCurrent();
+    const viewingOffline = Boolean(env.current.offlineGuestEnabled && env.current.owner === 'guest' && env.current.projectId === null);
+    if (viewingOffline || liveNow.scope === null) { patch(before => ({ ...before, error: '当前处于离线临时素材架，暂不可直接写入报告；可先本地编辑、重命名或导出备份。' })); return; }
+    if (liveNow.blocked) { patch(before => ({ ...before, error: '请先完成当前报告操作，再应用素材。' })); return; }
     void enqueue(async target => {
-      if (!recordFor(id)) return;
+      const inOffline = Boolean(env.current.offlineGuestEnabled && env.current.owner === 'guest' && env.current.projectId === null);
+      if (!recordFor(id) || inOffline || env.current.readCurrent().scope === null) return;
       let chosen = record;
       if (record.value.type === 'frame') {
         const seed = await (await loadOps()).approveFrameArtifactSeed(record, env.current.owner!);
-        if (!current() || selected.current !== id || env.current.readCurrent().blocked) return;
+        if (!current() || selected.current !== id || env.current.offlineGuestEnabled || env.current.readCurrent().scope === null || env.current.readCurrent().blocked) return;
         const approved = await persist(seed, target, id);
         if (!approved) return; chosen = approved;
       }
-      if (!current() || selected.current !== chosen.id || env.current.readCurrent().blocked) return;
+      if (!current() || selected.current !== chosen.id || env.current.offlineGuestEnabled || env.current.readCurrent().scope === null || env.current.readCurrent().blocked) return;
       const live = env.current.readCurrent(), result = env.current.apply(chosen, live.sectionId);
       if (!result.ok) throw Error(result.reason || '当前报告暂未接收该素材，原稿已妥善保留。');
       return (await loadLib()).updateArtifactLibrary(target, before => ({ ...before, revision: before.revision + 1, records: before.records.map(item => (item.id === chosen.id ? { ...item, status: 'adopted' } : item)) }));
@@ -312,31 +440,164 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
   }, [current, enqueue]);
 
   const onProduced = useCallback((seed: ArtifactSeed) => {
+    const liveNow = env.current.readCurrent();
+    const viewingOffline = Boolean(env.current.offlineGuestEnabled && env.current.owner === 'guest' && env.current.projectId === null);
+    if (viewingOffline && liveNow.scope !== null) {
+      const liveTarget = liveNow.scope;
+      const captured = structuredClone(seed);
+      void loadLib()
+        .then(lib => (env.current.readCurrent().scope === liveTarget ? lib.captureArtifacts(liveTarget, [captured]) : undefined))
+        .catch(error => { if (env.current.readCurrent().scope === liveTarget) liveBgError.current = { scope: liveTarget, message: errMessage(error) }; });
+      return;
+    }
     if (!current()) return;
     const captured = structuredClone(seed);
     void enqueue(async t => (await loadLib()).captureArtifacts(t, [captured]));
   }, [current, enqueue]);
 
-  const importImage = useCallback((file: File, kind: 'cover' | 'diagram' | 'file', original?: ArtifactRecord, meta?: ArtifactImportMeta) => {
-    if (!current()) return;
-    void enqueue(async target => {
-      const value = await readArtifactImage(file);
-      if (!current() || (original && selected.current !== original.id)) return;
-      await persist({ familyId: original?.familyId ?? `import:${crypto.randomUUID()}`, kind, title: value.name, origin: meta?.origin ?? (original ? '本地图片替换' : '本地图片导入'), status: 'stored', classification: meta?.classification ?? 'unclassified', value }, target, original?.id);
+  const importImage = useCallback((file: File, kind: 'cover' | 'diagram' | 'file', original?: ArtifactRecord, meta?: ArtifactImportMeta, expectedScope?: string | null, familyIdOverride?: string, onDeferredOutcome?: (outcome: ArtifactImportOutcome) => void): Promise<ArtifactImportOutcome> => {
+    if (!file.size || file.size > ARTIFACT_LIMITS.fileBytes) {
+      if (current()) patch(before => ({ ...before, error: '请选择不超过 6 兆字节的有效本地图片。' }));
+      return Promise.resolve('invalid-file');
+    }
+    const cur = env.current;
+    const isGuestLocal = cur.owner === 'guest' && cur.projectId === null;
+    let validCheck: () => boolean = current;
+    if (expectedScope === 'offline-guest') {
+      if (!isGuestLocal) return Promise.resolve('rejected');
+      if (!(cur.offlineGuestEnabled && current() && lease.scope?.includes('"offline-guest:'))) {
+        const q = getTabOfflineQueue();
+        if (q.length >= OFFLINE_IMPORT_QUEUE_LIMIT) return Promise.resolve('overflow-offline');
+        q.push({ id: crypto.randomUUID(), file, kind, meta, onDeferredOutcome });
+        setOfflineDataHint(true);
+        return Promise.resolve('queued-offline');
+      }
+      if (!familyIdOverride) {
+        validCheck = () => env.current.owner === 'guest' && env.current.projectId === null;
+      }
+    } else if (expectedScope) {
+      if (!canCommitToScope(expectedScope)) return Promise.resolve('rejected');
+      validCheck = () => canCommitToScope(expectedScope);
+    } else if (!current()) {
+      if (!original && isGuestLocal && !cur.offlineGuestEnabled && cur.readCurrent().scope === null) {
+        const q = getTabOfflineQueue();
+        if (q.length >= OFFLINE_IMPORT_QUEUE_LIMIT) return Promise.resolve('overflow-offline');
+        q.push({ id: crypto.randomUUID(), file, kind, meta, onDeferredOutcome });
+        setOfflineDataHint(true);
+        return Promise.resolve('queued-offline');
+      }
+      return Promise.resolve('rejected');
+    } else if (lease.scope?.includes('"offline-guest:') && !familyIdOverride) {
+      validCheck = () => env.current.owner === 'guest' && env.current.projectId === null;
+    }
+    return new Promise<ArtifactImportOutcome>(resolve => {
+      let settled = false;
+      const finish = (out: ArtifactImportOutcome) => { if (!settled) { settled = true; resolve(out); } };
+      const job = enqueue(async target => {
+        if (expectedScope === 'offline-guest' && !target.includes('"offline-guest:')) { finish('rejected'); return; }
+        if (expectedScope && expectedScope !== 'offline-guest' && target !== expectedScope) { finish('rejected'); return; }
+        let value: Extract<ArtifactValue, { type: 'file' }>;
+        try {
+          value = await readArtifactImage(file);
+        } catch (err) {
+          finish(!file.size || file.size > ARTIFACT_LIMITS.fileBytes ? 'invalid-file' : 'storage-failed');
+          throw err;
+        }
+        if (!validCheck() || (original && active.current === lease && selected.current !== original.id)) { finish('rejected'); return; }
+        try {
+          const lib = await loadLib();
+          const familyId = original?.familyId ?? familyIdOverride ?? `import:${crypto.randomUUID()}`;
+          const seed: ArtifactSeed = {
+            familyId,
+            kind,
+            title: value.name,
+            origin: meta?.origin ?? (original ? '本地图片替换' : '本地图片导入'),
+            status: 'stored',
+            classification: meta?.classification ?? 'unclassified',
+            value,
+          };
+          const hash = await lib.artifactHash(seed.value);
+          if (!validCheck() || (original && active.current === lease && selected.current !== original.id)) { finish('rejected'); return; }
+          const next = await lib.captureArtifacts(target, [seed]);
+          const record = next.records.find(item => item.familyId === seed.familyId && item.hash === hash);
+          if (target.includes('"offline-guest:') && next.records.length > 0) setOfflineDataHint(true);
+          if ((current() || validCheck()) && active.current === lease && lease.scope === target && next.revision >= library.current.revision) {
+            library.current = next;
+            const unchanged = !original?.id || selected.current === original.id;
+            const wanted = (unchanged ? record?.id : undefined) ?? selected.current;
+            selected.current = next.records.some(r => r.id === wanted) ? wanted : next.records.at(-1)?.id ?? null;
+            setState(before => (before.lease === lease ? { ...before, library: next, selectedId: selected.current, ready: true, ...(unchanged ? { edit: null } : {}) } : before));
+          }
+          finish(record ? 'accepted' : 'storage-failed');
+        } catch (err) {
+          finish('storage-failed');
+          throw err;
+        }
+      }, validCheck);
+      if (!job) finish('rejected');
+      else void job.then(() => finish('rejected'));
     });
-  }, [current, enqueue, persist]);
+  }, [canCommitToScope, current, enqueue, lease, patch]);
 
-  const onImport = useCallback((file: File, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta) => importImage(file, kind, undefined, meta), [importImage]);
+  const onImport = useCallback((file: File, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta, expectedScope?: string | null, onDeferredOutcome?: (outcome: ArtifactImportOutcome) => void): Promise<ArtifactImportOutcome> => importImage(file, kind, undefined, meta, expectedScope, undefined, onDeferredOutcome), [importImage]);
 
-  const onImportBatch = useCallback((files: Iterable<File>, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta) => {
-    if (!current()) return;
+  useEffect(() => {
+    if (!offlineActive || !shown.ready || !current()) return;
+    const q = getTabOfflineQueue();
+    const pendingEntries = q.filter(entry => !entry.inflight);
+    if (!pendingEntries.length) return;
+    for (const entry of pendingEntries) {
+      entry.inflight = true;
+      void importImage(entry.file, entry.kind, undefined, entry.meta, 'offline-guest', `offline-queue:${entry.id}`).then(outcome => {
+        entry.inflight = false;
+        if (outcome === 'accepted' || outcome === 'invalid-file' || outcome === 'storage-failed') {
+          const idx = q.findIndex(item => item.id === entry.id);
+          if (idx >= 0) {
+            q.splice(idx, 1);
+            entry.onDeferredOutcome?.(outcome);
+          }
+        } else {
+          setDrainTick(n => n + 1);
+        }
+      });
+    }
+  }, [offlineActive, shown.ready, drainTick, current, importImage]);
+
+  const onImportBatch = useCallback((files: Iterable<File>, kind: 'cover' | 'diagram' | 'file', meta?: ArtifactImportMeta): ArtifactImportOutcome => {
+    const fileList = Array.from(files);
+    if (!fileList.length) return 'rejected';
+    const validFiles = fileList.filter(file => file.size > 0 && file.size <= ARTIFACT_LIMITS.fileBytes);
+    if (!validFiles.length) {
+      if (current()) patch(before => ({ ...before, error: '请选择不超过 6 兆字节的有效本地图片。' }));
+      return 'invalid-file';
+    }
+    if (!current()) {
+      const cur = env.current;
+      if (cur.owner === 'guest' && cur.projectId === null && !cur.offlineGuestEnabled && cur.readCurrent().scope === null) {
+        const q = getTabOfflineQueue();
+        const room = Math.max(0, OFFLINE_IMPORT_QUEUE_LIMIT - q.length);
+        if (room === 0) return 'overflow-offline';
+        const accepted = validFiles.slice(0, room);
+        for (const file of accepted) q.push({ id: crypto.randomUUID(), file, kind, meta });
+        setOfflineDataHint(true);
+        return accepted.length < validFiles.length ? 'overflow-offline' : 'queued-offline';
+      }
+      return 'rejected';
+    }
+    const batchOffline = Boolean(lease.scope?.includes('"offline-guest:'));
+    const batchValid = batchOffline
+      ? () => env.current.owner === 'guest' && env.current.projectId === null
+      : current;
     void enqueue(async t => {
       const [ops, lib] = await Promise.all([loadOps(), loadLib()]);
-      const seeds = await ops.readArtifactImageBatch(files, kind, meta);
-      if (!seeds.length || !current()) return;
-      return lib.captureArtifacts(t, seeds);
-    });
-  }, [current, enqueue]);
+      const seeds = await ops.readArtifactImageBatch(validFiles, kind, meta);
+      if (!seeds.length || !batchValid()) return;
+      const next = await lib.captureArtifacts(t, seeds);
+      if (batchOffline && next.records.length > 0) setOfflineDataHint(true);
+      return next;
+    }, batchValid);
+    return 'accepted';
+  }, [current, enqueue, lease.scope, patch]);
 
   const onEdit = useCallback((id: string) => {
     const record = recordFor(id); if (!record) return;
@@ -380,17 +641,20 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
     </form>
   ) : null;
 
+  const canApplyToReport = !offlineActive && liveRaw.scope !== null;
   const items: ArtifactShelfItem[] = shown.library.records.map(r => ({
     id: r.id, familyId: r.familyId, kind: r.kind, title: r.title, version: r.version, status: r.status, origin: r.origin, updatedAt: r.updatedAt,
     detail: [CLASSIFICATION_NAMES[r.classification], r.value.type === 'file' ? IMAGE_NAMES[r.value.mime] : r.value.type === 'cover' ? '标题与副标题' : ''].filter(Boolean).join(' · '),
     fingerprint: r.hash,
-    canUse: r.value.type === 'file' || (!!options.content && (r.value.type === 'cover' || r.value.type === 'frame' || !!options.selectedSectionId)),
+    canUse: r.value.type === 'file' || (canApplyToReport && !!options.content && (r.value.type === 'cover' || r.value.type === 'frame' || !!options.selectedSectionId)),
     canEdit: true, canExport: true,
     ...(r.value.type === 'file' ? { useLabel: '下载原图', useAction: 'download' as const, thumbnailUrl: r.value.dataUrl } : {}),
   }));
 
-  const unavailableReason = !scope || options.readCurrent().scope !== scope ? '账号与项目尚未确认，请重新连接后操作素材。' : undefined;
+  const unavailableReason = !scope || currentScope !== scope ? '账号与项目尚未确认，请重新连接后操作素材。' : undefined;
   const recordOf = useCallback((id: string) => shown.library.records.find(r => r.id === id) ?? null, [shown.library.records]);
+  const offlineScopeKey = isLocalGuest ? artifactScope('offline-guest', null) : '';
+  const hasOfflineData = isLocalGuest && (offlineDataHint || getTabOfflineQueue().length > 0 || hasTabOfflineStoreRecords(offlineScopeKey));
 
-  return { items, selectedId: shown.selectedId, selectedRecord: chosen, preview, busy: shown.busy, error: shown.error, unavailableReason, onSelect, onUse, onEdit, onRename, onExport, onArchive, onCommand, onImport, onImportBatch, onCapture, onProduced, recordOf, count: new Set(items.map(i => i.familyId)).size };
+  return { items, selectedId: shown.selectedId, selectedRecord: chosen, preview, busy: shown.busy, error: shown.error, unavailableReason, hasOfflineData, readScope: readEffectiveScope, onSelect, onUse, onEdit, onRename, onExport, onArchive, onCommand, onImport, onImportBatch, onCapture, onProduced, recordOf, count: new Set(items.map(i => i.familyId)).size };
 }
