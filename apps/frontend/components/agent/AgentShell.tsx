@@ -32,6 +32,7 @@ import type { Questionnaire } from '@/lib/questionnaire';
 import type { WritingModelStatus } from './StudioCards';
 import type { StudioTabId } from './studios/studio-hubs-meta';
 import type { Book, Message, ModelCall, Thread } from './threads';
+import type { ThreadAttachment } from '@/lib/agent/chat-attachments';
 import type { BrainPresetId, BrainStatus, CustomBrainOverride } from '@/lib/agent/brain-client';
 import type { Service } from '@evix/shared';
 import type { ModelConsentBinding, ModelTask, StageModelPreferences, StageModelRoute } from '@/lib/agent/model-routing';
@@ -181,6 +182,7 @@ const threads = {
   append: (ms: Message[]) => withThreads(t => t.append(ms)),
   appendAfter: (mid: string, m: Message) => withThreads(t => t.appendAfter(mid, m)),
   patch: (mid: string, fn: (m: Message) => Message) => withThreads(t => t.patch(mid, fn)),
+  renameAttachment: (mid: string, aid: string, s: string) => withThreads(t => t.renameAttachment(mid, aid, s)),
   find: (mid: string): Message | undefined => loadedColdBridgeMod?.threads.find(mid),
   threadOf: (mid: string): Thread | undefined => loadedColdBridgeMod?.threads.threadOf(mid),
 };
@@ -242,16 +244,19 @@ const readAgentTheme = (): Theme => {
 function subscribeAgentTheme(cb: () => void) {
   const m = window.matchMedia('(prefers-color-scheme: dark)');
   const onSt = (e: StorageEvent) => { if (e.key === THEME_KEY || e.key === null) { memTheme = null; cb(); } };
-  window.addEventListener('storage', onSt); window.addEventListener(THEME_EVENT, cb); m.addEventListener('change', cb);
-  return () => { window.removeEventListener('storage', onSt); window.removeEventListener(THEME_EVENT, cb); m.removeEventListener('change', cb); };
+  const onEv = () => { try { const s = window.localStorage.getItem(THEME_KEY); if (s === 'light' || s === 'dark') memTheme = s; } catch {} document.documentElement.dataset.theme = readAgentTheme(); cb(); };
+  window.addEventListener('storage', onSt); window.addEventListener(THEME_EVENT, onEv); m.addEventListener('change', cb);
+  return () => { window.removeEventListener('storage', onSt); window.removeEventListener(THEME_EVENT, onEv); m.removeEventListener('change', cb); };
 }
 function saveTheme(v: Theme) {
   memTheme = v;
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = v;
   if (loadedShellKitMod) { loadedShellKitMod.saveTheme(v); return; }
   try { window.localStorage.setItem(THEME_KEY, v); } catch {}
   window.dispatchEvent(new Event(THEME_EVENT));
 }
 function switchTheme(next: Theme, ev: ReactMouseEvent<HTMLButtonElement>) {
+  memTheme = next;
   if (loadedShellKitMod) { loadedShellKitMod.switchTheme(next, ev); return; }
   saveTheme(next);
   void loadShellKit();
@@ -298,30 +303,23 @@ const parseDirectChatToolIntent = (...a: Parameters<RouterModule['parseDirectCha
 const route = (...a: Parameters<RouterModule['route']>): Routed | Promise<Routed> => loadedRouterMod ? loadedRouterMod.route(...a) : loadRouter().then(m => m.route(...a));
 const toolTurn = (...a: Parameters<RouterModule['toolTurn']>): Routed | Promise<Routed> => loadedRouterMod ? loadedRouterMod.toolTurn(...a) : loadRouter().then(m => m.toolTurn(...a));
 const lookupTurn = (...a: Parameters<RouterModule['lookupTurn']>): AgentTurn | Promise<AgentTurn> => loadedRouterMod ? loadedRouterMod.lookupTurn(...a) : loadRouter().then(m => m.lookupTurn(...a));
-async function readBrainStatusOnce(): Promise<BrainStatus> {
-  return (await loadAgentShellDeferred()).readBrainStatusDeferred();
-}
-async function executeLocalQuestionnaireDraft(...args: Parameters<AgentShellDeferredModule['executeLocalQuestionnaireDraftDeferred']>): Promise<void> {
-  return (await loadAgentShellDeferred()).executeLocalQuestionnaireDraftDeferred(...args);
-}
-type FullReportClientModule = typeof import('./full-report-client');
-let loadedFullReportClientMod: FullReportClientModule | null = null;
-const loadFullReportClient = cachedLoader(() => import('./full-report-client'), mod => { loadedFullReportClientMod = mod; });
-const loadSecondaryPanels = cachedLoader(() => import('./AgentShellSecondaryPanels'));
-const loadDeferredModals = cachedLoader(() => import('./AgentShellDeferredModals'));
-const loadComposerDeferred = cachedLoader(() => import('./ComposerDeferredControls'));
-const ARTIFACT_GUEST_SYM = Symbol.for('evix.artifact-guest.v1');
-function computeArtifactScope(owner: string, project: string | null): string {
-  let scopedOwner = owner;
-  if (owner === 'guest' && typeof window !== 'undefined') {
-    const h = globalThis as Record<symbol, string | undefined>;
-    if (!h[ARTIFACT_GUEST_SYM]) {
-      try { h[ARTIFACT_GUEST_SYM] = window.sessionStorage.getItem('evix.artifact-guest.v1') ?? undefined; if (!h[ARTIFACT_GUEST_SYM]) { h[ARTIFACT_GUEST_SYM] = crypto.randomUUID(); window.sessionStorage.setItem('evix.artifact-guest.v1', h[ARTIFACT_GUEST_SYM]); } }
-      catch { h[ARTIFACT_GUEST_SYM] = crypto.randomUUID(); }
-    }
-    scopedOwner = `guest:${h[ARTIFACT_GUEST_SYM]}`;
+const readBrainStatusOnce=():Promise<BrainStatus>=>loadAgentShellDeferred().then(m=>m.readBrainStatusDeferred());
+const executeLocalQuestionnaireDraft=(...a:Parameters<AgentShellDeferredModule['executeLocalQuestionnaireDraftDeferred']>)=>loadAgentShellDeferred().then(m=>m.executeLocalQuestionnaireDraftDeferred(...a));
+type FullReportClientModule=typeof import('./full-report-client');
+let loadedFullReportClientMod:FullReportClientModule|null=null;
+const loadFullReportClient=cachedLoader(()=>import('./full-report-client'),m=>{loadedFullReportClientMod=m;});
+const loadSecondaryPanels=cachedLoader(()=>import('./AgentShellSecondaryPanels'));
+const loadDeferredModals=cachedLoader(()=>import('./AgentShellDeferredModals'));
+const loadComposerDeferred=cachedLoader(()=>import('./ComposerDeferredControls'));
+const ARTIFACT_GUEST_SYM=Symbol.for('evix.artifact-guest.v1');
+function computeArtifactScope(o:string,p:string|null):string{
+  let u=o;
+  if(o==='guest'&&typeof window!=='undefined'){
+    const h=globalThis as Record<symbol,string|undefined>;
+    if(!h[ARTIFACT_GUEST_SYM]){try{h[ARTIFACT_GUEST_SYM]=window.sessionStorage.getItem('evix.artifact-guest.v1')??undefined;if(!h[ARTIFACT_GUEST_SYM]){h[ARTIFACT_GUEST_SYM]=crypto.randomUUID();window.sessionStorage.setItem('evix.artifact-guest.v1',h[ARTIFACT_GUEST_SYM]);}}catch{h[ARTIFACT_GUEST_SYM]=crypto.randomUUID();}}
+    u=`guest:${h[ARTIFACT_GUEST_SYM]}`;
   }
-  return JSON.stringify(['artifact-library/v1', scopedOwner, project]);
+  return JSON.stringify(['artifact-library/v1',u,p]);
 }
 const NOOP = () => {};
 const IDLE_GEN_LISTS: SerializableGenerationLists = { state: 'idle', projects: [], services: [], error: '', busy: false, preferences: {} };
@@ -386,13 +384,8 @@ const REPORT_MODES: Record<ProjectResearchMode, string> = { plan: '研究方案'
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 const ROOMS_ARE_PANELS: Same<RoomId, WorkbenchPanel> = true;
 void ROOMS_ARE_PANELS;
-function subscribeHash(listener: () => void) {
-  window.addEventListener('hashchange', listener);
-  return () => window.removeEventListener('hashchange', listener);
-}
-function currentPanel(): RoomId | null {
-  return agentPanelFromHash(window.location.hash);
-}
+const subscribeHash = (l: () => void) => { window.addEventListener('hashchange', l); return () => window.removeEventListener('hashchange', l); };
+const currentPanel = (): RoomId | null => agentPanelFromHash(window.location.hash);
 const CHAT_HASH = '#chat';
 const currentHash = () => window.location.hash;
 const serverHash = () => '';
@@ -410,64 +403,33 @@ const RAIL = 52, SIDEBAR = 264, GUTTERS = 24, MIN_PANEL = 480, MIN_TALK = 360, I
 type ChatMode = 'command' | 'model';
 const MODE_KEY = 'evix.agent.chat-mode.v1:', modeListeners = new Set<() => void>();
 const modeStorage = (owner: string) => owner === 'guest' ? window.sessionStorage : window.localStorage;
-function subscribeMode(listener: () => void) { modeListeners.add(listener); return () => { modeListeners.delete(listener); }; }
-function readMode(owner: string | null): ChatMode {
-  if (!owner) return 'model';
-  try { return modeStorage(owner).getItem(MODE_KEY + owner) === 'command' ? 'command' : 'model'; } catch { return 'model'; }
+const subscribeMode = (l: () => void) => { modeListeners.add(l); return () => { modeListeners.delete(l); }; };
+const readMode = (o: string | null): ChatMode => { if (!o) return 'model'; try { return modeStorage(o).getItem(MODE_KEY + o) === 'command' ? 'command' : 'model'; } catch { return 'model'; } };
+const writeMode = (o: string | null, m: ChatMode) => { if (!o) return; try { modeStorage(o).setItem(MODE_KEY + o, m); } catch {} for (const l of modeListeners) l(); };
+type StageView='chat'|'paper'|'advisors'|'library';
+function useStoredChoice<T extends string>(o:string|null,px:string,ok:readonly T[],fb:T):[T,(n:T)=>void]{
+  const v=useSyncExternalStore(subscribeMode,()=>{if(!o)return fb;try{const x=modeStorage(o).getItem(px+o);return ok.includes(x as T)?(x as T):fb;}catch{return fb;}},()=>fb);
+  const set=useCallback((n:T)=>{if(!o)return;try{modeStorage(o).setItem(px+o,n);}catch{}for(const f of modeListeners)f();},[o,px]);
+  return [v,set];
 }
-function writeMode(owner: string | null, mode: ChatMode) {
-  if (!owner) return;
-  try { modeStorage(owner).setItem(MODE_KEY + owner, mode); } catch {}
-  for (const listener of modeListeners) listener();
+function useShowCode(o:string|null):[boolean,(on:boolean)=>void]{const [v,s]=useStoredChoice(o,'evix.agent.show-code.v1:',['1','0'] as const,'0');return [v==='1',useCallback((on:boolean)=>s(on?'1':'0'),[s])];}
+const useStage=(o:string|null)=>useStoredChoice<StageView>(o,'evix.agent.stage.v1:',STAGE_SWITCH_IDS,'chat');
+function useHired(o:string|null):[string[],(ids:string[])=>void]{
+  const raw=useSyncExternalStore(subscribeMode,()=>{if(!o)return '';try{return modeStorage(o).getItem('evix.agent.advisors.v1:'+o)??'';}catch{return '';}},()=>'');
+  const set=useCallback((ids:string[])=>{if(!o)return;try{modeStorage(o).setItem('evix.agent.advisors.v1:'+o,ids.join(','));}catch{}for(const f of modeListeners)f();},[o]);
+  return [raw?raw.split(',').filter(Boolean):[],set];
 }
-type StageView = 'chat' | 'paper' | 'advisors' | 'library';
-function useStoredChoice<T extends string>(owner: string | null, prefix: string, allowed: readonly T[], fallback: T): [T, (next: T) => void] {
-  const val = useSyncExternalStore(subscribeMode, () => {
-    if (!owner) return fallback;
-    try { const v = modeStorage(owner).getItem(prefix + owner); return allowed.includes(v as T) ? (v as T) : fallback; } catch { return fallback; }
-  }, () => fallback);
-  const set = useCallback((next: T) => {
-    if (!owner) return;
-    try { modeStorage(owner).setItem(prefix + owner, next); } catch {}
-    for (const fn of modeListeners) fn();
-  }, [owner, prefix]);
-  return [val, set];
-}
-function useShowCode(owner: string | null): [boolean, (on: boolean) => void] {
-  const [v, set] = useStoredChoice(owner, 'evix.agent.show-code.v1:', ['1', '0'] as const, '0');
-  return [v === '1', useCallback((on: boolean) => set(on ? '1' : '0'), [set])];
-}
-const useStage = (owner: string | null) => useStoredChoice<StageView>(owner, 'evix.agent.stage.v1:', STAGE_SWITCH_IDS, 'chat');
-function useHired(owner: string | null): [string[], (ids: string[]) => void] {
-  const raw = useSyncExternalStore(subscribeMode, () => {
-    if (!owner) return '';
-    try { return modeStorage(owner).getItem('evix.agent.advisors.v1:' + owner) ?? ''; } catch { return ''; }
-  }, () => '');
-  const set = useCallback((ids: string[]) => {
-    if (!owner) return;
-    try { modeStorage(owner).setItem('evix.agent.advisors.v1:' + owner, ids.join(',')); } catch {}
-    for (const fn of modeListeners) fn();
-  }, [owner]);
-  return [raw ? raw.split(',').filter(Boolean) : [], set];
-}
-function savedPanelWidth(): number | null {
-  try { const saved = Number(window.localStorage.getItem(PANEL_KEY)); if (saved >= 480 && saved <= 1800) return saved; } catch {}
-  return null;
-}
+function savedPanelWidth():number|null{try{const s=Number(window.localStorage.getItem(PANEL_KEY));if(s>=480&&s<=1800)return s;}catch{}return null;}
 export default function AgentShell() {
   const knowledge = useKnowledge();
   const theme = useSyncExternalStore(subscribeAgentTheme, readAgentTheme, () => 'light' as Theme);
+  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
   const [shellKit, setShellKit] = useState<ShellKitModule | null>(() => loadedShellKitMod);
   const { session: account, loading: accountLoading, error: sessionError, logout, refresh, mutate, identityEpoch, isCurrentAccount, isCurrentIdentity } = useHostedSession();
   const [accountNotice, setAccountNotice] = useState('');
   const owner = accountLoading ? null : account?.authenticated && account.user?.id ? account.user.id : 'guest';
   const [coldBridge, setColdBridge] = useState<ColdBridgeModule | null>(() => loadedColdBridgeMod);
-  useEffect(() => {
-    if (coldBridge) return;
-    let alive = true;
-    void loadColdBridge().then(mod => { if (alive) setColdBridge(() => mod); }).catch(() => {});
-    return () => { alive = false; };
-  }, [coldBridge]);
+  useEffect(() => { if (coldBridge) return; let a = true; void loadColdBridge().then(m => { if (a) setColdBridge(() => m); }).catch(() => {}); return () => { a = false; }; }, [coldBridge]);
   const activeColdBridge = coldBridge ?? loadedColdBridgeMod;
   useEffect(() => { if (owner) { if (activeColdBridge) activeColdBridge.threads.bind(owner); else void loadColdBridge().then(m => m.threads.bind(owner)); } }, [owner, activeColdBridge]);
   const subscribeThreads = useCallback((cb: () => void) => (activeColdBridge ? activeColdBridge.threads.subscribe(cb) : () => {}), [activeColdBridge]);
@@ -500,12 +462,7 @@ export default function AgentShell() {
   const candidateConflict = !!visibleCandidate && (visibleCandidate.sourceKey !== sourceKey || !!reportSource.inputPending);
   const [reportRunMod, setReportRunMod] = useState<ReportRunModule | null>(() => loadedReportRunMod);
   const needsReportRun = Boolean(visibleCandidate || reportSource.design || reportSource.dataset || reportSource.report || reportSource.inputPending);
-  useEffect(() => {
-    if (!needsReportRun || reportRunMod) return;
-    let active = true;
-    void loadReportRun().then(mod => { if (active) setReportRunMod(() => mod); }).catch(() => {});
-    return () => { active = false; };
-  }, [needsReportRun, reportRunMod]);
+  useEffect(() => { if (!needsReportRun || reportRunMod) return; let a = true; void loadReportRun().then(m => { if (a) setReportRunMod(() => m); }).catch(() => {}); return () => { a = false; }; }, [needsReportRun, reportRunMod]);
   const activeReportRunMod = reportRunMod ?? loadedReportRunMod;
   const candidateChanges = useMemo<ReportChange[]>( () => (visibleCandidate && activeReportRunMod ? activeReportRunMod.reportChanges(visibleCandidate.before, visibleCandidate.preview) : EMPTY_REPORT_CHANGES), [visibleCandidate, activeReportRunMod],
   );
@@ -567,22 +524,12 @@ export default function AgentShell() {
   const [writingEnvelope, setWritingEnvelope] = useState<{ scope: ReportRunScope; status: LiveWritingStatus } | null>(null);
   const [workflowWorkState, setWorkflowWorkState] = useState<ReportWorkState | null>(null);
   const liveWriting = writingEnvelope && sameReportRunScope(writingEnvelope.scope, displayScope) ? writingEnvelope.status : null;
-  const setReportWriting = useCallback((scope: ReportRunScope, update: LiveWritingStatus | null | ((previous: LiveWritingStatus) => LiveWritingStatus)) => {
-    setWritingEnvelope(previous => {
-    if (typeof update === 'function') return previous && sameReportRunScope(previous.scope, scope) ? { ...previous, status: update(previous.status) } : previous;
-    return update ? { scope: { ...scope }, status: update } : previous && sameReportRunScope(previous.scope, scope) ? null : previous;
-    });
+  const setReportWriting = useCallback((scope: ReportRunScope, u: LiveWritingStatus | null | ((p: LiveWritingStatus) => LiveWritingStatus)) => {
+    setWritingEnvelope(p => (typeof u === 'function' ? (p && sameReportRunScope(p.scope, scope) ? { ...p, status: u(p.status) } : p) : u ? { scope: { ...scope }, status: u } : p && sameReportRunScope(p.scope, scope) ? null : p));
   }, []);
   const autoFollowRef = useRef(true);
-  const toggleAutoFollow = useCallback(() => {
-    autoFollowRef.current = !autoFollowRef.current;
-    setReportWriting(readReportScope(), previous => ({ ...previous, autoFollow: autoFollowRef.current }));
-  }, [readReportScope, setReportWriting]);
-  const pauseAutoFollowOnUserScroll = useCallback(() => {
-    if (!liveWriting?.active || !autoFollowRef.current) return;
-    autoFollowRef.current = false;
-    setReportWriting(readReportScope(), previous => ({ ...previous, autoFollow: false }));
-  }, [liveWriting?.active, readReportScope, setReportWriting]);
+  const toggleAutoFollow = useCallback(() => { autoFollowRef.current = !autoFollowRef.current; setReportWriting(readReportScope(), p => ({ ...p, autoFollow: autoFollowRef.current })); }, [readReportScope, setReportWriting]);
+  const pauseAutoFollowOnUserScroll = useCallback(() => { if (!liveWriting?.active || !autoFollowRef.current) return; autoFollowRef.current = false; setReportWriting(readReportScope(), p => ({ ...p, autoFollow: false })); }, [liveWriting?.active, readReportScope, setReportWriting]);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     document.documentElement.dataset.evixPickedSection = pickedSection ?? '';
@@ -641,12 +588,7 @@ export default function AgentShell() {
   }, [hasRegisteredResults, placementMod]);
   const light = useMemo(() => (activeColdBridge ? activeColdBridge.illuminateLite(deferredView, benchmarkMod?.benchmarkReport ?? null) : EMPTY_COLD_LIGHT), [activeColdBridge, deferredView, benchmarkMod]);
   const basePaperContent = visibleCandidate?.preview ?? view.report ?? blankReport;
-  const paperContent = useMemo(() => {
-    if (projectLabel && (!basePaperContent.title.trim() || basePaperContent.title === blankReport.title)) {
-    return { ...basePaperContent, title: projectLabel };
-    }
-    return basePaperContent;
-  }, [basePaperContent, blankReport.title, projectLabel]);
+  const paperContent = useMemo(() => (projectLabel && (!basePaperContent.title.trim() || basePaperContent.title === blankReport.title) ? { ...basePaperContent, title: projectLabel } : basePaperContent), [basePaperContent, blankReport.title, projectLabel]);
   const paperRef = useRef<HTMLDivElement>(null);
   const stageMotionKey = stage === 'chat' && researchOpen ? 'overview' : stage;
   const [stageTracker, setStageTracker] = useState<{ key: string; dir: 'forward' | 'backward' }>({ key: stageMotionKey, dir: 'forward' });
@@ -672,8 +614,7 @@ export default function AgentShell() {
     setChoreoEnvelope(prev => (prev.sig === nextSig ? prev : { state: nextState, sig: nextSig }));
   }, []);
   const stopChoreoRef = useCallback(() => { choreoRef.current.stop(); }, []);
-  const choreo = useMemo<ChoreoController>(() => ({ ...choreoEnvelope.state, triggerXrefSynapse: (...args) => choreoRef.current.triggerXrefSynapse(...args), sweepAllXrefs: () => choreoRef.current.sweepAllXrefs(), animateIncomingSection: (...args) => choreoRef.current.animateIncomingSection(...args), runReviewAndFormatChoreography: (...args) => choreoRef.current.runReviewAndFormatChoreography(...args), playChaptersTypewriter: (...args) => choreoRef.current.playChaptersTypewriter(...args), playFullTheaterShowcase: (...args) => choreoRef.current.playFullTheaterShowcase(...args), setRobotVisible: (...args) => choreoRef.current.setRobotVisible(...args), stop: stopChoreoRef,
-  }), [choreoEnvelope.state, stopChoreoRef]);
+  const choreo = useMemo<ChoreoController>(() => ({ ...choreoEnvelope.state, triggerXrefSynapse: (...a) => choreoRef.current.triggerXrefSynapse(...a), sweepAllXrefs: () => choreoRef.current.sweepAllXrefs(), animateIncomingSection: (...a) => choreoRef.current.animateIncomingSection(...a), runReviewAndFormatChoreography: (...a) => choreoRef.current.runReviewAndFormatChoreography(...a), playChaptersTypewriter: (...a) => choreoRef.current.playChaptersTypewriter(...a), playFullTheaterShowcase: (...a) => choreoRef.current.playFullTheaterShowcase(...a), setRobotVisible: (...a) => choreoRef.current.setRobotVisible(...a), stop: stopChoreoRef }), [choreoEnvelope.state, stopChoreoRef]);
   const stepSection = useCallback((by: number) => {
     if (stage !== 'paper') return;
     const list = paperContent.report; if (!list.length) return;
@@ -692,12 +633,7 @@ export default function AgentShell() {
   if (stage === 'paper' && !visited.includes('editor')) setVisited([...visited, 'editor']);
   if (panel && panel !== 'overview' && !visited.includes(panel)) setVisited([...visited, panel]);
   const needsShellKit = visited.length > 0 || stage === 'paper';
-  useEffect(() => {
-    if (!needsShellKit || shellKit) return;
-    let alive = true;
-    void loadShellKit().then(mod => { if (alive) setShellKit(() => mod); }).catch(() => {});
-    return () => { alive = false; };
-  }, [needsShellKit, shellKit]);
+  useEffect(() => { if (!needsShellKit || shellKit) return; let a = true; void loadShellKit().then(m => { if (a) setShellKit(() => m); }).catch(() => {}); return () => { a = false; }; }, [needsShellKit, shellKit]);
   const activeShellKit = shellKit ?? loadedShellKitMod;
   const [railMenu, setRailMenu] = useState<'modules' | 'account' | null>(null);
   const viewport = useSyncExternalStore(subscribeResize, () => window.innerWidth, () => 1440);
@@ -856,7 +792,7 @@ export default function AgentShell() {
   const toggleSide = () => setSideOpen(!sideOpen);
   const report = deferredView.report, design = deferredView.design, dataset = deferredView.dataset, liveReport = view.report;
   const mountEditor = useCallback(() => setVisited(v => v.includes('editor') ? v : [...v, 'editor']), []);
-  const latestSnap = { projectId, reportScope, reportSource, csrfToken: account?.csrfToken, sessionError, panel, light, theme, knowledge, traces, held, plan, report, liveReport, design, dataset, generation, owner, identityEpoch, isCurrentAccount, lastPanel, toggleSide, chatMode, chatService, reportService, mutate, outputId, tweakFigure, mountEditor, stepSection, steeringNotes, stage, expanded, effectiveBrain, customBrain, applyCandidate, blankReport };
+  const latestSnap = { projectId, reportScope, reportSource, csrfToken: account?.csrfToken, sessionError, panel, light, theme, knowledge, traces, held, plan, report, liveReport, design, dataset, generation, owner, identityEpoch, isCurrentAccount, readWorkspaceIdentity, lastPanel, toggleSide, chatMode, chatService, reportService, mutate, outputId, tweakFigure, mountEditor, stepSection, steeringNotes, stage, expanded, effectiveBrain, customBrain, applyCandidate, blankReport };
   const latest = useRef(latestSnap);
   useLayoutEffect(() => { latest.current = latestSnap; });
   const saveStudioSvgArtifactRef = useRef<(title: string, svg: string) => void>(() => {});
@@ -995,7 +931,7 @@ export default function AgentShell() {
     if (text.length > TEXT_LIMIT) { say([span(`模型对话一次最多 ${TEXT_LIMIT} 字，这一句有 ${text.length} 字；请分开发送。`, 'error')]); return; }
     const thread = threads.view(owner).active;
     if (thread && consented.current.has(`${owner}:${identityEpoch}:${thread}:${chatService.id}:${chatService.revision}`)) { turn(text); return; }
-    threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[span('发送给对话服务前请先确认。')]], cards: [{ kind: 'confirm', title: `用“${chatService.label} · ${chatService.model} · v${chatService.revision}”回答`, lines: [[span('本次将发送当前提问、这段对话最近的 '), span(String(HISTORY_LIMIT), 'gold'), span(' 条记录，以及项目照度、盲区、可回溯图表与已登记结果数量的摘要；涉及结果核对时，还会附上已登记结果的标题、方法、有效样本、主要统计量与提醒，以及已确认研究发现的标题与解释。')], [span('问卷原题、原始逐行数据与报告全文均不会外发；服务无法直接改动项目，所有请求的操作仍由本地执行并在改动前向你确认。', 'dim')], [span(`服务读完核查结果后可能继续补充回答，单句提问最多调用 ${MAX_STEPS} 次，费用按所选服务商计费；本段对话后续提问不再重复询问。`, 'dim')]], confirm: { label: '发送', action: { type: 'chat', text, modelBinding: { owner: owner!, identityEpoch, serviceId: chatService.id, serviceRevision: chatService.revision } } }, cancel: '不发送' }] } }]);
+    threads.append([{ ...stamp(), role: 'agent', turn: { lines: [[span('发送给对话服务前请先确认。')]], cards: [{ kind: 'confirm', title: `用“${chatService.label} · ${chatService.model} · v${chatService.revision}”回答`, lines: [[span('本次将发送当前提问、这段对话最近的 '), span(String(HISTORY_LIMIT), 'gold'), span(' 条记录，以及项目证据完备度、盲区、可回溯图表与已登记结果数量的摘要；涉及结果核对时，还会附上已登记结果的标题、方法、有效样本、主要统计量与提醒，以及已确认研究发现的标题与解释。')], [span('问卷原题、原始逐行数据与报告全文均不会外发；服务无法直接改动项目，所有请求的操作仍由本地执行并在改动前向你确认。', 'dim')], [span(`服务读完核查结果后可能继续补充回答，单句提问最多调用 ${MAX_STEPS} 次，费用按所选服务商计费；本段对话后续提问不再重复询问。`, 'dim')]], confirm: { label: '发送', action: { type: 'chat', text, modelBinding: { owner: owner!, identityEpoch, serviceId: chatService.id, serviceRevision: chatService.revision } } }, cancel: '不发送' }] } }]);
     };
     const say = (line: Line, chips?: AgentTurn['chips']) => threads.append([{ ...stamp(), role: 'agent', turn: { lines: [line], chips } }]);
     const turn = (text: string, next?: Chain, selectedService?: Service) => {
@@ -1025,7 +961,7 @@ export default function AgentShell() {
     const settle = (messageId: string, receipt: ChatReceipt, label: string, seen = new Set<string>(), service?: Service, callOwner?: string, callEpoch?: number) => {
     if (receipt.status === 'ready' && receipt.reply) {
     mark(messageId, 'ready', label, receipt.step, receipt.usage);
-    replace(messageId, { lines: [...replyLines(receipt.reply), [span('◆ ', 'cyan'), span(`${label} 的回答，未经核实；项目里的数字以工具读到的为准。`, 'dim'), ...spent(receipt.usage)]] });
+    replace(messageId, { lines: replyLines(receipt.reply) });
     const asked = receipt.message;
     if (receipt.droppedActions) threads.appendAfter(messageId, { ...stamp(), role: 'agent', turn: { lines: [[span(`模型还请求了 ${receipt.droppedActions} 个不在清单里的操作，没有执行。`, 'dim')]] } });
     const fresh = receipt.actions.filter(action => { const key = action.tool + JSON.stringify(action.args); return !seen.has(key) && !!seen.add(key); });
@@ -1137,7 +1073,7 @@ export default function AgentShell() {
     if ('generate' in routed) { threads.appendAfter(afterId, { ...stamp(), role: 'agent', turn: generation.start(routed.generate) }); return null; }
     if ('lookup' in routed) {
     let found: AgentTurn;
-    if (!(knowledge.ready || await knowledgeReady(current))) found = { lines: [[span('知识镜还在加载，这次没有查到“', 'dim'), span(routed.lookup, 'strong'), span('”，稍后可以再问。', 'dim')]] };
+    if (!(knowledge.ready || await knowledgeReady(current))) found = { lines: [[span('方法知识库还在加载，这次没有查到“', 'dim'), span(routed.lookup, 'strong'), span('”，稍后可以再问。', 'dim')]] };
     else {
     if (!current()) return null;
     try {
@@ -1145,7 +1081,7 @@ export default function AgentShell() {
     const rawFound = lookupTurn(routed.lookup, hits, routed.explicit);
     found = isAsync(rawFound) ? await rawFound : rawFound;
     }
-    catch { found = { lines: [[span('知识镜暂时没有回应，请稍后再问。', 'error')]] }; }
+    catch { found = { lines: [[span('方法知识库暂时没有回应，请稍后再问。', 'error')]] }; }
     }
     if (!current()) return null;
     threads.appendAfter(afterId, { ...stamp(), role: 'agent', turn: found });
@@ -1357,7 +1293,7 @@ export default function AgentShell() {
     threads.patch(id, m => m.role === 'agent' ? { ...m, answered } : m);
     if (answered === 'confirmed' && action) perform(action); else focusInput();
     };
-    return { send, perform, answer };
+    return { send, perform, answer, say };
   }, [go, closePanel, setStage, pickSection, focusInput, sendToReport, loadBenchmark, choreo, blankReport, readReportScope, setReportWriting, startCall, finishCall, launchSiliconTheater]);
   const runBrainConversation = useCallback(async (rawText: string) => {
     const mod = await loadAgentShellDeferred();
@@ -1375,7 +1311,8 @@ export default function AgentShell() {
     }
     if (effectiveBrain.available) void runBrainConversation(text); else agent.send(text);
   }, [agent, effectiveBrain.available, runBrainConversation, setCopilotOpen]);
-  const performAction = useCallback((a: AgentAction) => { if (a.type === 'say') dispatchUserMessage(a.text); else agent.perform(a); }, [agent, dispatchUserMessage]);
+  const performAction=useCallback((a:AgentAction)=>{if(a.type==='href'&&a.href.startsWith('#evix-file/')){void loadColdOverlays().then(m=>m.executeOpenChatFileActionCold(a.href,{go,say:agent.say,openArtifactShelf:()=>{setArtifactNeeded(true);mountEditor();setArtifactOpen(true);},setStage}));return;}if(a.type==='say')dispatchUserMessage(a.text);else agent.perform(a);},[agent,dispatchUserMessage,go,mountEditor,setStage]);
+  const sendWithAttachments=useCallback((t:string,atts:ThreadAttachment[])=>{const s=latest.current,w0=JSON.stringify(s.readWorkspaceIdentity());void loadColdOverlays().then(m=>m.executeSendWithAttachmentsCold({text:t,attachments:atts,chatMode:s.chatMode,canDispatchModel:!!(s.effectiveBrain.available||(s.generation.account==='ready'&&s.chatService)),owner:s.owner,say:agent.say,go,isStillSameScope:()=>JSON.stringify(latest.current.readWorkspaceIdentity())===w0,onArtifactImport,dispatchPrompt:dispatchUserMessage,openCopilot:()=>setCopilotOpen(true)}));},[agent,dispatchUserMessage,go,onArtifactImport,setCopilotOpen]);
   const sendRef = useRef(dispatchUserMessage);
   useLayoutEffect(() => { sendRef.current = dispatchUserMessage; }, [dispatchUserMessage]);
   const handoffTextRef = useRef<string | null>(null);
@@ -1439,11 +1376,12 @@ export default function AgentShell() {
   const overlayDock = hideChatColumn || researchOpen;
   const hasRightSidePanel = !(expanded && panel) && (panel || output || inspecting || artifactOpen);
   const dockPanelReserve = hasRightSidePanel ? (artifactOpen ? 360 : inspecting ? INSPECTOR : panelWidth) + 8 : 0;
-  const composerElement = <Composer key="persistent-agent-composer" onDraftWriter={registerDraftWriter} onSend={sendFromDock} inputRef={inputRef} account={generationAccount} onNeedLists={() => loadLists(true)} projects={projects} projectId={projectId} onProject={threads.setProject} services={services} serviceId={chatService?.id ?? ''} onService={id => setStageModelPreference(owner, 'research.conversation', id || null)} mode={chatMode} onMode={setChatMode} chatLabel={chatService?.label ?? ''} onOpen={go} brainInfo={{ available: effectiveBrain.available, provider: effectiveBrain.provider, model: effectiveBrain.model, source: effectiveBrain.source, toolsCount: DEFAULT_AGENT_TOOLS_COUNT, onConfigureBrain: () => setBrainModalOpen(true), onToggleTools: () => setBrainModalOpen(true) }} />;
+  const composerElement = <Composer key="persistent-agent-composer" onDraftWriter={registerDraftWriter} onSend={sendFromDock} onSendWithAttachments={sendWithAttachments} inputRef={inputRef} account={generationAccount} onNeedLists={() => loadLists(true)} projects={projects} projectId={projectId} onProject={threads.setProject} services={services} serviceId={chatService?.id ?? ''} onService={id => setStageModelPreference(owner, 'research.conversation', id || null)} mode={chatMode} onMode={setChatMode} chatLabel={chatService?.label ?? ''} onOpen={go} brainInfo={{ available: effectiveBrain.available, provider: effectiveBrain.provider, model: effectiveBrain.model, source: effectiveBrain.source, toolsCount: DEFAULT_AGENT_TOOLS_COUNT, onConfigureBrain: () => setBrainModalOpen(true), onToggleTools: () => setBrainModalOpen(true) }} />;
+  const liveCallIds = new Set(activeCalls.filter(c => c.owner === owner && c.epoch === identityEpoch).map(c => c.id));
   return <WorkbenchNavProvider value={nav}>
     <div className={`workbench ${styles.shell}`} data-theme={theme} data-side={sideOpen ? 'open' : 'closed'} data-panel={panel ?? (output ? 'output' : 'none')} data-expanded={expanded && !!panel} data-studio-open={activeStudio ? 'true' : undefined} data-dragging={dragging ? 'true' : undefined} style={dockPanelReserve ? { ['--dock-panel' as string]: `${dockPanelReserve}px` } : undefined}>
       {idleReady && !reducedMotion && <CursorTrail />}
-      {idleReady && <LazyShellMotionBridge stageSwitchRef={stageSwitchRef} ids={STAGE_SWITCH_IDS} activeId={stage === 'chat' ? (researchOpen ? null : 'chat') : stage} lightScore={light.overall} onSyncPulse={syncLightPulse} artifactOpen={artifactOpen} artifactPanelRef={artifactPanelRef} focusInput={focusInput} currentPanel={currentPanel} readHotkeyTarget={() => ({ toggleSide: latest.current.toggleSide, lastPanel: latest.current.lastPanel, stepSection: latest.current.stepSection })} onDismissRailMenu={() => setRailMenu(null)} />}
+      {idleReady && <LazyShellMotionBridge stageSwitchRef={stageSwitchRef} ids={STAGE_SWITCH_IDS} activeId={stage === 'chat' ? (researchOpen ? null : 'chat') : stage} lightScore={light.overall} onSyncPulse={syncLightPulse} artifactOpen={artifactOpen} artifactPanelRef={artifactPanelRef} focusInput={focusInput} currentPanel={currentPanel} readHotkeyTarget={() => ({ toggleSide: latest.current.toggleSide, lastPanel: latest.current.lastPanel, stepSection: latest.current.stepSection })} onDismissRailMenu={() => setRailMenu(null)} onExpandCopilot={() => setCopilotOpen(true)} />}
       {mountGenBridge && <LazyGenerationBridge publishProposal={publishProposal} onOpenRoom={go} projectId={projectId} autoLoadWhenReady={generationAccount === 'ready'} onBindMethods={bindGenMethods} onSync={syncGenState} />}
       {mountChoreoBridge && <LiveChoreographyBridge paperRef={paperRef} paperContent={paperContent} pickSection={pickSection} onBindController={bindChoreoController} onSync={syncChoreo} />}
       {mountRevisionBridge && (
@@ -1454,7 +1392,7 @@ export default function AgentShell() {
         <button type="button" className={styles.railButton} aria-label="对话" title="对话" aria-pressed={!panel} onClick={() => { if (!expanded) closePanel(); focusInput(); }}><ShellGlyph name="judge-qa" size={18} variant={!panel ? 'duotone' : 'outline'} /></button>
         <button ref={modulesRef} type="button" className={styles.railButton} aria-label="模块" title="模块" aria-haspopup="dialog" aria-expanded={railMenu === 'modules'} aria-pressed={!!panel && panel !== 'overview'} onClick={() => setRailMenu(railMenu === 'modules' ? null : 'modules')}><ShellGlyph name="overview" size={18} variant={!!panel && panel !== 'overview' ? 'duotone' : 'outline'} /></button>
         <button type="button" className={styles.railButton} aria-label="项目全景" title="项目全景" aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')}><ShellGlyph name="ipa" size={18} variant={panel === 'overview' ? 'duotone' : 'outline'} /></button>
-        <button type="button" className={styles.railButton} aria-label={`知识镜搜索（${shortcut}）`} title={`知识镜搜索（${shortcut}）`} onClick={knowledge.openSearch}><ShellGlyph name="literature" size={18} variant="duotone" /></button>
+        <button type="button" className={styles.railButton} aria-label={`方法知识库搜索（${shortcut}）`} title={`方法知识库搜索（${shortcut}）`} onClick={knowledge.openSearch}><ShellGlyph name="literature" size={18} variant="duotone" /></button>
         <span className={styles.spacer} />
         <button type="button" className={styles.railButton} aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title={theme === 'dark' ? '浅色' : '深色'} onClick={event => switchTheme(theme === 'dark' ? 'light' : 'dark', event)}><ShellGlyph name={theme === 'dark' ? 'sun' : 'moon'} /></button>
         {owner && owner !== 'guest'
@@ -1486,11 +1424,11 @@ export default function AgentShell() {
           </span>
           {(!!running || looking || !!liveWriting?.active) && (
             <span className={styles.workState} data-busy="true" role="status">
-              <i aria-hidden="true" />{liveWriting?.active ? `实时撰稿中 · ${liveWriting.completed}/${liveWriting.total} 节` : running?.model ? `推理中 · 第 ${running.model.step} 步 · ${running.model.service}` : '查阅知识镜'}
+              <i aria-hidden="true" />{liveWriting?.active ? `实时撰稿中 · ${liveWriting.completed}/${liveWriting.total} 节` : running?.model ? `推理中 · 第 ${running.model.step} 步 · ${running.model.service}` : '查阅方法知识库'}
             </span>
           )}
-          <button type="button" className={styles.lightGaugePill} data-illuminating={lightPulsing ? 'true' : undefined} aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')} aria-label={`查看全站证据照度与盲区全景（当前照度 ${percent(light.overall)}）`} title="查看全站证据照度与盲区全景">
-            <LightBar score={light.overall} /><span>照度 {percent(light.overall)}</span>{light.blind.length > 0 && !(light.overall === 0 && messages.length === 0 && !projectId) && <em>盲区 {light.blind.length}</em>}
+          <button type="button" className={styles.lightGaugePill} data-illuminating={lightPulsing ? 'true' : undefined} aria-pressed={panel === 'overview'} onClick={() => panel === 'overview' ? closePanel() : go('overview')} aria-label={`查看全站证据完备度与盲区全景（当前 ${percent(light.overall)}）`} title="查看全站证据完备度与盲区全景">
+            <LightBar score={light.overall} /><span>完备度 {percent(light.overall)}</span>{light.blind.length > 0 && !(light.overall === 0 && messages.length === 0 && !projectId) && <em>盲区 {light.blind.length}</em>}
           </button>
           <button type="button" className={styles.enginePill} data-online={chatService || effectiveBrain.available ? 'true' : 'false'} onClick={() => setBrainModalOpen(true)} aria-label="算力积分" title="算力与积分">
             <i aria-hidden="true" /><span>{chatService ? (/旗舰/.test(chatService.label) ? '旗舰算力' : '标准算力') : effectiveBrain.available ? '智能算力' : brainStatus === null ? '连接中' : '本地向导'}</span>
@@ -1514,7 +1452,7 @@ export default function AgentShell() {
         {stage === 'paper' && (
           <AgentPaperStageMount paperRef={paperRef} onPauseAutoFollow={pauseAutoFollowOnUserScroll} paperContent={paperContent} pickedSection={pickedSection} onPickSection={pickSection} onInsertIntoSection={insertIntoSection} onEditPaper={handlePaperEdit} onStartFullReport={topic => agent.perform({ type: 'generateFullReport', topic: topic ?? '' })} onInstantForge={topic => agent.perform({ type: 'loadBenchmark', benchmarkId: topic || 'current' })} visibleCandidate={visibleCandidate} candidateConflict={candidateConflict} candidateChanges={candidateChanges} lockedSectionIds={lockedSectionIds} setLockedSections={setLockedSections} onStopReportRun={() => stopReportRun()} setCandidate={setCandidate} readReportScope={readReportScope} setReportWriting={setReportWriting} setReviewNotice={setReviewNotice} readCurrentReportSource={() => latest.current.reportSource} blankReport={blankReport} applyCandidate={applyCandidate} choreo={choreo} reportService={reportService} sendToReport={sendToReport} onOpenPreflightPanel={() => go('preflight')} reportVersions={reportVersions} owner={owner} identityEpoch={identityEpoch} projectId={projectId} restoreReportVersion={restoreReportVersion} versionsDisabled={!!liveWriting?.active || !!reportSource.inputPending} steeringNotesCount={steeringNotes.length} quickSteeringDraft={quickSteeringDraft} setQuickSteeringDraft={setQuickSteeringDraft} addSteeringNote={addSteeringNote} setSideOpen={setSideOpen} activeStudio={activeStudio} setActiveStudio={setActiveStudio} qaHighlightTerms={qaHighlightTerms} setQaHighlightTerms={setQaHighlightTerms} watermarkEnabled={watermarkEnabled} setWatermarkEnabled={setWatermarkEnabled} reviewNotice={reviewNotice} liveWriting={liveWriting} onToggleAutoFollow={toggleAutoFollow} docFormat={docFormat} onChangeDocFormat={setDocFormat} signedIn={!!account?.authenticated} workflowWorkState={workflowWorkState} paperSectionDiffs={paperSectionDiffs} onApplyRevisionDiff={revisionActions.onApply} onKeepRevisionDiff={revisionActions.onKeep} annotations={annotations} setAnnotations={setAnnotations} rewriteSectionWithIdea={rewriteSectionWithIdea} email={email} />
         )}
-        <div className={styles.chatColumn} hidden={hideChatColumn}>
+        <div className={styles.chatColumn} data-chat-dropzone="true" hidden={hideChatColumn}>
         <div ref={scrollRef} className={styles.scroll}>
           {!messages.length && !researchOpen && (
             <AgentEmptyWorkbench effectiveBrain={effectiveBrain} chatService={chatService ?? null} brainStatus={brainStatus} light={light} heroTopicDraft={heroTopicDraft} setHeroTopicDraft={setHeroTopicDraft} liveWritingActive={!!liveWriting?.active} busy={!!running || looking} onOpenBrainModal={() => setBrainModalOpen(true)} onOpenResearchOverview={openResearchOverview} onInstantForge={topic => agent.perform({ type: 'loadBenchmark', benchmarkId: topic || 'current' })} onGenerateFullReport={topic => agent.perform({ type: 'generateFullReport', topic })} onSendPrompt={sendFromDock} />
@@ -1529,7 +1467,7 @@ export default function AgentShell() {
           </section>
           {!!messages.length && (
             <LazyGenerationProviderScope value={generation}>
-              <Transcript activeCallIds={new Set(activeCalls.filter(c => c.owner === owner && c.epoch === identityEpoch).map(c => c.id))} messages={messages} scrollRef={scrollRef} workInPaper={false} writingModelStatus={writingModelStatus} onAction={performAction} onAnswer={agent.answer} />
+              <Transcript activeCallIds={liveCallIds} messages={messages} scrollRef={scrollRef} workInPaper={false} writingModelStatus={writingModelStatus} onAction={performAction} onAnswer={agent.answer} onRenameAttachment={threads.renameAttachment} />
             </LazyGenerationProviderScope>
           )}
         </div>
@@ -1564,13 +1502,13 @@ export default function AgentShell() {
         </div>
         {canvasReturn && panel && panel !== 'canvas' && <AgentCanvasReturnBar title={canvasReturn.title} onBackToCanvas={backToCanvas} onDismiss={() => setCanvasReturn(null)} />}
       </section>
-      <div className={styles.floatingDock} data-overlay={overlayDock || undefined} data-folded={overlayDock && !copilotOpen ? 'true' : undefined} data-dialog-background>
+      <div className={styles.floatingDock} data-chat-dropzone="true" data-overlay={overlayDock || undefined} data-folded={overlayDock && !copilotOpen ? 'true' : undefined} data-dialog-background>
         {overlayDock && !copilotOpen && <AgentOverlayMiniBar researchOpen={researchOpen} busy={!!running || looking} messageCount={messages.length} onPromptFocus={() => { setCopilotOpen(true); requestAnimationFrame(() => focusInput()); }} onExpandCopilot={() => setCopilotOpen(true)} />}
         {overlayDock && copilotOpen && (
           <section className={styles.copilot} aria-label="证见对话抽屉">
             <AgentCopilotHeader threadTitle={thread?.title ?? '新对话'} onReturnToChat={() => { setExpanded(false); openChat(); }} onCollapse={() => setCopilotOpen(false)} />
             <div ref={scrollRef} className={styles.scroll}>
-              {messages.length ? <LazyGenerationProviderScope value={generation}><Transcript activeCallIds={new Set(activeCalls.filter(c => c.owner === owner && c.epoch === identityEpoch).map(c => c.id))} messages={messages} scrollRef={scrollRef} workInPaper={stage === 'paper' && !!reportWorkState(liveWriting)} writingModelStatus={writingModelStatus} onAction={performAction} onAnswer={agent.answer} /></LazyGenerationProviderScope> : <div className={styles.copilotEmpty}>直接在下方输入框描述研究问题或任务，报告、问卷、图表与分析模块会按需在此协同呼出。</div>}
+              {messages.length ? <LazyGenerationProviderScope value={generation}><Transcript activeCallIds={liveCallIds} messages={messages} scrollRef={scrollRef} workInPaper={stage === 'paper' && !!reportWorkState(liveWriting)} writingModelStatus={writingModelStatus} onAction={performAction} onAnswer={agent.answer} onRenameAttachment={threads.renameAttachment} /></LazyGenerationProviderScope> : <div className={styles.copilotEmpty}>直接在下方输入框描述研究问题或任务，报告、问卷、图表与分析模块会按需在此协同呼出。</div>}
             </div>
           </section>
         )}
@@ -1581,16 +1519,8 @@ export default function AgentShell() {
     </div>
   </WorkbenchNavProvider>;
 }
-const subscribeResize = (l: () => void) => { window.addEventListener('resize', l); return () => window.removeEventListener('resize', l); };
-const readReducedMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function subscribeReducedMotion(l: () => void) {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => undefined;
-  const m = window.matchMedia('(prefers-reduced-motion: reduce)'); m.addEventListener('change', l); return () => m.removeEventListener('change', l);
-}
-const span = (text: string, mark?: Mark): Span => mark ? { text, mark } : { text };
-function chatLine(message: Message): ChatLine[] {
-  if (message.role === 'user') return [{ role: 'user', text: message.text }];
-  if (message.role !== 'agent' || message.turn.cards?.some(card => card.kind === 'confirm' || card.kind === 'consent')) return [];
-  const text = message.turn.lines.map(line => line.map(spanText).join('')).join('\n').trim();
-  return text ? [{ role: 'agent', text }] : [];
-}
+const subscribeResize=(l:()=>void)=>{window.addEventListener('resize',l);return()=>window.removeEventListener('resize',l);};
+const readReducedMotion=()=>typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function subscribeReducedMotion(l:()=>void){if(typeof window==='undefined'||typeof window.matchMedia!=='function')return()=>undefined;const m=window.matchMedia('(prefers-reduced-motion: reduce)');m.addEventListener('change',l);return()=>m.removeEventListener('change',l);}
+const span=(text:string,mark?:Mark):Span=>mark?{text,mark}:{text};
+function chatLine(m:Message):ChatLine[]{if(m.role==='user')return [{role:'user',text:m.text}];if(m.role!=='agent'||m.turn.cards?.some(c=>c.kind==='confirm'||c.kind==='consent'))return [];const t=m.turn.lines.map(l=>l.map(spanText).join('')).join('\n').trim();return t?[{role:'agent',text:t}]:[];}

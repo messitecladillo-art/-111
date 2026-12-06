@@ -194,18 +194,30 @@ test('CI-FE-30.05 — buildDefenseScriptMarkdown 输出纯中文问辩口径稿�
   assert.match(md, /外部学术知识框架补充回应/u);
 });
 
-test('CI-FE-30.06 — generateProceduralStudioSvg 默认副标彻底清零英文水印并渲染纯中文“证见科研视觉矢量底稿”', () => {
+test('CI-FE-30.06 — generateProceduralStudioSvg 彻底清零英文水印与推广口号并输出 A4 1240x1754 出版级纯矢量封面与页框', () => {
   const svg = generateProceduralStudioSvg({
     preset: 'cover',
     prompt: '食暖桑榆社区助餐专题报告',
     accentHex: SAMPLE_HEX_TEAL,
   });
   assertTrueVector(svg);
+  assert.match(svg, /width="1240"\s+height="1754"\s+viewBox="0 0 1240 1754"/u);
   assert.equal(svg.includes('证见科研视觉矢量底稿'), true);
-  assert.equal(svg.includes('证见生图工坊'), true);
+  assert.equal(svg.includes('证见生图工坊'), false);
+  assert.equal(svg.includes('支持一键转存素材库'), false);
   assert.equal(svg.includes(LEGACY_SVG_WATERMARK), false);
   assert.equal(/EVI-X/iu.test(svg), false);
   assert.doesNotMatch(svg, FORBIDDEN_BRACKETS_RE);
+
+  const frameSvg = generateProceduralStudioSvg({
+    preset: 'frame',
+    prompt: '食暖桑榆社区助餐专题报告',
+    accentHex: SAMPLE_HEX_TEAL,
+  });
+  assertTrueVector(frameSvg);
+  assert.match(frameSvg, /width="1240"\s+height="1754"\s+viewBox="0 0 1240 1754"/u);
+  assert.equal(frameSvg.includes('证见生图工坊'), false);
+  assert.equal(frameSvg.includes('stroke-dasharray'), false);
 });
 
 test('CI-FE-30.07 — generateProceduralStudioSvg 五类预设均输出安全纯矢量 SVG 并拦截特殊字符注入', () => {

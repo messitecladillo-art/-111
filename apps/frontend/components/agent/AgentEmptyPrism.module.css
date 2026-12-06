@@ -1,4 +1,4 @@
-/* Pointer-tracked Optical Caustic Field & 3D Micro-Parallax Bento (Wave 59) */
+/* Archival Dot-Mat Canvas & Caliper-Aperture Bento Surface */
 
 .prismField {
   position: relative;
@@ -8,21 +8,38 @@
 .prismField::before {
   content: "";
   position: absolute;
-  inset: -12px -18px;
+  inset: -10px -16px;
   z-index: 0;
-  border-radius: 24px;
+  border-radius: 20px;
+  pointer-events: none;
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--c-fg) 9%, transparent) 0.7px,
+    transparent 0.9px
+  );
+  background-size: 9px 9px;
+  mask-image: radial-gradient(ellipse 88% 82% at 50% 44%, black 42%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 82% at 50% 44%, black 42%, transparent 100%);
+  opacity: 0.92;
+}
+
+.prismField::after {
+  content: "";
+  position: absolute;
+  inset: -10px -16px;
+  z-index: 0;
+  border-radius: 20px;
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(
-    520px circle at var(--prism-x, 50%) var(--prism-y, 24%),
-    color-mix(in srgb, var(--c-accent) 7%, transparent),
-    color-mix(in srgb, var(--c-gold) 4%, transparent) 46%,
-    transparent 72%
+    420px circle at var(--prism-x, 50%) var(--prism-y, 24%),
+    color-mix(in srgb, var(--c-accent) 6%, transparent),
+    color-mix(in srgb, var(--c-gold) 3.5%, transparent) 44%,
+    transparent 70%
   );
   transition: opacity var(--motion-spatial) var(--ease-apple-spring);
 }
 
-.prismField[data-prism-live="true"]::before {
+.prismField[data-prism-live="true"]::after {
   opacity: 1;
 }
 
@@ -31,13 +48,35 @@
   z-index: 1;
 }
 
-/* Center-out Optical Aperture Focus Beam on Quick-Start Bar */
+/* Caliper-Aperture Focus Frame & Center-Out Datum Beam on Quick-Start Bar */
 .prismQuickStart {
   position: relative;
   overflow: hidden;
   transition:
     border-color var(--motion-fast) var(--ease-arrive),
     box-shadow var(--motion-base) var(--ease-apple-spring);
+}
+
+.prismQuickStart::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.42;
+  transform: scale(0.992);
+  background:
+    linear-gradient(to right, var(--c-accent) 8px, transparent 8px) 0 0 / 100% 1.5px no-repeat,
+    linear-gradient(to bottom, var(--c-accent) 8px, transparent 8px) 0 0 / 1.5px 100% no-repeat,
+    linear-gradient(to left, var(--c-gold) 8px, transparent 8px) 100% 0 / 100% 1.5px no-repeat,
+    linear-gradient(to bottom, var(--c-gold) 8px, transparent 8px) 100% 0 / 1.5px 100% no-repeat,
+    linear-gradient(to right, var(--c-accent) 8px, transparent 8px) 0 100% / 100% 1.5px no-repeat,
+    linear-gradient(to top, var(--c-accent) 8px, transparent 8px) 0 100% / 1.5px 100% no-repeat,
+    linear-gradient(to left, var(--c-gold) 8px, transparent 8px) 100% 100% / 100% 1.5px no-repeat,
+    linear-gradient(to top, var(--c-gold) 8px, transparent 8px) 100% 100% / 1.5px 100% no-repeat;
+  transition:
+    opacity var(--motion-fast) var(--ease-arrive),
+    transform var(--motion-base) var(--ease-apple-spring);
 }
 
 .prismQuickStart::after {
@@ -58,10 +97,15 @@
 }
 
 .prismQuickStart:focus-within {
-  border-color: color-mix(in srgb, var(--c-accent) 44%, var(--c-line));
+  border-color: color-mix(in srgb, var(--c-accent) 48%, var(--c-line));
   box-shadow:
-    0 10px 28px -16px color-mix(in srgb, var(--c-accent) 34%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--c-accent) 16%, transparent);
+    0 10px 26px -18px color-mix(in srgb, var(--c-accent) 32%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--c-accent) 18%, transparent);
+}
+
+.prismQuickStart:focus-within::before {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .prismQuickStart:focus-within::after {
@@ -106,7 +150,7 @@
   }
 }
 
-/* 3D Micro-Parallax Bento Cards with Dual-Spectrum Proximity Sheen */
+/* Caliper-Aperture Bento Cards with Precision Left/Right Corner Brackets */
 @keyframes prismCardArrive {
   from {
     opacity: 0;
@@ -123,7 +167,7 @@
   transform-style: preserve-3d;
   will-change: transform;
   animation: prismCardArrive var(--motion-spatial) var(--ease-apple-spring) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * 38ms);
+  animation-delay: calc(var(--stagger-i, 0) * var(--evix-caliper-step, 28ms));
   transition:
     transform var(--motion-base) var(--ease-apple-spring),
     border-color var(--motion-fast) var(--ease-arrive),
@@ -139,12 +183,36 @@
   pointer-events: none;
   opacity: 0;
   background: radial-gradient(
-    260px circle at var(--card-x, 50%) var(--card-y, 0%),
-    color-mix(in srgb, var(--c-accent) 13%, transparent),
-    color-mix(in srgb, var(--c-gold) 9%, transparent) 48%,
-    transparent 76%
+    220px circle at var(--card-x, 50%) var(--card-y, 0%),
+    color-mix(in srgb, var(--c-accent) 10%, transparent),
+    color-mix(in srgb, var(--c-gold) 7%, transparent) 46%,
+    transparent 74%
   );
   transition: opacity var(--motion-base) var(--ease-apple-spring);
+}
+
+.prismField .prismBentoCard::after {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 8px;
+  pointer-events: none;
+  animation: none;
+  opacity: 0.28;
+  transform: scaleX(0.96);
+  transform-origin: center;
+  background:
+    linear-gradient(to right, var(--c-accent) 7px, transparent 7px) 0 0 / 100% 1.5px no-repeat,
+    linear-gradient(to bottom, var(--c-accent) 9px, transparent 9px) 0 0 / 1.5px 100% no-repeat,
+    linear-gradient(to right, var(--c-accent) 7px, transparent 7px) 0 100% / 100% 1.5px no-repeat,
+    linear-gradient(to top, var(--c-accent) 9px, transparent 9px) 0 100% / 1.5px 100% no-repeat,
+    linear-gradient(to left, var(--c-gold) 7px, transparent 7px) 100% 0 / 100% 1.5px no-repeat,
+    linear-gradient(to bottom, var(--c-gold) 9px, transparent 9px) 100% 0 / 1.5px 100% no-repeat,
+    linear-gradient(to left, var(--c-gold) 7px, transparent 7px) 100% 100% / 100% 1.5px no-repeat,
+    linear-gradient(to top, var(--c-gold) 9px, transparent 9px) 100% 100% / 1.5px 100% no-repeat;
+  transition:
+    transform var(--motion-base) var(--ease-apple-spring),
+    opacity var(--motion-fast) var(--ease-arrive);
 }
 
 .prismField .prismBentoCard:hover::before,
@@ -152,16 +220,23 @@
   opacity: 1;
 }
 
+.prismField .prismBentoCard:hover::after,
+.prismField .prismBentoCard[data-active="true"]::after {
+  animation: none;
+  opacity: 0.96;
+  transform: scaleX(1);
+}
+
 .prismField .prismBentoCard:hover {
-  transform: perspective(900px) rotateX(var(--card-rx, 0deg)) rotateY(var(--card-ry, 0deg)) translate3d(0, -2.5px, 0);
+  transform: perspective(900px) rotateX(var(--card-rx, 0deg)) rotateY(var(--card-ry, 0deg)) translate3d(0, -2px, 0);
   border-color: color-mix(in srgb, var(--c-accent) 52%, var(--c-gold-line));
   box-shadow:
-    0 16px 34px -18px color-mix(in srgb, var(--c-accent) 28%, rgba(7, 26, 43, 0.24)),
-    0 2px 10px -4px color-mix(in srgb, var(--c-gold) 24%, transparent);
+    0 14px 30px -20px color-mix(in srgb, var(--c-accent) 26%, rgba(7, 26, 43, 0.22)),
+    0 2px 8px -4px color-mix(in srgb, var(--c-gold) 22%, transparent);
 }
 
 .prismField .prismBentoCard[data-active="true"]:not(:hover) {
-  transform: translate3d(0, -1.5px, 0);
+  transform: translate3d(0, -1px, 0);
   border-color: color-mix(in srgb, var(--c-accent) 48%, var(--c-gold-line));
 }
 
@@ -178,12 +253,12 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in srgb, var(--c-accent) 22%, var(--c-line));
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--c-accent) 24%, var(--c-line));
   background: linear-gradient(
     145deg,
     color-mix(in srgb, var(--evix-icon-tile-bg, #e6f4f1) 82%, var(--c-raise)),
-    color-mix(in srgb, var(--c-gold-soft) 55%, var(--c-raise))
+    color-mix(in srgb, var(--c-gold-soft) 50%, var(--c-raise))
   );
   color: var(--evix-icon-tile-fg, var(--c-accent));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
@@ -199,7 +274,7 @@
   border-color: color-mix(in srgb, var(--c-gold) 48%, var(--c-accent));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.65),
-    0 4px 12px -4px color-mix(in srgb, var(--c-gold) 36%, transparent);
+    0 4px 12px -4px color-mix(in srgb, var(--c-gold) 32%, transparent);
   transform: translate3d(0, -1px, 0) scale(1.04);
 }
 
@@ -227,11 +302,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .prismField::before,
+  .prismField::after,
   .prismQuickStart,
+  .prismQuickStart::before,
   .prismQuickStart::after,
   .prismPrimaryBtn::after,
   .prismField .prismBentoCard,
   .prismField .prismBentoCard::before,
+  .prismField .prismBentoCard::after,
   .bentoIconTile,
   .prismBentoArrow {
     animation: none !important;
@@ -239,10 +317,15 @@
     will-change: auto;
   }
 
-  .prismField[data-prism-live="true"]::before {
+  .prismField[data-prism-live="true"]::after {
     opacity: 0;
   }
 
+  .prismQuickStart::before,
+  .prismQuickStart:focus-within::before,
+  .prismField .prismBentoCard::after,
+  .prismField .prismBentoCard:hover::after,
+  .prismField .prismBentoCard[data-active="true"]::after,
   .prismField .prismBentoCard:hover,
   .prismField .prismBentoCard[data-active="true"],
   .prismField .prismBentoCard:hover .bentoIconTile,
@@ -255,9 +338,12 @@
 
 @media (forced-colors: active) {
   .prismField::before,
+  .prismField::after,
+  .prismQuickStart::before,
   .prismQuickStart::after,
   .prismPrimaryBtn::after,
-  .prismField .prismBentoCard::before {
+  .prismField .prismBentoCard::before,
+  .prismField .prismBentoCard::after {
     display: none;
   }
 
@@ -267,7 +353,7 @@
   }
 
   .bentoIconTile {
-    background: ButtonFace;
+    background: Canvas;
     color: ButtonText;
     border-color: ButtonText;
     box-shadow: none;

@@ -1,4 +1,4 @@
-import { validateQuality, wordBlocks, addQualityObjects, assertFindingReferences, buildMarkdownBooktabsWordTable, buildPptxRichSpans, ensureXmlDescr, insertMath, parseMarkdownFlowSegments, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
+import { validateQuality, wordBlocks, buildSectionNoteParagraph, addQualityObjects, assertFindingReferences, buildMarkdownBooktabsWordTable, buildPptxRichSpans, ensureXmlDescr, insertMath, parseMarkdownFlowSegments, richRuns, sanitizeExportAltText, smoothBodyMethodLead, textRuns, type SvgPreviewRenderer, type WordContext } from "./quality-export.ts";
 import { blockLabel, reportLabels } from "./report-numbering.ts";
 import { figureInk, resolveFrameInk } from './figure-palette.ts';
 import { EDITOR_LIMITS, parseEditorContent, type EditorContent } from "./editor-model.ts";
@@ -6,6 +6,8 @@ import {addFrameToWord} from './report-frame-export.ts';
 import { DEFAULT_REPORT_OPTIONS, parseReportFormatOptions, reportExportOptions, reportHeadingLevel, reportPart, type ReportFormatOptions } from './report-format.ts';
 import { formatReference, referenceNumbers, unfinishedCited, unfinishedReference } from './references.ts';
 import { A4_PAGE_PX, coverHasEmbeddedTitle, pageArtBytes } from './page-art.ts';
+import { isExhibitNote } from './report-tables.ts';
+import type { ReportBlock, ResultSnapshot } from './research-quality.ts';
 import { normalizeAcademicPunctuation } from './typography.ts';
 
 export function pptxSlideRichText(
@@ -56,10 +58,92 @@ export function downloadBlob(blob: Blob, name: string) {
   link.href = url; link.download = name; link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+export type DocxCoverMetadata = {
+  competitionName?: string;
+  teamName?: string;
+};
+export type DocxExportContent = EditorContent & {
+  coverTypography?: DocxCoverMetadata;
+  coverMeta?: DocxCoverMetadata;
+};
+
+const COVER_BLIND_INSTITUTION_RX = /[\u4e00-\u9fa5A-Za-z0-9]{1,16}(?:大学|学院|学校|校区|附中|中学|研究院|研究所|学部|教务处|委员会)/u;
+const COVER_TEAM_PREFIX_RX = /^(?:参赛团队|参赛队伍|队伍名称|团队名称|团队|队伍)\s*[:：]\s*/u;
+const COVER_PERSONAL_LABEL_RX = /^(?:姓名|队长|成员|负责人)\s*[:：]/u;
+const COVER_PERSONAL_NAME_RX = /^[王李张刘陈杨黄赵吴周孙徐马朱胡林郭何高罗][\u3400-\u9fff]{1,2}$/u;
+const COVER_PLACEHOLDER_TEAM_RX = /测试数据|测试样本|模拟样本|模拟数据|教学模拟|示例队名|样例队名/u;
+
+function normalizeConfirmedCoverText(raw: string): string {
+  return normalizeAcademicPunctuation(
+    raw
+      .replace(/[\u0000-\u001f\u007f]/gu, ' ')
+      .replace(/\u300c/gu, '“')
+      .replace(/\u300d/gu, '”')
+      .replace(/\u300e/gu, '‘')
+      .replace(/\u300f/gu, '’')
+      .replace(/[\u3010\u3011[\]{}]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  ).trim();
+}
+
+function resolveConfirmedCompetitionName(raw?: string): string {
+  if (typeof raw !== 'string') return '';
+  return normalizeConfirmedCoverText(raw);
+}
+
+function resolveConfirmedBlindSafeTeamName(raw?: string): string {
+  if (typeof raw !== 'string') return '';
+  const stripped = normalizeConfirmedCoverText(raw.replace(COVER_TEAM_PREFIX_RX, ''));
+  if (
+    !stripped
+    || COVER_PERSONAL_LABEL_RX.test(stripped)
+    || (COVER_PERSONAL_NAME_RX.test(stripped) && !/[队组团社]$/u.test(stripped))
+    || COVER_PLACEHOLDER_TEAM_RX.test(stripped)
+    || COVER_BLIND_INSTITUTION_RX.test(stripped)
+  ) {
+    return '';
+  }
+  return stripped;
+}
+
+function extractTransientCoverMetadata(
+  inputContent: DocxExportContent,
+  explicitMeta?: DocxCoverMetadata,
+): { cleanContent: EditorContent; competitionName: string; teamName: string } {
+  const isObj = Boolean(inputContent && typeof inputContent === 'object' && !Array.isArray(inputContent));
+  const rawCompetitionName =
+    explicitMeta?.competitionName
+    ?? (isObj ? inputContent.coverTypography?.competitionName : undefined)
+    ?? (isObj ? inputContent.coverMeta?.competitionName : undefined);
+  const rawTeamName =
+    explicitMeta?.teamName
+    ?? (isObj ? inputContent.coverTypography?.teamName : undefined)
+    ?? (isObj ? inputContent.coverMeta?.teamName : undefined);
+  let cleanContent: EditorContent = inputContent;
+  if (isObj && (Object.hasOwn(inputContent, 'coverTypography') || Object.hasOwn(inputContent, 'coverMeta'))) {
+    const { coverTypography: _ct, coverMeta: _cm, ...rest } = inputContent;
+    void _ct;
+    void _cm;
+    cleanContent = rest;
+  }
+  return {
+    cleanContent,
+    competitionName: resolveConfirmedCompetitionName(rawCompetitionName),
+    teamName: resolveConfirmedBlindSafeTeamName(rawTeamName),
+  };
+}
+
 export function fileName(title: string) { return title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 80) || "未命名研究"; }
-export async function buildDocx(content: EditorContent, inputOptions: ReportFormatOptions = content.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS, renderSvg?:SvgPreviewRenderer): Promise<Blob> {
-  assertFindingReferences(content);
-  content=parseEditorContent(content);
+export async function buildDocx(
+  inputContent: DocxExportContent,
+  inputOptions: ReportFormatOptions = inputContent.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS,
+  renderSvg?: SvgPreviewRenderer,
+  coverMetadata?: DocxCoverMetadata,
+): Promise<Blob> {
+  const { cleanContent, competitionName: confirmedCompetitionName, teamName: confirmedTeamName } = extractTransientCoverMetadata(inputContent, coverMetadata);
+  assertFindingReferences(cleanContent);
+  const content = parseEditorContent(cleanContent);
   await resolveFrameInk(figureInk(content));
   await validateQuality(content);
   const options=parseReportFormatOptions(inputOptions);
@@ -76,20 +160,21 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     const blank = cited.order.findIndex(unfinishedReference);
     if (blank >= 0) throw Error(`第 ${blank + 1} 条参考文献尚未填写题名，请补全或删除后再导出。`);
   }
-  const { Document, Packer, Paragraph, TextRun, AlignmentType, Footer, Header, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, PageNumber, NumberFormat, SectionType, TableOfContents, StyleLevel, TabStopType, LeaderType } = await import("docx");
+  const { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle, Footer, Header, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, PageNumber, NumberFormat, SectionType, TableOfContents, StyleLevel, TabStopType, LeaderType } = await import("docx");
   const {default:JSZip}=await import('jszip');
   // Chinese in 宋体 / 黑体; Latin letters and numbers in Times New Roman, as competition templates set them.
   const font=(eastAsia:string)=>({ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia,cs:'Times New Roman',hint:'eastAsia'});
   const bodyRun={font:font('宋体'),size:24,sizeComplexScript:24,color:'000000'};
   const compactRun={...bodyRun,size:21,sizeComplexScript:21};
   const smallRun={...bodyRun,size:18,sizeComplexScript:18};
-  const headingRun=(level:number)=>({font:font(level<=2?'黑体':'宋体'),size:level===1?30:level===2?28:24,sizeComplexScript:level===1?30:level===2?28:24,bold:level===1,color:'000000'});
+  const headingRun=(level:number)=>({font:font(level<=2?'黑体':'宋体'),size:level===1?30:level===2?28:24,sizeComplexScript:level===1?30:level===2?28:24,bold:level<=3,color:'000000'});
+  const headingSpacing=(level:number)=>({line:300,before:level===1?240:level===2?180:120,after:level===1?120:level===2?80:level===3?40:0});
   const bodyParagraph={alignment:AlignmentType.BOTH,spacing:{before:120,after:0,line:300},indent:{firstLineChars:options.firstLineChars*100},widowControl:true};
   const flush={indent:{firstLine:0,firstLineChars:0}};
   const styles=[
     {id:'Normal',name:'Normal',run:bodyRun,paragraph:bodyParagraph},
     {id:'Title',name:'Title',basedOn:'Normal',next:'Normal',run:{...bodyRun,size:32,sizeComplexScript:32,bold:true},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:240,beforeAutoSpacing:true,afterAutoSpacing:true},...flush,keepNext:true}},
-    ...[1,2,3,4,5].map(level=>({id:`Heading${level}`,name:`heading ${level}`,basedOn:'Normal',next:'Normal',quickFormat:true,run:headingRun(level),paragraph:{alignment:level===1?AlignmentType.CENTER:AlignmentType.LEFT,spacing:{line:300,before:120,after:0},...flush,keepNext:true,keepLines:true,outlineLevel:level-1}})),
+    ...[1,2,3,4,5].map(level=>({id:`Heading${level}`,name:`heading ${level}`,basedOn:'Normal',next:'Normal',quickFormat:true,run:headingRun(level),paragraph:{alignment:level===1?AlignmentType.CENTER:AlignmentType.LEFT,spacing:headingSpacing(level),...flush,keepNext:true,keepLines:true,outlineLevel:level-1}})),
     {id:'ReportSpecialHeading',name:'摘要与参考文献名称',basedOn:'Normal',next:'Normal',run:{...bodyRun,font:font('黑体'),size:28,sizeComplexScript:28},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:120,after:0},...flush,keepNext:true}},
     {id:'ReportReference',name:'参考文献正文',basedOn:'Normal',run:bodyRun,paragraph:{...bodyParagraph,...flush}},
     // Numbered entries hang: "[1]" at the margin, compact 10.5pt single-spaced so 12-15 entries stay strictly on one page.
@@ -99,7 +184,7 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     {id:'ReportFigureCaption',name:'图题',basedOn:'ReportCaption',next:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:60,after:120},...flush}},
     {id:'ReportTableCaption',name:'表题',basedOn:'ReportCaption',next:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:300,before:240,after:60},...flush,keepNext:true}},
     {id:'ReportFigure',name:'图',basedOn:'Normal',run:bodyRun,paragraph:{alignment:AlignmentType.CENTER,spacing:{line:240,before:240,after:0},...flush,keepNext:true}},
-    {id:'ReportTableText',name:'表内文字',basedOn:'Normal',run:{...bodyRun,size:21,sizeComplexScript:21},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:240,before:30,after:30},...flush}},
+    {id:'ReportTableText',name:'表内文字',basedOn:'Normal',run:{...bodyRun,size:21,sizeComplexScript:21},paragraph:{alignment:AlignmentType.CENTER,spacing:{line:240,before:10,after:10},...flush}},
     {id:'ReportSource',name:'资料来源',basedOn:'Normal',run:smallRun,paragraph:{alignment:AlignmentType.LEFT,spacing:{line:240,before:40,after:120},...flush}},
     {id:'ReportNote',name:'注释',basedOn:'Normal',run:smallRun,paragraph:{alignment:AlignmentType.LEFT,spacing:{line:260,before:120,after:120},...flush}},
     {id:'ReportEquation',name:'公式',basedOn:'Normal',run:bodyRun,paragraph:{spacing:{line:240,before:60,after:60},...flush}},
@@ -110,33 +195,77 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
   const page={size:{width:11906,height:16838},margin:{top:1440,bottom:1440,left:1803,right:1803,header:720,footer:720,gutter:0}};
   const sections:ConstructorParameters<typeof Document>[0]['sections'][number][]=[];
   const sectionKinds:('cover'|'body'|'appendix'|'preliminary')[]=[];
+  const sectionHeaderRole:('cover'|'preliminary'|'body')[]=[];
   const footer=()=>new Footer({children:[new Paragraph({alignment:AlignmentType.CENTER,indent:{firstLine:0,firstLineChars:0},spacing:{before:0,after:0,line:240},children:[new TextRun({...bodyRun,children:[PageNumber.CURRENT]})]})]});
   // A whole-page image behind the text, placed at the page's top-left corner: the cover, or the frame in the header.
   const pageImage=(art:NonNullable<EditorContent['coverImage']|EditorContent['frameImage']>,name:string,title:string,description:string)=>new ImageRun({type:art.mime==='image/png'?'png':'jpg',data:pageArtBytes(art),transformation:{width:A4_PAGE_PX.width,height:A4_PAGE_PX.height},altText:{title,description,name},floating:{horizontalPosition:{relative:HorizontalPositionRelativeFrom.PAGE,offset:0},verticalPosition:{relative:VerticalPositionRelativeFrom.PAGE,offset:0},behindDocument:true,allowOverlap:true,lockAnchor:true,layoutInCell:false,wrap:{type:TextWrappingType.NONE}}});
-  // The frame image sits in the first header after the cover; later sections link to it, so the file holds it once.
+  // Hold the raster frameImage (and optional running title) in ONE header XML part, then explicitly attach its rId
+  // to every subsequent non-cover section in document.xml so WPS/LibreOffice never drop frames across section breaks.
+  const cleanRunningTitle=sanitizeExportAltText(content.title,'').slice(0,42);
+  const enableRunningText=(options.includeCover||options.includeToc)&&!content.reportFrame&&cleanRunningTitle.length>0;
   let frameHeaderPlaced=false;
-  const frameHeader=()=>{if(!content.frameImage||frameHeaderPlaced)return undefined;frameHeaderPlaced=true;return {default:new Header({children:[new Paragraph({...flush,spacing:{before:0,after:0,line:240},children:[pageImage(content.frameImage,'frame-image','页框','页面四周的装饰页框')]})]})};};
+  let runningHeaderPlaced=false;
+  const makeRunningHeaderParagraph=(extraChildren:InstanceType<typeof ImageRun>[]=[])=>new Paragraph({
+    ...flush,
+    alignment:AlignmentType.RIGHT,
+    spacing:{before:0,after:40,line:240},
+    ...(enableRunningText?{border:{bottom:{style:BorderStyle.SINGLE,size:4,color:'CBD5E1',space:4}}}:{}),
+    children:[
+      ...extraChildren,
+      ...(enableRunningText?textRuns(TextRun,cleanRunningTitle,{font:font('宋体'),size:18,sizeComplexScript:18,color:'595959'}):[]),
+    ],
+  });
+  const sectionHeader=(kind:'cover'|'preliminary'|'body')=>{
+    if(kind==='cover')return undefined;
+    if(content.frameImage){
+      if(frameHeaderPlaced)return undefined;
+      frameHeaderPlaced=true;
+      return {default:new Header({children:[makeRunningHeaderParagraph([pageImage(content.frameImage,'frame-image','页框','页面四周的装饰页框')])]})};
+    }
+    if(kind==='body'&&enableRunningText&&!runningHeaderPlaced){
+      runningHeaderPlaced=true;
+      return {default:new Header({children:[makeRunningHeaderParagraph()]})};
+    }
+    return undefined;
+  };
   function addSection(children:ConstructorParameters<typeof Document>[0]["sections"][number]["children"],kind:'cover'|'preliminary'|'body',restart?:number){
     sectionKinds.push(kind==='body'&&options.part==='appendix'?'appendix':kind);
-    const headers=kind==='cover'?undefined:frameHeader();
+    sectionHeaderRole.push(kind);
+    const headers=sectionHeader(kind);
     sections.push({...(headers?{headers}:{}),properties:{type:SectionType.NEXT_PAGE,page:{...page,...(kind==='cover'||!options.numberPages?{}:{pageNumbers:{formatType:kind==='preliminary'?NumberFormat.UPPER_ROMAN:NumberFormat.DECIMAL,...(restart===undefined?{}:{start:restart})}})}},footers:{default:kind==='cover'||!options.numberPages?new Footer({children:[]}):footer()},children});
   }
   const title=()=>new Paragraph({style:'Title',children:textRuns(TextRun,normalizeAcademicPunctuation(content.title),{...bodyRun,size:32,sizeComplexScript:32,bold:true})});
+  const coverEyebrowText=confirmedCompetitionName
+    ?(options.part==='appendix'?`${confirmedCompetitionName} · 独立附录卷`:confirmedCompetitionName)
+    :'';
+  const coverTeamSignature=confirmedTeamName?`参赛团队：${confirmedTeamName}`:'';
   if(options.includeCover&&content.coverImage){
     const rawCoverTitle=content.title.trim()||'专题调查报告';
     const coverAlt=sanitizeExportAltText(content.subtitle?`报告封面“${rawCoverTitle}——${content.subtitle}”`:`报告封面“${rawCoverTitle}”`,'调查研究报告封面');
     const embeddedCoverTitle=coverHasEmbeddedTitle(content.coverImage)||/(?:封面技能|题名字形在图中|图文一体)/u.test(content.coverImage.note);
     if(embeddedCoverTitle){
-      // Integrated GPT-Image / `research-report-cover` artwork with lettering drawn directly in the image: keep single empty paragraph.
+      // Integrated artwork with lettering drawn directly in the image: keep single empty paragraph.
       addSection([new Paragraph({...flush,spacing:{before:0,after:0,line:240},children:[pageImage(content.coverImage,'cover-image','封面',coverAlt)]})],'cover');
     }else{
-      // Track-2 / showcase editorial cover with upper negative space reserved for crisp overlaid title + subtitle only.
+      // Non-embedded editorial cover: print only confirmed competition/team metadata; omit them cleanly when absent.
+      const coverBgImage=pageImage(content.coverImage,'cover-image','封面',coverAlt);
       const coverChildren:InstanceType<typeof Paragraph>[]=[
+        ...(coverEyebrowText?[
+          new Paragraph({
+            ...flush,
+            alignment:AlignmentType.CENTER,
+            spacing:{before:240,after:260,line:280},
+            children:[
+              coverBgImage,
+              ...textRuns(TextRun,coverEyebrowText,{font:font('黑体'),size:26,sizeComplexScript:26,color:'334155'}),
+            ],
+          }),
+        ]:[]),
         new Paragraph({
           style:'ReportCoverTitle',
-          spacing:{before:720,after:180,line:420},
+          spacing:{before:coverEyebrowText?240:760,after:180,line:420},
           children:[
-            pageImage(content.coverImage,'cover-image','封面',coverAlt),
+            ...(coverEyebrowText?[]:[coverBgImage]),
             ...textRuns(TextRun,normalizeAcademicPunctuation(content.title),{font:font('黑体'),size:42,sizeComplexScript:42,bold:true,color:'0F172A'}),
           ],
         }),
@@ -147,6 +276,14 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
             children:textRuns(TextRun,normalizeAcademicPunctuation(content.subtitle),{font:font('宋体'),size:26,sizeComplexScript:26,color:'1E293B'}),
           }),
         ]:[]),
+        ...(coverTeamSignature?[
+          new Paragraph({
+            ...flush,
+            alignment:AlignmentType.CENTER,
+            spacing:{before:5200,after:0,line:300},
+            children:textRuns(TextRun,coverTeamSignature,{font:font('宋体'),size:26,sizeComplexScript:26,color:'1E293B'}),
+          }),
+        ]:[]),
       ];
       addSection(coverChildren,'cover');
     }
@@ -154,7 +291,26 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     sectionKinds[sectionKinds.length-1]='preliminary';
   }
   else if(options.includeCover){
-    addSection([new Paragraph({style:'ReportCoverTitle',children:textRuns(TextRun,normalizeAcademicPunctuation(content.title))}),...(content.subtitle?[new Paragraph({style:'ReportCoverSubtitle',children:textRuns(TextRun,normalizeAcademicPunctuation(content.subtitle))})]:[])],'cover');
+    addSection([
+      ...(coverEyebrowText?[
+        new Paragraph({
+          ...flush,
+          alignment:AlignmentType.CENTER,
+          spacing:{before:600,after:0,line:300},
+          children:textRuns(TextRun,coverEyebrowText,{font:font('黑体'),size:26,sizeComplexScript:26,color:'334155'}),
+        }),
+      ]:[]),
+      new Paragraph({style:'ReportCoverTitle',spacing:{before:coverEyebrowText?2600:4200,after:320,line:400},children:textRuns(TextRun,normalizeAcademicPunctuation(content.title))}),
+      ...(content.subtitle?[new Paragraph({style:'ReportCoverSubtitle',children:textRuns(TextRun,normalizeAcademicPunctuation(content.subtitle))})]:[]),
+      ...(coverTeamSignature?[
+        new Paragraph({
+          ...flush,
+          alignment:AlignmentType.CENTER,
+          spacing:{before:3800,after:0,line:300},
+          children:textRuns(TextRun,coverTeamSignature,{font:font('宋体'),size:28,sizeComplexScript:28,color:'1E293B'}),
+        }),
+      ]:[]),
+    ],'cover');
   }
   // Numbers come from the whole draft, so the main text and a separately exported appendix agree.
   const ctx:WordContext={labels:reportLabels(content.report),math:[],where:'',section:'',citations:cited.numbers};
@@ -179,6 +335,49 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     const flowSegments=parseMarkdownFlowSegments(rawBodyLines);
     const hasMarkdownTableOrHeading=flowSegments.some(seg=>seg.kind==='table'||seg.kind==='heading');
     const generatedAppendix=part==='appendix'&&!section.blocks?.length&&/^appendix-(?:data|ai|claims)-[a-f0-9]{64}$/.test(section.id)&&!hasMarkdownTableOrHeading;
+    const sectionBlocks=section.blocks??[];
+    // Partition section.blocks into cohesive exhibit groups (exhibit + any immediately attached exhibit notes)
+    // so each cited chart/table/formula weaves cleanly right after the first body paragraph referencing it.
+    type BlockCluster={id:string;citeable:boolean;items:ReportBlock[];tokens:string[]};
+    const clusters:BlockCluster[]=[];
+    for(let bIdx=0;bIdx<sectionBlocks.length;bIdx++){
+      const blk=sectionBlocks[bIdx];
+      if(isExhibitNote(sectionBlocks,bIdx)&&clusters.length){
+        clusters[clusters.length-1].items.push(blk);
+        continue;
+      }
+      const citeable=blk.kind==='chart'||blk.kind==='table'||blk.kind==='formula';
+      const tokens:string[]=[];
+      if(citeable){
+        const kindTag=blk.kind==='chart'?'图':blk.kind==='table'?'表':'式';
+        tokens.push(`[[${kindTag}:${blk.id}]]`);
+        const lbl=blockLabel(ctx.labels,section.id,blk.id);
+        if(lbl?.reference){
+          tokens.push(lbl.reference);
+          const compactRef=lbl.reference.replace(/\s+/gu,'');
+          if(compactRef!==lbl.reference)tokens.push(compactRef);
+        }
+      }
+      clusters.push({id:blk.id,citeable,items:[blk],tokens});
+    }
+    const emittedClusters=new Set<number>();
+    const sectionUsedResults:ResultSnapshot[]=[];
+    const weaveCtx:WordContext={...ctx,usedResults:sectionUsedResults,deferNotes:true};
+    const matchCitedClusters=(rawLine:string):number[]=>{
+      if(!clusters.length||!rawLine.trim())return [];
+      const normLine=normalizeAcademicPunctuation(rawLine);
+      const compactLine=normLine.replace(/\s+/gu,'');
+      const matched:number[]=[];
+      for(let cIdx=0;cIdx<clusters.length;cIdx++){
+        if(emittedClusters.has(cIdx))continue;
+        const cl=clusters[cIdx];
+        if(!cl.citeable||!cl.tokens.length)continue;
+        if(cl.tokens.some(tok=>rawLine.includes(tok)||normLine.includes(tok)||compactLine.includes(tok))){
+          matched.push(cIdx);
+        }
+      }
+      return matched;
+    };
     if(generatedAppendix){
       const records=section.body.split('\n\n');
       for(const [index,record] of records.entries()){
@@ -206,13 +405,29 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
           // "关键词：" opens the keyword line in bold, as abstracts set it.
           const keywords=part==='abstract'?/^(关键词[:：])\s*/.exec(line):null;
           const bodyLine=part==='body'&&!heading&&!/写作提示/u.test(line)?smoothBodyMethodLead(line):line;
+          const keepWithOptions=/^[○□]/.test(rawBodyLines[i+1]??'');
           // A questionnaire item stays on the page of the options printed under it.
-          children.push(new Paragraph({style:heading?`Heading${heading}`:defaultProseStyle,...(/^[○□]/.test(rawBodyLines[i+1]??'')||attachSource&&i>=lastWritten?{keepNext:true}:{}),children:keywords?[new TextRun({text:keywords[1],bold:true,font:font('黑体')}),...await richRuns(line.slice(keywords[0].length),ctx)]:await richRuns(bodyLine,ctx)}));
+          children.push(new Paragraph({style:heading?`Heading${heading}`:defaultProseStyle,...(keepWithOptions||attachSource&&i>=lastWritten?{keepNext:true}:{}),children:keywords?[new TextRun({text:keywords[1],bold:true,font:font('黑体')}),...await richRuns(line.slice(keywords[0].length),ctx)]:await richRuns(bodyLine,ctx)}));
+          if(!heading&&!keepWithOptions&&sectionBlocks.length){
+            const citedIndices=matchCitedClusters(line);
+            for(const cIdx of citedIndices){
+              emittedClusters.add(cIdx);
+              children.push(...await wordBlocks(clusters[cIdx].items,content,renderSvg,weaveCtx));
+            }
+          }
         }
       }
     }
     if(part==='references')cited.order.forEach((entry,i)=>children.push(new Paragraph({style:'ReportReferenceItem',children:[new TextRun(`[${i+1}]\t`),...textRuns(TextRun,normalizeAcademicPunctuation(formatReference(entry)))]})));
-    if(section.blocks?.length)children.push(...await wordBlocks(section.blocks,content,renderSvg,ctx));
+    if(sectionBlocks.length){
+      const remainingBlocks:ReportBlock[]=[];
+      for(let cIdx=0;cIdx<clusters.length;cIdx++){
+        if(!emittedClusters.has(cIdx))remainingBlocks.push(...clusters[cIdx].items);
+      }
+      if(remainingBlocks.length)children.push(...await wordBlocks(remainingBlocks,content,renderSvg,weaveCtx));
+      const sectionNotePara=await buildSectionNoteParagraph(sectionUsedResults,ctx);
+      if(sectionNotePara)children.push(sectionNotePara);
+    }
     if(section.source&&!generatedAppendix)children.push(new Paragraph({style:'ReportSource',...(part==='appendix'&&section.source.length<=500?{keepLines:true}:{}),children:textRuns(TextRun,`来源 / 说明：${normalizeAcademicPunctuation(section.source)}`)}));
     if(preliminary){addSection(children,'preliminary',preliminaryStarted?undefined:1);preliminaryStarted=true;}
     else if(part==='body'&&bodyStarted){const index=sections.length-1;sections[index]={...sections[index],children:[...sections[index].children,...children]};}
@@ -251,10 +466,16 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
   archive.file('word/styles.xml',styleXml.replace(/<w:style\b[\s\S]*?<\/w:style>/g,block=>{
     // A style that sets its own space before (table text, captions, figures, notes, contents, the cover) states that
     // it is not line-relative: an inherited beforeLines would otherwise win over its points, as Word resolves them.
-    if(!/w:styleId="(?:Normal|ReportReference|ReportSpecialHeading|ReportCaption|Heading[1-5])"/.test(block))return block.replace(/<w:spacing\b([^>]*\sw:before="[^"]*"[^>]*)\/>/,(_match,attrs:string)=>`<w:spacing${attrs} w:beforeLines="0"/>`);
-    return block.replace(/<w:spacing\b([^>]*)\/>/,(_match,attrs:string)=>`<w:spacing${attrs.replace(/\s+w:before="[^"]*"/g,'')} w:beforeLines="50"/>`);
+    const styleIdMatch=/w:styleId="([^"]+)"/.exec(block);
+    const styleId=styleIdMatch?.[1]??'';
+    if(!/^(?:Normal|ReportReference|ReportSpecialHeading|ReportCaption|Heading[1-5])$/.test(styleId)){
+      return block.replace(/<w:spacing\b([^>]*\sw:before="[^"]*"[^>]*)\/>/,(_match,attrs:string)=>`<w:spacing${attrs} w:beforeLines="0"/>`);
+    }
+    const beforeLines=styleId==='Heading1'?100:styleId==='Heading2'?80:50;
+    return block.replace(/<w:spacing\b([^>]*)\/>/,(_match,attrs:string)=>`<w:spacing${attrs.replace(/\s+w:before="[^"]*"/g,'')} w:beforeLines="${beforeLines}"/>`);
   }));
-  const shortNumericCellRe=/^(?:[−+-]?\d+(?:\.\d+)?(?:\*{1,3}|%)?|<0\.\d+\*{0,3}|&lt;0\.\d+\*{0,3}|\[[−+-]?\d+(?:\.\d+)?,\s*[−+-]?\d+(?:\.\d+)?\]|—)$/u;
+  // Restrict <w:noWrap/> strictly to short atomic cells (<= 8 visible chars, never wide [lo, hi] CI brackets).
+  const shortNumericCellRe=/^(?:[−+-]?\d+(?:\.\d+)?(?:\*{1,3}|%)?|<0\.\d+\*{0,3}|—)$/u;
   // A paragraph that sets its own space before in points states that it is not line-relative, as its style would say.
   for(const name of Object.keys(archive.files).filter(n=>/^word\/(?:document|footer\d+|header\d+)\.xml$/.test(n))){
     let xml=await archive.file(name)!.async('string');
@@ -262,6 +483,20 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
     xml=xml.replace(/<w:fldChar\s+w:fldCharType="begin"\s*\/>/g,'<w:fldChar w:fldCharType="begin" w:dirty="true"/>');
     xml=ensureXmlDescr(xml,'docx');
     if(name==='word/document.xml'){
+      // Propagate the shared headerReference (frameImage / running title) explicitly to every body/non-cover section
+      // so WPS Writer and LibreOffice never drop page frames or running headers across section breaks.
+      if(content.frameImage||(enableRunningText&&!content.reportFrame)){
+        const sharedHeaderRef=/<w:headerReference\b[^>]*w:type="default"[^>]*\/>/.exec(xml)?.[0]??'';
+        if(sharedHeaderRef){
+          let secIdx=0;
+          xml=xml.replace(/<w:sectPr\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:sectPr>)/g,(full,attrs:string,inside='')=>{
+            const role=sectionHeaderRole[secIdx++]??'body';
+            const shouldAttach=content.frameImage?role!=='cover':role==='body';
+            if(!shouldAttach||/<w:headerReference\b/.test(inside))return full;
+            return `<w:sectPr${attrs}>${sharedHeaderRef}${inside}</w:sectPr>`;
+          });
+        }
+      }
       xml=xml.replace(
         /<w:sdtPr><w:alias w:val="(目录|表目录|图目录)"\/><\/w:sdtPr>/g,
         '<w:sdtPr><w:alias w:val="$1"/><w:docPartObj><w:docPartGallery w:val="Table of Contents"/><w:docPartUnique/></w:docPartObj></w:sdtPr>',
@@ -276,13 +511,14 @@ export async function buildDocx(content: EditorContent, inputOptions: ReportForm
             :`<w:tr${trAttrs}><w:trPr><w:tblHeader/></w:trPr>${rowInner}</w:tr>`,
         );
       });
-      // Keep short numeric cells in data rows on a single line (<w:noWrap/> before <w:tcMar> per ECMA-376 CT_TcPrBase).
+      // Keep short atomic numeric cells (<= 8 visible chars, excluding [lo, hi] CI brackets) on one line without blowing past A4 right margins.
       xml=xml.replace(/<w:tr[\s>][\s\S]*?<\/w:tr>/g,(rowXml)=>{
         if(rowXml.includes('<w:tblHeader/>'))return rowXml;
         return rowXml.replace(/<w:tc>([\s\S]*?)<\/w:tc>/g,(cellXml,inner:string)=>{
           if(inner.includes('<w:tc>')||inner.includes('<w:noWrap'))return cellXml;
-          const txt=[...inner.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(m=>m[1]).join('').trim();
-          if(!txt||txt.length>18||!shortNumericCellRe.test(txt))return cellXml;
+          const rawTxt=[...inner.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map(m=>m[1]).join('').trim();
+          const visibleTxt=rawTxt.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+          if(!visibleTxt||visibleTxt.length>8||/[\[\]]/.test(visibleTxt)||!shortNumericCellRe.test(visibleTxt))return cellXml;
           return cellXml.replace('<w:tcMar>','<w:noWrap/><w:tcMar>');
         });
       });
@@ -306,12 +542,19 @@ export type DualVolumeDocxResult = {
 };
 
 export async function buildDualVolumeDocx(
-  mainContent: EditorContent,
-  appendixContent: EditorContent,
+  mainContent: DocxExportContent,
+  appendixContent: DocxExportContent,
   inputOptions?: Partial<Omit<ReportFormatOptions, 'part'>>,
   renderSvg?: SvgPreviewRenderer,
+  coverMetadata?: DocxCoverMetadata,
 ): Promise<DualVolumeDocxResult> {
-  const baseDefaults = mainContent.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS;
+  const mainMeta = extractTransientCoverMetadata(mainContent, coverMetadata);
+  const appendixMeta = extractTransientCoverMetadata(appendixContent, coverMetadata);
+  const sharedCoverMeta: DocxCoverMetadata = {
+    competitionName: mainMeta.competitionName || appendixMeta.competitionName || undefined,
+    teamName: mainMeta.teamName || appendixMeta.teamName || undefined,
+  };
+  const baseDefaults = mainMeta.cleanContent.reportFormat?.options ?? DEFAULT_REPORT_OPTIONS;
   const baseOptions = parseReportFormatOptions({
     part: 'main',
     includeCover: inputOptions?.includeCover ?? baseDefaults.includeCover,
@@ -321,18 +564,19 @@ export async function buildDualVolumeDocx(
   });
 
   const mainDocx = await buildDocx(
-    mainContent,
+    mainMeta.cleanContent,
     reportExportOptions(baseOptions, 'main'),
     renderSvg,
+    sharedCoverMeta,
   );
 
-  const appendixOnlySections = appendixContent.report.filter(
+  const appendixOnlySections = appendixMeta.cleanContent.report.filter(
     sec => reportPart(sec.title) === 'appendix',
   );
-  const mainNonAppendixSections = mainContent.report.filter(
+  const mainNonAppendixSections = mainMeta.cleanContent.report.filter(
     sec => reportPart(sec.title) !== 'appendix',
   );
-  const baseSubtitle = normalizeAcademicPunctuation(appendixContent.subtitle || mainContent.subtitle || '').trim();
+  const baseSubtitle = normalizeAcademicPunctuation(appendixMeta.cleanContent.subtitle || mainMeta.cleanContent.subtitle || '').trim();
   const volumeLabel = '独立附录与可复现材料卷';
   const mergedSubtitle = baseSubtitle
     ? baseSubtitle.includes(volumeLabel)
@@ -343,7 +587,7 @@ export async function buildDualVolumeDocx(
   const canShareNumberingContext =
     mainNonAppendixSections.length + appendixOnlySections.length <= EDITOR_LIMITS.sections;
   const appendixExportContent: EditorContent = {
-    ...(canShareNumberingContext ? mainContent : appendixContent),
+    ...(canShareNumberingContext ? mainMeta.cleanContent : appendixMeta.cleanContent),
     subtitle: mergedSubtitle,
     report: canShareNumberingContext
       ? [...mainNonAppendixSections, ...appendixOnlySections]
@@ -357,6 +601,7 @@ export async function buildDualVolumeDocx(
     appendixExportContent,
     reportExportOptions(baseOptions, 'appendix'),
     renderSvg,
+    sharedCoverMeta,
   );
 
   const safeTitle = fileName(mainContent.title || appendixContent.title || '参赛调查报告');

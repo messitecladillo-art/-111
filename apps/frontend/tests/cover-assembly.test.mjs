@@ -445,3 +445,62 @@ test('wearable examples remain a reference for unrelated topics; supplied projec
   assert.equal(stockCoverFitsReport(common, '/art/cover-blue-editorial.png'), false);
   assert.equal(stockCoverFitsReport({ ...common, title: '无人机配送' }, '/art/cover-blue-editorial.png'), true);
 });
+
+test('Phase 4C collision guards: cinnabar_vertical seal clearance, sculpted_orbit dynamic scaling, and <= 3 line subtitle clamping above y=620', () => {
+  // 1. cinnabar_vertical seal never overlaps vertical calligraphy strokes
+  const verticalSvg = buildTransparentCoverTypographySvg({
+    title: '银发“智”守：城市老年人智能健康监测设备采纳意愿与家庭代际数字反哺机制调查',
+    subtitle: '基于多阶段分层抽样与社区实地入户调查的实证研究',
+    typographyStyle: 'cinnabar_vertical',
+  });
+  const sealMatch = /<g transform="translate\((\d+),\s*(\d+)\)">\s*<rect x="0" y="0" width="(\d+)"/u.exec(verticalSvg);
+  assert.ok(sealMatch, 'cinnabar_vertical must emit vermilion seal transform');
+  const sealX = Number(sealMatch[1]);
+  const sealW = Number(sealMatch[3]);
+  const titleCharMatches = [
+    ...verticalSvg.matchAll(/<text x="(\d+)" y="(\d+)" text-anchor="middle"[^>]*font-size="([0-9.]+)"[^>]*filter="url\(#inkCrispShadow\)"/gu),
+  ];
+  assert.ok(titleCharMatches.length >= 4);
+  const minTitleLeftEdge = Math.min(...titleCharMatches.map(m => Number(m[1]) - Number(m[3]) / 2));
+  assert.ok(
+    sealX + sealW <= minTitleLeftEdge - 24,
+    `Seal right edge (${sealX + sealW}) must clear title left edge (${minTitleLeftEdge}) by >= 24px`,
+  );
+
+  // 2. sculpted_orbit ellipse scales dynamically for longer titles
+  const shortOrbitSvg = buildTransparentCoverTypographySvg({
+    title: '食暖桑榆：社区助餐服务调查',
+    typographyStyle: 'sculpted_orbit',
+  });
+  const longOrbitSvg = buildTransparentCoverTypographySvg({
+    title: '县域低空无人机农林植保消费：多阶段实证调查',
+    typographyStyle: 'sculpted_orbit',
+  });
+  const shortRx = Number(/<ellipse[^>]*\brx="(\d+)"/u.exec(shortOrbitSvg)?.[1] ?? 0);
+  const longRx = Number(/<ellipse[^>]*\brx="(\d+)"/u.exec(longOrbitSvg)?.[1] ?? 0);
+  assert.ok(shortRx >= 248 && longRx > shortRx, `Expected sculpted_orbit rx to scale (${shortRx} -> ${longRx})`);
+
+  // 3. Long subtitles clamp to <= 3 lines and never spill into y > 620 focal artwork across all 6 styles
+  const longTitle =
+    '数智赋能：新时代城乡居民数字公共服务满意度影响机制与代际鸿沟消解路径及基层治理协同增效全景实证调研报告';
+  const longSub =
+    '基于全国多阶段分层不等概率抽样与结构方程多群组对比及随机森林异质性特征识别的综合调查研究';
+  for (const style of COVER_TYPOGRAPHY_STYLES) {
+    const svg = buildTransparentCoverTypographySvg({
+      title: longTitle,
+      subtitle: longSub,
+      typographyStyle: style,
+    });
+    const subTexts = [
+      ...svg.matchAll(/<text x="[^"]+" y="(\d+)"[^>]*letter-spacing="1\.[0-6]"[^>]*>/gu),
+    ];
+    // Exclude header competition line (y < 140) and team plaque line (y > 1250)
+    const topicTextYs = subTexts
+      .map(m => Number(m[1]))
+      .filter(y => y > 160 && y < 1200);
+    assert.ok(topicTextYs.length >= 1 && topicTextYs.length <= 3, `${style}: expected 1..3 clamped subtitle lines, got ${topicTextYs.length}`);
+    for (const y of topicTextYs) {
+      assert.ok(y < 620, `${style}: subtitle baseline y=${y} must stay strictly above y=620 focal area`);
+    }
+  }
+});

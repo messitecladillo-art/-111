@@ -55,7 +55,7 @@ import { DEFAULT_REPORT_FORMAT_SETTINGS, DEFAULT_REPORT_OPTIONS } from '../repor
 import { approveReportFrame, createReportFrame } from '../report-frame.ts';
 import { applyReportInsert, type ReportInsert } from '../report-insert.ts';
 import { placeResult, targetSection, type ExhibitKind } from '../report-placement.ts';
-import { exhibitName, literalText } from '../report-templates.ts';
+import { exhibitName, leadFor, literalText } from '../report-templates.ts';
 import { confirmFinding, digestText, makeSlideObject, resultPayload, snapshotRecipe, type ReportBlock, type ResearchFinding, type ResultSnapshot } from '../research-quality.ts';
 import { appendRegisteredResult } from '../result-registration.ts';
 import { analyzeReliability, type SurveyTable } from '../survey-analysis.ts';
@@ -1028,6 +1028,7 @@ type ArchetypeDomainSpec = {
   domainSuffix: string;
   mechanismScaleName: string;
   mechanisms: [RichMechanismItem, RichMechanismItem, RichMechanismItem];
+  kanoPairs123: (s: string, stim: string) => [RichKanoFeature, RichKanoFeature, RichKanoFeature];
   kano4Name: (s: string) => string;
   kano4Func: (stim: string) => string;
   kano4Dysfunc: (stim: string) => string;
@@ -1066,6 +1067,23 @@ function archetypeSpecFor(archetype: GenericTopicArchetype, stimulusNoun: string
             question: `“${stimulusNoun}”的护理交接记录、日常巡视反馈与异常应急响应机制应当透明可追溯。`,
             low: '非常不同意',
             high: '非常同意',
+          },
+        ],
+        kanoPairs123: (name, stim) => [
+          {
+            name: `${name}的分级照护收费与医保明细公示`,
+            functionalQuestion: `如果“${stim}”在入院或签约前完整公示分级照护标准、自付比例与医保衔接明细，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”未事先列明照护收费分档与医保报销范围、事后才告知自费项目，您的感受是？`,
+          },
+          {
+            name: `${name}的病区巡视留痕与异常呼叫快响`,
+            functionalQuestion: `如果“${stim}”提供护理巡视留痕记录并在按铃呼叫异常时快速响应处置，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”缺少护理巡视状态反馈、遇到突发情况按铃响应偏慢，您的感受是？`,
+          },
+          {
+            name: `${name}的家属远程状态简报与探视预约`,
+            functionalQuestion: `如果“${stim}”每日向授权家属推送照护简报并支持线上错峰预约探视，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”不提供家属线上照护简报且探视仅能现场排队协调，您的感受是？`,
           },
         ],
         kano4Name: name => `${name}的电子康复周报与随访提醒卡`,
@@ -1107,6 +1125,23 @@ function archetypeSpecFor(archetype: GenericTopicArchetype, stimulusNoun: string
             high: '非常同意',
           },
         ],
+        kanoPairs123: (name, stim) => [
+          {
+            name: `${name}的点位规范标识与满溢即时清运`,
+            functionalQuestion: `如果“${stim}”在社区点位配备清晰分类标识并保障高峰满溢及时清运维护，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”现场指引标识模糊且高峰期经常出现点位满溢滞留，您的感受是？`,
+          },
+          {
+            name: `${name}的错峰延长开放与网格限时办结`,
+            functionalQuestion: `如果“${stim}”兼顾上班族通勤时段开放并开通物业网格异常问题限时办结，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”开放时段固定过窄且反馈设施故障后迟迟未见响应，您的感受是？`,
+          },
+          {
+            name: `${name}的家庭碳账本统计与便民激励互认`,
+            functionalQuestion: `如果“${stim}”自动记录家庭减量碳账本并支持社区便民服务跨点位互认折抵，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”仅完成基础投放记录而不提供碳账本或跨点位便民互认，您的感受是？`,
+          },
+        ],
         kano4Name: name => `${name}的低碳积分兑换公益礼品清单`,
         kano4Func: stim => `如果“${stim}”开通低碳行为积分兑换社区日用及公益礼品服务，您的感受是？`,
         kano4Dysfunc: stim => `如果“${stim}”不设任何行为积分兑换与社区回馈机制，您的感受是？`,
@@ -1144,6 +1179,23 @@ function archetypeSpecFor(archetype: GenericTopicArchetype, stimulusNoun: string
             question: `“${stimulusNoun}”的套票构成、体验耗材收费及预约退改规则在行前公示得清楚明白。`,
             low: '非常不同意',
             high: '非常同意',
+          },
+        ],
+        kanoPairs123: (name, stim) => [
+          {
+            name: `${name}的套票构成与增项退改前置公示`,
+            functionalQuestion: `如果“${stim}”在购票预约前清晰列明套票包含项目、加项收费与退改签规则，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”在入园后才告知核心展演需另行加价且退改限制不透明，您的感受是？`,
+          },
+          {
+            name: `${name}的实时人流预警与沉浸导览衔接`,
+            functionalQuestion: `如果“${stim}”提供热门场次排队时长实时预警与动线顺畅的深度讲解导览，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”缺少场次排队提示且现场人流拥堵、讲解走马观花，您的感受是？`,
+          },
+          {
+            name: `${name}的传承人小班预约与散场接驳专线`,
+            functionalQuestion: `如果“${stim}”开放特色技艺小班互动预约并配套散场接驳夜游专线，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”仅提供常规大众浏览而不设小班互动预约与散场专线，您的感受是？`,
           },
         ],
         kano4Name: name => `${name}的非遗手账集章与文创定制体验`,
@@ -1185,6 +1237,23 @@ function archetypeSpecFor(archetype: GenericTopicArchetype, stimulusNoun: string
             high: '非常同意',
           },
         ],
+        kanoPairs123: (name, stim) => [
+          {
+            name: `${name}的安全边界声明与授权本人双确认`,
+            functionalQuestion: `如果“${stim}”在启用前明示运行安全边界并对定位、扣费与数据授权执行本人双确认，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”默认开启全部权限且未事前告知安全边界与异常处理规则，您的感受是？`,
+          },
+          {
+            name: `${name}的实时状态追踪与异常人工接管`,
+            functionalQuestion: `如果“${stim}”提供全流程实时状态追踪并在系统异常时支持一键人工接管兜底，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”运行状态不透明、出现调度故障或报错时难以联系人工介入，您的感受是？`,
+          },
+          {
+            name: `${name}的分步情景引导与多方案比选视图`,
+            functionalQuestion: `如果“${stim}”结合具体任务提供可视化分步引导与多套方案耗时成本并排比选，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”不提供分步引导与并排比选、仅呈现单一固定参数列表，您的感受是？`,
+          },
+        ],
         kano4Name: name => `${name}的场景化偏好记忆与快捷语音播报`,
         kano4Func: stim => `如果“${stim}”支持常用场景参数记忆与关键状态快捷语音播报，您的感受是？`,
         kano4Dysfunc: stim => `如果“${stim}”每次均需重复繁琐设置且无状态语音播报，您的感受是？`,
@@ -1223,6 +1292,23 @@ function archetypeSpecFor(archetype: GenericTopicArchetype, stimulusNoun: string
             question: `面对质量瑕疵或条款异议时，“${stimulusNoun}”的核实标准与退赔响应及时友好。`,
             low: '非常不同意',
             high: '非常同意',
+          },
+        ],
+        kanoPairs123: (name, stim) => [
+          {
+            name: `${name}的原料条款明码公示与质价保底`,
+            functionalQuestion: `如果“${stim}”在选购前完整公示配料成分、保障细则或履约时效并落实保底赔付，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”对关键原料来源、免责条款或附加费用含糊其辞，您的感受是？`,
+          },
+          {
+            name: `${name}的履约进度同步与售后极速退赔`,
+            functionalQuestion: `如果“${stim}”实时同步备货履约进度并在出现瑕疵时支持线上极速核验退赔，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”等待时长不可预知且出现售后问题时申诉流程冗长推诿，您的感受是？`,
+          },
+          {
+            name: `${name}的按需规格组合与熟客复购礼遇`,
+            functionalQuestion: `如果“${stim}”支持按个人或家庭需求自由搭配规格组合并配套周期复购权益提醒，您的感受是？`,
+            dysfunctionalQuestion: `如果“${stim}”仅售固定标准规格且无个性化搭配与周期回购便利功能，您的感受是？`,
           },
         ],
         kano4Name: name => `${name}的季节限定尝鲜装与会员专享礼遇`,
@@ -1479,21 +1565,7 @@ export function buildGenericTopicBlueprint(
     mechanismScaleName: isPilotTrack ? '启发式协同支持认同' : spec.mechanismScaleName,
     mechanisms,
     kanoFeatures: [
-      {
-        name: `${s}的收费与限制细则前置公示`,
-        functionalQuestion: `如果“${stimulusNoun}”在参与前完整列明费用明细、适用范围与退改边界，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”不提前列明费用明细、事后才告知附加限制，您的感受是？`,
-      },
-      {
-        name: `${s}的进度查询与异常人工接管`,
-        functionalQuestion: `如果“${stimulusNoun}”提供实时进度查询并在异常时支持一键转接人工处置，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”无法查询实时进度、遇到异常也难以联系人工协助，您的感受是？`,
-      },
-      {
-        name: `${s}的分步情景提示与方案比选`,
-        functionalQuestion: `如果“${stimulusNoun}”能按具体场景提供分步比选提示辅助您自主决策，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”不提供分步比选提示、仅展示标准固定列表，您的感受是？`,
-      },
+      ...spec.kanoPairs123(s, stimulusNoun),
       {
         name: spec.kano4Name(s),
         functionalQuestion: spec.kano4Func(stimulusNoun),
@@ -1578,21 +1650,7 @@ function buildGenericRichExtension(base: DemoBlueprint, rawTopic = ''): Omit<Dom
     mechanismScaleName: isPilotTrack ? '启发式协同支持认同' : spec.mechanismScaleName,
     mechanisms: spec.mechanisms,
     kanoFeatures: [
-      {
-        name: `${s}的收费与限制细则前置公示`,
-        functionalQuestion: `如果“${stimulusNoun}”在参与前完整列明费用明细、适用范围与退改边界，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”不提前列明费用明细、事后才告知附加限制，您的感受是？`,
-      },
-      {
-        name: `${s}的进度查询与异常人工接管`,
-        functionalQuestion: `如果“${stimulusNoun}”提供实时进度查询并在异常时支持一键转接人工处置，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”无法查询实时进度、遇到异常也难以联系人工协助，您的感受是？`,
-      },
-      {
-        name: `${s}的分步情景提示与方案比选`,
-        functionalQuestion: `如果“${stimulusNoun}”能按具体场景提供分步比选提示辅助您自主决策，您的感受是？`,
-        dysfunctionalQuestion: `如果“${stimulusNoun}”不提供分步比选提示、仅展示标准固定列表，您的感受是？`,
-      },
+      ...spec.kanoPairs123(s, stimulusNoun),
       {
         name: spec.kano4Name(s),
         functionalQuestion: spec.kano4Func(stimulusNoun),
@@ -2871,7 +2929,19 @@ function drawRichResponsesOnce(
   explicitIssued?: number,
 ): { table: SurveyTable; issued: number } {
   const rng = portableRng(seed);
-  const issued = explicitIssued ?? 676 + Math.floor(rng.next() * 11);
+  const topicScope = `${bp.title} ${bp.stimulusNoun}`;
+  const isFlagshipLocked =
+    DOMAIN_EXTENSIONS.some(ext => ext.match.test(topicScope)) || /杭州宋韵非遗文旅街区/u.test(topicScope);
+  const sizeArch = inferGenericTopicArchetype(topicScope);
+  const sizeBaseByArch: Record<GenericTopicArchetype, number> = {
+    medical_care: 663,
+    civic_eco: 670,
+    cultural_tourism: 677,
+    tech_adoption: 684,
+    consumer_retail: 691,
+  };
+  const sizeHash = hash32(`issued:${bp.id}:${bp.title}:${bp.region}`);
+  const issued = explicitIssued ?? (isFlagshipLocked ? 676 + Math.floor(rng.next() * 11) : sizeBaseByArch[sizeArch] + (sizeHash % 7));
 
   const choiceLabels = (variable: string): string[] =>
     design.questions.find(q => q.variable === variable)?.choices.map(c => c.label) ?? [];
@@ -3376,7 +3446,103 @@ function refEntry(fields: Partial<ReferenceEntry> & Pick<ReferenceEntry, 'id' | 
   };
 }
 
-function richVerifiedReferences(): ReferenceEntry[] {
+function richVerifiedReferences(
+  archetype: GenericTopicArchetype = 'consumer_retail',
+  includeIntergenerational = true,
+): ReferenceEntry[] {
+  const domainRefs: ReferenceEntry[] = includeIntergenerational
+    ? [
+        refEntry({
+          id: 'ref-zhou2000',
+          type: 'J',
+          authors: ['周晓虹'],
+          title: '文化反哺：变迁社会中的亲子传承',
+          source: '社会学研究',
+          year: '2000',
+          issue: '2',
+          pages: '51-66',
+          verification: 'verified',
+          locator: 'pp. 52-60（社会变迁情境下代际知识传递与协同适应机制）',
+        }),
+      ]
+    : archetype === 'cultural_tourism'
+      ? [
+          refEntry({
+            id: 'ref-pine1998',
+            type: 'J',
+            authors: ['PINE B J', 'GILMORE J H'],
+            title: 'Welcome to the experience economy',
+            source: 'Harvard Business Review',
+            year: '1998',
+            volume: '76',
+            issue: '4',
+            pages: '97-105',
+            verification: 'verified',
+            locator: 'pp. 98-103（体验经济四维沉浸价值与情境共创机制）',
+          }),
+        ]
+      : archetype === 'tech_adoption'
+        ? [
+            refEntry({
+              id: 'ref-bhattacherjee2001',
+              type: 'J',
+              authors: ['BHATTACHERJEE A'],
+              title: 'Understanding information systems continuance: an expectation-confirmation model',
+              source: 'MIS Quarterly',
+              year: '2001',
+              volume: '25',
+              issue: '3',
+              pages: '351-370',
+              verification: 'verified',
+              locator: 'pp. 354-365（信息系统期望确认与持续使用意向模型）',
+            }),
+          ]
+        : archetype === 'civic_eco'
+          ? [
+              refEntry({
+                id: 'ref-ostrom1990',
+                type: 'M',
+                authors: ['OSTROM E'],
+                title: 'Governing the commons: the evolution of institutions for collective action',
+                place: 'Cambridge',
+                publisher: 'Cambridge University Press',
+                year: '1990',
+                pages: '88-102',
+                verification: 'verified',
+                locator: 'Ch. 3（多中心公共资源协同治理与基层监督激励规则）',
+              }),
+            ]
+          : archetype === 'medical_care'
+            ? [
+                refEntry({
+                  id: 'ref-donabedian1988',
+                  type: 'J',
+                  authors: ['DONABEDIAN A'],
+                  title: 'The quality of care: how can it be assessed?',
+                  source: 'JAMA',
+                  year: '1988',
+                  volume: '260',
+                  issue: '12',
+                  pages: '1743-1748',
+                  verification: 'verified',
+                  locator: 'pp. 1745-1747（医疗照护结构—过程—结果三维质量评价体系）',
+                }),
+              ]
+            : [
+                refEntry({
+                  id: 'ref-oliver1980',
+                  type: 'J',
+                  authors: ['OLIVER R L'],
+                  title: 'A cognitive model of the antecedents and consequences of satisfaction decisions',
+                  source: 'Journal of Marketing Research',
+                  year: '1980',
+                  volume: '17',
+                  issue: '4',
+                  pages: '460-469',
+                  verification: 'verified',
+                  locator: 'pp. 461-467（消费期望确认、满意度形成与复购决策认知模型）',
+                }),
+              ];
   return [
     refEntry({
       id: 'ref-gb7714',
@@ -3466,18 +3632,7 @@ function richVerifiedReferences(): ReferenceEntry[] {
       verification: 'verified',
       locator: 'Ch. 6（创新扩散相对优势、兼容性、复杂性与可试性采纳机制）',
     }),
-    refEntry({
-      id: 'ref-zhou2000',
-      type: 'J',
-      authors: ['周晓虹'],
-      title: '文化反哺：变迁社会中的亲子传承',
-      source: '社会学研究',
-      year: '2000',
-      issue: '2',
-      pages: '51-66',
-      verification: 'verified',
-      locator: 'pp. 52-60（社会变迁情境下代际知识传递与协同适应机制）',
-    }),
+    ...domainRefs,
     refEntry({
       id: 'ref-cronbach',
       type: 'J',
@@ -3968,7 +4123,13 @@ function simulatePilotPretestSummary(bp: RichStudyBlueprint, design: Questionnai
 }
 
 /** Generate 5 region-adapted PSU rows + total reconciliation row for PPS 3-stage sampling frame. */
-function deriveRegionalSamplingStrata(region: string, issuedTotal: number, validTotal: number): (string | number)[][] {
+function deriveRegionalSamplingStrata(
+  region: string,
+  issuedTotal: number,
+  validTotal: number,
+  seedKey = '',
+  archetype: GenericTopicArchetype = 'consumer_retail',
+): (string | number)[][] {
   const mkStrata = (): [string, string][] => {
     if (/浙江/u.test(region)) {
       return [
@@ -4026,9 +4187,28 @@ function deriveRegionalSamplingStrata(region: string, issuedTotal: number, valid
   };
 
   const strata = mkStrata();
-  const weights = [26.0, 23.0, 20.0, 17.0, 14.0];
-  const popTotal = 40000;
+  const baseProfileByArch: Record<GenericTopicArchetype, { weights: readonly [number, number, number, number, number]; pop: number }> = {
+    civic_eco: { weights: [24.5, 22.0, 20.5, 18.0, 15.0], pop: 42000 },
+    tech_adoption: { weights: [29.0, 24.5, 19.0, 15.5, 12.0], pop: 38000 },
+    cultural_tourism: { weights: [28.5, 23.5, 18.5, 16.5, 13.0], pop: 45000 },
+    medical_care: { weights: [25.5, 23.0, 21.0, 16.5, 14.0], pop: 36000 },
+    consumer_retail: { weights: [27.5, 22.5, 20.0, 16.0, 14.0], pop: 48000 },
+  };
+  const prof = baseProfileByArch[archetype];
+  const ppsHash = hash32(`pps:${region}:${seedKey}:${archetype}`);
+  const d1 = ((ppsHash % 5) - 2) * 0.5;
+  const d2 = (((ppsHash >>> 3) % 5) - 2) * 0.5;
+  const weights = [
+    Number((prof.weights[0] + d1).toFixed(1)),
+    Number((prof.weights[1] + d2).toFixed(1)),
+    Number(prof.weights[2].toFixed(1)),
+    Number((prof.weights[3] - d2).toFixed(1)),
+    Number((prof.weights[4] - d1).toFixed(1)),
+  ];
+  const popTotal = prof.pop + (((ppsHash >>> 6) % 7) - 3) * 1000;
   const pops = weights.map(w => Math.round((popTotal * w) / 100));
+  const popResidual = popTotal - pops.reduce((a, b) => a + b, 0);
+  pops[0] += popResidual;
   const allocateInts = (tot: number) => {
     const arr = weights.map(w => Math.floor((tot * w) / 100));
     let rem = tot - arr.reduce((a, b) => a + b, 0);
@@ -4046,7 +4226,7 @@ function deriveRegionalSamplingStrata(region: string, issuedTotal: number, valid
     cumStart = cumEnd + 1;
     return [psu, streets, pop, Number(weights[idx].toFixed(1)), rangeStr, planned[idx], valid[idx]];
   });
-  rows.push(['合计', '5 个分层、10 个社区/街道样本点', popTotal, 100.0, '00001–40000', issuedTotal, validTotal]);
+  rows.push(['合计', '5 个分层、10 个社区/街道样本点', popTotal, 100.0, `00001–${String(popTotal).padStart(5, '0')}`, issuedTotal, validTotal]);
   return rows;
 }
 
@@ -4704,6 +4884,8 @@ export async function computeRichDemoReport(
 
   const isClinicalPilot = usesClinicalPilotProtocol(`${bp.title} ${stim}`);
   const topicArchetype = inferGenericTopicArchetype(`${bp.title} ${stim}`);
+  const includeIntergenerationalRef =
+    isClinicalPilot || /代际|反哺|银发|老年|养老|长者|亲子|家庭照顾/u.test(`${bp.title} ${stim}`);
   const archetypeSpec = archetypeSpecFor(topicArchetype, stim);
   const bespokeReportSubtitle = isSimulatedMode
     ? `基于 ${table.rows.length} 份教学模拟样本的调查报告（教学模拟数据，不作为实际调查结论）`
@@ -4722,11 +4904,13 @@ export async function computeRichDemoReport(
         options: { ...DEFAULT_REPORT_OPTIONS, includeCover: true, includeToc: true },
       },
       visualStyle,
-      references: richVerifiedReferences(),
+      references: richVerifiedReferences(topicArchetype, includeIntergenerationalRef),
       report: sections,
     }),
     approvedFrame,
   );
+
+  let advLeadVariant = 0;
 
   // Track emitted display formulas across all inserts so no formula ever repeats
   const emittedFormulaKeys = new Set<string>();
@@ -4910,6 +5094,7 @@ export async function computeRichDemoReport(
         run,
         { name: dataset.name, hash: dataset.sourceHash, simulated: isSimulatedMode },
         scopeLines,
+        { leadVariant: ++advLeadVariant },
       );
       applyDedupedInsert(optionsAdv.customNode ? { ...insert, node: optionsAdv.customNode } : insert);
       log(`ok ${spec.method} ${name}`);
@@ -5010,7 +5195,7 @@ export async function computeRichDemoReport(
       },
       {
         kind: 'paragraph',
-        text: `由[[表:@0]]与[[表:@1]]可知，预调查阶段四个核心维度 Cronbach $\\alpha$ 均在 $0.75$ 以上，高低 27% 极端组（每组 $k=${pilotSummary.k27}$ 份）决断值 $CR$ 全部超过 $3.00$，预试量表 $\\mathrm{KMO}=${pilotSummary.pilotKmo.toFixed(3)}$；经对低载荷风险表述完成 2 处情境锚点与限定词净化后，全部保留题项校正题总相关（CITC）不低于 $0.42$，正式问卷逻辑与测量口径据此冻结。`,
+        text: `${leadFor('[[表:@0]]与[[表:@1]]', 1)}预调查阶段四个核心维度 Cronbach $\\alpha$ 均在 $0.75$ 以上，高低 27% 极端组（每组 $k=${pilotSummary.k27}$ 份）决断值 $CR$ 全部超过 $3.00$，预试量表 $\\mathrm{KMO}=${pilotSummary.pilotKmo.toFixed(3)}$；经对低载荷风险表述完成 2 处情境锚点与限定词净化后，全部保留题项校正题总相关（CITC）不低于 $0.42$，正式问卷逻辑与测量口径据此冻结。`,
       },
     ],
   });
@@ -5034,7 +5219,13 @@ export async function computeRichDemoReport(
   content = placeResult(appendRegisteredResult(content, { result: qcSnap }), qcSnap.id).content;
 
   // PPS 3-Stage Stratified Sampling Frame + 4-step sampling size derivation formulas in `design.sampling`
-  const ppsRows = deriveRegionalSamplingStrata(bp.region, raw.rows.length, table.rows.length);
+  const ppsRows = deriveRegionalSamplingStrata(
+    bp.region,
+    raw.rows.length,
+    table.rows.length,
+    `${bp.id}:${bp.title}:${bp.region}`,
+    topicArchetype,
+  );
   const ppsSnap = await snapshotRecipe(
     {
       method: 'sampling-frame',
@@ -5324,7 +5515,7 @@ export async function computeRichDemoReport(
       },
       {
         kind: 'paragraph',
-        text: `由[[表:@0]]与[[表:@1]]可知，全样本报名/转化模型（$n=${validTotal}$）、实际体验者评价及复用回归模型（$n=${experiencedN}$）与主动建言文本子样本（$n=${openTerms.n}$）各守其位，且三组核心指标游程检验双侧 $p$ 值均大于 $0.05$，证明正式数据序列随机分布良好。`,
+        text: `${leadFor('[[表:@0]]与[[表:@1]]', 2)}全样本报名/转化模型（$n=${validTotal}$）、实际体验者评价及复用回归模型（$n=${experiencedN}$）与主动建言文本子样本（$n=${openTerms.n}$）各守其位，且三组核心指标游程检验双侧 $p$ 值均大于 $0.05$，证明正式数据序列随机分布良好。`,
       },
     ],
   });
@@ -5344,6 +5535,7 @@ export async function computeRichDemoReport(
     barUnit: string;
     lineLabel: string;
     lineUnit: string;
+    sourceName: string;
     points: readonly MacroTrendPoint[];
   } => {
     if (/健康监测|智能穿戴|手环|血压|血糖|数字反哺|适老智能/u.test(topicScope)) {
@@ -5353,6 +5545,7 @@ export async function computeRichDemoReport(
         barUnit: '亿人',
         lineLabel: '居家智能健康监测渗透率',
         lineUnit: '%',
+        sourceName: '国家统计公报与行业统计年鉴整理',
         points: [
           { period: '2019', barValue: 2.54, lineValue: 8.6 },
           { period: '2020', barValue: 2.64, lineValue: 11.4 },
@@ -5371,6 +5564,7 @@ export async function computeRichDemoReport(
         barUnit: '千亿元',
         lineLabel: '县域即时配送订单渗透率',
         lineUnit: '%',
+        sourceName: '国家统计公报与行业统计年鉴整理',
         points: [
           { period: '2019', barValue: 1.85, lineValue: 9.2 },
           { period: '2020', barValue: 2.68, lineValue: 13.5 },
@@ -5389,6 +5583,7 @@ export async function computeRichDemoReport(
         barUnit: '万个',
         lineLabel: '城市社区助餐服务覆盖率',
         lineUnit: '%',
+        sourceName: '国家统计公报与行业统计年鉴整理',
         points: [
           { period: '2019', barValue: 1.92, lineValue: 14.6 },
           { period: '2020', barValue: 2.48, lineValue: 18.2 },
@@ -5407,6 +5602,7 @@ export async function computeRichDemoReport(
         barUnit: '千万人',
         lineLabel: '在校生智能辅助工具周使用率',
         lineUnit: '%',
+        sourceName: '国家统计公报与行业统计年鉴整理',
         points: [
           { period: '2019', barValue: 1.62, lineValue: 7.4 },
           { period: '2020', barValue: 2.18, lineValue: 12.1 },
@@ -5425,6 +5621,7 @@ export async function computeRichDemoReport(
         barUnit: '百万台',
         lineLabel: '居住社区共享错峰接入率',
         lineUnit: '%',
+        sourceName: '国家统计公报与行业统计年鉴整理',
         points: [
           { period: '2019', barValue: 1.22, lineValue: 8.5 },
           { period: '2020', barValue: 1.68, lineValue: 11.9 },
@@ -5443,6 +5640,7 @@ export async function computeRichDemoReport(
       barUnit: '百点',
       lineLabel: `${shortObj}目标人群接触渗透率`,
       lineUnit: '%',
+      sourceName: '公开行业研报与课题背景基准测算（教学推演口径）',
       points: [
         { period: '2019', barValue: 1.15, lineValue: 10.4 },
         { period: '2020', barValue: 1.36, lineValue: 13.8 },
@@ -5465,7 +5663,7 @@ export async function computeRichDemoReport(
     lineLabel: macroTrendSpec.lineLabel,
     lineUnit: macroTrendSpec.lineUnit,
     classification: resolvedClass,
-    sourceName: '国家统计公报与行业统计年鉴整理',
+    sourceName: macroTrendSpec.sourceName,
     sourceHash: source.sourceHash,
   });
   const bgTarget = targetSection(appendRegisteredResult(content, { result: macroTrendSnap }), 'intro.background');
@@ -6014,7 +6212,7 @@ export async function computeRichDemoReport(
       },
       {
         kind: 'paragraph',
-        text: `由[[表:@0]]可知，在主动填写实质建议的受访者中，高频业务词首位为“${literalText(openTerms.rows[0]?.term ?? '核心流程')}”（建言者提及率 ${((openTerms.rows[0]?.share ?? 0) * 100).toFixed(1)}%），与 Q26 多选痛点条形图揭示的主要阻碍方向一致。`,
+        text: `${leadFor('[[表:@0]]', 3)}在主动填写实质建议的受访者中，高频业务词首位为“${literalText(openTerms.rows[0]?.term ?? '核心流程')}”（建言者提及率 ${((openTerms.rows[0]?.share ?? 0) * 100).toFixed(1)}%），与 Q26 多选痛点条形图揭示的主要阻碍方向一致。`,
       },
     ],
   });
@@ -7339,9 +7537,21 @@ export async function computeRichDemoReport(
       'intro.literature',
       deaiClean([
         `梳理技术与服务采纳、质量评价及人际协同文献可见，个体从初次接触走向稳定使用受多重因素共同制约。其中，Davis 的技术接受模型（TAM）[[引:ref-davis1989]]与 Venkatesh 等的 UTAUT 框架[[引:ref-venkatesh2003]]证实，易用性与绩效期望构成持续使用的基础前因；Parasuraman 等提出的 SERVQUAL 体系[[引:ref-parasuraman1988]]指出，履约可靠性、过程透明与异常响应同服务质量感知紧密关联。`,
-        isClinicalPilot
-          ? `在自主控制与协助边界上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调知觉行为控制与低门槛可试性的关键地位；周晓虹关于文化反哺与代际知识传递的研究[[引:ref-zhou2000]]进一步揭示，保留主体知情确认权的启发式分步支持比单向替代包办更利于巩固独立使用信心。${litNetworkReg ? '所引文献题名中的词项共现见'+blockToken(litNetworkReg,'chart')+'。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，启发式协同支持认同仍同更高水平的持续使用倾向与试行报名意向相伴随。`
-          : `在服务承诺透明与决策信心形成机制上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调规则可预期性与低门槛可试性的关键作用，而多向信息反哺视角[[引:ref-zhou2000]]提示保留主体知情权有助于建立稳健参与信心；结合“${stim}”所处行业生态的多方协作特征，当关键标准事前明示且服务边界清晰时，受访者更易形成持续使用意愿。${litNetworkReg ? '所引文献题名中的词项共现见'+blockToken(litNetworkReg,'chart')+'。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，“${bp.mechanismScaleName}”仍同更高水平的未来持续倾向与“${bp.binaryConversionConstruct}”相伴随。`,
+        includeIntergenerationalRef
+          ? isClinicalPilot
+            ? `在自主控制与协助边界上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调知觉行为控制与低门槛可试性的关键地位；周晓虹关于文化反哺与代际知识传递的研究[[引:ref-zhou2000]]进一步揭示，保留主体知情确认权的启发式分步支持比单向替代包办更利于巩固独立使用信心。${litNetworkReg ? '所引文献题名中的词项共现见' + blockToken(litNetworkReg, 'chart') + '。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，启发式协同支持认同仍同更高水平的持续使用倾向与试行报名意向相伴随。`
+            : `在自主控制与协助边界上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调规则可预期性与低门槛可试性的关键作用，周晓虹关于代际知识传递的研究[[引:ref-zhou2000]]提示保留主体知情权有助于建立稳健参与信心；结合“${stim}”的现实协作场景，当关键标准事前明示且服务边界清晰时，受访者更易形成持续使用意愿。${litNetworkReg ? '所引文献题名中的词项共现见' + blockToken(litNetworkReg, 'chart') + '。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，“${bp.mechanismScaleName}”仍同更高水平的未来持续倾向与“${bp.binaryConversionConstruct}”相伴随。`
+          : `在服务承诺透明与决策信心形成机制上，Ajzen 的计划行为理论（TPB）[[引:ref-ajzen1991]]与 Rogers 的创新扩散理论[[引:ref-rogers2003]]强调规则可预期性与低门槛可试性的关键作用；进一步结合领域经典文献，${
+              topicArchetype === 'cultural_tourism'
+                ? 'Pine 与 Gilmore 的体验经济框架[[引:ref-pine1998]]指出，在地文化脉络的本真呈现与可控沉浸节奏是维系重游与文创消费的核心支点'
+                : topicArchetype === 'tech_adoption'
+                  ? 'Bhattacherjee 的信息系统期望确认持续模型[[引:ref-bhattacherjee2001]]证实，安全边界明示、预期兑现与异常人工兜底直接左右长期持续采纳'
+                  : topicArchetype === 'civic_eco'
+                    ? 'Ostrom 关于多中心公共资源协同治理的制度研究[[引:ref-ostrom1990]]表明，低门槛设施布局与透明监督激励规则共同驱动常态化参与'
+                    : topicArchetype === 'medical_care'
+                      ? 'Donabedian 的医疗照护“结构—过程—结果”质量评价体系[[引:ref-donabedian1988]]表明，分级照护标准前置公示与规范巡视留痕是巩固照护信任的关键基石'
+                      : 'Oliver 的消费期望确认与满意度形成模型[[引:ref-oliver1980]]指出，原料条款透明兑现与质价信任是推动常态复购的核心中介'
+            }。结合“${stim}”所处行业生态的多方协作特征，当关键标准事前明示且服务边界清晰时，受访者更易形成持续使用意愿。${litNetworkReg ? '所引文献题名中的词项共现见' + blockToken(litNetworkReg, 'chart') + '。该图的范围限于参考文献表。' : ''}本文提出待检验命题，即在总体满意度相近的条件下，“${bp.mechanismScaleName}”仍同更高水平的未来持续倾向与“${bp.binaryConversionConstruct}”相伴随。`,
       ]),
     ],
     [
@@ -7486,43 +7696,50 @@ export async function computeRichDemoReport(
     [
       'data.testing',
       deaiClean([
-        `潜变量建模须先通过信效度与同源偏差双重检验。在实际体验者子样本（$n=${experiencedN}$）上检验三个正向陈述体验子量表与十二题综合量表的 Cronbach $\\alpha$ 系数[[引:ref-cronbach]]，在全体合格样本（$n=${validTotal}$）上检验“${bp.mechanismScaleName}”量表信度，并运行主轴因子分析与 Varimax 正交旋转[[引:ref-kaiser]]；${typeof harmanPct === 'number' ? `未旋转首因子方差解释率为 ${harmanPct.toFixed(1)}%，低于 40% 经验参考线（单因子法灵敏度有限，不能单独排除同源方差）[[引:ref-podsakoff]]。` : '同步结合未旋转首因子方差占比核查同源方法偏差[[引:ref-podsakoff]]。'}`,
+        `潜变量建模须先通过信效度与同源偏差双重检验。经四级清洗与随机性核验入库后，课题组在实际体验者子样本（$n=${experiencedN}$）上检验三个正向陈述体验子量表与十二题综合量表的 Cronbach $\\alpha$ 系数[[引:ref-cronbach]]，并在全体合格样本（$n=${validTotal}$）上检验“${bp.mechanismScaleName}”量表信度，核验各维度内部一致性是否稳健落入可接受区间。`,
+        `结构效度与共同方法偏差核查同步展开。基于十二道核心量表题运行主轴因子分析与 Varimax 正交旋转[[引:ref-kaiser]]，以特征值与旋转载荷矩阵检验预设四因子构念的清晰度与收敛区分表现；${typeof harmanPct === 'number' ? `未旋转首因子方差解释率为 ${harmanPct.toFixed(1)}%，低于 40% 经验参考线（单因子法灵敏度有限，不能单独排除同源方差）[[引:ref-podsakoff]]。` : '同步结合未旋转首因子方差占比核查同源方法偏差[[引:ref-podsakoff]]。'}`,
       ]),
     ],
     [
       'sample.profile',
       deaiClean([
-        `样本结构清晰可考。围绕受访者${bp.groupConstruct}（Q1）、对“${stim}”的实际接触与使用状态（Q2）及周岁年龄区间（Q3），结合受访者人口与接触状态复合画像${profileInfoReg ? `（${blockToken(profileInfoReg, 'chart')}）` : ''}与分项统计三线表，核查有效总样本（$n=${validTotal}$）的基线构成（样本占比仅刻画调查受访结构，不直接外推为未加权总体市场份额）。`,
+        `测量工具通过信效度检验后，样本结构特征成为界定研究外推边界的起点。围绕受访者${bp.groupConstruct}（Q1）、对“${stim}”的实际接触与使用状态（Q2）及周岁年龄区间（Q3），结合受访者人口与接触状态复合画像${profileInfoReg ? `（${blockToken(profileInfoReg, 'chart')}）` : ''}与分项统计三线表，系统核查有效总样本（$n=${validTotal}$）的基线构成。`,
+        `其中，实际体验者（$n=${experiencedN}$）与了解未用观望者（${nonUserN} 份）的占比格局直接决定了后续建模与渠道触达的样本基座，需注意各分类占比仅刻画本次有效调查样本构成，不直接外推为未加权总体市场份额。`,
       ]),
     ],
     [
       'sample.descriptive',
       deaiClean([
-        `行为频次与主观文本在此交叉印证。结合行为频次与渠道预算复合画像${behaviorInfoReg ? `（${blockToken(behaviorInfoReg, 'chart')}）` : ''}、实际体验者近 30 天频次（Q4，$n=${experiencedN}$）与通知预算三线表（Q27–Q28）、核心量表五级作答分布、含互斥“以上均无”的 Q26 多选痛点条形图，以及Q32 全部有效建言与 Q1 指定子组的词云${personaCloudSnapReg && openCloudSnapReg ? `（${blockToken(personaCloudSnapReg, 'chart')}、${blockToken(openCloudSnapReg, 'chart')}）` : openCloudSnapReg ? `（${blockToken(openCloudSnapReg, 'chart')}）` : ''}与共现表，多维呈现样本行为态度特征。`,
+        `人口基线之外，日常行为频次、痛点集中度与受访者自发建言构成了刻画体验落差的三条实证线索。结合行为频次与渠道预算复合画像${behaviorInfoReg ? `（${blockToken(behaviorInfoReg, 'chart')}）` : ''}、实际体验者近 30 天频次（Q4，$n=${experiencedN}$）与通知预算三线表（Q27–Q28），可直观识别高频黏性用户与低频流失边缘群体的结构比例。`,
+        `与此同时，核心量表五级作答分布、含互斥“以上均无”的 Q26 多选痛点条形图，以及 Q32 全部有效建言与 Q1 指定子组的词云${personaCloudSnapReg && openCloudSnapReg ? `（${blockToken(personaCloudSnapReg, 'chart')}、${blockToken(openCloudSnapReg, 'chart')}）` : openCloudSnapReg ? `（${blockToken(openCloudSnapReg, 'chart')}）` : ''}与共现表相互呼应，使定量低分项与主观高频诉求在描述阶段即形成初步互证。`,
       ]),
     ],
     [
       'compare.tests',
       deaiClean([
-        `群际比较按变量测量尺度严格匹配参数与非参数检验。先以 Pearson $\\chi^2$ 与 Cramér’s $V$ 检验分类群体与渠道列联关系，再在实际体验者子样本（$n=${experiencedN}$）上以含并列校正的 Holm 多重比较 Kruskal–Wallis 检验比较各组评价分布差异，随后通过 Spearman 秩相关矩阵审视体验指标、“${bp.mechanismScaleName}”与总体满意度及未来 30 天${reuseVerb}倾向的关联强度，为下一章引入多维协变量控制回归埋下实证伏笔。`,
+        `全样本均值与频数汇总易掩盖不同细分人群间的结构性分化，因此按变量测量尺度严格匹配列联检验与非参数秩检验。先以 Pearson $\\chi^2$ 与 Cramér’s $V$ 检验分类群体与使用状态、通知渠道间的列联独立性，再在实际体验者子样本（$n=${experiencedN}$）上以含并列校正的 Holm 多重比较 Kruskal–Wallis 检验评估不同分组的评价分布差异。`,
+        `进一步引入 Spearman 秩相关矩阵，审视三大体验维度、“${bp.mechanismScaleName}”同总体满意度及未来 30 天${reuseVerb}倾向之间的单调共变强度与共线性边界，以此筛选进入多变量协变量控制方程的核心解释变量。`,
       ]),
     ],
     [
       'drivers.model',
       deaiClean([
-        `双变量秩相关尚需在控制总体满意度与人口混杂后复核净效应。为此先在实际体验者子样本（$n=${experiencedN}$）上同时纳入三大合成体验均值、总体满意度（Q29）、“${bp.mechanismScaleName}”三题及群体年龄控制变量，对未来 30 天${reuseVerb}百分制倾向（Q30）建立九自变量 OLS 回归（汇报 Koenker BP 检验与全自变量 HC3 稳健标准误），再在全体合格样本（$n=${validTotal}$）上对“${bp.binaryConversionConstruct}”（Q31，编码 $1/0$）建立二元 Logistic 回归模型；继而构建 12 项四因子验证性测量与局部中介结构方程模型（CFA/SEM，见${blockToken(semFitSnapReg, 'table')}、${blockToken(semPathSnapReg, 'table')}与${blockToken(semDiagramSnapReg, 'chart')}），系统印证总体满意度部分中介与协同认同直接净关联。`,
+        `双变量秩相关仍可能受总体满意度与人口特征混杂影响，须通过多变量回归剥离净关联。为此先在实际体验者子样本（$n=${experiencedN}$）上同时纳入三大合成体验均值、总体满意度（Q29）、“${bp.mechanismScaleName}”三题及群体年龄控制变量，对未来 30 天${reuseVerb}百分制倾向（Q30）建立九自变量 OLS 回归（同步汇报 Koenker BP 异方差检验与全自变量 HC3 稳健标准误），再在全体合格样本（$n=${validTotal}$）上对“${bp.binaryConversionConstruct}”（Q31，编码 $1/0$）估计二元 Logistic 模型。`,
+        `为克服单方程观测误差并检验间接传导机制，继而构建 12 项四因子验证性测量与局部中介结构方程模型（CFA/SEM，见${blockToken(semFitSnapReg, 'table')}、${blockToken(semPathSnapReg, 'table')}与${blockToken(semDiagramSnapReg, 'chart')}），系统核验总体满意度部分中介路径与“${bp.mechanismScaleName}”独立直接净关联的稳健性。`,
       ]),
     ],
     [
       'segments.cluster',
       deaiClean([
-        `全样本平均斜率之外仍潜藏受众分群异质性。在实际体验者子样本（$n=${experiencedN}$）上纳入三大合成体验维度均值与“${bp.mechanismScaleName}”三项指标（共 6 项特征）进行 Z-score 标准化，在 $k\\in\\{2,3,4,5\\}$ 候选集上按平均轮廓系数[[引:ref-rousseeuw]]优选最佳分群并赋予中性经验标签；为严防拿入群变量做方差检验的循环自证，本节专门引入未参与聚类的三项外生变量——预算承受档位（Q28）、首选通知渠道（Q27）与近 30 天频次（Q4）联合原始五点均值雷达轮廓图（${blockToken(clusterRadarSnapReg, 'chart')}）开展独立外部效度核验。`,
+        `回归斜率刻画了全样本平均规律，却难以直接回答应优先帮扶哪一类受众。基于实际体验者子样本（$n=${experiencedN}$），本节提取三大合成体验维度均值与“${bp.mechanismScaleName}”三项指标（共 6 项特征）执行 Z-score 标准化，在 $k\\in\\{2,3,4,5\\}$ 候选集上依据平均轮廓系数[[引:ref-rousseeuw]]优选最佳分群结构并赋予中性经验标签。`,
+        `为严防拿入群变量做方差检验的循环自证，分群定型后专门引入未参与聚类的三项外生变量——预算承受档位（Q28）、首选通知渠道（Q27）与近 30 天频次（Q4），联合原始五点均值雷达轮廓图（${blockToken(clusterRadarSnapReg, 'chart')}）开展独立外部效度核验，从而精准锁定高潜力扶持客群。`,
       ]),
     ],
     [
       'diagnosis.evaluation',
       deaiClean([
-        `分群画像明确了“扶持谁”，资源优先序则需进一步回答“先改哪一项”。在剥离了解未用群体的实际体验者子样本（$n=${experiencedN}$）上运行九项正向表现指标隐性重要性—表现分析（IPA）[[引:ref-martilla]]，联合全体合格样本在 Q18–Q25 四对正反向功能题上的 KANO 需求分类与 Better–Worse 系数[[引:ref-kano]]，并叠加 Q26 非互斥痛点帕累托 80/20 累计诊断图（${blockToken(painParetoSnapReg, 'chart')}）交叉锁定关键少数改进靶点。`,
+        `受众分群厘清了“服务谁”，资源有限约束下仍需回答“优先修补哪一项短板”。在剥离了解未用群体的实际体验者子样本（$n=${experiencedN}$）上，运行九项正向表现指标隐性重要性—表现分析（IPA）[[引:ref-martilla]]，分离高隐性驱动权重却低当前得分的优先整改象限。`,
+        `为避免单一重要度排序受量纲影响，同步交叉叠加全体合格样本在 Q18–Q25 四对正反向功能题上的 KANO 需求分类与 Better–Worse 敏感度系数[[引:ref-kano]]，以及 Q26 非互斥痛点帕累托 80/20 累计诊断图（${blockToken(painParetoSnapReg, 'chart')}），实现从必备底线保障到魅力增益项的分级靶点锚定。`,
       ]),
     ],
     [
@@ -7584,6 +7801,10 @@ export async function computeRichDemoReport(
 
   const flaggedSummary = screen.rules.filter(r => r.flagged > 0).map(r => `${r.label} ${r.flagged} 份`).join('、') || '无';
 
+  let placedLeadIndex = 0;
+  const EXHIBIT_LEAD_RE = /^由(\[\[(?:图|表):[^\]]+\]\](?:[和与]\[\[(?:图|表):[^\]]+\]\])?)可知[，,]\s*/u;
+  const VERB_INITIAL_RE = /^(?:刻画|围绕|依托|聚焦|立足|以多面板|绘出|列出)/u;
+
   const patchedReport: ReportSection[] = content.report.map(sec => {
     const cleanedBlocks = sec.blocks
       ?.filter(blk => !( !isSimulatedMode && blk.kind === 'paragraph' && /^\s*注[:：]/u.test(blk.text) ))
@@ -7595,6 +7816,14 @@ export async function computeRichDemoReport(
         let nextText = humanizeTextWithSkills(blk.text, 'academic_clean')
           .rewritten.replace(/以以/gu, '以')
           .replace(/不与段/gu, '不同时段');
+        const leadMatch = EXHIBIT_LEAD_RE.exec(nextText);
+        if (leadMatch) {
+          const joined = leadMatch[1];
+          const rest = nextText.slice(leadMatch[0].length);
+          nextText = VERB_INITIAL_RE.test(rest)
+            ? `${joined}${rest}`
+            : `${leadFor(joined, placedLeadIndex++)}${rest}`;
+        }
         if (!isSimulatedMode) {
           nextText = nextText
             .split(/\r?\n/u)

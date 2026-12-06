@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import type { EvixOpenChatFileDetail } from "@/lib/agent/chat-attachments";
 import type { ResearchStageId } from "@/lib/agent/research-stages";
 import type { DatasetValue } from "@/lib/canvas/execute";
 import { Tex } from "@/components/math/Tex";
@@ -43,6 +44,23 @@ const SOURCES = [
   { title: "R stats · 样本分位数", url: "https://stat.ethz.ch/R-manual/R-devel/library/stats/html/quantile.html", note: "四分位数采用 Type 7 线性插值；不同软件选项可能给出不同结果。" },
   { title: "psych · Alpha 说明", url: "https://personality-project.org/r/psych/help/alpha.html", note: "区分原始与标准化 α，反向题须有依据，不能用 α 代替效度检验。" },
 ];
+const DATASET_EXT_RE = /\.(csv|tsv|xlsx|sav|txt)$/iu;
+const DATASET_BAD_CHARS_RE = /[<>:"/\\|?*\u0000-\u001f\u3010\u3011\u300c\u300d\u300e\u300f]/gu;
+function splitDatasetStemExt(name: string): { stem: string; ext: string } {
+  const clean = name.trim();
+  const match = DATASET_EXT_RE.exec(clean);
+  if (!match || match.index === 0) return { stem: clean, ext: "" };
+  return { stem: clean.slice(0, match.index), ext: clean.slice(match.index) };
+}
+function safeDatasetRename(current: string, raw: string): string {
+  const clean = raw.replace(DATASET_BAD_CHARS_RE, "").replace(/\s+/gu, " ").trim();
+  if (!clean) return current;
+  const orig = splitDatasetStemExt(current), next = splitDatasetStemExt(clean);
+  const stem = (next.ext ? next.stem : clean).replace(/^\.+|\.+$/gu, "").trim();
+  if (!stem) return current;
+  const ext = next.ext || orig.ext;
+  return `${stem.slice(0, Math.max(1, 140 - ext.length)).trimEnd()}${ext}`;
+}
 function saveText(content: string, name: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement("a"); link.href = url; link.download = name; link.click();
@@ -70,6 +88,8 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
   const [pendingXlsxFile, setPendingXlsxFile] = useState<File | null>(null);
   const [pendingSavFile, setPendingSavFile] = useState<File | null>(null);
   const [dragOverImport, setDragOverImport] = useState(false);
+  const [renamingDataset, setRenamingDataset] = useState(false);
+  const [datasetNameDraft, setDatasetNameDraft] = useState("");
   const [previousSnapshot, setPreviousSnapshot] = useState<{ dataset: Dataset; originalDataset: Dataset | null; mapping: Mapping | null; missingText: string; interpretation: "numeric" | "category" } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const clearCancelRef = useRef<HTMLButtonElement>(null);
@@ -208,6 +228,63 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
       return;
     }
     void readData(file);
+  }
+  const routeFileRef = useRef(routeSelectedFile);
+  useLayoutEffect(() => { routeFileRef.current = routeSelectedFile; });
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    const onOpenChatFile = (event: Event) => {
+      const detail = (event as CustomEvent<EvixOpenChatFileDetail | undefined>).detail;
+      if (!detail || detail.room !== "analysis" || !detail.file) return;
+      setSection("data");
+      routeFileRef.current(detail.file);
+    };
+    window.addEventListener("evix:open-chat-file", onOpenChatFile);
+    if (typeof document !== "undefined") {
+      void import("@/lib/agent/chat-attachments")
+        .then(mod => {
+          const pending = mod.consumePendingChatFileForRoom("analysis");
+          if (pending?.file) {
+            setSection("data");
+            routeFileRef.current(pending.file);
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { window.removeEventListener("evix:open-chat-file", onOpenChatFile); };
+  }, []);
+
+  function commitDatasetRename(raw: string) {
+    setRenamingDataset(false);
+    if (!dataset) return;
+    const nextName = safeDatasetRename(dataset.name, raw);
+    if (nextName === dataset.name) return;
+    setDataset(prev => (prev ? { ...prev, name: nextName } : prev));
+    setOriginalDataset(prev => (prev ? { ...prev, name: nextName } : prev));
+    setNotice(`已将数据表重命名为“${nextName}”。`);
+  }
+
+  function handleDatasetDragStart(event: DragEvent<HTMLElement>) {
+    if (!dataset || !event.dataTransfer) return;
+    const ext = splitDatasetStemExt(dataset.name).ext.toLowerCase();
+    const mime = ext === ".xlsx"
+      ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      : ext === ".sav"
+        ? "application/x-spss-sav"
+        : ext === ".tsv"
+          ? "text/tab-separated-values"
+          : "text/csv";
+    try {
+      event.dataTransfer.effectAllowed = "copy";
+      event.dataTransfer.setData("application/x-evix-asset", JSON.stringify({
+        name: dataset.name,
+        category: "dataset",
+        mime,
+        origin: "数据分析",
+        excerpt: `${dataset.table.rows.length} 行 × ${dataset.table.headers.length} 列`,
+      }));
+      event.dataTransfer.setData("text/plain", dataset.name);
+    } catch { /* DataTransfer restricted */ }
   }
 
   function adopt(next: Dataset,keepOriginal=false,skipUndoCapture=false) {
@@ -421,7 +498,50 @@ export default function SurveyLab({initialDataset=null,designSnapshot=null,desig
 
   return <section className={styles.lab} id="analysis" aria-label="问卷数据分析工作台">
     {dataset && <div className={styles.datasetBar}>
-      <div className={styles.datasetIdentity}><strong>{dataset.name}</strong><span className={styles.badge} data-demo={dataset.kind === "simulated"}>{dataset.silicon ? "硅基样本 · 模拟数据" : dataset.collection ? dataset.collection.classification === "synthetic" ? "回收流程 · 合成验收" : "问卷回收" : dataset.kind === "simulated" ? "教学模拟数据" : "用户导入"}</span><small>{dataset.table.rows.length.toLocaleString("zh-CN")} 行 · {dataset.table.headers.length} 列 · {dataset.encoding}</small>{dataset.collection && <small>第 {dataset.collection.questionnaireRevision} 版回收 · 本页计算</small>}</div>
+      <div className={styles.datasetIdentity}>
+        <div
+          className={styles.datasetFilePill}
+          draggable={!renamingDataset}
+          onDragStart={handleDatasetDragStart}
+          title="点击文件名直接重命名，或将此数据表拖入左侧对话框"
+        >
+          {renamingDataset ? (
+            <input
+              type="text"
+              className={styles.datasetRenameInput}
+              autoFocus
+              value={datasetNameDraft}
+              maxLength={140}
+              aria-label={`重命名数据表 ${dataset.name}（回车保存，退出键取消）`}
+              onFocus={event => {
+                const { stem } = splitDatasetStemExt(event.currentTarget.value);
+                event.currentTarget.setSelectionRange(0, stem.length);
+              }}
+              onChange={event => setDatasetNameDraft(event.target.value)}
+              onBlur={event => commitDatasetRename(event.currentTarget.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  commitDatasetRename(event.currentTarget.value);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenamingDataset(false);
+                }
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              className={styles.datasetNameBtn}
+              onClick={() => { setDatasetNameDraft(dataset.name); setRenamingDataset(true); }}
+              aria-label={`数据表 ${dataset.name}，点击重命名或拖入对话`}
+            >
+              <strong>{dataset.name}</strong>
+              <span className={styles.datasetRenameCue} aria-hidden="true">改名</span>
+            </button>
+          )}
+        </div>
+        <span className={styles.badge} data-demo={dataset.kind === "simulated"}>{dataset.silicon ? "硅基样本 · 模拟数据" : dataset.collection ? dataset.collection.classification === "synthetic" ? "回收流程 · 合成验收" : "问卷回收" : dataset.kind === "simulated" ? "教学模拟数据" : "用户导入"}</span><small>{dataset.table.rows.length.toLocaleString("zh-CN")} 行 · {dataset.table.headers.length} 列 · {dataset.encoding}</small>{dataset.collection && <small>第 {dataset.collection.questionnaireRevision} 版回收 · 本页计算</small>}</div>
       <details className={styles.datasetMenu}><summary>文件与导出</summary><div>
         {originalDataset&&<button type="button" onClick={restoreOriginal}>返回原表 · {originalDataset.table.rows.length} 行</button>}<p title={dataset.hash}>SHA-256 {dataset.hash.slice(0, 12)}…<br/>跳过 {dataset.table.skippedBlankLines} 个空白行</p>
         <button type="button" disabled={!profile||interpretationPending} onClick={() => exportSummary(false)}>下载分析记录</button>

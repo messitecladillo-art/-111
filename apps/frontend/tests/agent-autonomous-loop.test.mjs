@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildAlignedDatasetValue,
+  buildAutonomousRequestPayload,
   fetchAutonomousRuns,
   fetchProjectEpistemicMemory,
   hasReviewedAutonomousCandidate,
   hydrateAutonomousRunToQuality,
+  isAutonomousRunScopedToDataset,
   prepareSandboxSvgForArtifact,
   queryProjectCountyGazetteer,
   readAutonomousRunStream,
+  reconcileAutonomousRunCommit,
   resumeAutonomousResearch,
   runProjectPlotSandbox,
   runProjectStatSandbox,
@@ -25,8 +28,10 @@ import { artifactImageMime } from '../lib/agent/artifact-library.ts';
 import {
   detectReportEvidenceGaps,
   generateFullReportWithAgent,
+  validateFullReportBase,
 } from '../lib/agent/full-report-pipeline.ts';
-import { newQuestion, newQuestionnaire } from '../lib/questionnaire.ts';
+import { newQuestion, newQuestionnaire, questionnaireIssues } from '../lib/questionnaire.ts';
+import { buildLocalQuestionnaireFromReply, executeChatAutonomousAudit } from '../lib/agent/shell-chat-executors.ts';
 import { hashValue } from '../lib/canonical-json.ts';
 import { confirmFinding, findingNeedsReview, parseResearchQuality, digestText, snapshotRecipe, verifyResearchQuality } from '../lib/research-quality.ts';
 import { buildDeterministicStorylineBrief, formatStorylineForSection } from '../lib/agent/storyline-brief.ts';
@@ -1624,5 +1629,312 @@ test('generateInterviewCorpus, parseFigureRequest, and auditStatisticalMethodGua
   assert.ok(findings.length >= 2);
   for (const f of findings) {
     assert.doesNotMatch(f.message, /[【】「」『』]/u);
+  }
+});
+
+test('Phase 1C: buildAutonomousRequestPayload forwards serviceId/serviceRevision and dynamic geography without hardcoded 县域', () => {
+  const customDesign = { ...newQuestionnaire(), geography: '杭州市西湖区' };
+  const payloadWithDesign = buildAutonomousRequestPayload({
+    goal: '文旅夜游消费意愿调研',
+    design: customDesign,
+    datasetMode: 'inline_dataset',
+    serviceId: '11111111-1111-4111-8111-111111111111',
+    serviceRevision: 3,
+  });
+  assert.equal(payloadWithDesign.geography, '杭州市西湖区');
+  assert.equal(payloadWithDesign.serviceId, '11111111-1111-4111-8111-111111111111');
+  assert.equal(payloadWithDesign.serviceRevision, 3);
+
+  const payloadDefault = buildAutonomousRequestPayload({
+    goal: '高校消费习惯调研',
+    datasetMode: 'inline_dataset',
+    serviceRevision: 2,
+  });
+  assert.equal(payloadDefault.geography, '目标调研区域');
+  assert.equal('serviceId' in payloadDefault, false);
+  assert.equal('serviceRevision' in payloadDefault, false);
+});
+
+test('Phase 1C: serializeDatasetForAutonomousSandbox maps Chinese choice labels to codes and infers number vs likert accurately', () => {
+  const design = {
+    ...newQuestionnaire(),
+    title: '茶饮消费问卷',
+    questions: [
+      {
+        ...newQuestion('q1', 'channel'),
+        text: '购买渠道',
+        type: 'single',
+        purpose: 'background',
+        construct: '消费渠道',
+        choices: [{ code: 'app', label: '小程序下单' }, { code: 'store', label: '门店点单' }],
+      },
+      {
+        ...newQuestion('q2', 'flavors'),
+        text: '偏好口味',
+        type: 'multi',
+        purpose: 'research',
+        construct: '口味偏好',
+        choices: [{ code: 'tea', label: '轻乳茶' }, { code: 'fruit', label: '鲜果茶' }, { code: 'milk', label: '厚乳拿铁' }],
+      },
+    ],
+  };
+  const dataset = {
+    name: '茶饮实证样本',
+    sourceHash: 'f'.repeat(64),
+    kind: 'user_provided',
+    missingCodes: [],
+    lineage: [],
+    table: {
+      headers: ['channel', 'flavors', 'age_years', 'sat_5', 'nps_7', 'monthly_spend'],
+      skippedBlankLines: 0,
+      delimiter: ',',
+      rows: [
+        ['小程序下单', '轻乳茶, 鲜果茶', '22', '4', '6', '128.5'],
+        ['门店点单', '厚乳拿铁', '35', '5', '7', '240.0'],
+        ['app', '轻乳茶；厚乳拿铁', '48', '3', '2', '86.4'],
+      ],
+    },
+  };
+
+  const payload = serializeDatasetForAutonomousSandbox(design, dataset);
+  assert.ok(payload);
+  // Single and multi Chinese labels mapped back to canonical codes
+  assert.equal(payload.rows[0].answers.q1, 'app');
+  assert.equal(payload.rows[1].answers.q1, 'store');
+  assert.equal(payload.rows[2].answers.q1, 'app');
+  assert.deepEqual(payload.rows[0].answers.q2, ['tea', 'fruit']);
+  assert.deepEqual(payload.rows[1].answers.q2, ['milk']);
+  assert.deepEqual(payload.rows[2].answers.q2, ['tea', 'milk']);
+  // Preserves questionnaire purpose/construct metadata
+  assert.equal(payload.questions[0].purpose, 'background');
+  assert.equal(payload.questions[0].construct, '消费渠道');
+
+  // Unmatched numeric columns infer number vs likert based on range
+  const byVar = Object.fromEntries(payload.questions.map(q => [q.variable, q]));
+  assert.equal(byVar.age_years.type, 'number');
+  assert.equal(byVar.sat_5.type, 'likert');
+  assert.equal(byVar.sat_5.max, 5);
+  assert.equal(byVar.nps_7.type, 'likert');
+  assert.equal(byVar.nps_7.max, 7);
+  assert.equal(byVar.monthly_spend.type, 'number');
+});
+
+test('Phase 1C: buildAlignedDatasetValue preserves scoped wide-table and reconcileAutonomousRunCommit aligns hashes cleanly', async () => {
+  const realWideTable = {
+    name: '用户实地回收宽表',
+    sourceHash: '9'.repeat(64), // SHA-256 of uploaded CSV, intentionally distinct from sandbox fingerprint
+    kind: 'user_provided',
+    missingCodes: [],
+    lineage: ['原始 CSV 导入 120 份有效答卷'],
+    table: {
+      headers: ['Q1', 'Q2', 'Q3', 'Q4'],
+      rows: [
+        ['1', '4', '5', '3'],
+        ['2', '3', '4', '4'],
+      ],
+      skippedBlankLines: 0,
+      delimiter: ',',
+    },
+  };
+
+  // 1. Scoped inline_dataset run on realWideTable: preserve wide-table AND rebind all ResultSnapshots to CSV sourceHash.
+  const scopedRun = makeSampleRun({
+    datasetSummary: {
+      title: '用户实地回收宽表',
+      datasetRef: 'inline-dataset:dddddddddddd',
+      datasetMode: 'inline_dataset',
+      classification: 'user_provided',
+      rawRowCount: 2,
+      cleanedRowCount: 2,
+      variables: 4,
+      sha256: 'd'.repeat(64),
+    },
+    registeredResults: [
+      {
+        ...makeSampleRun().registeredResults[0],
+        classification: 'user_provided',
+        sourceName: '用户实地回收宽表',
+        sourceHash: 'd'.repeat(64),
+        n: 2,
+        total: 2,
+      },
+    ],
+  });
+
+  assert.equal(isAutonomousRunScopedToDataset(scopedRun, realWideTable), true);
+  const preserved = buildAlignedDatasetValue(scopedRun, realWideTable);
+  assert.equal(preserved, realWideTable);
+  assert.deepEqual(preserved.table.headers, ['Q1', 'Q2', 'Q3', 'Q4']);
+  assert.equal(preserved.table.rows.length, 2);
+
+  const committed = await reconcileAutonomousRunCommit(scopedRun, realWideTable);
+  assert.equal(committed.dataset, realWideTable);
+  assert.equal(committed.quality.results.length, 1);
+  assert.ok(committed.quality.results.every(r => r.sourceHash === committed.dataset.sourceHash));
+  assert.ok(committed.quality.results.every(r => r.sourceName === realWideTable.name));
+  await verifyResearchQuality(committed.quality);
+  await validateFullReportBase(
+    {
+      design: buildGapTestDesign(),
+      dataset: committed.dataset,
+      report: { ...createEditorContent(), version: 2, quality: committed.quality },
+    },
+    'empirical',
+    { projectId: 'proj-real-csv', runId: 'run-csv-1', inputRevision: 'rev-1' },
+  );
+
+  // 2. Out-of-scope / mismatched benchmark run must NOT attach simulated results to an unrelated real CSV;
+  // it keeps the sandbox dataset consistently so result.sourceHash === dataset.sourceHash ALWAYS holds.
+  const benchmarkRun = makeSampleRun();
+  assert.equal(isAutonomousRunScopedToDataset(benchmarkRun, realWideTable), false);
+  const committedBenchmark = await reconcileAutonomousRunCommit(benchmarkRun, realWideTable, committed.quality);
+  assert.notEqual(committedBenchmark.dataset, realWideTable);
+  assert.equal(committedBenchmark.dataset.sourceHash, benchmarkRun.datasetSummary.sha256);
+  assert.equal(committedBenchmark.dataset.kind, 'simulated');
+  assert.ok(committedBenchmark.quality.results.length >= 1);
+  assert.ok(committedBenchmark.quality.results.every(r => r.sourceHash === committedBenchmark.dataset.sourceHash));
+  await verifyResearchQuality(committedBenchmark.quality);
+
+  // 3. Replacing an old 5-column summary or null still builds the aligned summary fallback.
+  const oldSummary = {
+    ...realWideTable,
+    table: {
+      headers: ['快照标识', '分析方法', '有效样本', '关键发现摘要', '诊断状态'],
+      rows: [['old_snap', 'ols', '100', '旧摘要', '']],
+      skippedBlankLines: 0,
+      delimiter: ',',
+    },
+  };
+  const replaced = buildAlignedDatasetValue(benchmarkRun, oldSummary);
+  assert.notEqual(replaced, oldSummary);
+  assert.equal(replaced.sourceHash, benchmarkRun.datasetSummary.sha256);
+});
+
+test('Codex P1: serializeDatasetForAutonomousSandbox never leaks 50 distinct free-text cells or unmatched raw labels into choices', () => {
+  const freeText50 = Array.from({ length: 50 }, (_, i) => `受访者独特反馈_${String(i + 1).padStart(2, '0')}：手机1390013${String(i).padStart(4, '0')}`);
+  const shortTokens50 = Array.from({ length: 50 }, (_, i) => `ID${String(i + 1).padStart(3, '0')}`);
+  const rawNames = ['张三', '李四', '王五'];
+  const longTwo = [
+    '我认为社区服务应当延长晚间窗口开放时间。',
+    '希望能增加周末预约名额，减少现场排队等待。',
+  ];
+
+  const dataset = {
+    name: '无匹配问卷导入表.csv',
+    sourceHash: 'a'.repeat(64),
+    kind: 'user_provided',
+    missingCodes: [],
+    lineage: [],
+    table: {
+      headers: ['open_feedback', 'respondent_code', 'long_sentence', 'raw_name_cat', 'sat_score'],
+      skippedBlankLines: 0,
+      delimiter: ',',
+      rows: Array.from({ length: 50 }, (_, i) => [
+        freeText50[i],
+        shortTokens50[i],
+        longTwo[i % 2],
+        rawNames[i % rawNames.length],
+        String((i % 5) + 1),
+      ]),
+    },
+  };
+
+  const payload = serializeDatasetForAutonomousSandbox(null, dataset);
+  assert.ok(payload);
+  const byVar = Object.fromEntries(payload.questions.map(q => [q.variable, q]));
+
+  // 50 distinct free-text cells AND 50 distinct short tokens MUST be classified as open text & withheld
+  assert.equal(byVar.open_feedback.type, 'text');
+  assert.deepEqual(byVar.open_feedback.choices, []);
+  assert.equal(byVar.respondent_code.type, 'text');
+  assert.deepEqual(byVar.respondent_code.choices, []);
+  // Low-cardinality column with sentence punctuation / > 16 chars MUST also be classified as open text
+  assert.equal(byVar.long_sentence.type, 'text');
+  assert.deepEqual(byVar.long_sentence.choices, []);
+  // Low-cardinality short unmatched column uses opaque codes/labels and marks choiceSource='inferred'
+  assert.equal(byVar.raw_name_cat.type, 'single');
+  assert.equal(byVar.raw_name_cat.choiceSource, 'inferred');
+  assert.deepEqual(byVar.raw_name_cat.choices, [
+    { code: 'cat_1', label: '类别1' },
+    { code: 'cat_2', label: '类别2' },
+    { code: 'cat_3', label: '类别3' },
+  ]);
+  assert.equal(payload.rows[0].answers.col_4, 'cat_1');
+  assert.equal(payload.rows[1].answers.col_4, 'cat_2');
+  assert.equal(payload.rows[0].visibility.col_1, false);
+  assert.equal(payload.rows[0].visibility.col_2, false);
+  assert.equal(payload.rows[0].visibility.col_3, false);
+  // Numeric Likert column stays inferred cleanly
+  assert.equal(byVar.sat_score.type, 'likert');
+
+  const serialized = JSON.stringify(payload);
+  for (const sensitive of [...freeText50, ...shortTokens50, ...rawNames, ...longTwo]) {
+    assert.equal(serialized.includes(sensitive), false, `Sensitive respondent cell leaked: ${sensitive}`);
+  }
+});
+
+test('Phase 1C: buildLocalQuestionnaireFromReply wires post-screening condition with zero route blockers', () => {
+  const fallbackQ = buildLocalQuestionnaireFromReply('社区咖啡馆复购意愿研究', '');
+  const screenQ = fallbackQ.questions[0];
+  assert.equal(screenQ.purpose, 'screening');
+  for (const postQ of fallbackQ.questions.slice(1)) {
+    assert.deepEqual(postQ.condition, { questionId: screenQ.id, codes: ['1', '2'] });
+  }
+  assert.equal(questionnaireIssues(fallbackQ).filter(i => i.level === 'blocker').length, 0);
+
+  const aiReply = JSON.stringify({
+    title: '高校运动场馆使用体验调查',
+    objective: '评估场馆预约效率与满意度',
+    population: '在校本科生与研究生',
+    introduction: '匿名学术调查，预计用时3分钟。',
+    questions: [
+      { text: '近三个月您是否使用过校内运动场馆？', type: 'single', purpose: 'screening', construct: '准入甄别', choices: ['经常使用', '偶尔使用', '从未使用'] },
+      { text: '您的年级是？', type: 'single', purpose: 'background', construct: '背景信息', choices: ['大一至大二', '大三至大四', '研究生'] },
+      { text: '预约系统响应速度令人满意。', type: 'likert', purpose: 'research', construct: '预约便利度' },
+    ],
+  });
+  const parsedQ = buildLocalQuestionnaireFromReply('高校运动场馆使用体验调查', aiReply);
+  assert.equal(parsedQ.questions[0].condition, null);
+  assert.deepEqual(parsedQ.questions[1].condition, { questionId: parsedQ.questions[0].id, codes: ['1', '2'] });
+  assert.deepEqual(parsedQ.questions[2].condition, { questionId: parsedQ.questions[0].id, codes: ['1', '2'] });
+  assert.equal(questionnaireIssues(parsedQ).filter(i => i.level === 'blocker').length, 0);
+});
+
+test('Phase 1C: executeChatAutonomousAudit forwards serviceId/serviceRevision/geography and invokes commitAutonomousRun', async () => {
+  const sampleRun = makeSampleRun({ projectId: 'proj-chat-1' });
+  const originalFetch = globalThis.fetch;
+  let capturedPayload = null;
+  const committedRuns = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/autonomous-runs') && init?.method === 'POST') {
+      capturedPayload = JSON.parse(String(init.body));
+      return new Response(JSON.stringify(sampleRun), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ runs: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const design = { ...newQuestionnaire(), title: '校园食堂满意度调查', geography: '上海市徐汇区' };
+    const outcome = await executeChatAutonomousAudit({
+      projectId: 'proj-chat-1',
+      csrfToken: 'csrf-test-token',
+      signal: new AbortController().signal,
+      design,
+      dataset: null,
+      forceFresh: true,
+      serviceId: '22222222-2222-4222-8222-222222222222',
+      serviceRevision: 4,
+      commitAutonomousRun: async (run) => {
+        committedRuns.push(run.runId);
+        return true;
+      },
+    });
+    assert.ok(capturedPayload);
+    assert.equal(capturedPayload.geography, '上海市徐汇区');
+    assert.equal(capturedPayload.serviceId, '22222222-2222-4222-8222-222222222222');
+    assert.equal(capturedPayload.serviceRevision, 4);
+    assert.deepEqual(committedRuns, [sampleRun.runId]);
+    assert.equal(outcome.execStatus, 'done');
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

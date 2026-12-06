@@ -3016,11 +3016,77 @@ export function applyPolymorphicTopologyToReport(
     ? (report.illustrations ?? []).filter(item => !/summary[-_]?card|章节小结卡|核心要点卡/iu.test(`${item.id} ${item.note}`))
     : report.illustrations;
 
+  // Preserve attached non-paragraph evidence blocks (tables/charts/formulas) and appendices when upgrading to polymorphic topology.
+  const normalizeNodeKey = (sec: ReportSection): string => {
+    const idNorm = sec.id.replace(/^(?:bp-|s-)/u, '').replace(/-/gu, '.').trim();
+    return idNorm;
+  };
+  const isAppendixSection = (sec: ReportSection): boolean =>
+    /^(?:s-)?appendix-/u.test(sec.id) || /^附录/u.test(sec.title.trim());
+
+  const evidenceBlocksByNode = new Map<string, NonNullable<ReportSection['blocks']>>();
+  const evidenceBlocksByChapter = new Map<string, NonNullable<ReportSection['blocks']>>();
+  const preservedAppendices: ReportSection[] = [];
+  const seenAppendixIds = new Set<string>();
+  const existingRefBody =
+    report.report.find(s => normalizeNodeKey(s) === 'references' || /^(?:[一二三四五六七八九十]+[、.\s]*)?参考文献$/u.test(s.title.trim()))?.body ?? '';
+
+  for (const existing of report.report) {
+    if (isAppendixSection(existing)) {
+      if (!seenAppendixIds.has(existing.id)) {
+        seenAppendixIds.add(existing.id);
+        preservedAppendices.push(existing);
+      }
+      continue;
+    }
+    const evidenceBlocks = (existing.blocks ?? []).filter(b => b.kind !== 'paragraph');
+    if (!evidenceBlocks.length) continue;
+    const nodeKey = normalizeNodeKey(existing);
+    if (nodeKey) {
+      const prev = evidenceBlocksByNode.get(nodeKey) ?? [];
+      evidenceBlocksByNode.set(nodeKey, [...prev, ...evidenceBlocks]);
+      const chKey = nodeKey.split('.')[0];
+      if (chKey) {
+        const chPrev = evidenceBlocksByChapter.get(chKey) ?? [];
+        evidenceBlocksByChapter.set(chKey, [...chPrev, ...evidenceBlocks]);
+      }
+    }
+  }
+
+  const assignedBlockIds = new Set<string>();
+  const mergedSections: ReportSection[] = topology.sections.map(topoSec => {
+    const nodeKey = normalizeNodeKey(topoSec);
+    if (nodeKey === 'references') {
+      return existingRefBody ? { ...topoSec, body: existingRefBody } : topoSec;
+    }
+    const directBlocks = (evidenceBlocksByNode.get(nodeKey) ?? []).filter(b => !assignedBlockIds.has(b.id));
+    for (const b of directBlocks) assignedBlockIds.add(b.id);
+    return directBlocks.length > 0 ? { ...topoSec, blocks: directBlocks } : topoSec;
+  });
+
+  // Migrate any remaining evidence blocks from merged nodes into the first subsection sharing their chapter prefix.
+  for (const [chKey, chBlocks] of evidenceBlocksByChapter.entries()) {
+    const leftover = chBlocks.filter(b => !assignedBlockIds.has(b.id));
+    if (!leftover.length) continue;
+    const targetIdx = mergedSections.findIndex(s => {
+      const k = normalizeNodeKey(s);
+      return k.startsWith(`${chKey}.`);
+    });
+    if (targetIdx >= 0) {
+      const prev = mergedSections[targetIdx];
+      mergedSections[targetIdx] = {
+        ...prev,
+        blocks: [...(prev.blocks ?? []), ...leftover].slice(0, 60),
+      };
+      for (const b of leftover) assignedBlockIds.add(b.id);
+    }
+  }
+
   const next: EditorContent = {
     ...report,
     version: 3,
     accent: plan.accent,
-    report: report.report.length > 6 ? report.report : topology.sections,
+    report: [...mergedSections, ...preservedAppendices],
   };
   if (filteredIllustrations && filteredIllustrations.length > 0) {
     next.illustrations = filteredIllustrations;

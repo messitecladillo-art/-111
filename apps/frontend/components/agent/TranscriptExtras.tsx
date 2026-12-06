@@ -124,8 +124,8 @@ const TOOL_STATE_LABEL: Record<ToolExecution['status'], string> = {
 
 const TOOL_CATEGORY_LABEL: Record<string, string> = {
   open: '工作台导航',
-  lookup: '知识镜检索',
-  search_mirror: '知识镜检索',
+  lookup: '方法知识库检索',
+  search_mirror: '方法知识库检索',
   trace: '证据溯源',
   trace_exhibit: '证据溯源',
   load_benchmark: '样板装入',
@@ -145,7 +145,7 @@ const TOOL_ROOM_LABEL: Record<string, string> = {
   data: '数据质控',
   analysis: '统计建模',
   report: '报告工作台',
-  mirror: '知识镜',
+  mirror: '方法知识库',
   editor: '文稿编辑器',
 };
 
@@ -299,7 +299,7 @@ function downloadInlineSvg(dataUri: string, label: string): void {
 
 export function TurnCard({ card, message, onAction, onAnswer, writingModelStatus }: { card: AgentCard; message: Extract<Message, { role: 'agent' }> } & TranscriptHandlers) {
   if (card.kind === 'entry') return <div className={`${styles.card} ${styles.entry}`}>
-    <div className={styles.cardHead}><span className={styles.cardKindPill}>知识镜</span><span className={styles.cardTitle}>知识镜 · {card.reviewed ? '已审核词条' : '待审核词条'}</span></div>
+    <div className={styles.cardHead}><span className={styles.cardKindPill}>方法知识库</span><span className={styles.cardTitle}>方法知识库 · {card.reviewed ? '已审核词条' : '待审核词条'}</span></div>
     <div className={styles.entryName}><strong><CleanText text={card.name} /></strong>{card.english && <span>{card.english}</span>}</div>
     <p><CleanText text={card.definition} /></p>
     {card.formula && <div className={styles.entryFormula}><Formula tex={card.formula} compact copyable={false} /></div>}

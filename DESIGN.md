@@ -86,3 +86,38 @@ designSystem:
       directManipulationDragRerenders: 0
       targetFrameBudgetMs: 16.7
 ```
+
+## 5. 证见括印动态几何与纸墨编排体系（Caliper-Seal Kinetic & Archival UI System）
+
+在典藏金墨与苹果级状态动效的基础上，证见 EVI-X 以**证见括印（`⬡ → 〔 · 〕`）**作为品牌标志性动态几何语言与纸墨编排语法，使每一次信息展开都具有精密实证仪器的刻度感与克制美。
+
+### 5.1 三项生成法则
+
+1. **以证定宽（Evidence-Measured Aperture）**：静止闭合态下，左右两条对称三段折线于上下顶点精密咬合为正六边形印章（`⬡`）；进入激活或展开态时，依据文本、统计量或阶段标签的实测字符宽度（兼顾汉字全角与数字/拉丁半角宽度）水平旋开为精准卡尺括号（`〔 · 〕`）。开合进度 `u ∈ [0, 1]` 在尾段施加阻尼弹簧回弹：`sin(2π * 1.4 * tail) * exp(-3.5 * tail) * (1 - tail)^2`，使括印如游标卡尺落位般干脆收敛，绝不反复抖动。
+2. **以序定位（Relational Topology）**：全部括印节点严格按四种空间拓扑组织视觉关系，避免无序漂浮：
+   - **中轴流（`spine`）**：沿水平或垂直基准轴串联研究流程、阶段进程与章节目录；
+   - **细线网格（`grid`）**：以 `1px` 宣纸发丝墨线与 `9px × 9px` 建筑微点阵底衬（`--evix-mat-dot`）承载数据卡片、指标矩阵与合规预检工作区；
+   - **放射环轨（`orbit`）**：以中心六边形证印为圆心、等角环轨排布多维研究阶段、顾问席位与体检共识态势；
+   - **流动曲带（`ribbon`）**：沿柔和波形基线排布实时推理、文献归纳与撰稿进度节点。
+3. **以距定时（Distance-Ranked Wave Propagation）**：节点展开不采用杂乱随机延迟，而是依据序位索引或二维对角距离 `(row + col)`，以 `--evix-caliper-step: 28ms` 形成由锚点向外推进的阶梯波次；在 `@media (prefers-reduced-motion: reduce)` 下立即折叠为 `0.01ms`，并直接渲染静态完全展开态（`u = 1`）。
+
+### 5.2 三角色字体分工
+
+- **编辑衬线体（`--font-editorial-serif`）**：`"Noto Serif SC", "Songti SC", "STSong", Georgia, serif`，用于页面主标题、章节大题与核心实证论断，确立纸墨出版物般的权威层级。
+- **清晰无衬线体（`--wb-sans` / 系统无衬线）**：用于导航入口、按钮操作、表单说明、状态标签与交互控件，保证高信息密度工作台中的瞬间可读性。
+- **等宽对齐数字（`tabular-nums`）**：在等宽字族与 `font-variant-numeric: tabular-nums` 协同下，专用于章节序号（`01 / 06`）、有效样本量（`n = 628`）、显著性水平（`p < 0.001`）以及文件大小与计时读数，杜绝数值变化引起的横向跳动。
+
+### 5.3 括印与纸墨扩展令牌
+
+```yaml
+caliperSealSystem:
+  editorialSerif: '"Noto Serif SC", "Songti SC", "STSong", Georgia, serif'
+  caliperGap: "6px"
+  caliperStep: "28ms"
+  caliperReducedMotionStep: "0.01ms"
+  archivalMatGrid: "9px 9px"
+  hairlineWidth: "1px"
+  springTailFormula: "sin(2π * 1.4 * tail) * exp(-3.5 * tail) * (1 - tail)^2"
+  topologies: ["spine", "grid", "orbit", "ribbon"]
+  forcedColorsPolicy: "system-colors-only-zero-hex"
+```

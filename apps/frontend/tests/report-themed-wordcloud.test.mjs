@@ -96,3 +96,55 @@ test('captions distinguish documents from terms and SEM participants from struct
  assert.match(readingParagraph(structural),/8 条结构路径，分析样本为 504/);
  assert.doesNotMatch(readingParagraph(structural),/504 阶/);
 });
+
+test('Phase 4A: high-density 150-term wordcloud removes solid tint silhouette crutch and enables 0°/90° mixed packing', async () => {
+  const { wordcloudSVG } = await import('../lib/diagram-figures.ts');
+  const denseWords = Array.from({ length: 150 }, (_, i) => ({
+    word: i % 3 === 0 ? `词${i}` : i % 3 === 1 ? `痛点${i}` : `服务体验${i}`,
+    weight: 300 - i * 1.5,
+  }));
+  const snap = await buildWordCloudResultSnapshot({
+    id: 'dense-150',
+    title: '长者助餐服务开放题词云',
+    topic: '长者助餐服务',
+    words: denseWords,
+    classification: 'simulated',
+  });
+  assert.equal(snap.rows.length, 150, 'word capacity bumped to 150 terms');
+  const svg = assertTrueVector(wordcloudSVG(snap, figureInk(draft)));
+  assert.doesNotMatch(svg, /fill-rule="evenodd"/u, 'removes cheap solid background silhouette polygon');
+  const textMatches = [...svg.matchAll(/<text\b[^>]*>([^<]+)<\/text>/g)];
+  assert.ok(textMatches.length >= 90, `dense mixed packing should place >= 90 words out of 150, got ${textMatches.length}`);
+  assert.match(svg, /rotate\(-90\)/u, 'enables 90° vertical packing for short non-headline terms');
+  // Top 3 headline words remain horizontal (no rotate(-90))
+  const firstThreeTags = textMatches.slice(0, 3).map(m => m[0]);
+  assert.ok(firstThreeTags.every(tag => !tag.includes('rotate(-90)')), 'headline terms remain horizontal');
+});
+
+test('Phase 4A: dynamic three-column roadmap derives methodology nodes from actual registered methods instead of fabricating K-means/Logit/30天对照试行', async () => {
+  const { buildDiagramResultSnapshot, buildTopicFrameworkSpec, frameworkDiagramSVG } = await import('../lib/diagram-figures.ts');
+  const spec = buildTopicFrameworkSpec({
+    topic: '高校图书馆自习座位预约公平性与空间利用效率调查',
+    researchSubject: '高校图书馆自习座位预约公平性与空间利用效率',
+    dimensions: ['预约流程便捷度', '座位释放及时性', '规则公示透明度', '静音环境满意度'],
+    registeredMethods: ['单因素方差分析', '结构方程模型 SEM', '倾向得分匹配 PSM', '文本主题聚类'],
+    policyTags: ['分时段动态释放机制', '信用积分分级管理', '考研专区弹性扩容'],
+  });
+  const snap = await buildDiagramResultSnapshot({
+    id: 'fw-custom-lib',
+    title: '高校图书馆自习座位预约公平性研究技术路线图',
+    spec,
+    classification: 'simulated',
+  });
+  const svg = assertTrueVector(frameworkDiagramSVG(snap, figureInk(draft)));
+  assert.ok(svg.includes('单因素方差分析'), 'includes registered method 1');
+  assert.ok(svg.includes('结构方程模型 SEM'), 'includes registered method 2');
+  assert.ok(svg.includes('倾向得分匹配 PSM'), 'includes registered method 3');
+  assert.doesNotMatch(svg, /六维 K-means 聚类|二元 Logit|30天对照试行/u, 'never fabricates unregistered K-means/Logit/30-day pilot copy on custom topics');
+
+  const overrideSvg = assertTrueVector(frameworkDiagramSVG(snap, figureInk(draft), undefined, {
+    registeredMethods: ['生存分析 Kaplan-Meier', '随机效应 Meta 合成'],
+  }));
+  assert.ok(overrideSvg.includes('生存分析') || overrideSvg.includes('Kaplan-Meier'));
+  assert.doesNotMatch(overrideSvg, /六维 K-means 聚类|二元 Logit|30天对照试行/u);
+});

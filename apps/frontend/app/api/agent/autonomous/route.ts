@@ -26,6 +26,11 @@ function buildPythonLaunchConfig() {
   const authoredDir = path.join(repoRoot, ['.local', 'authored'].join('/'));
   const pythonBin = resolveBackendPython(backendRoot);
 
+  const liveOptIn =
+    process.env.EVIX_AUTONOMOUS_LIVE === '1'
+    || process.env.EVIX_AUTONOMOUS_LIVE === 'true'
+    || process.env.EVIX_PROVIDER_MODE === 'live';
+
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PYTHONPATH: 'src',
@@ -34,8 +39,12 @@ function buildPythonLaunchConfig() {
     EVIXLOCAL_AUTHORED_DIR: process.env.EVIXLOCAL_AUTHORED_DIR || authoredDir,
     EVIXLOCAL_AUTHORED_SLEEP: '0',
   };
-  delete env.OPENAI_API_KEY;
-  delete env.DEEPSEEK_API_KEY;
+  if (!liveOptIn) {
+    delete env.OPENAI_API_KEY;
+    delete env.DEEPSEEK_API_KEY;
+    delete env.GEMINI_API_KEY;
+    delete env.ANTHROPIC_API_KEY;
+  }
 
   return { backendRoot, pythonBin, env };
 }

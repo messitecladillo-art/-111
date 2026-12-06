@@ -22,7 +22,7 @@ REQUEST_FIELDS = ("schemaVersion", "idempotencyKey", "section", "project", "fact
 OPTIONAL_FIELDS = ("outline",)
 MAX_OUTLINE = 60  # lib/agent/draft.ts MAX_OUTLINE: the full blueprint has 53 sections
 SECTION_FIELDS = ("node", "title", "purpose", "moves", "needs", "length")
-MAX_FACTS = 80
+MAX_FACTS = 140
 MAX_FINDINGS = 20
 MAX_PARAGRAPHS = 8
 PARAGRAPH_CHARS = 700
@@ -32,6 +32,16 @@ FACT_ID = re.compile(r"^F[1-9][0-9]{0,2}$")
 PLACEHOLDER = re.compile(r"\{(F[1-9][0-9]{0,2})\}")
 # Any digit, full-width ones included: outside a placeholder it would be a number the model made up.
 DIGIT = re.compile(r"[0-9０-９]")
+# Strictly non-empirical structural labels (item codes, Likert scale granularity, ordinal section/cluster labels,
+# and standard confidence-level notation) that may legitimately carry digits without fabricating empirical statistics.
+# Uses \x07 (BEL, guaranteed absent by CONTROL and non-whitespace in both Python and JS) as placeholder sentinel
+# so placeholder smuggling like 第{F1}1类 or 5{F1}级量表 fails identically across backend and frontend.
+_STRUCTURAL_DIGIT_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9０-９_.\x07])[Qq](?:0?[1-9]|[1-9]\d)(?![A-Za-z0-9０-９_.%％\x07])"
+    r"|(?<![0-9０-９.\x07])[357]\s*(?:级|点)(?:李克特)?量表"
+    r"|第\s*[1-9]\s*(?:章|节|类|组|步|维度|阶段)"
+    r"|(?<![0-9０-９.\x07])9[059]\s*[%％]\s*(?:置信区间|[Cc][Ii](?![A-Za-z0-9]))"
+)
 FENCE = re.compile(r"^\s*```(?:json)?\s*\n(.*)\n\s*```\s*$", re.S)
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PROTECTED_SPAN_RE = re.compile(
@@ -224,7 +234,8 @@ def parse_draft(raw, fact_ids):
                 object_fields(row, ("text",))
                 paragraph = _clean(row["text"], PARAGRAPH_CHARS, 1)
                 cited = PLACEHOLDER.findall(paragraph)
-                if not paragraph or DIGIT.search(PLACEHOLDER.sub("", paragraph)) or any(fact not in fact_ids for fact in cited):
+                scrubbed = _STRUCTURAL_DIGIT_TOKEN.sub("", PLACEHOLDER.sub("\x07", paragraph))
+                if not paragraph or DIGIT.search(scrubbed) or any(fact not in fact_ids for fact in cited):
                     raise ApiError()
                 paragraph = _sanitize_draft_paragraph(paragraph)
                 if not paragraph or len(paragraph) > PARAGRAPH_CHARS:

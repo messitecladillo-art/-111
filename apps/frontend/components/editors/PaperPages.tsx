@@ -13,7 +13,7 @@ import { figureFor, type ReportFigure } from '@/lib/report-figure';
 import { DEFAULT_REPORT_OPTIONS, reportHeadingLevel, reportPart } from '@/lib/report-format';
 import { blockLabel, INLINE_XREF_RE, numberedCaption, referenceSegments, reportLabels, type BlockLabel } from '@/lib/report-numbering';
 import { isExhibitNote, sectionNotes } from '@/lib/report-tables';
-import { currentSectionIllustration, coverHasEmbeddedTitle, pageArtDataUrl } from '@/lib/page-art';
+import { currentSectionIllustration, coverHasEmbeddedTitle, DEFAULT_COVER_COMPETITION_NAME, deriveBlindSafeTeamName, pageArtDataUrl } from '@/lib/page-art';
 import { frameSVG } from '@/lib/report-frame';
 import { figureInk } from '@/lib/figure-palette';
 import { resultFor, type ResultSnapshot } from '@/lib/research-quality';
@@ -116,6 +116,8 @@ type Item = {
   citeTargetId?: string;
   directoryKey?: string;
   referencedCatalogKeys?: readonly string[];
+  /** Numbered table label (e.g. "表 4-1") used to print a Booktabs continuation cue when a table splits across pages. */
+  continuationLabel?: string;
   render: (ctx: RenderCtx) => ReactNode;
 };
 type DiffActions = {
@@ -143,8 +145,8 @@ const MEASURE: RenderCtx = { onPage: false, folioOf: () => '00', catalog: { acti
  * line's style (资料来源: single lines, 2 pt before), `note` the section note's (注释: 1.08 lines, 6 pt before and after).
  */
 const SPACING: Record<Kind, [number, number]> = {
-  cover: [0, 0], title: [0, 14], special: [6, 0], entry: [0, 0], heading: [6, 0], para: [6, 0], ref: [0, 0],
-  figure: [8, 0], caption: [2, 4], table: [0, 0], equation: [0, 0], small: [2, 4], note: [4, 4], review: [6, 6],
+  cover: [0, 0], title: [0, 14], special: [8, 4], entry: [0, 0], heading: [10, 4], para: [6, 0], ref: [0, 0],
+  figure: [10, 2], caption: [3, 9], table: [2, 8], equation: [6, 6], small: [2, 8], note: [6, 8], review: [6, 6],
 };
 /** The gap each box opens with: the larger of its own space before and the space after the box above it. */
 function withGaps(items: Item[]): Item[] {
@@ -160,6 +162,8 @@ const GENERATED_APPENDIX = /^appendix-(?:data|ai|claims)-[a-f0-9]{64}$/;
 
 const EXHIBIT_TOKEN_RE = /\[\[(图|表|式):([^\]\n]{1,80})\]\]/gu;
 const CITE_TOKEN_RE = /\[\[引:([^\]\n]{1,80})\]\]/gu;
+const ANCHOR_XREF_RE =
+  /(?<![代发企试意])(?:附?[图表]\s*[0-9]{1,3}(?:[-－—.][0-9]{1,3})?(?![-－—.0-9])(?!\s*[年月日天岁元万亿%％人份个条次]))|(?<![方模形])式\s*[（(](?:附)?[0-9]{1,3}(?:[-－—.][0-9]{1,3})?[)）]/gu;
 const KIND_MAP: Record<string, 'figure' | 'table' | 'equation'> = { 图: 'figure', 表: 'table', 式: 'equation' };
 const FALLBACK_EXHIBIT: Record<string, string> = { 图: '对应统计图', 表: '对应统计表', 式: '对应公式' };
 
@@ -465,6 +469,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
         onClick={onPage ? () => (act.blockId ? catalog.onClick?.('xref', act.blockId) : act.sectionId && catalog.onPick?.(act.sectionId)) : undefined}
       >
         <span className={css.entryText}>{autospace(normalizeAcademicPunctuation(title))}</span>
+        <span className={css.entryLeader} aria-hidden="true" />
         <span className={css.entryPage}>{folioOf(anchor)}</span>
       </p>
     ),
@@ -501,9 +506,12 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
     const body = typing ? typing.visibleBody : s.body;
     const special = part === 'abstract' || part === 'references';
     const level = special ? 0 : reportHeadingLevel(s.title) || 1;
+    const headingSpacing = (lvl: number): { before: number; after: number } =>
+      lvl <= 1 ? { before: 10, after: 4 } : lvl === 2 ? { before: 9, after: 3 } : { before: 8, after: 2 };
     const chapter = part === 'body' && level === 1 && !s.body.trim() && !s.blocks?.length;
     out.push({
       ...base, key: `h:${s.id}`, anchor: `h:${s.id}`, kind: special ? 'special' : 'heading', keepNext: true,
+      ...(special ? {} : headingSpacing(level)),
       hasHighlight: hasTextHighlight(s.title) || undefined,
       pending: !chapter && !typing && !written(s) && !/写作提示】/u.test(s.body) && !(part === 'references' && cited.order.length),
       render: ({ onPage }) => <p className={special ? css.special : css[`h${Math.min(level, 3)}`]} data-report-section={onPage ? s.id : undefined}>{normalizeAcademicPunctuation(s.title) || '未命名章节'}</p>,
@@ -518,87 +526,10 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       return out;
     }
     const lines = body ? body.split('\n') : [];
-    const lastWritten = lines.findLastIndex(l => l.trim().length > 0);
-    let hint = false;
-    lines.forEach((line, i) => {
-      const trimmedLine = line.trim();
-      if (/^【教学模拟数据[^】]*】$/u.test(trimmedLine)) {
-        if (simulatedMarkShown) return;
-        simulatedMarkShown = true;
-        out.push({
-          ...base,
-          key: `p:${s.id}:${i}`,
-          kind: 'small',
-          split: 'lines',
-          render: () => <p className={css.small}>{autospace(normalizeAcademicPunctuation(trimmedLine))}</p>,
-        });
-        return;
-      }
-      if (/写作提示】/u.test(line)) hint = true;
-      else if (hint && !line.trim()) hint = false;
-      const inHint = hint;
-      const isLastTypingLine = !!typing && i === lastWritten;
-      const lineStyle = isLastTypingLine && typeof typing.lineRatio === 'number'
-        ? { '--type-progress': `${Math.max(4, Math.min(98, Math.round(typing.lineRatio * 100)))}%` } as CSSProperties
-        : undefined;
-      const caret = (pageFlag: boolean) => pageFlag && isLastTypingLine ? (
-        <span
-          data-typing-caret="true"
-          data-strike={typing.strikeTick !== undefined ? typing.strikeTick % 2 : undefined}
-          className={css.caret}
-          aria-hidden="true"
-        />
-      ) : null;
-      const inner = part === 'body' && line.length <= 100 ? reportHeadingLevel(line) : null;
-      if (inner) {
-        out.push({
-          ...base, key: `h:${s.id}:${i}`, anchor: `h:${s.id}:${i}`, kind: 'heading', keepNext: true,
-          hasHighlight: hasTextHighlight(line) || undefined,
-          render: ({ onPage: pFlag }) => (
-            <p
-              className={css[`h${Math.min(inner, 3)}`]}
-              data-typing-line={pFlag && isLastTypingLine ? 'true' : undefined}
-              data-returning={pFlag && isLastTypingLine && typing.returning ? 'true' : undefined}
-              style={pFlag ? lineStyle : undefined}
-            >
-              {normalizeAcademicPunctuation(line)}{caret(pFlag)}
-            </p>
-          ),
-        });
-        return;
-      }
-      const keywords = (part === 'abstract' || /^关键词[:：]/u.test(line.trimStart())) ? /^(关键词[:：])\s*/u.exec(line.trimStart()) : null;
-      out.push({
-        ...base, key: `p:${s.id}:${i}`, kind: 'para', split: 'lines',
-        ...textMeta(line),
-        render: ({ onPage: pFlag }) => (
-          <p
-            className={`${part === 'references' ? css.flush : css.para} ${inHint ? css.hint : ''} ${line.trim() ? '' : css.blank}`}
-            data-hint={inHint || undefined}
-            data-typing-line={pFlag && isLastTypingLine ? 'true' : undefined}
-            data-returning={pFlag && isLastTypingLine && typing.returning ? 'true' : undefined}
-            style={pFlag ? lineStyle : undefined}
-          >
-            {keywords ? <><b className={css.keywords}>{keywords[1]}</b>{rich(line.trimStart().slice(keywords[0].length))}</> : line.trim() ? rich(line) : null}
-            {caret(pFlag)}
-          </p>
-        ),
-      });
-    });
-    if (part === 'references') cited.order.forEach((ref, n) => {
-      const citeNo = String(citations.get(ref.id) ?? n + 1);
-      const formattedRef = unfinishedReference(ref) ? '' : formatReference(ref);
-      out.push({
-        ...base, key: `r:${s.id}:${ref.id}`, kind: 'ref', split: 'lines',
-        citeTargetId: citeNo,
-        hasHighlight: (formattedRef && hasTextHighlight(formattedRef)) || undefined,
-        render: ({ onPage }) => <p className={css.ref} data-cite-target={onPage ? citeNo : undefined}><span className={css.refNo}>[{n + 1}]</span>{unfinishedReference(ref) ? <em className={css.unfinished}>尚未填写题名</em> : autospace(normalizeAcademicPunctuation(formattedRef))}</p>,
-      });
-    });
-
     const blocks = s.blocks ?? [];
     const used: ResultSnapshot[] = [];
-    blocks.forEach((block, index) => {
+
+    const emitBlock = (block: (typeof blocks)[number], index: number) => {
       const label = blockLabel(labels, s.id, block.id);
       if (block.kind === 'formula') {
         out.push({ ...base, key: `b:${block.id}`, kind: 'equation', xrefTargetId: block.id, render: ({ onPage }) => <div className={css.equation} data-xref-target={onPage ? block.id : undefined} data-xref-label={label?.reference ?? ''}><Formula tex={block.text || '\\text{（空公式）}'} number={label?.number} copyable={false} compact print /></div> });
@@ -656,8 +587,8 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
       if (block.kind === 'chart') {
         const illustration = !figure ? currentSectionIllustration(content.illustrations, result) : undefined;
         out.push({ ...exhibit, key: `f:${block.id}`, kind: 'figure', keepNext: true, xrefTargetId: block.id, hasHighlight: hasTextHighlight(result.title) || undefined, render: ({ onPage }) => <div className={css.figure} {...target(onPage)}><Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title} /></div> });
-        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: noted || !!figure?.note, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.caption}>{rich(caption)}</p> });
-        if (figure?.note) out.push({ ...exhibit, key: `fn:${block.id}`, kind: 'small', keepNext: noted, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
+        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: noted || !!figure?.note, after: noted || !!figure?.note ? 2 : 9, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.caption}>{rich(caption)}</p> });
+        if (figure?.note) out.push({ ...exhibit, key: `fn:${block.id}`, kind: 'small', keepNext: noted, after: noted ? 2 : 8, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
       } else {
         const rows = (figure ? figure.table.rows.length : result.rows.length) + 1;
         const tableHasHighlight =
@@ -667,10 +598,162 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
               figure.table.rows.some(r => r.some(c => c !== null && hasTextHighlight(String(c))))
             : result.headers.some(h => hasTextHighlight(h)) ||
               result.rows.some(r => r.some(c => c !== null && hasTextHighlight(String(c)))));
-        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: true, before: 8, after: 2, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.tableCaption}>{rich(caption)}</p> });
-        out.push({ ...exhibit, key: `t:${block.id}`, kind: 'table', keepNext: rows <= 7 && (noted || !!figure?.note), split: rows > 7 ? 'rows' : undefined, xrefTargetId: block.id, hasHighlight: tableHasHighlight || undefined, render: ({ onPage }) => <div className={css.table} {...target(onPage)}><ResultTable result={result} figure={figure} wordColumns noteApart /></div> });
-        if (figure?.note) out.push({ ...exhibit, key: `tn:${block.id}`, kind: 'small', keepNext: noted, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
+        out.push({ ...exhibit, key: `c:${block.id}`, anchor: `x:${block.id}`, kind: 'caption', keepNext: true, before: 10, after: 3, xrefTargetId: block.id, ...textMeta(caption), render: () => <p className={css.tableCaption}>{rich(caption)}</p> });
+        out.push({ ...exhibit, key: `t:${block.id}`, kind: 'table', keepNext: rows <= 7 && (noted || !!figure?.note), after: noted || !!figure?.note ? 2 : 8, split: rows > 7 ? 'rows' : undefined, xrefTargetId: block.id, continuationLabel: label?.label, hasHighlight: tableHasHighlight || undefined, render: ({ onPage }) => <div className={css.table} {...target(onPage)}><ResultTable result={result} figure={figure} wordColumns noteApart labels={labels} /></div> });
+        if (figure?.note) out.push({ ...exhibit, key: `tn:${block.id}`, kind: 'small', keepNext: noted, after: noted ? 2 : 8, ...textMeta(figure.note), render: () => <p className={css.small}>{rich(figure!.note!)}</p> });
       }
+    };
+
+    // Anchor-aware inline exhibit weaving: map each exhibit block to the first prose paragraph in section.body
+    // citing it via [[表:id]] / [[图:id]] / [[式:id]] or plain-text label (表 X-Y / 图 X-Y / 式（X-Y）).
+    const anchoredByLine = new Map<number, number[]>();
+    const anchoredIndices = new Set<number>();
+    if (lines.length > 0 && blocks.length > 0) {
+      const compactRef = (raw: string) => raw.replace(/\s+/gu, '').replace(/[－—]/gu, '-').replace(/\(/gu, '（').replace(/\)/gu, '）');
+      const eligibleLineRefs: ({ tokenKeys: Set<string>; labelRefs: Set<string>; spaced: string } | null)[] = [];
+      let scanHint = false;
+      for (let i = 0; i < lines.length; i++) {
+        const rawLine = lines[i];
+        const trimmed = rawLine.trim();
+        if (/写作提示】/u.test(rawLine)) scanHint = true;
+        else if (scanHint && !trimmed) scanHint = false;
+        const innerHeading = part === 'body' && rawLine.length <= 100 ? reportHeadingLevel(rawLine) : null;
+        if (scanHint || !trimmed || innerHeading || /^【教学模拟数据[^】]*】$/u.test(trimmed)) {
+          eligibleLineRefs.push(null);
+          continue;
+        }
+        const tokenKeys = new Set<string>();
+        for (const m of rawLine.matchAll(EXHIBIT_TOKEN_RE)) {
+          const mappedKind = KIND_MAP[m[1]];
+          if (mappedKind) tokenKeys.add(`${mappedKind}:${m[2].trim()}`);
+        }
+        const spaced = autospace(normalizeAcademicPunctuation(rawLine));
+        const labelRefs = new Set<string>();
+        for (const m of spaced.matchAll(ANCHOR_XREF_RE)) {
+          labelRefs.add(compactRef(m[0]));
+        }
+        eligibleLineRefs.push({ tokenKeys, labelRefs, spaced });
+      }
+
+      for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+        const block = blocks[bIdx];
+        if (isExhibitNote(blocks, bIdx)) continue;
+        if (block.kind !== 'table' && block.kind !== 'chart' && block.kind !== 'formula') continue;
+        const expectedKind = block.kind === 'chart' ? 'figure' : block.kind === 'table' ? 'table' : 'equation';
+        const tokenKey = `${expectedKind}:${block.id}`;
+        const label = blockLabel(labels, s.id, block.id);
+        const refCompact = label ? compactRef(label.reference) : '';
+        let anchorIdx = -1;
+        for (let i = 0; i < eligibleLineRefs.length; i++) {
+          const refs = eligibleLineRefs[i];
+          if (!refs) continue;
+          if (
+            refs.tokenKeys.has(tokenKey) ||
+            (refCompact && refs.labelRefs.has(refCompact)) ||
+            (expectedKind === 'equation' && label && refs.spaced.includes(label.reference))
+          ) {
+            anchorIdx = i;
+            break;
+          }
+        }
+        if (anchorIdx >= 0) {
+          const list = anchoredByLine.get(anchorIdx) ?? [];
+          list.push(bIdx);
+          anchoredIndices.add(bIdx);
+          if (isExhibitNote(blocks, bIdx + 1)) {
+            list.push(bIdx + 1);
+            anchoredIndices.add(bIdx + 1);
+          }
+          anchoredByLine.set(anchorIdx, list);
+        }
+      }
+    }
+
+    const lastWritten = lines.findLastIndex(l => l.trim().length > 0);
+    let hint = false;
+    lines.forEach((line, i) => {
+      const trimmedLine = line.trim();
+      if (/^【教学模拟数据[^】]*】$/u.test(trimmedLine)) {
+        if (simulatedMarkShown) return;
+        simulatedMarkShown = true;
+        out.push({
+          ...base,
+          key: `p:${s.id}:${i}`,
+          kind: 'small',
+          split: 'lines',
+          render: () => <p className={css.small}>{autospace(normalizeAcademicPunctuation(trimmedLine))}</p>,
+        });
+        return;
+      }
+      if (/写作提示】/u.test(line)) hint = true;
+      else if (hint && !line.trim()) hint = false;
+      const inHint = hint;
+      const isLastTypingLine = !!typing && i === lastWritten;
+      const lineStyle = isLastTypingLine && typeof typing.lineRatio === 'number'
+        ? { '--type-progress': `${Math.max(4, Math.min(98, Math.round(typing.lineRatio * 100)))}%` } as CSSProperties
+        : undefined;
+      const caret = (pageFlag: boolean) => pageFlag && isLastTypingLine ? (
+        <span
+          data-typing-caret="true"
+          data-strike={typing.strikeTick !== undefined ? typing.strikeTick % 2 : undefined}
+          className={css.caret}
+          aria-hidden="true"
+        />
+      ) : null;
+      const inner = part === 'body' && line.length <= 100 ? reportHeadingLevel(line) : null;
+      if (inner) {
+        out.push({
+          ...base, key: `h:${s.id}:${i}`, anchor: `h:${s.id}:${i}`, kind: 'heading', keepNext: true,
+          ...headingSpacing(inner),
+          hasHighlight: hasTextHighlight(line) || undefined,
+          render: ({ onPage: pFlag }) => (
+            <p
+              className={css[`h${Math.min(inner, 3)}`]}
+              data-typing-line={pFlag && isLastTypingLine ? 'true' : undefined}
+              data-returning={pFlag && isLastTypingLine && typing.returning ? 'true' : undefined}
+              style={pFlag ? lineStyle : undefined}
+            >
+              {normalizeAcademicPunctuation(line)}{caret(pFlag)}
+            </p>
+          ),
+        });
+        return;
+      }
+      const keywords = (part === 'abstract' || /^关键词[:：]/u.test(line.trimStart())) ? /^(关键词[:：])\s*/u.exec(line.trimStart()) : null;
+      out.push({
+        ...base, key: `p:${s.id}:${i}`, kind: 'para', split: 'lines',
+        ...textMeta(line),
+        render: ({ onPage: pFlag }) => (
+          <p
+            className={`${part === 'references' ? css.flush : css.para} ${inHint ? css.hint : ''} ${line.trim() ? '' : css.blank}`}
+            data-hint={inHint || undefined}
+            data-typing-line={pFlag && isLastTypingLine ? 'true' : undefined}
+            data-returning={pFlag && isLastTypingLine && typing.returning ? 'true' : undefined}
+            style={pFlag ? lineStyle : undefined}
+          >
+            {keywords ? <><b className={css.keywords}>{keywords[1]}</b>{rich(line.trimStart().slice(keywords[0].length))}</> : line.trim() ? rich(line) : null}
+            {caret(pFlag)}
+          </p>
+        ),
+      });
+      const anchored = anchoredByLine.get(i);
+      if (anchored) {
+        for (const bIdx of anchored) emitBlock(blocks[bIdx], bIdx);
+      }
+    });
+    if (part === 'references') cited.order.forEach((ref, n) => {
+      const citeNo = String(citations.get(ref.id) ?? n + 1);
+      const formattedRef = unfinishedReference(ref) ? '' : formatReference(ref);
+      out.push({
+        ...base, key: `r:${s.id}:${ref.id}`, kind: 'ref', split: 'lines',
+        citeTargetId: citeNo,
+        hasHighlight: (formattedRef && hasTextHighlight(formattedRef)) || undefined,
+        render: ({ onPage }) => <p className={css.ref} data-cite-target={onPage ? citeNo : undefined}><span className={css.refNo}>[{n + 1}]</span>{unfinishedReference(ref) ? <em className={css.unfinished}>尚未填写题名</em> : autospace(normalizeAcademicPunctuation(formattedRef))}</p>,
+      });
+    });
+
+    blocks.forEach((block, index) => {
+      if (!anchoredIndices.has(index)) emitBlock(block, index);
     });
     const notes = sectionNotes(used);
     if (notes) out.push({ ...base, advisor: exhibitOwner, key: `sn:${s.id}`, kind: 'note', ...textMeta(notes), render: () => <p className={css.note}>{rich(notes)}</p> });
@@ -704,11 +787,26 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
 
   const cover = (isAppendix = false): Item => {
     const accent = figureInk(content);
-    const sub = content.subtitle;
+    const sub = isAppendix ? (content.subtitle || '问卷量表、抽样参数与模型技术附录') : content.subtitle;
     const hasCoverArt = !!content.coverImage;
     const embeddedCoverTitle =
       hasCoverArt && (coverHasEmbeddedTitle(content.coverImage!) || /(?:封面技能|题名字形在图中|图文一体)/u.test(content.coverImage!.note));
     const displayTitle = content.title || '未命名研究';
+    const edition = content.reportFormat?.edition?.trim() || '第十七届';
+    const eyebrow = isAppendix
+      ? `${edition}全国大学生市场调查与分析大赛 · 独立附录卷`
+      : edition === '第十七届'
+        ? DEFAULT_COVER_COMPETITION_NAME
+        : `${edition}全国大学生市场调查与分析大赛`;
+    const teamName = deriveBlindSafeTeamName(displayTitle);
+    const editionYear = edition === '第十六届' ? '2025 年' : '2026 年';
+    const scopeParts = [
+      content.reportFormat?.group?.trim(),
+      content.reportFormat?.region?.trim(),
+    ].filter(Boolean);
+    const teamDateLine = scopeParts.length
+      ? `参赛团队：${teamName} · ${scopeParts.join(' · ')} · ${editionYear}`
+      : `参赛团队：${teamName} · ${isAppendix ? '附录卷' : '正文卷'} · ${editionYear}`;
     return {
       key: isAppendix ? 'a:cover' : 'cover',
       kind: 'cover',
@@ -719,6 +817,7 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
           <div className={css.coverArtScrim}>
             <div className={css.coverTop}>
               <span className={css.coverRule} aria-hidden="true" />
+              <p className={css.coverEyebrow}>{autospace(normalizeAcademicPunctuation(eyebrow))}</p>
             </div>
             <div className={css.coverCenter}>
               <p className={css.coverTitle}>{autospace(normalizeAcademicPunctuation(displayTitle))}</p>
@@ -726,18 +825,20 @@ function buildFlow(content: EditorContent, live: Live): Item[] {
               <span className={css.coverDivider} aria-hidden="true" />
             </div>
           </div>
+          <p className={css.coverArtPill}>{autospace(normalizeAcademicPunctuation(teamDateLine))}</p>
         </div>
       ) : (
         <div className={css.cover} style={{ '--cover-accent': accent } as CSSProperties}>
           <div className={css.coverTop}>
             <span className={css.coverRule} aria-hidden="true" />
+            <p className={css.coverEyebrow}>{autospace(normalizeAcademicPunctuation(eyebrow))}</p>
           </div>
           <div className={css.coverCenter}>
             <p className={css.coverTitle}>{autospace(normalizeAcademicPunctuation(displayTitle))}</p>
             {sub && <p className={css.coverSubtitle}>{autospace(normalizeAcademicPunctuation(sub))}</p>}
             <span className={css.coverDivider} aria-hidden="true" />
           </div>
-          <span className={css.coverRule} aria-hidden="true" style={{ opacity: 0.35 }} />
+          <p className={css.coverArtPill}>{autospace(normalizeAcademicPunctuation(teamDateLine))}</p>
         </div>
       ),
     };
@@ -869,6 +970,7 @@ export type PaperPageSheetProps = {
   pageItems: readonly Item[];
   pageStyle: PageStyle;
   folioLabel: string;
+  runningHeader?: string;
   isActivePage: boolean;
   hasHighlight: boolean;
   coverSrc: string;
@@ -904,6 +1006,7 @@ export function arePaperPageSheetPropsEqual(
     prev.pageItems !== next.pageItems ||
     prev.pageStyle !== next.pageStyle ||
     prev.folioLabel !== next.folioLabel ||
+    prev.runningHeader !== next.runningHeader ||
     prev.isActivePage !== next.isActivePage ||
     prev.hasHighlight !== next.hasHighlight ||
     prev.coverSrc !== next.coverSrc ||
@@ -948,6 +1051,7 @@ export const PaperPageSheet = memo(function PaperPageSheet({
   pageItems,
   pageStyle,
   folioLabel,
+  runningHeader,
   isActivePage,
   hasHighlight,
   coverSrc,
@@ -970,6 +1074,12 @@ export const PaperPageSheet = memo(function PaperPageSheet({
   onPickSection,
 }: PaperPageSheetProps) {
   const shift = sliceStart - firstTop;
+  const firstItem = pageItems[0];
+  const firstItemLeadPx = firstItem ? (firstItem.gap ?? 0) * (96 / 72) : 0;
+  const isTableContinuation = firstItem?.kind === 'table' && shift > firstItemLeadPx + 2;
+  const continuationCue = isTableContinuation
+    ? (firstItem.continuationLabel ? `续${firstItem.continuationLabel}` : '续表')
+    : '';
   return (
     <article
       className={css.page}
@@ -983,6 +1093,16 @@ export const PaperPageSheet = memo(function PaperPageSheet({
       {coverSrc && <img className={css.pageArt} src={coverSrc} alt={coverAlt} draggable={false} />}
       {/* eslint-disable-next-line @next/next/no-img-element -- the draft's own data URL; an image optimizer cannot serve it. */}
       {frameSrc && <img className={css.pageArt} src={frameSrc} alt="" aria-hidden="true" draggable={false} />}
+      {pageStyle === 'body' && runningHeader && (
+        <div className={css.runningHeader} aria-hidden="true">
+          {runningHeader}
+        </div>
+      )}
+      {isTableContinuation && (
+        <div className={css.tableContinuationCue} aria-hidden="true">
+          {continuationCue}
+        </div>
+      )}
       {watermarkText && (
         <div className={css.watermark} data-screen-only="true" aria-hidden="true">
           <span>{watermarkText}</span>
@@ -999,7 +1119,11 @@ export const PaperPageSheet = memo(function PaperPageSheet({
           <ReportWorkstation state={workState} telemetry={workTelemetry} compact />
         </aside>
       )}
-      <div className={`${css.flow} ${css.body}`} style={{ height: sliceEnd - sliceStart }}>
+      <div
+        className={`${css.flow} ${css.body}`}
+        data-table-continuation={isTableContinuation ? 'true' : undefined}
+        style={{ height: sliceEnd - sliceStart }}
+      >
         <div className={css.slice} style={{ transform: `translateY(${-shift}px)` }}>
           {pageItems.map(item => {
             const cls = `${css.box} ${item.sectionId && item.sectionId === pageActiveSectionId ? css.active : ''} ${item.sectionId && item.sectionId === pageScanSectionId ? css.scan : ''}`;
@@ -1410,6 +1534,11 @@ const PaperPages = memo(function PaperPages({
   }, [items]);
 
   const coverSrc = useMemo(() => (content.coverImage ? pageArtDataUrl(content.coverImage) : ''), [content.coverImage]);
+  const runningHeaderText = useMemo(() => {
+    const clean = autospace(normalizeAcademicPunctuation((content.title || '').trim()));
+    if (!clean) return '';
+    return clean.length > 38 ? `${clean.slice(0, 38)}…` : clean;
+  }, [content.title]);
   const coverAlt = useMemo(
     () =>
       content.subtitle
@@ -1555,6 +1684,7 @@ const PaperPages = memo(function PaperPages({
               pageItems={pageItems}
               pageStyle={pageStyle}
               folioLabel={folios[index] ?? ''}
+              runningHeader={pageStyle === 'body' ? runningHeaderText : undefined}
               isActivePage={isActivePage}
               hasHighlight={hasHighlight}
               coverSrc={isCoverWithArt ? coverSrc : ''}

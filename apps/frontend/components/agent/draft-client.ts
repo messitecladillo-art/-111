@@ -1,7 +1,7 @@
 'use client';
 
 import { hostedRequest } from '@/components/hosted/api-client';
-import { parseDraftReceipt, type DraftReceipt, type DraftRequest } from '@/lib/agent/draft';
+import { parseDraftReceipt, type DraftReceipt, type DraftRequest } from '@/lib/agent/draft-lite';
 
 type Mutate = (path: string, body?: unknown, method?: string, options?: { maxBytes?: number; timeoutMs?: number }) => Promise<unknown>;
 

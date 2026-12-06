@@ -264,3 +264,65 @@ test('answer normalisation agrees with the server twin on the shared parity fixt
     assert.deepEqual(normalizeModelAnswer(q, c.raw), { value: c.value, valid: c.valid }, JSON.stringify(c.raw));
   }
 });
+
+test('demoRun respects reverse-coded Likert items, explicit attention checks, and nominal choice decoupling', async () => {
+  const { analyzeReliability } = await import('../lib/survey-analysis.ts');
+  const d = design();
+  const attn = newQuestion('q-attn', 'ATTN');
+  attn.text = '为确认页面显示正常，本题请直接选择“4”。';
+  attn.type = 'likert';
+  attn.min = 1;
+  attn.max = 5;
+  attn.required = true;
+  const nominal = newQuestion('q-chan', 'CHAN');
+  nominal.text = '您平时最常通过哪种渠道了解该服务？';
+  nominal.type = 'single';
+  nominal.required = true;
+  nominal.construct = '推荐';
+  nominal.choices = [
+    { code: '1', label: '社区公告栏' },
+    { code: '2', label: '微信服务号' },
+    { code: '3', label: '亲友口碑推荐' },
+    { code: '4', label: '线下服务窗口' },
+  ];
+  d.questions.push(attn, nominal);
+
+  const panel = generatePanel(spec(48));
+  const run = demoRun(d, spec().attributes, panel, settings(), new Date('2026-10-10T00:00:00Z'));
+
+  // 1. Reverse-coded Likert pair achieves high forward consistency and positive Cronbach's alpha when reversed
+  const report = fidelityReport(d, run, []);
+  assert.ok(report.forward.reversePairs !== null && report.forward.reversePairs >= 0.75, `reversePairs=${report.forward.reversePairs}`);
+  const scaleTable = {
+    headers: ['SCENE', 'REV', 'MORE'],
+    delimiter: ',',
+    skippedBlankLines: 0,
+    rows: run.responses.map(r => [
+      String(r.answers.find(a => a.questionId === 'q-scene')?.value ?? ''),
+      String(r.answers.find(a => a.questionId === 'q-rev')?.value ?? ''),
+      String(r.answers.find(a => a.questionId === 'q-third')?.value ?? ''),
+    ]),
+  };
+  const rel = analyzeReliability(scaleTable, { columns: [0, 1, 2], reverse: [1], min: 1, max: 5, missingCodes: [] });
+  assert.ok(rel.alpha !== null && rel.alpha > 0.5, `Expected positive alpha on reverse-coded construct, got ${rel.alpha}`);
+
+  // 2. Explicit attention-check instruction selects target digit 4 for attentive personas
+  const attnVals = run.responses.map(r => r.answers.find(a => a.questionId === 'q-attn')?.value).filter(v => v !== null);
+  const hitRate = attnVals.filter(v => v === 4).length / attnVals.length;
+  assert.ok(hitRate >= 0.85, `Expected attentive hit rate >= 0.85, got ${hitRate}`);
+
+  // 3. Nominal single question is sampled independently of attitude index (no monotonic coupling to same-construct Likert)
+  const sceneVals = [];
+  const chanIdxs = [];
+  for (const r of run.responses) {
+    const sVal = r.answers.find(a => a.questionId === 'q-scene')?.value;
+    const cVal = r.answers.find(a => a.questionId === 'q-chan')?.value;
+    if (typeof sVal === 'number' && typeof cVal === 'string') {
+      sceneVals.push(sVal);
+      chanIdxs.push(Number(cVal));
+    }
+  }
+  const rho = spearman(sceneVals, chanIdxs);
+  assert.ok(Math.abs(rho) < 0.45, `Nominal single question should not monotonically couple to attitude score (rho=${rho})`);
+  assert.ok(new Set(chanIdxs).size >= 3, 'Nominal sampling should cover multiple categories');
+});

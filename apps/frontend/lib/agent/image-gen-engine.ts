@@ -1110,22 +1110,291 @@ export interface DeterministicCoverArtOptions {
   note?: string;
 }
 
+function mixRgb(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  t: number,
+): [number, number, number] {
+  const c = t <= 0 ? 0 : t >= 1 ? 1 : t;
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * c),
+    Math.round(a[1] + (b[1] - a[1]) * c),
+    Math.round(a[2] + (b[2] - a[2]) * c),
+  ];
+}
+
+function blendOpaqueRgba(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  rgb: readonly [number, number, number],
+  alphaFrac: number,
+): void {
+  if (x < 0 || x >= width || y < 0 || y >= height || alphaFrac <= 0) return;
+  const a = alphaFrac >= 1 ? 1 : alphaFrac;
+  const idx = (y * width + x) * 4;
+  if (a >= 0.996) {
+    rgba[idx] = rgb[0];
+    rgba[idx + 1] = rgb[1];
+    rgba[idx + 2] = rgb[2];
+    rgba[idx + 3] = 255;
+    return;
+  }
+  const inv = 1 - a;
+  rgba[idx] = Math.round(rgba[idx] * inv + rgb[0] * a);
+  rgba[idx + 1] = Math.round(rgba[idx + 1] * inv + rgb[1] * a);
+  rgba[idx + 2] = Math.round(rgba[idx + 2] * inv + rgb[2] * a);
+  rgba[idx + 3] = 255;
+}
+
 /**
- * Synthesizes a valid A4 portrait PNG (`840×1188` = exact `210:297` aspect, `<= 1 MB`) with Zhengda Cup
- * National First-Prize editorial geometry (clean top negative space + architectural paper-cut/risograph/diorama blocks)
- * and extracts its `FigurePalette/v1` directly via `paletteFromPixels`.
+ * Pure-RGB straight-alpha stamp for transparent frame PNGs: preserves exact palette RGB swatches
+ * while delivering smooth sub-pixel anti-aliasing via alpha coverage.
+ */
+function stampPureAlphaPixel(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  rgb: readonly [number, number, number],
+  alphaByte: number,
+): void {
+  if (x < 0 || x >= width || y < 0 || y >= height || alphaByte <= 0) return;
+  const a = alphaByte > 255 ? 255 : Math.round(alphaByte);
+  const idx = (y * width + x) * 4;
+  const oldA = rgba[idx + 3];
+  if (oldA === 0) {
+    rgba[idx] = rgb[0];
+    rgba[idx + 1] = rgb[1];
+    rgba[idx + 2] = rgb[2];
+    rgba[idx + 3] = a;
+    return;
+  }
+  if (rgba[idx] === rgb[0] && rgba[idx + 1] === rgb[1] && rgba[idx + 2] === rgb[2]) {
+    rgba[idx + 3] = Math.min(255, Math.round(oldA + a * (1 - oldA / 255)));
+    return;
+  }
+  if (a >= oldA) {
+    rgba[idx] = rgb[0];
+    rgba[idx + 1] = rgb[1];
+    rgba[idx + 2] = rgb[2];
+    rgba[idx + 3] = a;
+  }
+}
+
+function drawPureAlphaRect(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  rgb: readonly [number, number, number],
+  alphaByte: number,
+): void {
+  const minX = Math.max(0, Math.floor(x0));
+  const maxX = Math.min(width, Math.ceil(x1));
+  const minY = Math.max(0, Math.floor(y0));
+  const maxY = Math.min(height, Math.ceil(y1));
+  for (let y = minY; y < maxY; y++) {
+    for (let x = minX; x < maxX; x++) {
+      stampPureAlphaPixel(rgba, width, height, x, y, rgb, alphaByte);
+    }
+  }
+}
+
+function drawPureAlphaSegment(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  thickness: number,
+  rgb: readonly [number, number, number],
+  alphaByte: number,
+): void {
+  const half = Math.max(0.5, thickness * 0.5);
+  const pad = half + 1.2;
+  const minX = Math.max(0, Math.floor(Math.min(x0, x1) - pad));
+  const maxX = Math.min(width - 1, Math.ceil(Math.max(x0, x1) + pad));
+  const minY = Math.max(0, Math.floor(Math.min(y0, y1) - pad));
+  const maxY = Math.min(height - 1, Math.ceil(Math.max(y0, y1) + pad));
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const lenSq = dx * dx + dy * dy || 1;
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const t = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / lenSq));
+      const px = x0 + t * dx;
+      const py = y0 + t * dy;
+      const dist = Math.hypot(x - px, y - py);
+      if (dist <= half + 1) {
+        const cov = dist <= half ? 1 : Math.max(0, 1 - (dist - half));
+        stampPureAlphaPixel(rgba, width, height, x, y, rgb, alphaByte * cov);
+      }
+    }
+  }
+}
+
+function drawPureAlphaDiamond(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  radius: number,
+  rgb: readonly [number, number, number],
+  alphaByte: number,
+): void {
+  const r = Math.max(1, radius);
+  const minX = Math.max(0, Math.floor(cx - r - 1));
+  const maxX = Math.min(width - 1, Math.ceil(cx + r + 1));
+  const minY = Math.max(0, Math.floor(cy - r - 1));
+  const maxY = Math.min(height - 1, Math.ceil(cy + r + 1));
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const d = Math.abs(x - cx) + Math.abs(y - cy);
+      if (d <= r + 1) {
+        const cov = d <= r ? 1 : Math.max(0, 1 - (d - r));
+        stampPureAlphaPixel(rgba, width, height, x, y, rgb, alphaByte * cov);
+      }
+    }
+  }
+}
+
+function drawPureAlphaEllipseBlob(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  angleRad: number,
+  rgb: readonly [number, number, number],
+  alphaByte: number,
+): void {
+  const cosA = Math.cos(angleRad);
+  const sinA = Math.sin(angleRad);
+  const bound = Math.max(rx, ry) + 2;
+  const minX = Math.max(0, Math.floor(cx - bound));
+  const maxX = Math.min(width - 1, Math.ceil(cx + bound));
+  const minY = Math.max(0, Math.floor(cy - bound));
+  const maxY = Math.min(height - 1, Math.ceil(cy + bound));
+  const invRx = 1 / Math.max(1, rx);
+  const invRy = 1 / Math.max(1, ry);
+  for (let y = minY; y <= maxY; y++) {
+    const dy = y - cy;
+    for (let x = minX; x <= maxX; x++) {
+      const dx = x - cx;
+      const u = (dx * cosA + dy * sinA) * invRx;
+      const v = (-dx * sinA + dy * cosA) * invRy;
+      const d = Math.hypot(u, v);
+      if (d <= 1.08) {
+        const cov = d <= 0.85 ? 1 : Math.max(0, (1.08 - d) / 0.23);
+        stampPureAlphaPixel(rgba, width, height, x, y, rgb, alphaByte * cov);
+      }
+    }
+  }
+}
+
+function drawSongCornerFiligree(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  arm: number,
+  inset: number,
+  primaryRgb: readonly [number, number, number],
+  accentRgb: readonly [number, number, number],
+  opaqueMode: boolean,
+): void {
+  const corners: ReadonlyArray<[number, number, number, number]> = [
+    [x0, y0, 1, 1],
+    [x1, y0, -1, 1],
+    [x0, y1, 1, -1],
+    [x1, y1, -1, -1],
+  ];
+  const drawBar = (ax: number, ay: number, bx: number, by: number, rgb: readonly [number, number, number], alphaByte: number) => {
+    const lx0 = Math.min(ax, bx);
+    const lx1 = Math.max(ax, bx);
+    const ly0 = Math.min(ay, by);
+    const ly1 = Math.max(ay, by);
+    if (opaqueMode) {
+      fillRectRgba(rgba, width, height, lx0, ly0, lx1, ly1, rgb, alphaByte);
+    } else {
+      drawPureAlphaRect(rgba, width, height, lx0, ly0, lx1, ly1, rgb, alphaByte);
+    }
+  };
+  for (const [cx, cy, sx, sy] of corners) {
+    // Outer L-bracket
+    drawBar(cx, cy, cx + sx * arm, cy + sy * 3, primaryRgb, 230);
+    drawBar(cx, cy, cx + sx * 3, cy + sy * arm, primaryRgb, 230);
+    // Inner stepped Song-style key-fret (回纹)
+    const ix = cx + sx * inset;
+    const iy = cy + sy * inset;
+    const innerArm = Math.round(arm * 0.56);
+    drawBar(ix, iy, ix + sx * innerArm, iy + sy * 2, accentRgb, 195);
+    drawBar(ix, iy, ix + sx * 2, iy + sy * innerArm, accentRgb, 195);
+    // Corner diamond stud
+    const dx = Math.round(cx + sx * (inset + 9));
+    const dy = Math.round(cy + sy * (inset + 9));
+    if (opaqueMode) {
+      for (let py = dy - 4; py <= dy + 4; py++) {
+        for (let px = dx - 4; px <= dx + 4; px++) {
+          const dist = Math.abs(px - dx) + Math.abs(py - dy);
+          if (dist <= 4) {
+            blendOpaqueRgba(rgba, width, height, px, py, accentRgb, dist <= 3 ? 0.85 : 0.42);
+          }
+        }
+      }
+    } else {
+      drawPureAlphaDiamond(rgba, width, height, dx, dy, 3.8, accentRgb, 210);
+    }
+  }
+}
+
+function clearFrameProtectedZones(rgba: Uint8Array, width: number, height: number): void {
+  const pxPerMm = width / 210;
+  for (const zone of FRAME_CLEAR_ZONES_MM) {
+    const x0 = Math.max(0, Math.floor(zone.x0 * pxPerMm) - 1);
+    const y0 = Math.max(0, Math.floor(zone.y0 * pxPerMm) - 1);
+    const x1 = Math.min(width, Math.ceil(zone.x1 * pxPerMm) + 1);
+    const y1 = Math.min(height, Math.ceil(zone.y1 * pxPerMm) + 1);
+    for (let y = y0; y < y1; y++) {
+      const rowStart = (y * width + x0) * 4;
+      const rowEnd = (y * width + x1) * 4;
+      rgba.fill(0, rowStart, rowEnd);
+    }
+  }
+}
+
+/**
+ * Synthesizes a valid A4 portrait PNG (`1240×1754` = exact `210:297` aspect, `<= 1 MB`) with multi-stop archival
+ * tonal gradients, subtle warm paper grain, anti-aliased topographic contour bands / layered translucent curves,
+ * and Song-style perimeter corner filigree differentiated across editorial styles, then derives `FigurePalette/v1`.
  */
 export async function synthesizeDeterministicCoverArt(
   options: DeterministicCoverArtOptions = {},
 ): Promise<{ coverImage: CoverImage; figurePalette: FigurePalette }> {
-  // 840 / 1188 === 210 / 297 (exact A4 ratio, >= 800 minWidth, fast compression < 40 KB)
-  const width = 840;
-  const height = 1188;
+  // 1240×1754: crisp print-grade A4 portrait (150 DPI exact A4 ratio, >= 800 minWidth, fast < 45ms synthesis)
+  const width = 1240;
+  const height = 1754;
   const accent = options.accent ?? 'teal';
   const paletteSpec = ZHENGDA_ACCENT_PALETTES[accent] ?? ZHENGDA_ACCENT_PALETTES.teal;
   const title = options.title?.trim() || '市场调查与实证分析研究报告';
   const style = options.style ?? selectEditorialArtStyle(title);
-  const seed = seedFromString(`${title}|${accent}|${style}`);
+  const variant = options.variantIndex ?? 0;
+  const seed = seedFromString(`${title}|${accent}|${style}|${variant}`);
 
   const paperRgb = hexToRgb(paletteSpec.paperHex);
   const primaryRgb = hexToRgb(paletteSpec.hex);
@@ -1133,41 +1402,244 @@ export async function synthesizeDeterministicCoverArt(
   const oppositeRgb = hexToRgb(paletteSpec.oppositeHex);
   const inkRgb = hexToRgb(paletteSpec.inkHex);
   const mutedRgb = hexToRgb(paletteSpec.mutedHex);
+  const warmTopRgb = mixRgb(paperRgb, [255, 254, 250], 0.45);
+  const warmMidRgb = mixRgb(paperRgb, primaryRgb, 0.045);
+  const warmLowRgb = mixRgb(paperRgb, primaryRgb, 0.12);
 
   const rgba = new Uint8Array(width * height * 4);
-  // 1. Warm archival paper base across 100% of page (top 46% stays clean negative space for typography)
-  fillRectRgba(rgba, width, height, 0, 0, width, height, paperRgb, 255);
 
-  // 2. Subtle outer editorial hairline frame & double-thin top rule (Zhengda 178/174 CIS benchmark)
-  fillRectRgba(rgba, width, height, 68, 64, width - 68, 67, primaryRgb, 255);
-  fillRectRgba(rgba, width, height, 68, 72, width - 68, 73, primaryRgb, 180);
-  fillRectRgba(rgba, width, height, 68, height - 68, width - 68, height - 66, inkRgb, 190);
+  // 1. Multi-stop smooth archival tonal gradient + subtle laid-paper micro-grain (fast row-quantized for tight PNG size)
+  const grainAmp = style === 'risograph_printmaking' ? 2 : 1;
+  for (let y = 0; y < height; y++) {
+    const t = y / (height - 1);
+    const bandColor =
+      t < 0.48
+        ? mixRgb(warmTopRgb, warmMidRgb, t / 0.48)
+        : mixRgb(warmMidRgb, warmLowRgb, (t - 0.48) / 0.52);
+    // Subtle laid-paper horizontal fiber modulation (periodic pattern compresses tightly in deflate)
+    const rowFiber = ((y & 3) === 0 ? grainAmp : (y & 3) === 2 ? -grainAmp : 0);
+    const baseR = Math.max(0, Math.min(255, bandColor[0] + rowFiber));
+    const baseG = Math.max(0, Math.min(255, bandColor[1] + rowFiber));
+    const baseB = Math.max(0, Math.min(255, bandColor[2] + rowFiber));
+    let off = y * width * 4;
+    for (let x = 0; x < width; x++) {
+      const colWeave = ((x + y) & 7) === 0 ? -1 : 0;
+      rgba[off++] = baseR + colWeave;
+      rgba[off++] = baseG + colWeave;
+      rgba[off++] = baseB + colWeave;
+      rgba[off++] = 255;
+    }
+  }
 
-  // 3. Lower-half bespoke editorial composition seeded by topic + style (strictly below y = 550 so top/center stays clear)
-  const shift = (((seed + (options.variantIndex ?? 0)) % 7) - 3) * 14;
+  // 2. Refined editorial outer perimeter rules + Song-style corner filigree (top 46% interior remains pure breathing space)
+  const padX = 88;
+  const topY = 86;
+  const botY = height - 86;
+  fillRectRgba(rgba, width, height, padX, topY, width - padX, topY + 4, primaryRgb, 235);
+  fillRectRgba(rgba, width, height, padX, topY + 11, width - padX, topY + 13, secondaryRgb, 195);
+  fillRectRgba(rgba, width, height, padX, botY - 3, width - padX, botY, inkRgb, 195);
+  fillRectRgba(rgba, width, height, padX, botY - 10, width - padX, botY - 9, secondaryRgb, 140);
+  drawSongCornerFiligree(rgba, width, height, padX, topY, width - padX, botY, 54, 14, primaryRgb, secondaryRgb, true);
+
+  // Subtle architectural margin guide ticks (delicate editorial precision)
+  fillRectRgba(rgba, width, height, padX, topY + 48, padX + 2, botY - 48, primaryRgb, 32);
+  fillRectRgba(rgba, width, height, width - padX - 2, topY + 48, width - padX, botY - 48, primaryRgb, 32);
+
+  // 3. Lower-half bespoke anti-aliased composition strictly below y = 840 (48%) so top typography stays unobstructed
+  const phase = ((seed % 360) * Math.PI) / 180 + variant * 0.42;
+  const shift = (((seed + variant * 3) % 9) - 4) * 24;
+  const composeTop = 835;
+  const composeBot = botY - 36;
+  const leftBound = padX + 18;
+  const rightBound = width - padX - 18;
+
   if (style === 'spatial_diorama') {
-    // Isometric plinths & architectural columns
-    fillRectRgba(rgba, width, height, 86, 600, 754, 1084, primaryRgb, 24);
-    fillRectRgba(rgba, width, height, 112 + shift, 668, 438 + shift, 1048, primaryRgb, 255);
-    fillRectRgba(rgba, width, height, 456 + shift, 736, 646 + shift, 1048, secondaryRgb, 255);
-    fillRectRgba(rgba, width, height, 660, 818, 742, 1048, oppositeRgb, 255);
-    fillRectRgba(rgba, width, height, 112 + shift, 644, 742, 648, inkRgb, 255);
+    // Layered translucent isometric terraces + sweeping orbital elevation curves + architectural prism columns
+    for (let x = leftBound; x < rightBound; x++) {
+      const u = (x - leftBound) / (rightBound - leftBound);
+      const yWaveA = 955 + Math.sin(u * Math.PI * 1.65 + phase) * 58 - u * 44;
+      const yWaveB = 1135 + Math.cos(u * Math.PI * 1.45 - phase * 0.7) * 52 + u * 36;
+      const yWaveC = 1320 + Math.sin(u * Math.PI * 2.1 + phase * 0.5) * 44;
+
+      const yA = Math.max(composeTop, Math.floor(yWaveA));
+      const yB = Math.max(composeTop, Math.floor(yWaveB));
+      const yC = Math.max(composeTop, Math.floor(yWaveC));
+
+      for (let y = yA; y < composeBot; y++) {
+        const edgeA = y - yWaveA;
+        if (edgeA < 1.5) blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, Math.max(0, edgeA / 1.5) * 0.14);
+        else blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, 0.12);
+      }
+      for (let y = yB; y < composeBot; y++) {
+        const edgeB = y - yWaveB;
+        blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, edgeB < 1.5 ? Math.max(0, edgeB / 1.5) * 0.24 : 0.22);
+      }
+      for (let y = yC; y < composeBot; y++) {
+        const edgeC = y - yWaveC;
+        blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, edgeC < 1.5 ? Math.max(0, edgeC / 1.5) * 0.78 : 0.78);
+      }
+      // Crisp anti-aliased golden elevation contour line
+      const contourY = Math.round(yWaveA - 18);
+      blendOpaqueRgba(rgba, width, height, x, contourY - 1, secondaryRgb, 0.45);
+      blendOpaqueRgba(rgba, width, height, x, contourY, secondaryRgb, 0.92);
+      blendOpaqueRgba(rgba, width, height, x, contourY + 1, secondaryRgb, 0.45);
+    }
+
+    // Faceted architectural monoliths (angled top bevels, not raw Atari rectangles)
+    const p1x0 = Math.max(leftBound + 28, Math.min(rightBound - 560, 190 + shift));
+    const p1x1 = p1x0 + 340;
+    const p2x0 = p1x1 + 26;
+    const p2x1 = p2x0 + 230;
+    const p3x0 = p2x1 + 24;
+    const p3x1 = Math.min(rightBound - 24, p3x0 + 180);
+
+    for (let x = p1x0; x < p1x1; x++) {
+      const slopeY = Math.round(985 + (x - p1x0) * 0.16);
+      for (let y = slopeY; y < composeBot - 20; y++) {
+        const shade = mixRgb(primaryRgb, inkRgb, ((y - slopeY) / 620) * 0.22);
+        blendOpaqueRgba(rgba, width, height, x, y, shade, 0.94);
+      }
+      blendOpaqueRgba(rgba, width, height, x, slopeY, paperRgb, 0.75);
+      blendOpaqueRgba(rgba, width, height, x, slopeY + 1, paperRgb, 0.55);
+    }
+    for (let x = p2x0; x < p2x1; x++) {
+      const slopeY = Math.round(1095 - (x - p2x0) * 0.14);
+      for (let y = slopeY; y < composeBot - 20; y++) {
+        blendOpaqueRgba(rgba, width, height, x, y, secondaryRgb, 0.92);
+      }
+      blendOpaqueRgba(rgba, width, height, x, slopeY, paperRgb, 0.7);
+    }
+    for (let x = p3x0; x < p3x1; x++) {
+      const slopeY = Math.round(1210 + (x - p3x0) * 0.18);
+      for (let y = slopeY; y < composeBot - 20; y++) {
+        blendOpaqueRgba(rgba, width, height, x, y, oppositeRgb, 0.92);
+      }
+      blendOpaqueRgba(rgba, width, height, x, slopeY, paperRgb, 0.65);
+    }
   } else if (style === 'risograph_printmaking') {
-    // Layered printmaking plates & fine horizontal rule rhythm
-    fillRectRgba(rgba, width, height, 88, 592, 752, 1082, primaryRgb, 20);
-    fillRectRgba(rgba, width, height, 108, 646, 516 + shift, 1036, primaryRgb, 255);
-    fillRectRgba(rgba, width, height, 476 + shift, 696, 694, 944, secondaryRgb, 255);
-    fillRectRgba(rgba, width, height, 528, 956, 724, 1054, oppositeRgb, 255);
-    for (let y = 598; y <= 634; y += 9) {
-      fillRectRgba(rgba, width, height, 108, y, 724, y + 2, mutedRgb, 140);
+    // Risograph overprint layered harmonic wave bands + copperplate horizontal engraving lines + print medallion sun
+    const sunCx = Math.round(width * 0.7 + shift * 0.8);
+    const sunCy = 1045 + (variant % 3) * 26;
+    const sunR = 165;
+    for (let y = sunCy - sunR - 2; y <= sunCy + sunR + 2; y++) {
+      for (let x = sunCx - sunR - 2; x <= sunCx + sunR + 2; x++) {
+        const d = Math.hypot(x - sunCx, y - sunCy);
+        if (d <= sunR + 1.5) {
+          const edge = d <= sunR ? 1 : Math.max(0, 1 - (d - sunR) / 1.5);
+          blendOpaqueRgba(rgba, width, height, x, y, secondaryRgb, edge * 0.82);
+        }
+      }
+    }
+    // Offset risograph counter-disc in opposite ink
+    const discCx = sunCx - 110;
+    const discCy = sunCy + 98;
+    const discR = 118;
+    for (let y = discCy - discR - 2; y <= discCy + discR + 2; y++) {
+      for (let x = discCx - discR - 2; x <= discCx + discR + 2; x++) {
+        const d = Math.hypot(x - discCx, y - discCy);
+        if (d <= discR + 1.5) {
+          const edge = d <= discR ? 1 : Math.max(0, 1 - (d - discR) / 1.5);
+          blendOpaqueRgba(rgba, width, height, x, y, oppositeRgb, edge * 0.78);
+        }
+      }
+    }
+
+    // Sweeping risograph printmaking contour bands (anti-aliased sine ridges)
+    for (let x = leftBound; x < rightBound; x++) {
+      const u = (x - leftBound) / (rightBound - leftBound);
+      const y1 = 1095 + Math.sin(u * Math.PI * 2.2 + phase) * 68 + Math.cos(u * Math.PI * 1.1) * 24;
+      const y2 = 1265 + Math.sin(u * Math.PI * 1.85 + phase + 1.1) * 62;
+      const y3 = 1425 + Math.cos(u * Math.PI * 2.4 - phase * 0.8) * 42;
+
+      for (let y = Math.max(composeTop, Math.floor(y1)); y < composeBot; y++) {
+        const cov = y - y1 < 1.5 ? Math.max(0, (y - y1) / 1.5) : 1;
+        // Subtle copperplate horizontal print rhythm inside first band
+        const hatch = (y % 8 === 0) ? 0.34 : 0.22;
+        blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, cov * hatch);
+      }
+      for (let y = Math.max(composeTop, Math.floor(y2)); y < composeBot; y++) {
+        const cov = y - y2 < 1.5 ? Math.max(0, (y - y2) / 1.5) : 1;
+        blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, cov * 0.58);
+      }
+      for (let y = Math.max(composeTop, Math.floor(y3)); y < composeBot; y++) {
+        const cov = y - y3 < 1.5 ? Math.max(0, (y - y3) / 1.5) : 1;
+        blendOpaqueRgba(rgba, width, height, x, y, primaryRgb, cov * 0.92);
+      }
+      // Fine engraved top accent trace
+      const lineY = Math.round(y1 - 24);
+      blendOpaqueRgba(rgba, width, height, x, lineY, inkRgb, 0.52);
+      blendOpaqueRgba(rgba, width, height, x, lineY + 1, inkRgb, 0.26);
+    }
+    // Crisp copperplate upper horizontal register lines
+    for (let y = 864; y <= 916; y += 13) {
+      fillRectRgba(rgba, width, height, leftBound, y, leftBound + 420 + shift, y + 2, mutedRgb, 110);
     }
   } else {
-    // Architectural paper-cut stepped relief
-    fillRectRgba(rgba, width, height, 84, 586, 756, 1086, primaryRgb, 22);
-    fillRectRgba(rgba, width, height, 104, 640, 492 + shift, 1052, primaryRgb, 255);
-    fillRectRgba(rgba, width, height, 508 + shift, 704, 718, 922, secondaryRgb, 255);
-    fillRectRgba(rgba, width, height, 508 + shift, 938, 692, 1052, oppositeRgb, 255);
-    fillRectRgba(rgba, width, height, 144, 680, 444 + shift, 684, paperRgb, 220);
+    // 'architectural_papercut': layered museum card-stock topographic waves + soft shadow relief + accent arches
+    const layers: ReadonlyArray<{
+      baseY: number;
+      amp1: number;
+      amp2: number;
+      freq1: number;
+      freq2: number;
+      offset: number;
+      rgb: readonly [number, number, number];
+      alpha: number;
+    }> = [
+      { baseY: 965, amp1: 64, amp2: 26, freq1: 1.6, freq2: 3.1, offset: phase, rgb: primaryRgb, alpha: 0.16 },
+      { baseY: 1110, amp1: 72, amp2: 22, freq1: 1.9, freq2: 3.4, offset: phase + 0.95, rgb: secondaryRgb, alpha: 0.58 },
+      { baseY: 1255, amp1: 58, amp2: 24, freq1: 1.5, freq2: 2.9, offset: phase + 2.05, rgb: primaryRgb, alpha: 0.72 },
+      { baseY: 1410, amp1: 48, amp2: 18, freq1: 2.2, freq2: 3.8, offset: phase + 3.1, rgb: primaryRgb, alpha: 0.95 },
+    ];
+
+    for (let x = leftBound; x < rightBound; x++) {
+      const u = (x - leftBound) / (rightBound - leftBound);
+      for (const layer of layers) {
+        const ridgeY =
+          layer.baseY +
+          Math.sin(u * Math.PI * layer.freq1 + layer.offset) * layer.amp1 +
+          Math.cos(u * Math.PI * layer.freq2 - layer.offset * 0.5) * layer.amp2;
+        const startY = Math.max(composeTop, Math.floor(ridgeY));
+        // Soft paper-cut drop-highlight crest above ridge
+        for (let k = -3; k < 0; k++) {
+          blendOpaqueRgba(rgba, width, height, x, startY + k, paperRgb, (4 + k) * 0.14);
+        }
+        for (let y = startY; y < composeBot; y++) {
+          const edge = y - ridgeY;
+          const cov = edge < 1.5 ? Math.max(0, edge / 1.5) : 1;
+          blendOpaqueRgba(rgba, width, height, x, y, layer.rgb, cov * layer.alpha);
+        }
+      }
+      // Top delicate golden topographic thread
+      const threadY = Math.round(
+        922 + Math.sin(u * Math.PI * 1.6 + phase) * 58 + Math.cos(u * Math.PI * 3.1 - phase * 0.5) * 20,
+      );
+      blendOpaqueRgba(rgba, width, height, x, threadY - 1, secondaryRgb, 0.45);
+      blendOpaqueRgba(rgba, width, height, x, threadY, secondaryRgb, 0.92);
+      blendOpaqueRgba(rgba, width, height, x, threadY + 1, secondaryRgb, 0.45);
+    }
+
+    // Layered paper-cut arch medallion in opposite ink (guarantees rich 3rd swatch extraction + focal anchor)
+    const archCx = Math.round(width * 0.68 + shift * 0.7);
+    const archTopY = 1055;
+    const archR = 132;
+    for (let y = archTopY; y < composeBot - 24; y++) {
+      for (let x = archCx - archR; x <= archCx + archR; x++) {
+        if (x < leftBound || x >= rightBound) continue;
+        const inCap = y >= archTopY + archR || Math.hypot(x - archCx, y - (archTopY + archR)) <= archR;
+        if (!inCap) continue;
+        const innerDist = Math.abs(x - archCx);
+        const shade = innerDist < archR * 0.65 ? oppositeRgb : mixRgb(oppositeRgb, inkRgb, 0.18);
+        blendOpaqueRgba(rgba, width, height, x, y, shade, 0.88);
+      }
+    }
+    // Delicate ivory arch rim highlight
+    for (let deg = 180; deg <= 360; deg += 0.5) {
+      const rad = (deg * Math.PI) / 180;
+      const rx = Math.round(archCx + Math.cos(rad) * (archR - 14));
+      const ry = Math.round(archTopY + archR + Math.sin(rad) * (archR - 14));
+      blendOpaqueRgba(rgba, width, height, rx, ry, paperRgb, 0.72);
+    }
   }
 
   const pngBytes = await encodePngFromRgba(width, height, rgba, false);
@@ -1195,56 +1667,48 @@ export interface DeterministicFrameArtOptions {
 }
 
 /**
- * Synthesizes a valid transparent A4 PNG (`FrameImage/v1`, `840×1188`, `<= 600 KB`) whose ornaments sit strictly
- * in the outer perimeter so `FRAME_CLEAR_ZONES_MM` (body text + 3 mm buffer and footer page number) remain 100% alpha=0.
+ * Synthesizes a valid transparent A4 PNG (`FrameImage/v1`, `1240×1754`, `<= 600 KB`) whose Song-style perimeter
+ * hairlines and corner filigree sit strictly in the outer band so `FRAME_CLEAR_ZONES_MM` stays 100% alpha=0.
  */
 export async function synthesizeDeterministicFrameArt(
   options: DeterministicFrameArtOptions = {},
 ): Promise<FrameImage> {
-  const width = 840;
-  const height = 1188;
+  const width = 1240;
+  const height = 1754;
   const accent = options.accent ?? 'teal';
   const paletteSpec = artPalette(accent, options.ink);
   const primaryRgb = hexToRgb(paletteSpec.hex);
   const mutedRgb = hexToRgb(paletteSpec.mutedHex);
 
-  const rgba = new Uint8Array(width * height * 4); // Initialized to (0,0,0,0) transparent
-  // Perimeter hairline rules at ~12mm..16mm from edges (well outside x0=28.8mm, y0=22.4mm clear zones)
-  const pxPerMm = width / 210; // 4 px/mm
-  const xOuter = Math.round(13 * pxPerMm);
-  const yTop = Math.round(13 * pxPerMm);
-  const yBottom = height - Math.round(13 * pxPerMm);
+  const rgba = new Uint8Array(width * height * 4);
+  const pxPerMm = width / 210; // ~5.905 px/mm (150 DPI A4)
+  const xOuter = Math.round(11.5 * pxPerMm);
+  const yTop = Math.round(11.5 * pxPerMm);
+  const yBottom = height - Math.round(11.5 * pxPerMm);
+  const pageNumLeft = Math.floor(76 * pxPerMm);
+  const pageNumRight = Math.ceil(134 * pxPerMm);
 
-  // Top double-thin rule ( stays above y0 = 22.4mm = 89px )
-  fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 3, primaryRgb, 210);
-  fillRectRgba(rgba, width, height, xOuter, yTop + 6, width - xOuter, yTop + 7, primaryRgb, 130);
+  // Top double editorial rule (stays strictly above y0 = 22.4mm)
+  drawPureAlphaRect(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 4, primaryRgb, 225);
+  drawPureAlphaRect(rgba, width, height, xOuter + 14, yTop + 10, width - xOuter - 14, yTop + 12, mutedRgb, 175);
 
-  // Corner geometric micro-brackets in outer margins
-  const arm = Math.round(8 * pxPerMm);
-  fillRectRgba(rgba, width, height, xOuter, yTop, xOuter + 3, yTop + arm, primaryRgb, 210);
-  fillRectRgba(rgba, width, height, width - xOuter - 3, yTop, width - xOuter, yTop + arm, primaryRgb, 210);
-  fillRectRgba(rgba, width, height, xOuter, yBottom - arm, xOuter + 3, yBottom, mutedRgb, 170);
-  fillRectRgba(rgba, width, height, width - xOuter - 3, yBottom - arm, width - xOuter, yBottom, mutedRgb, 170);
-  // Bottom hairline split left & right of page-number clear zone (80..130mm)
-  fillRectRgba(rgba, width, height, xOuter, yBottom - 2, Math.floor(76 * pxPerMm), yBottom, mutedRgb, 150);
-  fillRectRgba(rgba, width, height, Math.ceil(134 * pxPerMm), yBottom - 2, width - xOuter, yBottom, mutedRgb, 150);
+  // Delicate outer vertical side hairlines
+  drawPureAlphaRect(rgba, width, height, xOuter, yTop + 56, xOuter + 2, yBottom - 56, primaryRgb, 85);
+  drawPureAlphaRect(rgba, width, height, width - xOuter - 2, yTop + 56, width - xOuter, yBottom - 56, primaryRgb, 85);
+
+  // Bottom double hairline split cleanly around page-number clear zone (80..130mm)
+  drawPureAlphaRect(rgba, width, height, xOuter, yBottom - 3, pageNumLeft, yBottom, mutedRgb, 185);
+  drawPureAlphaRect(rgba, width, height, pageNumRight, yBottom - 3, width - xOuter, yBottom, mutedRgb, 185);
+  drawPureAlphaRect(rgba, width, height, xOuter + 14, yBottom - 10, pageNumLeft - 8, yBottom - 8, primaryRgb, 125);
+  drawPureAlphaRect(rgba, width, height, pageNumRight + 8, yBottom - 10, width - xOuter - 14, yBottom - 8, primaryRgb, 125);
+  drawPureAlphaDiamond(rgba, width, height, pageNumLeft + 2, yBottom - 2, 3.2, primaryRgb, 200);
+  drawPureAlphaDiamond(rgba, width, height, pageNumRight - 2, yBottom - 2, 3.2, primaryRgb, 200);
+
+  // Song-style stepped corner filigree brackets & diamonds (pure primaryRgb & mutedRgb swatches only!)
+  drawSongCornerFiligree(rgba, width, height, xOuter, yTop, width - xOuter, yBottom, Math.round(9.5 * pxPerMm), 13, primaryRgb, mutedRgb, false);
 
   // Enforce 100% alpha=0 inside FRAME_CLEAR_ZONES_MM
-  for (const zone of FRAME_CLEAR_ZONES_MM) {
-    const x0 = Math.max(0, Math.floor(zone.x0 * pxPerMm) - 1);
-    const y0 = Math.max(0, Math.floor(zone.y0 * pxPerMm) - 1);
-    const x1 = Math.min(width, Math.ceil(zone.x1 * pxPerMm) + 1);
-    const y1 = Math.min(height, Math.ceil(zone.y1 * pxPerMm) + 1);
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const idx = (y * width + x) * 4;
-        rgba[idx] = 0;
-        rgba[idx + 1] = 0;
-        rgba[idx + 2] = 0;
-        rgba[idx + 3] = 0;
-      }
-    }
-  }
+  clearFrameProtectedZones(rgba, width, height);
 
   const pngBytes = await encodePngFromRgba(width, height, rgba, true);
   const note = sanitizeArtNote(
@@ -3571,61 +4035,104 @@ async function synthesizeDeterministicMotifFrameArt(params: {
   label: string;
   ink?: FigureInk;
 }): Promise<FrameImage> {
-  const width = 840;
-  const height = 1188;
+  const width = 1240;
+  const height = 1754;
   const paletteSpec = artPalette(params.accent, params.ink);
   const primaryRgb = hexToRgb(paletteSpec.hex);
   const secondaryRgb = hexToRgb(paletteSpec.secondaryHex);
   const mutedRgb = hexToRgb(paletteSpec.mutedHex);
   const rgba = new Uint8Array(width * height * 4);
-  const pxPerMm = width / 210; // 4 px/mm
+  const pxPerMm = width / 210; // ~5.905 px/mm (150 DPI A4)
+  const pageNumLeft = Math.floor(76 * pxPerMm);
+  const pageNumRight = Math.ceil(134 * pxPerMm);
 
   if (params.motifId === 'botanical_watercolor') {
-    const xOuter = Math.round(12 * pxPerMm);
-    const yTop = Math.round(12 * pxPerMm);
-    const yBottom = height - Math.round(12 * pxPerMm);
-    fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 4, primaryRgb, 185);
-    fillRectRgba(rgba, width, height, xOuter + 8, yTop + 7, width - xOuter - 8, yTop + 9, secondaryRgb, 195);
-    fillRectRgba(rgba, width, height, width - Math.round(24 * pxPerMm), yTop, width - xOuter, yTop + Math.round(18 * pxPerMm), primaryRgb, 95);
-    fillRectRgba(rgba, width, height, xOuter, yBottom - Math.round(18 * pxPerMm), Math.round(24 * pxPerMm), yBottom, primaryRgb, 95);
-    fillRectRgba(rgba, width, height, xOuter, yBottom - 3, Math.floor(76 * pxPerMm), yBottom, secondaryRgb, 165);
-    fillRectRgba(rgba, width, height, Math.ceil(134 * pxPerMm), yBottom - 3, width - xOuter, yBottom, secondaryRgb, 165);
+    // Flowing botanical watercolor wash arcs + delicate curved leaf sprays in top-right & bottom-left outer strips
+    const xOuter = Math.round(10.5 * pxPerMm);
+    const yTop = Math.round(10.5 * pxPerMm);
+    const yBottom = height - Math.round(10.5 * pxPerMm);
+
+    // Subtle sinusoidal gold-and-accent ribbon along top margin (strictly inside y <= 19mm)
+    for (let x = xOuter; x <= width - xOuter; x++) {
+      const u = (x - xOuter) / (width - 2 * xOuter);
+      const yWave = yTop + 6 + Math.sin(u * Math.PI * 3.5) * 4.5;
+      stampPureAlphaPixel(rgba, width, height, x, Math.round(yWave), primaryRgb, 195);
+      stampPureAlphaPixel(rgba, width, height, x, Math.round(yWave) + 1, primaryRgb, 130);
+      const yGold = yTop + 12 + Math.cos(u * Math.PI * 2.5) * 3.5;
+      stampPureAlphaPixel(rgba, width, height, x, Math.round(yGold), secondaryRgb, 185);
+    }
+
+    // Soft translucent botanical leaf petals clustered in top-right & bottom-left outer corner margins
+    const trOriginX = width - Math.round(12 * pxPerMm);
+    const trOriginY = Math.round(12 * pxPerMm);
+    drawPureAlphaSegment(rgba, width, height, trOriginX - 88, trOriginY - 6, trOriginX - 4, trOriginY + 26, 2.2, primaryRgb, 190);
+    drawPureAlphaSegment(rgba, width, height, trOriginX - 6, trOriginY + 4, trOriginX + 4, trOriginY + 94, 2.2, primaryRgb, 190);
+    for (let k = 0; k < 5; k++) {
+      const lx = trOriginX - 72 + k * 17;
+      const ly = trOriginY - 2 + k * 6;
+      drawPureAlphaEllipseBlob(rgba, width, height, lx, ly + (k % 2 === 0 ? 10 : -8), 11, 4.8, (k % 2 === 0 ? 0.6 : -0.5), primaryRgb, 115);
+      drawPureAlphaEllipseBlob(rgba, width, height, trOriginX + (k % 2 === 0 ? -9 : 8), trOriginY + 22 + k * 15, 11, 4.8, (k % 2 === 0 ? 0.9 : -0.8), secondaryRgb, 125);
+    }
+
+    const blOriginX = Math.round(12 * pxPerMm);
+    const blOriginY = height - Math.round(12 * pxPerMm);
+    drawPureAlphaSegment(rgba, width, height, blOriginX + 4, blOriginY - 26, blOriginX + 88, blOriginY + 6, 2.2, primaryRgb, 190);
+    drawPureAlphaSegment(rgba, width, height, blOriginX + 6, blOriginY - 4, blOriginX - 4, blOriginY - 94, 2.2, primaryRgb, 190);
+    for (let k = 0; k < 5; k++) {
+      const lx = blOriginX + 18 + k * 17;
+      const ly = blOriginY + 2 - k * 6;
+      drawPureAlphaEllipseBlob(rgba, width, height, lx, ly + (k % 2 === 0 ? -10 : 8), 11, 4.8, (k % 2 === 0 ? -0.55 : 0.55), primaryRgb, 115);
+      drawPureAlphaEllipseBlob(rgba, width, height, blOriginX + (k % 2 === 0 ? 9 : -8), blOriginY - 22 - k * 15, 11, 4.8, (k % 2 === 0 ? -0.85 : 0.85), secondaryRgb, 125);
+    }
+
+    // Bottom delicate flanking rules
+    drawPureAlphaRect(rgba, width, height, xOuter, yBottom - 3, pageNumLeft, yBottom, secondaryRgb, 180);
+    drawPureAlphaRect(rgba, width, height, pageNumRight, yBottom - 3, width - xOuter, yBottom, secondaryRgb, 180);
   } else if (params.motifId === 'geometric_architectural') {
-    const xOuter = Math.round(14 * pxPerMm);
-    const yTop = Math.round(13 * pxPerMm);
-    const yBottom = height - Math.round(13 * pxPerMm);
-    fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 3, primaryRgb, 230);
-    fillRectRgba(rgba, width, height, xOuter, yTop, xOuter + 4, yBottom, primaryRgb, 145);
-    fillRectRgba(rgba, width, height, width - xOuter - 4, yTop, width - xOuter, yBottom, primaryRgb, 145);
-    fillRectRgba(rgba, width, height, width - Math.round(26 * pxPerMm), yTop + 5, width - xOuter - 6, yTop + 10, secondaryRgb, 220);
-    fillRectRgba(rgba, width, height, xOuter + 6, yBottom - 10, Math.round(26 * pxPerMm), yBottom - 5, secondaryRgb, 220);
+    // Precision Swiss architectural double-rail frame with 45-degree chamfer bevels & ruler graduation ticks
+    const xOuter = Math.round(12.5 * pxPerMm);
+    const yTop = Math.round(11.5 * pxPerMm);
+    const yBottom = height - Math.round(11.5 * pxPerMm);
+    const bevel = 28;
+
+    drawPureAlphaRect(rgba, width, height, xOuter + bevel, yTop, width - xOuter - bevel, yTop + 4, primaryRgb, 235);
+    drawPureAlphaRect(rgba, width, height, xOuter, yTop + bevel, xOuter + 3, yBottom - bevel, primaryRgb, 155);
+    drawPureAlphaRect(rgba, width, height, width - xOuter - 3, yTop + bevel, width - xOuter, yBottom - bevel, primaryRgb, 155);
+    // 45-degree architectural corner chamfers
+    drawPureAlphaSegment(rgba, width, height, xOuter, yTop + bevel, xOuter + bevel, yTop, 3.2, primaryRgb, 235);
+    drawPureAlphaSegment(rgba, width, height, width - xOuter - bevel, yTop, width - xOuter, yTop + bevel, 3.2, primaryRgb, 235);
+    drawPureAlphaSegment(rgba, width, height, xOuter, yBottom - bevel, xOuter + bevel, yBottom, 3.2, primaryRgb, 220);
+    drawPureAlphaSegment(rgba, width, height, width - xOuter - bevel, yBottom, width - xOuter, yBottom - bevel, 3.2, primaryRgb, 220);
+
+    // Secondary accent datum bars & fine architectural graduation ticks along top rail
+    drawPureAlphaRect(rgba, width, height, width - Math.round(32 * pxPerMm), yTop + 9, width - xOuter - bevel, yTop + 15, secondaryRgb, 225);
+    drawPureAlphaRect(rgba, width, height, xOuter + bevel, yBottom - 15, Math.round(32 * pxPerMm), yBottom - 9, secondaryRgb, 225);
+    for (let x = xOuter + bevel + 36; x < width - xOuter - bevel - 36; x += 28) {
+      const tickH = x % 112 === 0 ? 9 : 5;
+      drawPureAlphaRect(rgba, width, height, x, yTop + 4, x + 1, yTop + 4 + tickH, primaryRgb, 120);
+    }
+    drawPureAlphaRect(rgba, width, height, xOuter + bevel, yBottom - 3, pageNumLeft, yBottom, primaryRgb, 185);
+    drawPureAlphaRect(rgba, width, height, pageNumRight, yBottom - 3, width - xOuter - bevel, yBottom, primaryRgb, 185);
   } else {
-    const xOuter = Math.round(11 * pxPerMm);
-    const yTop = Math.round(11 * pxPerMm);
-    const yBottom = height - Math.round(11 * pxPerMm);
-    fillRectRgba(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 2, primaryRgb, 200);
-    fillRectRgba(rgba, width, height, xOuter + 6, yTop + 6, width - xOuter - 6, yTop + 7, secondaryRgb, 180);
-    fillRectRgba(rgba, width, height, xOuter, yTop, xOuter + 2, yBottom, mutedRgb, 155);
-    fillRectRgba(rgba, width, height, width - xOuter - 2, yTop, width - xOuter, yBottom, mutedRgb, 155);
-    fillRectRgba(rgba, width, height, xOuter, yBottom - 2, Math.floor(76 * pxPerMm), yBottom, primaryRgb, 175);
-    fillRectRgba(rgba, width, height, Math.ceil(134 * pxPerMm), yBottom - 2, width - xOuter, yBottom, primaryRgb, 175);
+    // 'oriental_double_rule': Song-dynasty refined double-rule frame with stepped key-fret corner filigree & diamond finials
+    const xOuter = Math.round(10.5 * pxPerMm);
+    const yTop = Math.round(10.5 * pxPerMm);
+    const yBottom = height - Math.round(10.5 * pxPerMm);
+
+    drawPureAlphaRect(rgba, width, height, xOuter, yTop, width - xOuter, yTop + 3, primaryRgb, 220);
+    drawPureAlphaRect(rgba, width, height, xOuter + 12, yTop + 9, width - xOuter - 12, yTop + 11, secondaryRgb, 195);
+    drawPureAlphaRect(rgba, width, height, xOuter, yTop, xOuter + 2, yBottom, mutedRgb, 145);
+    drawPureAlphaRect(rgba, width, height, width - xOuter - 2, yTop, width - xOuter, yBottom, mutedRgb, 145);
+    drawPureAlphaRect(rgba, width, height, xOuter + 9, yTop + 34, xOuter + 10, yBottom - 34, secondaryRgb, 110);
+    drawPureAlphaRect(rgba, width, height, width - xOuter - 10, yTop + 34, width - xOuter - 9, yBottom - 34, secondaryRgb, 110);
+    drawPureAlphaRect(rgba, width, height, xOuter, yBottom - 3, pageNumLeft, yBottom, primaryRgb, 195);
+    drawPureAlphaRect(rgba, width, height, pageNumRight, yBottom - 3, width - xOuter, yBottom, primaryRgb, 195);
+    drawPureAlphaDiamond(rgba, width, height, pageNumLeft + 4, yBottom - 1.5, 4, secondaryRgb, 215);
+    drawPureAlphaDiamond(rgba, width, height, pageNumRight - 4, yBottom - 1.5, 4, secondaryRgb, 215);
+    drawSongCornerFiligree(rgba, width, height, xOuter, yTop, width - xOuter, yBottom, Math.round(10.5 * pxPerMm), 14, primaryRgb, secondaryRgb, false);
   }
 
-  for (const zone of FRAME_CLEAR_ZONES_MM) {
-    const x0 = Math.max(0, Math.floor(zone.x0 * pxPerMm) - 1);
-    const y0 = Math.max(0, Math.floor(zone.y0 * pxPerMm) - 1);
-    const x1 = Math.min(width, Math.ceil(zone.x1 * pxPerMm) + 1);
-    const y1 = Math.min(height, Math.ceil(zone.y1 * pxPerMm) + 1);
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
-        const idx = (y * width + x) * 4;
-        rgba[idx] = 0;
-        rgba[idx + 1] = 0;
-        rgba[idx + 2] = 0;
-        rgba[idx + 3] = 0;
-      }
-    }
-  }
+  clearFrameProtectedZones(rgba, width, height);
 
   const pngBytes = await encodePngFromRgba(width, height, rgba, true);
   const palette = frameDecorationColors(rgba);

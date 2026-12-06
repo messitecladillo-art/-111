@@ -171,3 +171,153 @@ test('DOCX wp:docPr and PPTX p:cNvPr write non-empty sanitized Chinese descr wit
  }
  assert.ok(cNvPrCount>=10,'all PPTX charts, tables, vector primitives, shapes, and text frames carry p:cNvPr descr');
 });
+
+test('Phase 4C DOCX fidelity: 98mm figure cap, OMML+bold in ResultTable, [650,7000,650] equation + exotic macro fallback, inline block weaving, tight table spacing, <=8-char noWrap, body frame headers, and cover eyebrow/team',async()=>{
+ const c=await fixture();
+ c.version=3;
+ const richRes={
+  id:'rich-reg',title:'多元回归与拟合优度结果',sourceName:'田野调查库',sourceUrl:'',sourceHash:'d'.repeat(64),resultHash:'0'.repeat(64),
+  classification:'user_provided',method:'custom',n:420,total:450,
+  headers:['模型指标','$R^2$ / $\\chi^2$','显著性','95% 置信区间'],
+  rows:[
+   ['**核心路径**','0.418','<0.001','[0.312, 0.524]'],
+   ['稳健对照','$p < 0.001$','0.375','[0.210, 0.440]'],
+  ],
+  metrics:[],warnings:[],
+ };
+ richRes.resultHash=await digestText(JSON.stringify(resultPayload(richRes)));
+ const tallSvgSnap={...c.quality.results[0],id:'tall-fig'};
+ tallSvgSnap.resultHash=await digestText(JSON.stringify(resultPayload(tallSvgSnap)));
+ const pngBytes=await sharp({create:{width:840,height:1188,channels:4,background:{r:15,g:118,b:110,alpha:0.2}}}).png().toBuffer();
+ c.frameImage={schema:'FrameImage/v1',mime:'image/png',data:pngBytes.toString('base64'),widthPx:840,heightPx:1188,note:'透明装饰页框'};
+ c.quality.results=[c.quality.results[0],richRes,tallSvgSnap];
+ c.report=[
+  {id:'abs',title:'摘要',body:'本研究开展分层实证调查。',source:''},
+  {
+   id:'sec-main',
+   title:'一、回归建模与核心发现',
+   body:'第一段先引用 [[表:tbl-rich]] 展示回归系数。\n第二段随后讨论后续发现与 [[式:eq-exotic]] 表达式。',
+   source:'',
+   blocks:[
+    {id:'tbl-rich',kind:'table',text:'多元回归模型结果表',evidenceId:'rich-reg',valueColumn:1},
+    {id:'eq-exotic',kind:'formula',text:'\\mathbbm{1}_{A} + \\beta_1 X_i',evidenceId:'',valueColumn:1},
+    {id:'fig-tall',kind:'chart',text:'分类分布比例图',evidenceId:'tall-fig',valueColumn:1},
+   ],
+  },
+ ];
+ const zip=await JSZip.loadAsync(await (await buildDocx(parseEditorContent(c),undefined,renderSvg)).arrayBuffer());
+ const docXml=await zip.file('word/document.xml').async('string');
+ const stylesXml=await zip.file('word/styles.xml').async('string');
+
+ // 1. Honest cover metadata: plain cover with NO confirmed competition/team fields omits them cleanly (zero fabrication!)
+ assert.doesNotMatch(docXml,/益普索杯|正大杯|第十七届/u,'plain cover without confirmed competitionName must omit competition eyebrow');
+ assert.doesNotMatch(docXml,/参赛团队：/u,'plain cover without confirmed teamName must omit fabricated team signature');
+
+ // 1b. Cover with explicitly supplied confirmed competition/team fields renders exact confirmed metadata cleanly
+ const confirmedPlainZip=await JSZip.loadAsync(await (await buildDocx(
+  {...parseEditorContent(c),coverTypography:{competitionName:'第十六届全国大学生市场调查与分析大赛',teamName:'寻脉实证调研队'}},
+  undefined,
+  renderSvg,
+ )).arrayBuffer());
+ const confirmedPlainXml=await confirmedPlainZip.file('word/document.xml').async('string');
+ assert.match(confirmedPlainXml,/第十六届全国大学生市场调查与分析大赛/u,'confirmed competitionName must render verbatim');
+ assert.doesNotMatch(confirmedPlainXml,/益普索杯|第十七届/u,'confirmed earlier edition must never be overwritten with 17th edition');
+ assert.match(confirmedPlainXml,/参赛团队：寻脉实证调研队/u,'confirmed blind-safe teamName must render cleanly');
+
+ // 1c. Non-embedded coverImage with NO metadata omits eyebrow/team while retaining cover image; unsafe institution teamName is omitted cleanly
+ const nonEmbeddedCoverPng=await sharp({create:{width:840,height:1188,channels:3,background:{r:244,g:248,b:250}}}).png().toBuffer();
+ const withNonEmbeddedCover={
+  ...parseEditorContent(c),
+  coverImage:{schema:'CoverImage/v1',mime:'image/png',data:nonEmbeddedCoverPng.toString('base64'),widthPx:840,heightPx:1188,note:'简洁底图封面'},
+ };
+ const noMetaArtZip=await JSZip.loadAsync(await (await buildDocx(withNonEmbeddedCover,undefined,renderSvg)).arrayBuffer());
+ const noMetaArtXml=await noMetaArtZip.file('word/document.xml').async('string');
+ assert.match(noMetaArtXml,/cover-image/u,'non-embedded cover artwork must still be embedded when eyebrow is omitted');
+ assert.doesNotMatch(noMetaArtXml,/益普索杯|正大杯|第十七届|参赛团队：/u,'non-embedded cover without metadata must not fabricate competition or team');
+
+ const unsafeTeamArtZip=await JSZip.loadAsync(await (await buildDocx(
+  {...withNonEmbeddedCover,coverMeta:{competitionName:'“益普索杯”第十七届全国大学生市场调查与分析大赛',teamName:'某某大学调研队'}},
+  undefined,
+  renderSvg,
+ )).arrayBuffer());
+ const unsafeTeamArtXml=await unsafeTeamArtZip.file('word/document.xml').async('string');
+ assert.match(unsafeTeamArtXml,/“益普索杯”第十七届全国大学生市场调查与分析大赛/u,'confirmed coverMeta competitionName renders on non-embedded cover');
+ assert.doesNotMatch(unsafeTeamArtXml,/参赛团队：|某某大学/u,'blind-unsafe teamName must be omitted instead of fabricating a replacement');
+
+ // 2. Heading1..3 are bold; ReportTableText uses compact before=10 after=10
+ for(const h of ['Heading1','Heading2','Heading3']){
+  const st=stylesXml.match(new RegExp(`<w:style\\b[^>]*w:styleId="${h}"[\\s\\S]*?<\\/w:style>`))?.[0]??'';
+  assert.match(st,/<w:b\/>/,`${h} must be bold`);
+ }
+ const tblStyle=stylesXml.match(/<w:style\b[^>]*w:styleId="ReportTableText"[\s\S]*?<\/w:style>/)?.[0]??'';
+ assert.match(tblStyle,/w:before="10"/);
+ assert.match(tblStyle,/w:after="10"/);
+
+ // 3. Anchor-aware inline block weaving: tbl-rich appears AFTER paragraph 1 and BEFORE paragraph 2 (skip front-matter 表目录 entry)
+ const p1Pos=docXml.indexOf('第一段先引用');
+ const tblPos=docXml.indexOf('多元回归模型结果表',p1Pos);
+ const p2Pos=docXml.indexOf('第二段随后讨论');
+ assert.ok(p1Pos>0&&tblPos>p1Pos&&p2Pos>tblPos,'cited table must weave right after first referencing paragraph');
+
+ // 4. ResultTable renders real OMML math ($R^2$, $\chi^2$, $p < 0.001$) and **bold** inside <w:tbl>
+ const dataTable=[...docXml.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)].map(m=>m[0]).find(t=>t.includes('ReportTableText'));
+ assert.ok(dataTable,'expected ResultTable');
+ assert.match(dataTable,/<m:oMath>/,'ResultTable must render inline TeX as real OMML');
+ assert.match(dataTable,/<w:b\/>[\s\S]*?核心路径/,'ResultTable must render **bold** runs');
+
+ // 5. <w:noWrap/> applied to <=8-char numeric cell (0.375) but NEVER to wide [lo, hi] CI bracket cell
+ const ciCell=[...dataTable.matchAll(/<w:tc>[\s\S]*?<\/w:tc>/g)].map(m=>m[0]).find(tc=>tc.includes('[0.312, 0.524]'));
+ const shortNumCell=[...dataTable.matchAll(/<w:tc>[\s\S]*?<\/w:tc>/g)].map(m=>m[0]).find(tc=>tc.includes('>0.375<'));
+ assert.ok(ciCell&&!ciCell.includes('<w:noWrap/>'),'CI bracket cell must not get <w:noWrap/>');
+ assert.ok(shortNumCell&&shortNumCell.includes('<w:noWrap/>'),'short <=8-char numeric cell keeps <w:noWrap/>');
+
+ // 6. Display equation widened to [650, 7000, 650] and exotic macro falls back cleanly to Unicode without crashing
+ const eqTable=[...docXml.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)].map(m=>m[0]).find(t=>t.includes('ReportEquation'));
+ assert.ok(eqTable,'expected display equation table');
+ assert.match(eqTable,/w:w="7000"/);
+ assert.match(eqTable,/w:w="650"/);
+ assert.match(eqTable.replace(/<[^>]+>/gu,''),/β₁/u);
+
+ // 7. Embedded Word figure height capped at <= 98mm (~370px = 3,524,250 EMU)
+ const inlineExtents=[...docXml.matchAll(/<wp:inline\b[\s\S]*?<wp:extent cx="(\d+)" cy="(\d+)"\/>/g)];
+ assert.ok(inlineExtents.length>=1);
+ for(const ext of inlineExtents){
+  const cyPx=Math.round(Number(ext[2])/9525);
+  assert.ok(cyPx<=370,`Word inline figure height ${cyPx}px must be <= 370px (98mm)`);
+ }
+
+ // 8. Body section explicitly carries headerReference when frameImage is set
+ const sectPrs=[...docXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)].map(m=>m[0]);
+ assert.ok(sectPrs.length>=3);
+ assert.doesNotMatch(sectPrs[0],/<w:headerReference/);
+ assert.match(sectPrs[1],/<w:headerReference/);
+ assert.match(sectPrs.at(-1),/<w:headerReference/,'body section must explicitly retain headerReference for WPS/LibreOffice');
+});
+
+test('Phase 4C PPTX fidelity: addSvgFigure preserves wide aspect ratio via centered letterbox and table body rows use dark neutral 1E293B',async()=>{
+ const c=await fixture();
+ const wideRes=await buildDiagramResultSnapshot({
+  id:'wide-flow',title:'五阶段宽幅调查流程',
+  spec:{direction:'LR',nodes:[{id:'a',label:'样本界定'},{id:'b',label:'抽样框构建'},{id:'c',label:'预调查净化'},{id:'d',label:'田野回访'},{id:'e',label:'模型验证'}],edges:[{source:'a',target:'b'},{source:'b',target:'c'},{source:'c',target:'d'},{source:'d',target:'e'}]},
+ });
+ c.quality.results.push(wideRes);
+ c.slides=[{
+  id:'s-aspect',title:'宽幅图与中性表测试',body:'',aside:'',notes:'',layout:'chart',
+  objects:[
+   makeSlideObject('chart',{evidenceId:'wide-flow',x:4,y:15,width:50,height:75}),
+   makeSlideObject('table',{evidenceId:'freq',x:56,y:15,width:40,height:60,fontSize:16,color:'#0F766E'}),
+  ],
+ }];
+ const zip=await JSZip.loadAsync(await (await buildPptx(c,renderSvg)).arrayBuffer());
+ const slideXml=await zip.file('ppt/slides/slide1.xml').async('string');
+ // Wide LR diagram SVG (~996x242, ratio ~4.12) inside tall box (50%x75%, ratio ~1.28) must preserve aspect via letterbox
+ const picExt=/<p:pic>[\s\S]*?<a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(slideXml);
+ assert.ok(picExt,'expected SVG figure pic element');
+ const aspectRatio=Number(picExt[1])/Number(picExt[2]);
+ assert.ok(aspectRatio>3.8&&aspectRatio<4.5,`Wide SVG figure must preserve intrinsic ~4.12 aspect via letterbox, got ${aspectRatio.toFixed(2)}`);
+ // Native table body cells use crisp dark neutral 1E293B instead of accent color
+ const tblXml=/<a:tbl>[\s\S]*?<\/a:tbl>/.exec(slideXml)?.[0]??'';
+ const trList=[...tblXml.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)].map(m=>m[0]);
+ assert.ok(trList.length>=2);
+ assert.match(trList[1],/val="1E293B"/,'table body row must render in dark neutral 1E293B');
+});

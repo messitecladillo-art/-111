@@ -905,6 +905,9 @@ export async function executeChatAutonomousAudit(params: {
   design: Questionnaire | null;
   dataset: Parameters<typeof serializeDatasetForAutonomousSandbox>[1];
   forceFresh: boolean;
+  serviceId?: string | null;
+  serviceRevision?: number | null;
+  commitAutonomousRun?: (run: AutonomousRunView) => Promise<boolean> | boolean;
 }): Promise<ChatToolExecOutcome> {
   const {
     autonomousReviewLabel,
@@ -928,14 +931,18 @@ export async function executeChatAutonomousAudit(params: {
     const canInline = Boolean(params.dataset && params.dataset.table.rows.length >= 10);
     const inlineDataset = canInline ? serializeDatasetForAutonomousSandbox(params.design, params.dataset) : null;
     const goalTitle = (params.design?.title || '').trim();
+    const cleanServiceId = params.serviceId?.trim() || '';
     run = await runAutonomousResearch(
       {
         goal: (goalTitle || '调研数据质量核查与核心机制检验').slice(0, 120),
-        geography: '县域',
+        geography: params.design?.geography?.trim() || '目标调研区域',
+        design: params.design,
         datasetMode: inlineDataset ? 'inline_dataset' : 'planted_trap_benchmark',
         leaseMode: 'pi_autonomous',
         maxToolCalls: 28,
         projectId: params.projectId,
+        ...(cleanServiceId ? { serviceId: cleanServiceId } : {}),
+        ...(cleanServiceId && typeof params.serviceRevision === 'number' ? { serviceRevision: params.serviceRevision } : {}),
         inlineDataset,
       },
       {
@@ -948,6 +955,7 @@ export async function executeChatAutonomousAudit(params: {
   }
   const reviewed = await hasReviewedAutonomousCandidate(run);
   const reviewLabel = autonomousReviewLabel(run, reviewed);
+  const committed = params.commitAutonomousRun ? Boolean(await params.commitAutonomousRun(run)) : false;
   const cleanHeadline = reviewed ? run.motherInsight.headline : reviewLabel;
   const cleanMechanism = reviewed ? run.motherInsight.mechanism : '';
   const cleanPivots = (run.epistemicGraph?.pivot_log ?? [])
@@ -977,7 +985,7 @@ export async function executeChatAutonomousAudit(params: {
         [span('候选发现 ', 'teal'), span(cleanHeadline, 'strong')],
         ...(cleanMechanism ? [[span('解释 ', 'teal'), span(cleanMechanism.slice(0, 140))]] : []),
         ...(topSnapTitles ? [[span('主要证据 ', 'teal'), span(topSnapTitles, 'dim')]] : []),
-        [span('质量门禁 ', 'teal'), span(reviewLabel, 'dim')],
+        [span('质量门禁 ', 'teal'), span(`${reviewLabel}${committed ? ' · 已同步到项目报告' : ''}`, 'dim')],
       ],
       links: [
         { label: '一键生成效应对比图', action: { type: 'say', text: '生成效应对比图' } },
@@ -1244,6 +1252,35 @@ export function buildLocalQuestionnaireFromReply(brief: string, rawReply: string
     const q5 = { ...newQuestion('draft-q5', 'Q5'), text: '针对现有体验中您最不满意的一个细节，您希望品牌方如何改进？', type: 'text' as const, purpose: 'research' as const, construct: '开放性痛点洞察', researchQuestion: brief.slice(0, 40), analysis: 'coding' as const, decisionUse: '质性主题聚类补全量表盲区', choices: [], required: false };
     questions.push(q1, q2, q3, q4, q5);
   }
+
+  const screenIdx = questions.findIndex(
+    q =>
+      q.purpose === 'screening'
+      && q.type === 'single'
+      && q.choices.length >= 2
+      && q.choices.every(c => /^[A-Za-z0-9_-]{1,16}$/u.test(c.code))
+      && new Set(q.choices.map(c => c.code)).size === q.choices.length,
+  );
+  if (screenIdx >= 0) {
+    const screenQ = questions[screenIdx];
+    const disqualifyRe = /终止|结束作答|跳过|从未|没有|未曾|否|不是|不符合|不使用|未体验|无经验|不了解|不参与/u;
+    const qualifying = screenQ.choices.filter(c => !disqualifyRe.test(c.label));
+    const validCodes =
+      qualifying.length > 0 && qualifying.length < screenQ.choices.length
+        ? qualifying.map(c => c.code)
+        : screenQ.choices.slice(0, -1).map(c => c.code);
+    if (validCodes.length > 0) {
+      const screenId = screenQ.id;
+      for (let i = screenIdx + 1; i < questions.length; i += 1) {
+        if (!questions[i].condition) {
+          questions[i] = {
+            ...questions[i],
+            condition: { questionId: screenId, codes: [...validCodes] },
+          };
+        }
+      }
+    }
+  }
   return { ...base, title, objective, population, introduction, questions };
 }
 
@@ -1399,6 +1436,8 @@ export type BrainSnapshot = {
   identityEpoch: number;
   projectId: string | null;
   csrfToken: string | undefined;
+  serviceId?: string | null;
+  serviceRevision?: number | null;
   panel: RoomId | null;
   light: Illumination;
   theme: 'light' | 'dark';
@@ -1605,14 +1644,19 @@ export async function executeBrainConversationTurn(params: {
             const wantInline = tc.action.args.datasetMode !== 'planted_trap_benchmark' && canUseInline;
             const inlineDataset = wantInline ? serializeDatasetForAutonomousSandbox(sourceDesign, sourceDataset) : null;
             const effectiveMode = wantInline && inlineDataset ? 'inline_dataset' : 'planted_trap_benchmark';
+            const activeDesign = sourceDesign ?? cur.design;
+            const cleanServiceId = cur.serviceId?.trim() || '';
             const run = await runAutonomousResearch(
               {
                 goal,
-                geography: '县域',
+                geography: activeDesign?.geography?.trim() || '目标调研区域',
+                design: activeDesign,
                 datasetMode: effectiveMode,
                 leaseMode: 'pi_autonomous',
                 maxToolCalls: 28,
                 projectId: cur.projectId ?? 'local-studio',
+                ...(cleanServiceId ? { serviceId: cleanServiceId } : {}),
+                ...(cleanServiceId && typeof cur.serviceRevision === 'number' ? { serviceRevision: cur.serviceRevision } : {}),
                 inlineDataset,
               },
               {

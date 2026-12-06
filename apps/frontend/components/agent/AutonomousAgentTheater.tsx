@@ -27,6 +27,8 @@ export type AutonomousAgentTheaterProps = {
   projectTitle?: string;
   authenticated?: boolean;
   csrfToken?: string | null;
+  serviceId?: string | null;
+  serviceRevision?: number | null;
   design: Questionnaire | null;
   dataset: DatasetValue | null;
   onCommitRun: (run: AutonomousRunView) => Promise<boolean> | boolean;
@@ -176,6 +178,8 @@ export default function AutonomousAgentTheater({
   projectTitle,
   authenticated = false,
   csrfToken = null,
+  serviceId = null,
+  serviceRevision = null,
   design,
   dataset,
   onCommitRun,
@@ -189,7 +193,10 @@ export default function AutonomousAgentTheater({
   );
   const [leaseMode, setLeaseMode] = useState<AutonomousLeaseMode>('pi_autonomous');
   const [goal, setGoal] = useState(
-    () => projectTitle?.trim() || '县域独居与共居老年人智慧助餐及防跌倒守护服务采纳机制调研',
+    () =>
+      projectTitle?.trim()
+      || design?.title?.trim()
+      || (hasWorkspaceDataset ? '调研数据质量核查与核心机制探索' : '县域独居与共居老年人智慧助餐及防跌倒守护服务采纳机制调研'),
   );
   const [busy, setBusy] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -285,13 +292,17 @@ export default function AutonomousAgentTheater({
     const inline = effectiveMode === 'inline_dataset'
       ? serializeDatasetForAutonomousSandbox(design, dataset)
       : null;
+    const cleanServiceId = serviceId?.trim() || '';
     return {
       goal,
-      geography: '县域',
+      geography: design?.geography?.trim() || '目标调研区域',
+      design,
       datasetMode: effectiveMode,
       leaseMode,
       maxToolCalls: 28,
       projectId: trimmedProjectId || 'local-studio',
+      ...(cleanServiceId ? { serviceId: cleanServiceId } : {}),
+      ...(cleanServiceId && typeof serviceRevision === 'number' ? { serviceRevision } : {}),
       inlineDataset: inline,
     };
   }

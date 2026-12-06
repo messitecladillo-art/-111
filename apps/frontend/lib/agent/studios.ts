@@ -11,7 +11,9 @@
  * numbers.
  */
 
+import type { DesignQuestion, Questionnaire } from '../questionnaire.ts';
 import type { ResultSnapshot } from '../research-quality.ts';
+import type { DemoBlueprint } from './demo-study.ts';
 import { presentResult } from '../report-tables.ts';
 import { lightBar, percent } from './glyphs.ts';
 import type { Illumination } from './illumination.ts';
@@ -373,19 +375,178 @@ function booktabs(caption: string, label: string, result: ResultSnapshot | undef
   ].join('\n');
 }
 
-export function buildCodeStudioCardData(ctx: RouterContext, query = ''): CodeStudioCardData {
-  const bp = resolveActiveBlueprint(ctx, query);
-  const csvName = ctx.datasetName || `${bp.slug}.csv`;
+type ResolvedCodeVars = {
+  groupVar: string;
+  statusVar: string;
+  groupLabel: string;
+  statusLabel: string;
+  likertVars: string[];
+  likertLabels: string[];
+  screenVar: string;
+  screenCode: string;
+  screenComment: string;
+  satVar: string;
+  satLabel: string;
+  outcomeVar: string;
+  outcomeLabel: string;
+  regPredictors: string[];
+};
+
+const pyStr = (s: string) => JSON.stringify(s);
+const pyList = (items: readonly string[]) => `[${items.map(pyStr).join(', ')}]`;
+const rSym = (v: string) => (/^[A-Za-z._][A-Za-z0-9._]*$/u.test(v) ? v : `\`${v.replace(/`/gu, '')}\``);
+const spssVar = (v: string) => v.replace(/[^A-Za-z0-9_\u4e00-\u9fff]+/gu, '_').replace(/^_+|_+$/gu, '') || 'VAR';
+
+function resolveCodeVars(design: Questionnaire | null | undefined, bp: DemoBlueprint): ResolvedCodeVars {
   const [d3, d4, d5, d6, d7] = bp.dimensions;
+  const fallbackLikertVars = ['Q3', 'Q4', 'Q5', 'Q6', 'Q7'];
+  const fallbackLikertLabels = [d3.short, d4.short, d5.short, d6.short, d7.short];
+  const questions = design?.questions ?? [];
+  if (!questions.length) {
+    return {
+      groupVar: 'Q1',
+      statusVar: 'Q2',
+      groupLabel: bp.groupConstruct,
+      statusLabel: bp.statusConstruct,
+      likertVars: fallbackLikertVars,
+      likertLabels: fallbackLikertLabels,
+      screenVar: 'Q8',
+      screenCode: '4',
+      screenComment: '注意力题须选 4',
+      satVar: 'Q10',
+      satLabel: bp.overallSatConstruct,
+      outcomeVar: 'Q11',
+      outcomeLabel: bp.conversionConstruct,
+      regPredictors: ['Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q9', 'Q10'],
+    };
+  }
+
+  const used = new Set<string>();
+  const varMap = new Map<DesignQuestion, string>();
+  questions.forEach((q, idx) => {
+    const base = q.variable.trim() || `Q${idx + 1}`;
+    let name = base;
+    let suffix = 2;
+    while (used.has(name)) {
+      name = `${base}_${suffix++}`;
+    }
+    used.add(name);
+    varMap.set(q, name);
+  });
+  const varOf = (q: DesignQuestion) => varMap.get(q) ?? (q.variable.trim() || 'Q1');
+  const labelOf = (q: DesignQuestion, fallback: string) =>
+    (q.construct.trim() || q.text.trim().replace(/[？?。！!]+$/u, '') || fallback).slice(0, 14);
+
+  const isAttn = (q: DesignQuestion) => /注意力|质量检测|本题请选|请直接选择|核查题/u.test(`${q.construct} ${q.text}`);
+  const attnQ = questions.find(isAttn);
+  const screeningQ = questions.find(q => q.purpose === 'screening' && q !== attnQ);
+  const screenQ = attnQ ?? screeningQ;
+
+  let screenCode = '4';
+  let screenComment = '注意力题须选 4';
+  if (attnQ) {
+    const codeHit = /(?:选择|选|勾选)\s*[“"'‘]?\s*([0-9A-Za-z]+)\s*[”"'’]?/u.exec(attnQ.text);
+    screenCode = codeHit?.[1] ?? '4';
+    screenComment = `注意力题（${varOf(attnQ)}）须选 ${screenCode}`;
+  } else if (screeningQ) {
+    screenCode = screeningQ.choices[0]?.code?.trim() || '1';
+    screenComment = `前置甄别题（${varOf(screeningQ)}）有效编码为 ${screenCode}`;
+  }
+  const screenVar = screenQ ? varOf(screenQ) : 'Q8';
+
+  const catSingles = questions.filter(q => q.type === 'single' && q !== attnQ);
+  const groupQ =
+    catSingles.find(q => q.purpose === 'background')
+    ?? catSingles.find(q => q.analysis === 'comparison')
+    ?? catSingles.find(q => q !== screeningQ)
+    ?? catSingles[0];
+  const statusQ =
+    catSingles.find(q => q !== groupQ && q.purpose === 'research')
+    ?? catSingles.find(q => q !== groupQ)
+    ?? questions.find(q => q !== groupQ && q !== attnQ && q.type === 'multi');
+  const groupVar = groupQ ? varOf(groupQ) : 'Q1';
+  const statusVar = statusQ ? varOf(statusQ) : (groupVar === 'Q2' ? 'Q1' : 'Q2');
+  const groupLabel = groupQ ? labelOf(groupQ, bp.groupConstruct) : bp.groupConstruct;
+  const statusLabel = statusQ ? labelOf(statusQ, bp.statusConstruct) : bp.statusConstruct;
+
+  const scaleQs = questions.filter(q => (q.type === 'likert' || q.type === 'number') && q !== attnQ && q.purpose !== 'screening');
+  const revScale = [...scaleQs].reverse();
+  const intentQ = revScale.find(q => /意愿|推荐|复购|重游|继续|留存|采纳|付费|转化|忠诚/u.test(`${q.construct} ${q.text}`));
+  const overallSatQ = revScale.find(q => q !== intentQ && /总体|整体|综合.*满意|总体评价|总满意度/u.test(`${q.construct} ${q.text}`));
+  const outcomeQ = intentQ ?? overallSatQ ?? (scaleQs.length >= 2 ? scaleQs[scaleQs.length - 1] : undefined);
+  const satQ = overallSatQ
+    ?? (intentQ && scaleQs.length >= 3 ? scaleQs[scaleQs.length - 2] : outcomeQ)
+    ?? outcomeQ;
+  const mechQ = scaleQs.length >= 7
+    ? revScale.find(q => q !== outcomeQ && q !== satQ && /支持度/u.test(`${q.construct} ${q.text}`))
+    : undefined;
+
+  let dimQs = scaleQs.filter(q => q !== outcomeQ && q !== satQ && q !== mechQ);
+  if (!dimQs.length) dimQs = scaleQs.filter(q => q !== outcomeQ);
+  if (!dimQs.length) dimQs = scaleQs;
+  const clippedDims = dimQs.slice(0, 8);
+
+  const likertVars = clippedDims.length ? clippedDims.map(varOf) : fallbackLikertVars;
+  const likertLabels = clippedDims.length
+    ? clippedDims.map((q, i) => labelOf(q, fallbackLikertLabels[i] ?? varOf(q)))
+    : fallbackLikertLabels;
+
+  const satVar = satQ ? varOf(satQ) : (outcomeQ ? varOf(outcomeQ) : 'Q10');
+  const satLabel = satQ ? labelOf(satQ, bp.overallSatConstruct) : bp.overallSatConstruct;
+  const outcomeVar = outcomeQ ? varOf(outcomeQ) : (satQ ? varOf(satQ) : 'Q11');
+  const outcomeLabel = outcomeQ ? labelOf(outcomeQ, bp.conversionConstruct) : bp.conversionConstruct;
+
+  const predictorQs = scaleQs.filter(q => q !== outcomeQ).slice(0, 10);
+  const regPredictors = predictorQs.length
+    ? predictorQs.map(varOf)
+    : likertVars.length
+      ? likertVars
+      : ['Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q9', 'Q10'];
+
+  return {
+    groupVar,
+    statusVar,
+    groupLabel,
+    statusLabel,
+    likertVars,
+    likertLabels,
+    screenVar,
+    screenCode,
+    screenComment,
+    satVar,
+    satLabel,
+    outcomeVar,
+    outcomeLabel,
+    regPredictors,
+  };
+}
+
+export function buildCodeStudioCardData(ctx: RouterContext, query = '', design?: Questionnaire | null): CodeStudioCardData {
+  const activeDesign = design ?? ctx.design ?? null;
+  const bp = resolveActiveBlueprint(activeDesign && activeDesign !== ctx.design ? { ...ctx, design: activeDesign } : ctx, query);
+  const csvName = ctx.datasetName || `${bp.slug}.csv`;
+  const v = resolveCodeVars(activeDesign, bp);
   const results = registered(ctx);
   const find = (method: string) => results.find(r => r.method === method);
+  const spssGroup = spssVar(v.groupVar);
+  const spssStatus = spssVar(v.statusVar);
+  const spssLikerts = v.likertVars.map(spssVar);
+  const spssScreen = spssVar(v.screenVar);
+  const spssScreenExpr = /^\d+(?:\.\d+)?$/u.test(v.screenCode) ? v.screenCode : `"${v.screenCode.replace(/"/gu, '')}"`;
+  const spssStraightLine = spssLikerts.length >= 2
+    ? `COMPUTE straight = (${spssLikerts.slice(0, -1).map((col, idx) => `${col} = ${spssLikerts[idx + 1]}`).join(' AND ')}).`
+    : `COMPUTE straight = 0. * 当前量表题不足 2 道，补充题项后再启用直线作答检查.`;
+  const spssSat = spssVar(v.satVar);
+  const spssOutcome = spssVar(v.outcomeVar);
+  const spssRegPredictors = v.regPredictors.map(spssVar);
+  const rIpaCols = v.likertVars.includes(v.satVar) ? 'dims' : `c(dims, ${pyStr(v.satVar)})`;
 
   const recipes: CodeStudioRecipe[] = [
     {
       id: 'crosstab-chi2',
-      title: `01 ${bp.groupConstruct}与${bp.statusConstruct}的列联 χ² 与 Cramér’s V`,
+      title: `01 ${v.groupLabel}与${v.statusLabel}的列联 χ² 与 Cramér’s V`,
       badge: '名义变量关联',
-      summary: `检验${bp.groupA}与${bp.groupB}在${bp.statusConstruct}上的分布差异，并报告效应量与调整后标准化残差。`,
+      summary: `检验${bp.groupA}与${bp.groupB}在${v.statusLabel}上的分布差异，并报告效应量与调整后标准化残差。`,
       auditUpgrade: '两个无序分类变量用 Pearson χ² 与 Cramér’s V，不用 Spearman 秩相关；期望频数过小时改用 Fisher 精确检验。',
       targetNode: 'compare.tests',
       snippets: {
@@ -393,8 +554,8 @@ export function buildCodeStudioCardData(ctx: RouterContext, query = ''): CodeStu
 import pandas as pd
 from scipy.stats import chi2_contingency
 
-df = pd.read_csv("${csvName}")
-obs = pd.crosstab(df["Q1"], df["Q2"])  # ${bp.groupConstruct} × ${bp.statusConstruct}
+df = pd.read_csv(${pyStr(csvName)})
+obs = pd.crosstab(df[${pyStr(v.groupVar)}], df[${pyStr(v.statusVar)}])  # ${v.groupLabel} × ${v.statusLabel}
 chi2, p_val, dof, expected = chi2_contingency(obs.values, correction=False)
 n = obs.values.sum()
 cramers_v = np.sqrt(chi2 / (n * (min(obs.shape) - 1)))
@@ -405,28 +566,28 @@ cols = obs.values.sum(axis=0, keepdims=True)
 adj = (obs.values - expected) / np.sqrt(expected * (1 - rows / n) * (1 - cols / n))
 print(f"chi2({dof}) = {chi2:.2f}, p = {p_val:.3g}, Cramer's V = {cramers_v:.3f}, min expected = {expected.min():.2f}")
 print(pd.DataFrame(adj, index=obs.index, columns=obs.columns).round(2))`,
-        r: `df <- read.csv("${csvName}")
-obs <- table(df$Q1, df$Q2)  # ${bp.groupConstruct} × ${bp.statusConstruct}
+        r: `df <- read.csv(${pyStr(csvName)})
+obs <- table(df$${rSym(v.groupVar)}, df$${rSym(v.statusVar)})  # ${v.groupLabel} × ${v.statusLabel}
 test <- chisq.test(obs, correct = FALSE)
 cramers_v <- sqrt(as.numeric(test$statistic) / (sum(obs) * (min(dim(obs)) - 1)))
 cat(sprintf("chi2(%d) = %.2f, p = %.3g, Cramer's V = %.3f\\n", test$parameter, test$statistic, test$p.value, cramers_v))
 print(round(prop.table(obs, margin = 1) * 100, 2))
 print(round(test$stdres, 2))`,
-        spss: `* ${bp.groupConstruct} (Q1) × ${bp.statusConstruct} (Q2).
+        spss: `* ${v.groupLabel} (${spssGroup}) × ${v.statusLabel} (${spssStatus}).
 CROSSTABS
-  /TABLES = Q1 BY Q2
+  /TABLES = ${spssGroup} BY ${spssStatus}
   /FORMAT = AVALUE TABLES
   /STATISTICS = CHISQ PHI
   /CELLS = COUNT EXPECTED ROW ASRESID
   /COUNT ROUND CELL.`,
-        latex: booktabs(`${bp.groupConstruct}与${bp.statusConstruct}的交叉分布`, `tab:${bp.slug}-crosstab`, find('crosstab'), [bp.groupConstruct, ...bp.statusCategories]),
+        latex: booktabs(`${v.groupLabel}与${v.statusLabel}的交叉分布`, `tab:${bp.slug}-crosstab`, find('crosstab'), [v.groupLabel, ...bp.statusCategories]),
       },
     },
     {
       id: 'implicit-ipa',
       title: `02 ${bp.scaleConstruct}的重要性—表现分析（IPA）`,
       badge: '短板定位',
-      summary: `以各方面对${bp.overallSatConstruct}的标准化回归系数作为隐性重要性，与表现均值一起划分四个象限。`,
+      summary: `以各方面对${v.satLabel}的标准化回归系数作为隐性重要性，与表现均值一起划分四个象限。`,
       auditUpgrade: '隐性重要性取标准化回归系数而非简单相关，并报告共线性诊断；象限分界用均值，结论只说关联不说因果。',
       targetNode: 'diagnosis.evaluation',
       snippets: {
@@ -434,28 +595,28 @@ CROSSTABS
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("${csvName}")
-dims = ["Q3", "Q4", "Q5", "Q6", "Q7"]
-labels = ["${d3.short}", "${d4.short}", "${d5.short}", "${d6.short}", "${d7.short}"]
+df = pd.read_csv(${pyStr(csvName)})
+dims = ${pyList(v.likertVars)}
+labels = ${pyList(v.likertLabels)}
 X = StandardScaler().fit_transform(df[dims])
-y = StandardScaler().fit_transform(df[["Q10"]]).ravel()
+y = StandardScaler().fit_transform(df[[${pyStr(v.satVar)}]]).ravel()
 importance = LinearRegression().fit(X, y).coef_
 performance = df[dims].mean().values
 cut_i, cut_p = importance.mean(), performance.mean()
 quadrant = ["继续保持" if p >= cut_p and i >= cut_i else "重点改进" if i >= cut_i else "过度投入" if p >= cut_p else "次要改进"
             for p, i in zip(performance, importance)]
 print(pd.DataFrame({"方面": labels, "表现": performance.round(2), "隐性重要性": importance.round(3), "象限": quadrant}))`,
-        r: `df <- read.csv("${csvName}")
-dims <- c("Q3", "Q4", "Q5", "Q6", "Q7")
-z <- as.data.frame(scale(df[, c(dims, "Q10")]))
-importance <- coef(lm(Q10 ~ Q3 + Q4 + Q5 + Q6 + Q7, data = z))[-1]
-performance <- colMeans(df[, dims])
+        r: `df <- read.csv(${pyStr(csvName)})
+dims <- c(${v.likertVars.map(pyStr).join(', ')})
+z <- as.data.frame(scale(df[, ${rIpaCols}]))
+importance <- coef(lm(${rSym(v.satVar)} ~ ${v.likertVars.map(rSym).join(' + ')}, data = z))[-1]
+performance <- colMeans(df[, dims, drop = FALSE])
 print(data.frame(Performance = round(performance, 2), Importance = round(importance, 3)))`,
-        spss: `* ${bp.scaleConstruct} 对 ${bp.overallSatConstruct} (Q10) 的回归，取标准化系数作为隐性重要性.
+        spss: `* ${bp.scaleConstruct} 对 ${v.satLabel} (${spssSat}) 的回归，取标准化系数作为隐性重要性.
 REGRESSION
   /STATISTICS COEFF OUTS R ANOVA COLLIN TOL
-  /DEPENDENT Q10
-  /METHOD = ENTER Q3 Q4 Q5 Q6 Q7.`,
+  /DEPENDENT ${spssSat}
+  /METHOD = ENTER ${spssLikerts.join(' ')}.`,
         latex: booktabs(`${bp.scaleConstruct}各方面的重要性与表现`, `tab:${bp.slug}-ipa`, find('ipa'), ['方面', '隐性重要性', '表现均值', '象限']),
       },
     },
@@ -482,9 +643,9 @@ deff <- 1.0        # 设计效应，按抽样设计填写
 valid_rate <- 0.9  # 预估有效率，按预调查填写
 n0 <- z^2 * p * (1 - p) / e^2
 cat(sprintf("n0 = %.2f, 设计后 = %d, 计划发放 = %d\\n", n0, ceiling(n0 * deff), ceiling(ceiling(n0 * deff) / valid_rate)))`,
-        spss: `* 质量筛查：注意力题须选 4，并检查直线作答（五个方面答案完全相同）.
-COMPUTE attention_ok = (Q8 = 4).
-COMPUTE straight = (Q3 = Q4 AND Q4 = Q5 AND Q5 = Q6 AND Q6 = Q7).
+        spss: `* 质量筛查：${v.screenComment}，并检查直线作答（量表各题答案完全相同）.
+COMPUTE attention_ok = (${spssScreen} = ${spssScreenExpr}).
+${spssStraightLine}
 FREQUENCIES VARIABLES = attention_ok straight.`,
         latex: `\\begin{equation}
   n_{0} = \\frac{Z_{\\alpha/2}^{2}\\,P(1-P)}{e^{2}}, \\qquad
@@ -497,7 +658,7 @@ FREQUENCIES VARIABLES = attention_ok straight.`,
       id: 'kmeans-silhouette',
       title: `04 受访者 K 均值分群与轮廓系数`,
       badge: '分群核验',
-      summary: '在标准化后的五个方面上做 K 均值聚类，用轮廓系数比较不同的 k，并用重抽样检查分群是否稳定。',
+      summary: '在标准化后的量表维度上做 K 均值聚类，用轮廓系数比较不同的 k，并用重抽样检查分群是否稳定。',
       auditUpgrade: '参与聚类的变量不能再拿来做显著性检验来“证明”分群有效；k 的选择要写出依据。',
       targetNode: 'sample.profile',
       snippets: {
@@ -507,8 +668,8 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import adjusted_rand_score, silhouette_score
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("${csvName}")
-X = StandardScaler().fit_transform(df[["Q3", "Q4", "Q5", "Q6", "Q7"]])
+df = pd.read_csv(${pyStr(csvName)})
+X = StandardScaler().fit_transform(df[${pyList(v.likertVars)}])
 for k in range(2, 7):
     labels = KMeans(n_clusters=k, n_init=20, random_state=42).fit_predict(X)
     print(f"k = {k}: silhouette = {silhouette_score(X, labels):.3f}")
@@ -523,27 +684,27 @@ for _ in range(100):
     aris.append(adjusted_rand_score(base.labels_[idx], boot.labels_))
 print(f"bootstrap ARI = {np.mean(aris):.3f} (SD {np.std(aris):.3f})")`,
         r: `library(cluster)
-df <- read.csv("${csvName}")
-X <- scale(df[, c("Q3", "Q4", "Q5", "Q6", "Q7")])
+df <- read.csv(${pyStr(csvName)})
+X <- scale(df[, c(${v.likertVars.map(pyStr).join(', ')}), drop = FALSE])
 set.seed(42)
 for (k in 2:6) {
   km <- kmeans(X, centers = k, nstart = 25)
   cat(sprintf("k = %d: silhouette = %.3f\\n", k, summary(silhouette(km$cluster, dist(X)))$avg.width))
 }`,
-        spss: `* 先把 Q3–Q7 标准化为 ZQ3–ZQ7.
-QUICK CLUSTER ZQ3 ZQ4 ZQ5 ZQ6 ZQ7
+        spss: `* 先把 ${spssLikerts.join(' ')} 标准化为 ${spssLikerts.map(col => `Z${col}`).join(' ')}.
+QUICK CLUSTER ${spssLikerts.map(col => `Z${col}`).join(' ')}
   /MISSING = LISTWISE
   /CRITERIA = CLUSTER(3) MXITER(50)
   /SAVE CLUSTER(cluster_k3)
   /PRINT INITIAL ANOVA CLUSTER.`,
-        latex: booktabs('各类受访者在五个方面上的标准化中心', `tab:${bp.slug}-clusters`, find('cluster'), ['类别', '人数', d3.short, d4.short, d5.short, d6.short, d7.short]),
+        latex: booktabs('各类受访者在各维度上的标准化中心', `tab:${bp.slug}-clusters`, find('cluster'), ['类别', '人数', ...v.likertLabels]),
       },
     },
     {
       id: 'regression',
-      title: `05 ${bp.conversionConstruct}影响因素的多元回归`,
+      title: `05 ${v.outcomeLabel}影响因素的多元回归`,
       badge: '关联建模',
-      summary: `以五个方面、${bp.mechanismConstruct}和${bp.overallSatConstruct}预测${bp.conversionConstruct}，报告系数、置信区间与共线性诊断。`,
+      summary: `以量表维度与核心感知变量预测${v.outcomeLabel}，报告系数、置信区间与共线性诊断。`,
       auditUpgrade: '横截面回归只说明控制其他变量后的关联，不写成“导致”；同时报告 VIF 和异方差检验，必要时用稳健标准误。',
       targetNode: 'drivers.model',
       snippets: {
@@ -551,21 +712,21 @@ QUICK CLUSTER ZQ3 ZQ4 ZQ5 ZQ6 ZQ7
 import statsmodels.api as sm
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 
-df = pd.read_csv("${csvName}")
-X = sm.add_constant(df[["Q3", "Q4", "Q5", "Q6", "Q7", "Q9", "Q10"]])
-model = sm.OLS(df["Q11"], X).fit(cov_type="HC3")  # 稳健标准误
+df = pd.read_csv(${pyStr(csvName)})
+X = sm.add_constant(df[${pyList(v.regPredictors)}])
+model = sm.OLS(df[${pyStr(v.outcomeVar)}], X).fit(cov_type="HC3")  # 稳健标准误
 print(model.summary())
 print({c: round(variance_inflation_factor(X.values, i), 2) for i, c in enumerate(X.columns) if c != "const"})`,
-        r: `df <- read.csv("${csvName}")
-fit <- lm(Q11 ~ Q3 + Q4 + Q5 + Q6 + Q7 + Q9 + Q10, data = df)
+        r: `df <- read.csv(${pyStr(csvName)})
+fit <- lm(${rSym(v.outcomeVar)} ~ ${v.regPredictors.map(rSym).join(' + ')}, data = df)
 summary(fit)
 car::vif(fit)
 lmtest::bptest(fit)`,
         spss: `REGRESSION
   /STATISTICS COEFF OUTS CI(95) R ANOVA COLLIN TOL
-  /DEPENDENT Q11
-  /METHOD = ENTER Q3 Q4 Q5 Q6 Q7 Q9 Q10.`,
-        latex: booktabs(`${bp.conversionConstruct}影响因素的回归估计结果`, `tab:${bp.slug}-regression`, find('regression'), ['变量', '非标准化系数 B', '标准误', '标准化系数 β', 't', 'p', 'VIF']),
+  /DEPENDENT ${spssOutcome}
+  /METHOD = ENTER ${spssRegPredictors.join(' ')}.`,
+        latex: booktabs(`${v.outcomeLabel}影响因素的回归估计结果`, `tab:${bp.slug}-regression`, find('regression'), ['变量', '非标准化系数 B', '标准误', '标准化系数 β', 't', 'p', 'VIF']),
       },
     },
   ];
@@ -905,9 +1066,10 @@ export function buildChartStudioTurn(ctx: RouterContext, query = ''): AgentTurn 
   };
 }
 
-export function buildCodeStudioTurn(ctx: RouterContext, query = ''): AgentTurn {
-  const bp = resolveActiveBlueprint(ctx, query);
-  const studio = buildCodeStudioCardData(ctx, query);
+export function buildCodeStudioTurn(ctx: RouterContext, query = '', design?: Questionnaire | null): AgentTurn {
+  const activeDesign = design ?? ctx.design ?? null;
+  const bp = resolveActiveBlueprint(activeDesign && activeDesign !== ctx.design ? { ...ctx, design: activeDesign } : ctx, query);
+  const studio = buildCodeStudioCardData(ctx, query, activeDesign);
   return {
     lines: [
       [

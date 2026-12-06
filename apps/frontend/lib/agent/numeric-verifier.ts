@@ -58,6 +58,8 @@ export type VerifiedV2Section = {
   citedFacts: string[];
   citedExhibits: string[];
   citedReferences: string[];
+  truncated?: boolean;
+  droppedRatio?: number;
 };
 
 const PLACEHOLDER_RE = /\{(F[1-9][0-9]{0,2}|G[1-9][0-9]?|R[1-9][0-9]?)\}/gu;
@@ -642,6 +644,21 @@ export function buildAllowedNumericRegistry(
   };
 }
 
+const OPERATIONAL_PLANNING_NODES: ReadonlySet<string> = new Set([
+  'plan.measures',
+  'plan.feasibility',
+  'conclusion.suggestions',
+]);
+
+const OPERATIONAL_TIMELINE_SPAN_RE =
+  /(?<![0-9.\-])[1-9]\d{0,2}(?:\s*[—–\-－~～至到]\s*[1-9]\d{0,2})?\s*(?:个?工作日|天|日|周|个月|个?季度|小时|分钟|个?阶段|轮|批次)(?![0-9.%％])/gu;
+
+const PLANNING_QUALIFIER_CONTEXT_RE =
+  /试点|试运行|试行|周期|观察期|观察窗口|评估期|窗口期|响应|内完成|内处置|内反馈|内响应|内触发|复盘|阶段|分阶段|分批|分期|迭代|止损|回退|排查|核验|跟进|随访|整改|推进|实施|部署|落地|过渡期|预警|熔断|监测|对照/u;
+
+const EMPIRICAL_TIME_OBSERVATION_BEFORE_RE =
+  /(?:过去|最近|近|平均|均值|中位数|标准差|实测|调查显示|结果显示|问卷|答题|填写|停留|通勤|耗时|等待|受访者[^\n，。；]{0,6}(?:平均|每日|每周|每月))\s*(?:为|是|达|达到|约|约为|超过|不足|低于|高于)?\s*$/u;
+
 /**
  * 将句子中的语法型非统计编号（题号 Q1–Q32、潜因子 F1–F6、量表 1–5 分、国标号、引用年份、分类名等）掩码为等长占位字符，
  * 以便仅对真正的统计量执行池核验与行—实体对齐检查。
@@ -650,6 +667,7 @@ function maskGrammaticalNonStatistics(
   sentence: string,
   labels: readonly string[],
   referenceYears: ReadonlySet<string>,
+  nodeId?: string,
 ): string {
   const maskSpan = (s: string, re: RegExp): string =>
     s.replace(re, match => '□'.repeat(match.length));
@@ -692,6 +710,24 @@ function maskGrammaticalNonStatistics(
   masked = maskSpan(masked, /(?:图|表|Figure|Table)\s*\d+(?:\s*[-－—.．]\s*\d+)*/giu);
   masked = maskSpan(masked, /式\s*[（(]\s*\d+(?:\s*[-－—.．]\s*\d+)*\s*[)）]/gu);
   masked = maskSpan(masked, /(?:附录|附件)\s*\d+/gu);
+
+  // 6b. Operational planning horizon exemption strictly scoped to action/planning nodes
+  //     (runs before Step 7 so ranges like `3–6 个月` or `1–2 个季度` are masked whole rather than split by `N 个`;
+  //      never exempts percentages, coefficients, sample sizes, or retrospective survey observations).
+  if (nodeId && OPERATIONAL_PLANNING_NODES.has(nodeId)) {
+    masked = masked.replace(OPERATIONAL_TIMELINE_SPAN_RE, (match, offset: number) => {
+      const before = sentence.slice(Math.max(0, offset - 24), offset);
+      const after = sentence.slice(offset + match.length, Math.min(sentence.length, offset + match.length + 24));
+      if (EMPIRICAL_TIME_OBSERVATION_BEFORE_RE.test(before)) return match;
+      if (/月\s*$/u.test(before) && /日$/u.test(match)) return match;
+      const clauseBefore = before.split(/[；;。！？\n]/u).at(-1) ?? '';
+      const clauseAfter = after.split(/[；;。！？\n]/u)[0] ?? '';
+      if (PLANNING_QUALIFIER_CONTEXT_RE.test(`${clauseBefore}${match}${clauseAfter}`)) {
+        return '□'.repeat(match.length);
+      }
+      return match;
+    });
+  }
 
   // 7. Leading list ordinals & structural ordinals (`1.`, `（1）`, `第 1 阶段`, `第 1 类`, `1–5 分`, `5 点量表`, `5×5 矩阵`, `0/1 编码`)
   masked = maskSpan(masked, /^\s*(?:[（(]\s*\d{1,2}\s*[)）]|\d{1,2}\s*[.、．])\s*/u);
@@ -999,6 +1035,21 @@ function splitIntoSentences(paragraph: string): string[] {
   return parts.length ? parts : [trimmed];
 }
 
+function stitchExcisedParagraph(sentences: readonly string[]): string {
+  return sentences
+    .join('')
+    .replace(/(?:因此|然而|同时|但是|由此|此外)[，,]?\s*(?=(?:因此|然而|同时|但是|由此|此外))/gu, '')
+    .replace(/(?:^|(?<=[。！？!?]))\s*(?:(?:其中|此外|同时|因此|然而|但是|由此)[，,、：:；;\s]*)+[。！？!?]/gu, '')
+    .replace(/[，,；;]\s*其中[，,、：:；;]*([。！？!?])/gu, '$1')
+    .replace(/[，,]{2,}/gu, '，')
+    .replace(/。{2,}/gu, '。')
+    .replace(/[；;]{2,}/gu, '；')
+    .replace(/[，,；;、：:]+\s*([。！？!?])/gu, '$1')
+    .replace(/([。！？!?])\s*[，,；;、]+/gu, '$1')
+    .replace(/^[\s，,；;、。]+/u, '')
+    .trim();
+}
+
 /**
  * V2 章节核验与脱水入口：支持占位符与自然直写统计量双轨输入，执行句级外科手术剔除与行—实体对齐检查。
  */
@@ -1014,6 +1065,7 @@ export function verifyAndHydrateV2Section(
   const fenced = /^\s*```(?:json)?\s*\n([\s\S]*)\n\s*```\s*$/u.exec(rawJsonText.trim());
   const rawBody = fenced ? fenced[1] : rawJsonText;
   let rows: unknown[] = [];
+  let truncated = false;
   try {
     const payload = JSON.parse(rawBody);
     rows = Array.isArray(payload?.paragraphs) ? payload.paragraphs : [];
@@ -1023,6 +1075,7 @@ export function verifyAndHydrateV2Section(
     }));
     if (extracted.length > 0) {
       rows = extracted;
+      truncated = true;
     } else {
       throw new Error('Invalid JSON structure in section draft response');
     }
@@ -1054,6 +1107,7 @@ export function verifyAndHydrateV2Section(
   const citedReferences = new Set<string>();
   let droppedParagraphs = 0;
   let droppedSentences = 0;
+  let totalSentences = 0;
 
   // Flatten multi-line paragraphs cleanly (up to 12 paragraphs per backend v2 envelope)
   const rawParagraphTexts: string[] = [];
@@ -1071,6 +1125,7 @@ export function verifyAndHydrateV2Section(
   for (const rawPara of rawParagraphTexts.slice(0, 12)) {
     const cleanedPara = cleanAcademicCliches(rawPara);
     const sentences = splitIntoSentences(cleanedPara);
+    totalSentences += sentences.length;
     const keptHydratedSentences: string[] = [];
     const keptDraftSentences: string[] = [];
 
@@ -1130,6 +1185,7 @@ export function verifyAndHydrateV2Section(
         sentence.replace(/−/gu, '-'),
         labels,
         referenceYears,
+        context?.nodeId,
       );
 
       let unverifiedNumber = '';
@@ -1202,9 +1258,19 @@ export function verifyAndHydrateV2Section(
       continue;
     }
 
-    paragraphs.push(keptHydratedSentences.join(''));
-    drafts.push(keptDraftSentences.join(''));
+    const hadExcision = keptHydratedSentences.length < sentences.length;
+    const stitchedHydrated = hadExcision ? stitchExcisedParagraph(keptHydratedSentences) : keptHydratedSentences.join('');
+    if (!stitchedHydrated) {
+      droppedParagraphs++;
+      continue;
+    }
+    const stitchedDraft = hadExcision ? stitchExcisedParagraph(keptDraftSentences) : keptDraftSentences.join('');
+
+    paragraphs.push(stitchedHydrated);
+    drafts.push(stitchedDraft);
   }
+
+  const droppedRatio = totalSentences > 0 ? droppedSentences / totalSentences : 0;
 
   return {
     paragraphs: paragraphs.slice(0, 12),
@@ -1216,6 +1282,8 @@ export function verifyAndHydrateV2Section(
     citedFacts: [...citedFacts],
     citedExhibits: [...citedExhibits],
     citedReferences: [...citedReferences],
+    truncated,
+    droppedRatio,
   };
 }
 

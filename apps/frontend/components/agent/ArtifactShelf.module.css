@@ -155,6 +155,13 @@
 .importRow button { flex: 1; }
 .importSection > p { margin: 0; color: var(--s-dim); font-size: 11px; }
 .captureButton { width: 100%; margin-top: 6px; background: transparent; }
+.renamableTitle { flex: 1 1 auto; min-width: 0; margin: 0; }
+.titleRenameButton { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 5px; margin: -2px -5px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-weight: 650; text-align: left; cursor: text; }
+.titleRenameButton span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.titleRenameButton svg { flex: none; width: 13px; height: 13px; color: var(--s-dim); opacity: .72; }
+.titleRenameButton:hover { border-color: var(--s-strong); background: var(--s-side); }
+.titleRenameButton:hover svg { color: var(--s-accent); opacity: 1; }
+.titleRenameInput { flex: 1 1 auto; min-width: 0; height: 32px; padding: 3px 8px; border: 1px solid var(--s-accent); border-radius: 7px; background: var(--s-raise); color: var(--s-fg); font-size: 14px; font-weight: 600; }
 
 @media (max-width: 640px) {
   .header { padding: 16px 14px 14px; }
@@ -188,7 +195,8 @@
   .importRow button,
   .captureButton,
   .primaryButton,
-  .textButton {
+  .textButton,
+  .titleRenameInput {
     border: 1px solid ButtonText;
   }
   .shelf,

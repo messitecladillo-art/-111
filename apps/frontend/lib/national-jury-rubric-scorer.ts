@@ -915,7 +915,7 @@ function computeJuryRubricCore(
     } else if (content) {
       // Fallback structural signal when all mapped checks are 'na' (e.g. lightweight custom draft)
       const totalChars = content.report.reduce((n, s) => n + sectionProseText(s).trim().length, 0);
-      ratio = totalChars >= 4000 ? 0.85 : totalChars >= 1200 ? 0.55 : 0.2;
+      ratio = totalChars >= 4000 ? 0.55 : totalChars >= 1200 ? 0.42 : 0.2;
     }
 
     // Fine-grained content bonuses/penalties when full EditorContent is available

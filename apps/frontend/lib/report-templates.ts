@@ -11,7 +11,7 @@ import { readCooccurrenceNetwork } from './cooccurrence-figure.ts';
 import { referenceToken } from './report-numbering.ts';
 import { categoryOrder, crosstabOrder, groupRows, scaleOrder, scaleScores } from './report-tables.ts';
 
-export type ResultRefs = { figure?: string; table?: string };
+export type ResultRefs = { figure?: string; table?: string; leadVariant?: number };
 /**
  * `key` is how the method's defining formula begins (without spaces): a report that already shows a formula starting
  * this way — including the combined forms written by earlier versions — does not get the method paragraph again.
@@ -195,10 +195,27 @@ export function resultCaption(r: ResultSnapshot, kind: 'chart' | 'table' = 'tabl
   }
 }
 
-/** "由图 4-1 可知，" / "由图 4-1 和表 4-1 可知，" for the blocks placed with the result. */
+const LEAD_PATTERNS: readonly ((joined: string) => string)[] = [
+  joined => `由${joined}可知，`,
+  joined => `结合${joined}的估计结果，`,
+  joined => `对照${joined}呈现的检验指标，`,
+  joined => `观察${joined}所示分布格局，`,
+  joined => `依据${joined}的模型参数，`,
+];
+
+/** Formats an academic rhetorical lead-in for an already-joined citation string, rotating across 5 openings when `leadVariant` is a positive integer. */
+export function leadFor(joined: string, leadVariant?: number): string {
+  if (!joined) return '';
+  const index = typeof leadVariant === 'number' && Number.isInteger(leadVariant) && leadVariant > 0
+    ? leadVariant % LEAD_PATTERNS.length
+    : 0;
+  return LEAD_PATTERNS[index](joined);
+}
+
+/** "由图 4-1 可知，" / "由图 4-1 和表 4-1 可知，" (or a rotated opening when `leadVariant` is set) for the blocks placed with the result. */
 export function lead(refs: ResultRefs): string {
   const cited = [refs.figure && referenceToken('figure', refs.figure), refs.table && referenceToken('table', refs.table)].filter(Boolean);
-  return cited.length ? `由${cited.join('和')}可知，` : '';
+  return cited.length ? leadFor(cited.join('和'), refs.leadVariant) : '';
 }
 const significance = (p: number, yes: string, no: string) => p < 0.05 ? `，在 0.05 的显著性水平下，${yes}` : `，未达到 0.05 的显著性水平，${no}`;
 const strengthV = (v: number) => v < 0.1 ? '很弱' : v < 0.3 ? '较弱' : v < 0.5 ? '中等' : '较强';

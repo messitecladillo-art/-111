@@ -141,13 +141,15 @@ export async function commitAutonomousRunDeferred(params: {
 }> {
   const { run, expected, blankReport, applyCandidate } = params;
   const {
-    buildAlignedDatasetValue,
-    hydrateAutonomousRunToQuality,
+    reconcileAutonomousRunCommit,
     hasReviewedAutonomousCandidate,
     autonomousReviewLabel,
   } = await loadAutonomousAgentModule();
-  const mergedQuality = await hydrateAutonomousRunToQuality(run, expected.report?.quality);
-  const alignedDataset = buildAlignedDatasetValue(run, expected.dataset ?? null);
+  const { dataset: alignedDataset, quality: mergedQuality } = await reconcileAutonomousRunCommit(
+    run,
+    expected.dataset ?? null,
+    expected.report?.quality,
+  );
   const baseReport = expected.report ?? blankReport;
   const nextReport: EditorContent = {
     ...baseReport,

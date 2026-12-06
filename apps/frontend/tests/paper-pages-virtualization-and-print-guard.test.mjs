@@ -351,11 +351,11 @@ async function buildSixtyFivePageFixture(options = { includeAppendix: false }) {
 
   // Construct 10 chapters sized so Cover (1) + Abstract (1) + TOC (1) + LOT (1) + LOF (1) + 60 body pages = 65 main pages!
   // Each chapter gets 6 pages of measured paragraphs (6 paragraphs per page * 6 pages = 36 paragraphs per chapter;
-  // Chapter 1 also holds Table 1-1, Figure 1-1, Formula 1-1, and inline citation [[引:ref-cochran-1977]]).
+  // Chapter 1 weaves Table 1-1 & Figure 1-1 inline right after paragraph 2 and keeps uncited Formula 1-1 at chapter end).
   for (let ch = 1; ch <= 10; ch++) {
     const secId = `sec-ch-${ch}`;
     const paras = [];
-    const paraCount = ch === 1 ? 33 : 36;
+    const paraCount = ch === 1 ? 32 : 36;
     for (let p = 1; p <= paraCount; p++) {
       if (ch === 1 && p === 2) {
         paras.push(
@@ -1568,13 +1568,376 @@ test('CI-FE-34.30 — PaperPageSheet SSR renders semantic A4 page attributes acr
   assert.match(tocHtml, /data-page-style="front"/u);
   assert.match(tocHtml, /目录/u);
 
-  const ch1ExhibitHtml = renderPageAt(10);
-  assert.match(ch1ExhibitHtml, /data-xref-target="blk-main-tbl-1"/u);
-  assert.match(ch1ExhibitHtml, /data-xref-target="blk-main-fig-1"/u);
+  const ch1InlineHtml = renderPageAt(5);
+  assert.match(ch1InlineHtml, /data-xref-target="blk-main-tbl-1"/u);
+  assert.match(ch1InlineHtml, /data-xref-target="blk-main-fig-1"/u);
+
+  const ch1EndHtml = renderPageAt(10);
+  assert.match(ch1EndHtml, /data-xref-target="blk-main-eq-1"/u);
 
   const refHtml = renderPageAt(64);
   assert.match(refHtml, /data-cite-target="1"/u);
   assert.match(refHtml, /Sampling Techniques/u);
+});
+
+// ============================================================================
+// Group F: Phase 4B Inline Exhibit Weaving, Table Math, TOC, Header, Cover & Split Tables
+// ============================================================================
+
+test('CI-FE-34.33 — Anchor-aware inline exhibit weaving places cited exhibits after their first referencing paragraph, keeps notes attached, and preserves block-only sections', async () => {
+  const { buildPaperFlow } = loadPaperPagesModule();
+  const base = createEditorContent();
+  base.title = '数字消费体验分层调查报告';
+  const tbl1 = await createRegisteredResult('res-w-t1', '样本分布表', ['组别', '频数'], [['甲组', 120], ['乙组', 180]]);
+  const fig1 = await createRegisteredResult('res-w-f1', '渠道均值图', ['渠道', '均值'], [['线上', 4.3], ['线下', 3.9]]);
+  const tbl2 = await createRegisteredResult('res-w-t2', '回归结果表', ['变量', '系数'], [['透明度', '0.412**']]);
+  base.quality = { version: 1, results: [tbl1, fig1, tbl2], findings: [] };
+  base.report = [
+    {
+      id: 'sec-weave-1',
+      title: '一、实证分析',
+      body: [
+        '（一）描述性统计概览',
+        '本段先提及表 1-10 的扩展附录口径，不应误触发第一个表的提前插入。',
+        '如 [[表:blk-t1]] 与 [[图:blk-f1]] 所示，各组满意度存在明显梯度。',
+        '进一步参考表 1-2 可知，透明度对复购意愿呈稳健正向关联。',
+        '末段给出综合稳健性讨论。',
+      ].join('\n'),
+      source: '',
+      blocks: [
+        { id: 'blk-t1', kind: 'table', text: '样本分布对比', evidenceId: 'res-w-t1', valueColumn: 1 },
+        { id: 'blk-t1-note', kind: 'paragraph', text: '注：表 1-1 频数来自清洗后有效样本。', evidenceId: '', valueColumn: 0 },
+        { id: 'blk-f1', kind: 'chart', text: '渠道均值对比', evidenceId: 'res-w-f1', valueColumn: 1 },
+        { id: 'blk-t2', kind: 'table', text: '回归估计结果', evidenceId: 'res-w-t2', valueColumn: 1 },
+        { id: 'blk-eq-uncited', kind: 'formula', text: 'Y = \\beta_0 + \\beta_1 X', evidenceId: '', valueColumn: 0 },
+      ],
+    },
+    {
+      id: 'sec-block-only',
+      title: '二、纯内容块章节',
+      body: '',
+      source: '',
+      blocks: [
+        { id: 'blk-p1', kind: 'paragraph', text: '前导说明段落。', evidenceId: '', valueColumn: 0 },
+        { id: 'blk-bt1', kind: 'table', text: '块内统计表', evidenceId: 'res-w-t1', valueColumn: 1 },
+        { id: 'blk-p2', kind: 'paragraph', text: '后继解释段落。', evidenceId: '', valueColumn: 0 },
+      ],
+    },
+  ];
+
+  const items = buildPaperFlow(base, {
+    typing: null,
+    review: null,
+    writingActive: false,
+    highlightTerms: [],
+    diffs: undefined,
+    hasToggleDiffLock: false,
+    hasApplyRevisionDiff: false,
+    hasKeepRevisionDiff: false,
+  });
+
+  const sec1Keys = items.filter(it => it.sectionId === 'sec-weave-1' && it.kind !== 'entry').map(it => it.key);
+  const idxPara0 = sec1Keys.indexOf('p:sec-weave-1:1');
+  const idxPara1 = sec1Keys.indexOf('p:sec-weave-1:2');
+  const idxPara2 = sec1Keys.indexOf('p:sec-weave-1:3');
+  const idxPara3 = sec1Keys.indexOf('p:sec-weave-1:4');
+  const idxTbl1 = sec1Keys.indexOf('t:blk-t1');
+  const idxTbl1Note = sec1Keys.indexOf('n:blk-t1-note');
+  const idxFig1 = sec1Keys.indexOf('f:blk-f1');
+  const idxTbl2 = sec1Keys.indexOf('t:blk-t2');
+  const idxUncitedEq = sec1Keys.indexOf('b:blk-eq-uncited');
+
+  assert.ok(idxPara0 < idxPara1, 'Paragraph 1 precedes paragraph 2');
+  assert.ok(idxPara1 < idxTbl1 && idxTbl1 < idxTbl1Note && idxTbl1Note < idxFig1 && idxFig1 < idxPara2,
+    `Table 1 + attached note + Figure 1 must weave between para 2 and para 3, got: ${sec1Keys.join(', ')}`);
+  assert.ok(idxPara2 < idxTbl2 && idxTbl2 < idxPara3,
+    `Plain-text cited Table 1-2 must weave between para 3 and para 4, got: ${sec1Keys.join(', ')}`);
+  assert.ok(idxPara3 < idxUncitedEq,
+    `Uncited formula must remain at section tail, got: ${sec1Keys.join(', ')}`);
+
+  const sec2Keys = items.filter(it => it.sectionId === 'sec-block-only' && it.kind !== 'entry').map(it => it.key);
+  assert.deepEqual(
+    sec2Keys,
+    ['h:sec-block-only', 'b:blk-p1', 'c:blk-bt1', 't:blk-bt1', 'b:blk-p2'],
+    'Block-only section with empty body must preserve exact original block order untouched',
+  );
+});
+
+test('CI-FE-34.34 — ResultTable renders inline math ($R^2$, $\\chi^2$, $p < 0.001$) and **bold** via PaperText while keeping plain cells and stat stars intact', async () => {
+  const { ResultTable } = loadPaperBlocksModule();
+  const res = await createRegisteredResult(
+    'res-math-tbl',
+    '多模型拟合优度与检验统计量对比',
+    ['模型类别', '$R^2$', '$\\chi^2$', '显著性检验', '核心结论'],
+    [
+      ['**基准回归模型**', '0.418**', '34.25', '$p < 0.001$', '显著正向关联'],
+      ['稳健对照模型', '0.642***', '48.91', '$p < 0.001$', '**方向完全稳健**'],
+    ],
+  );
+  const html = renderToStaticMarkup(
+    React.createElement(ResultTable, {
+      result: res,
+      labels: new Map(),
+      wordColumns: true,
+    }),
+  );
+
+  assert.match(html, /data-inline-tex="R\^2"/u);
+  assert.match(html, /data-inline-tex="\\chi\^2"/u);
+  assert.match(html, /data-inline-tex="p &lt; 0\.001"/u);
+  assert.match(html, /<strong data-scan-anchor="true"><span>基准回归模型<\/span><\/strong>/u);
+  assert.match(html, /<strong data-scan-anchor="true"><span>方向完全稳健<\/span><\/strong>/u);
+  assert.ok(html.includes('0.418**'), 'Trailing 2-star significance marker must survive intact');
+  assert.ok(html.includes('0.642***'), 'Trailing 3-star significance marker must survive intact');
+  assert.equal(html.includes('$R^2$'), false, 'Raw literal $R^2$ must never leak into web A4 table');
+  assert.equal(html.includes('$\\chi^2$'), false, 'Raw literal $\\chi^2$ must never leak into web A4 table');
+});
+
+test('CI-FE-34.35 — PaperBlocks Figure passes { omitTitle: true } as 4th argument to reportFigureSVG to prevent double-printed SVG titles', () => {
+  const blocksSrc = fs.readFileSync(PAPER_BLOCKS_PATH, 'utf8');
+  assert.match(
+    blocksSrc,
+    /reportFigureSVG\s*\([^\n;]*\{\s*omitTitle\s*:\s*true\s*\}/u,
+    'PaperBlocks.tsx must pass { omitTitle: true } to reportFigureSVG when rendering figures alongside captions',
+  );
+});
+
+test('CI-FE-34.36 — PaperPages TOC uses transparent Flex layout and dotted .entryLeader with zero opaque white mask', async () => {
+  const rawCss = fs.readFileSync(PAPER_CSS_PATH, 'utf8');
+  const screenCss = stripMediaBlocks(rawCss);
+
+  const entryMatch = /(?:^|\n)\s*\.entry\s*\{([^}]+)\}/u.exec(screenCss);
+  assert.ok(entryMatch, '.entry rule must exist');
+  assert.match(entryMatch[1], /\bdisplay\s*:\s*flex\b/u);
+  assert.match(entryMatch[1], /\balign-items\s*:\s*baseline\b/u);
+  assert.match(entryMatch[1], /\bbackground\s*:\s*transparent\b/u);
+
+  const leaderMatch = /(?:^|\n)\s*\.entryLeader\s*\{([^}]+)\}/u.exec(screenCss);
+  assert.ok(leaderMatch, '.entryLeader rule must exist');
+  assert.match(leaderMatch[1], /\bborder-bottom\s*:\s*0\.75pt\s+dotted\s+currentColor\b/u);
+  assert.doesNotMatch(screenCss, /\.entryPage::before\b/u, 'Legacy opaque-masked ::before dot string must be removed');
+
+  const { buildPaperFlow, PaperPageSheet } = loadPaperPagesModule();
+  const content = await buildSixtyFivePageFixture();
+  const items = buildPaperFlow(content, {
+    typing: null,
+    review: null,
+    writingActive: false,
+    highlightTerms: [],
+    diffs: undefined,
+    hasToggleDiffLock: false,
+    hasApplyRevisionDiff: false,
+    hasKeepRevisionDiff: false,
+  });
+  const layout = measureSyntheticFlow(items);
+  const tocPage = layout.pages[2];
+  const tocHtml = renderToStaticMarkup(
+    React.createElement(PaperPageSheet, {
+      pageIndex: 2,
+      sliceStart: tocPage.start,
+      sliceEnd: tocPage.end,
+      firstTop: layout.tops[tocPage.first],
+      pageItems: layout.items.slice(tocPage.first, tocPage.last + 1),
+      pageStyle: 'front',
+      folioLabel: 'II',
+      isActivePage: false,
+      hasHighlight: false,
+      coverSrc: '',
+      coverAlt: '',
+      frameSrc: '',
+      watermarkText: null,
+      workState: null,
+      workTop: null,
+      pageActiveSectionId: null,
+      pageScanSectionId: null,
+      pageNoteSummary: '',
+      openNoteCounts: new Map(),
+      segments: [],
+      focus: null,
+      writingSection: null,
+      writingAdvisor: null,
+      writingActive: false,
+      pageCtx: { onPage: true, folioOf: () => '1', catalog: { activeKey: null } },
+      hasOnPick: false,
+    }),
+  );
+  assert.match(tocHtml, /class="entryLeader"[^>]*aria-hidden="true"/u);
+});
+
+test('CI-FE-34.37 — Heading hierarchy (.h2/.h3 SimHei bold), wide-table >= 8.2pt legibility, and SPACING breathing room enforce print clarity', () => {
+  const screenCss = stripMediaBlocks(fs.readFileSync(PAPER_CSS_PATH, 'utf8'));
+  const headingGroup = /\.h1\s*,\s*\.h2\s*,\s*\.h3[\s\S]*?\{([^}]+)\}/u.exec(screenCss);
+  assert.ok(headingGroup, '.h1, .h2, .h3 shared heading rule must exist');
+  assert.match(headingGroup[1], /SimHei/u);
+  assert.match(headingGroup[1], /\bfont-weight\s*:\s*700\b/u);
+  assert.match(headingGroup[1], /\bfont-synthesis\s*:\s*weight\b/u);
+
+  const wideMatch = /\.table\s+table\[data-wide="true"\]\s*\{([^}]+)\}/u.exec(screenCss);
+  assert.ok(wideMatch, 'Wide table rule must exist');
+  const sizeMatch = /font-size\s*:\s*([0-9.]+)pt/u.exec(wideMatch[1]);
+  assert.ok(sizeMatch && Number(sizeMatch[1]) >= 8.2, `Expected data-wide font-size >= 8.2pt, got ${sizeMatch?.[1]}`);
+
+  const pagesSrc = fs.readFileSync(PAPER_PAGES_PATH, 'utf8');
+  assert.match(pagesSrc, /heading\s*:\s*\[\s*(?:8|9|10)\s*,/u, 'Heading top spacing must provide 8-10pt breathing room');
+  assert.match(pagesSrc, /caption\s*:\s*\[\s*\d+\s*,\s*(?:8|9|10)\s*\]/u, 'Caption bottom spacing must provide 8-10pt breathing room');
+  assert.match(pagesSrc, /equation\s*:\s*\[\s*(?:[6-9]|1\d)\s*,\s*(?:[6-9]|1\d)\s*\]/u, 'Equation transitions must keep >= 6pt gap');
+});
+
+test('CI-FE-34.38 — Academic running header renders on body pages only and stays omitted on cover and front-matter pages', () => {
+  const { PaperPageSheet, arePaperPageSheetPropsEqual } = loadPaperPagesModule();
+  const baseProps = {
+    pageIndex: 5,
+    sliceStart: 0,
+    sliceEnd: 200,
+    firstTop: 0,
+    pageItems: [],
+    pageStyle: 'body',
+    folioLabel: '1',
+    runningHeader: '数字消费券场景下青年群体履约体验研究',
+    isActivePage: false,
+    hasHighlight: false,
+    coverSrc: '',
+    coverAlt: '',
+    frameSrc: '',
+    watermarkText: null,
+    workState: null,
+    workTop: null,
+    pageActiveSectionId: null,
+    pageScanSectionId: null,
+    pageNoteSummary: '',
+    openNoteCounts: new Map(),
+    segments: [],
+    focus: null,
+    writingSection: null,
+    writingAdvisor: null,
+    writingActive: false,
+    pageCtx: { onPage: true, folioOf: () => '1', catalog: { activeKey: null } },
+    hasOnPick: false,
+  };
+
+  const bodyHtml = renderToStaticMarkup(React.createElement(PaperPageSheet, baseProps));
+  assert.match(bodyHtml, /class="runningHeader"[^>]*>数字消费券场景下青年群体履约体验研究<\/div>/u);
+
+  const frontHtml = renderToStaticMarkup(
+    React.createElement(PaperPageSheet, { ...baseProps, pageIndex: 1, pageStyle: 'front', folioLabel: 'I' }),
+  );
+  assert.doesNotMatch(frontHtml, /class="runningHeader"/u, 'Abstract/TOC front pages must omit running header');
+
+  const coverHtml = renderToStaticMarkup(
+    React.createElement(PaperPageSheet, { ...baseProps, pageIndex: 0, pageStyle: 'cover', folioLabel: '' }),
+  );
+  assert.doesNotMatch(coverHtml, /class="runningHeader"/u, 'Cover page must omit running header');
+
+  assert.equal(arePaperPageSheetPropsEqual(baseProps, { ...baseProps }), true);
+  assert.equal(
+    arePaperPageSheetPropsEqual(baseProps, { ...baseProps, runningHeader: '更新后的短标题' }),
+    false,
+    'Running header change must invalidate PaperPageSheet memo',
+  );
+});
+
+test('CI-FE-34.39 — Non-embedded-title cover art preserves competition eyebrow and blind-safe bottom team/date pill while embedded cover art stays clean', () => {
+  const { buildPaperFlow } = loadPaperPagesModule();
+  const content = createEditorContent();
+  content.version = 3;
+  content.title = '银发“智”守：城市社区长者助餐服务满意度调查';
+  content.subtitle = '基于多阶段分层抽样与结构方程的实证研究';
+  content.coverImage = {
+    schema: 'CoverImage/v1',
+    mime: 'image/png',
+    data: 'AAAA',
+    widthPx: 840,
+    heightPx: 1188,
+    note: '纯无字插画底图（顶部预留文字留白）',
+  };
+
+  const flow = buildPaperFlow(content, {
+    typing: null,
+    review: null,
+    writingActive: false,
+    highlightTerms: [],
+    diffs: undefined,
+    hasToggleDiffLock: false,
+    hasApplyRevisionDiff: false,
+    hasKeepRevisionDiff: false,
+  });
+  const coverHtml = renderToStaticMarkup(flow[0].render({ onPage: true, folioOf: () => '', catalog: { activeKey: null } }));
+  assert.match(coverHtml, /data-has-art="true"/u);
+  assert.match(coverHtml, /class="coverEyebrow"[^>]*>.*全国大学生市场调查与分析大赛/u);
+  assert.match(coverHtml, /class="coverArtPill"[^>]*>参赛团队：/u);
+  assert.match(coverHtml, /银发“智”守/u);
+
+  // Embedded-title cover artwork must still suppress HTML overlay so lettering never double-prints:
+  const embedded = {
+    ...content,
+    coverImage: { ...content.coverImage, note: '封面技能直出图文一体成品' },
+  };
+  const embeddedFlow = buildPaperFlow(embedded, {
+    typing: null,
+    review: null,
+    writingActive: false,
+    highlightTerms: [],
+    diffs: undefined,
+    hasToggleDiffLock: false,
+    hasApplyRevisionDiff: false,
+    hasKeepRevisionDiff: false,
+  });
+  const embeddedHtml = renderToStaticMarkup(
+    embeddedFlow[0].render({ onPage: true, folioOf: () => '', catalog: { activeKey: null } }),
+  );
+  assert.equal(embeddedHtml, '<div></div>');
+});
+
+test('CI-FE-34.40 — Split multi-page table continuation slice renders data-table-continuation="true" and 续表 cue without altering fresh table starts', () => {
+  const { PaperPageSheet } = loadPaperPagesModule();
+  const tableItem = {
+    key: 't:blk-long-1',
+    kind: 'table',
+    style: 'body',
+    sectionId: 'sec-ch-2',
+    gap: 3,
+    continuationLabel: '表 2-1',
+    render: () => React.createElement('div', { className: 'table' }, '续表主体'),
+  };
+  const baseProps = {
+    pageIndex: 12,
+    sliceStart: 520,
+    sliceEnd: 1120,
+    firstTop: 400, // shift = 120px > leadPx (4px) + 2 -> clipped continuation slice!
+    pageItems: [tableItem],
+    pageStyle: 'body',
+    folioLabel: '8',
+    runningHeader: '测试报告短标题',
+    isActivePage: false,
+    hasHighlight: false,
+    coverSrc: '',
+    coverAlt: '',
+    frameSrc: '',
+    watermarkText: null,
+    workState: null,
+    workTop: null,
+    pageActiveSectionId: null,
+    pageScanSectionId: null,
+    pageNoteSummary: '',
+    openNoteCounts: new Map(),
+    segments: [],
+    focus: null,
+    writingSection: null,
+    writingAdvisor: null,
+    writingActive: false,
+    pageCtx: { onPage: true, folioOf: () => '8', catalog: { activeKey: null } },
+    hasOnPick: false,
+  };
+
+  const continuationHtml = renderToStaticMarkup(React.createElement(PaperPageSheet, baseProps));
+  assert.match(continuationHtml, /data-table-continuation="true"/u);
+  assert.match(continuationHtml, /class="tableContinuationCue"[^>]*>续表 2-1<\/div>/u);
+
+  const freshHtml = renderToStaticMarkup(
+    React.createElement(PaperPageSheet, { ...baseProps, sliceStart: 404, firstTop: 400 }),
+  );
+  assert.doesNotMatch(freshHtml, /data-table-continuation="true"/u, 'Fresh table at top of page must not render continuation rule');
+  assert.doesNotMatch(freshHtml, /class="tableContinuationCue"/u);
 });
 
 // ============================================================================
@@ -1622,5 +1985,5 @@ test('CI-FE-34.32 — CI-FE-34 guard self-hygiene: pure LF line endings, zero .o
 
   const testBlocks = [...selfSrc.matchAll(/(?:^|\n)test\s*\(/gu)];
   assert.ok(testBlocks.length >= 28, `Expected >= 28 test(...) blocks in CI-FE-34, found ${testBlocks.length}`);
-  assert.equal(testBlocks.length, 32);
+  assert.equal(testBlocks.length, 40);
 });

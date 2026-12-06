@@ -863,3 +863,50 @@ def test_wave53_abstract_section_prompt_enforces_delta_of_understanding_and_anti
     assert "文献综述零入摘要" in prompt
     assert "85%–93%" in prompt
     assert "920–1,030" in prompt and "四段式五步高密结构" in prompt and "关键词：" in prompt
+
+
+def test_phase3b_conditional_sentiment_gating_and_keyword_paragraph_harmonization():
+    no_sentiment_prompt = (
+        '资料 JSON：{"project":{"title":"社区便民服务满意度与持续使用意愿调查"},'
+        '"analyses":["描述统计","多元线性回归","二元Logistic回归"],'
+        '"exhibits":[{"text":"表4-1 样本特征描述统计表"}]}'
+    )
+    with_sentiment_prompt = (
+        '资料 JSON：{"project":{"title":"社区便民服务满意度与持续使用意愿调查"},'
+        '"analyses":["网络舆情情感分析","LDA主题模型","多元线性回归"],'
+        '"exhibits":[{"text":"图2-1 前哨网络舆情高频词云图"}]}'
+    )
+
+    # Without sentiment/text-mining evidence, guidance must not force models to fabricate web-scraped sentiment
+    for node_id in ("intro.roadmap", "intro.innovation", "secondary.implication", "design.content", "intro.literature"):
+        g_no = report._section_skill_guidance(node_id, no_sentiment_prompt)
+        assert "前哨舆情" not in g_no
+        assert "前哨NLP词云" not in g_no
+        assert "公域评论语料" not in g_no
+        assert "文献" in g_no or "实地深访" in g_no
+
+    abs_no = report.section_prompt(request(nodeId="abstract", wave=2, purpose="draft", prompt=no_sentiment_prompt))
+    assert "②研究设计与抽样方案" in abs_no
+    assert "②前哨语料与抽样方案" not in abs_no
+    assert "3–5 个核心术语，用全角中文分号“；”分隔" in abs_no
+    assert "4–6" not in abs_no and "可至 6 个" not in abs_no and "可至6个" not in abs_no
+    assert "3–8 段" in abs_no and "最多十二段" in abs_no and "12 段" in abs_no
+
+    # With registered sentiment/text-mining evidence, sentiment construct-welding guidance activates
+    assert "前哨舆情/深访构念映射" in report._section_skill_guidance("intro.roadmap", with_sentiment_prompt)
+    assert "前哨舆情/深访编码范畴" in report._section_skill_guidance("secondary.implication", with_sentiment_prompt)
+    assert "前哨舆情/深访发现" in report._section_skill_guidance("design.content", with_sentiment_prompt)
+    assert "②前哨语料与抽样方案" in report._section_skill_guidance("abstract", with_sentiment_prompt)
+    assert "词云图" in report._section_skill_guidance("sample.descriptive", with_sentiment_prompt)
+    assert "词云孤岛" not in report._section_skill_guidance("sample.descriptive", no_sentiment_prompt)
+
+    # All 34 nodes keep clean partition & harmonized 3–8 paragraph guidance while preserving 12-paragraph ceiling
+    explicitly_mapped = (
+        set(report.STATIC_SECTION_NODE_FOCUS)
+        | {"abstract", "intro.literature", "sample.descriptive"}
+        | set(report.ACTION_POLICY_NODES)
+    )
+    assert explicitly_mapped == set(report.ALL_SECTION_NODES)
+    sample_prompt = report.section_prompt(request(nodeId="drivers.model", wave=1, purpose="draft", prompt=no_sentiment_prompt))
+    assert "正文推荐 3–8 段" in sample_prompt and "最多十二段" in sample_prompt and "12 段" in sample_prompt
+

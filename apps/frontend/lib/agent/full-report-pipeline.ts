@@ -25,7 +25,7 @@ import { isDiagramMethod } from '../diagram-figures.ts';
 import { verifyResearchQuality, type ReportBlock, type ResultSnapshot } from '../research-quality.ts';
 import { getSectionRhetoricalBlueprint } from '../../data/zhengda-empirical-anatomy.ts';
 import { ADVISORS, type AdvisorReading, advisorForNode, advisorReading, sectionIssues } from './advisors.ts';
-import { type Fact, SYNTHESIS_NODES, draftFacts, draftSection, reportOutline } from './draft.ts';
+import { type Fact, SYNTHESIS_NODES, draftFacts, draftSection } from './draft.ts';
 import { buildDemoPack, decomposeTopic, noteDrafting, type DemoBlueprint, type DemoPack } from './demo-study.ts';
 import { buildRichBlueprintPrompt, buildRichDemoPack, decomposeRichTopic, parseRichBlueprint, type RichStudyBlueprint } from './rich-study.ts';
 import {
@@ -445,6 +445,8 @@ export type SectionGenerationTrace = {
   nodeId: string;
   title: string;
   wave: 1 | 2;
+  /** Four-wave epistemic dependency stage: 1=Framing/Design, 2=Empirical, 3=Diagnosis/Action, 4=Synthesis. */
+  dagWave?: 1 | 2 | 3 | 4;
   /** The advisor whose skill wrote the section: its rules were in the prompt, and the canvas marks the section in its colour. */
   advisor: string | null;
   status: 'llm_generated' | 'repaired_fallback';
@@ -531,7 +533,7 @@ export type FullReportGenerationResult = {
   };
 };
 
-/** 全报告自动生成的标准章节序列（Wave 1 主体与实证章节 -> Wave 2 综合章节） */
+/** 全报告自动生成的标准章节序列（Wave 1 主体与实证章节 -> Wave 2 综合章节；内部按四波次认知依赖编排执行） */
 export const WAVE_1_SECTION_NODES: readonly string[] = [
   'intro.background',
   'intro.significance',
@@ -565,6 +567,77 @@ export const WAVE_2_SYNTHESIS_NODES: readonly string[] = [
   'conclusion.limits',
   'abstract',
 ];
+
+/** 四波次认知依赖编排清单：Wave 1 破题与设计 -> Wave 2 实证核心 -> Wave 3 诊断与行动 -> Wave 4 综合提炼 */
+export const DAG_WAVE_1_FRAMING_NODES: readonly string[] = [
+  'intro.background',
+  'intro.significance',
+  'intro.literature',
+  'intro.roadmap',
+  'intro.innovation',
+  'secondary.source',
+  'secondary.analysis',
+  'secondary.implication',
+  'design.purpose',
+  'design.population',
+  'design.content',
+  'design.methods',
+  'design.sampling',
+  'design.schedule',
+  'design.qc',
+  'data.pilot',
+  'data.cleaning',
+];
+
+export const DAG_WAVE_2_EMPIRICAL_NODES: readonly string[] = [
+  'data.testing',
+  'sample.profile',
+  'sample.descriptive',
+  'compare.tests',
+  'demand.preference',
+  'demand.willingness',
+  'drivers.model',
+  'segments.cluster',
+  'diagnosis.evaluation',
+];
+
+export const DAG_WAVE_3_DIAGNOSIS_ACTION_NODES: readonly string[] = [
+  'diagnosis.problems',
+  'plan.measures',
+  'plan.priority',
+  'plan.feasibility',
+];
+
+export const DAG_WAVE_4_SYNTHESIS_NODES: readonly string[] = [
+  'conclusion.findings',
+  'conclusion.suggestions',
+  'conclusion.limits',
+  'abstract',
+];
+
+const DAG_WAVE_1_NODE_SET: ReadonlySet<string> = new Set(DAG_WAVE_1_FRAMING_NODES);
+const DAG_WAVE_2_NODE_SET: ReadonlySet<string> = new Set(DAG_WAVE_2_EMPIRICAL_NODES);
+const DAG_WAVE_3_NODE_SET: ReadonlySet<string> = new Set(DAG_WAVE_3_DIAGNOSIS_ACTION_NODES);
+const DAG_WAVE_4_NODE_SET: ReadonlySet<string> = new Set(DAG_WAVE_4_SYNTHESIS_NODES);
+
+export function dagWaveForNode(nodeId: string): 1 | 2 | 3 | 4 {
+  if (DAG_WAVE_4_NODE_SET.has(nodeId) || nodeId === 'abstract' || nodeId.startsWith('conclusion.')) return 4;
+  if (DAG_WAVE_3_NODE_SET.has(nodeId) || nodeId === 'diagnosis.problems' || nodeId.startsWith('plan.')) return 3;
+  if (
+    DAG_WAVE_2_NODE_SET.has(nodeId) ||
+    nodeId === 'data.testing' ||
+    nodeId.startsWith('sample.') ||
+    nodeId.startsWith('compare.') ||
+    nodeId.startsWith('demand.') ||
+    nodeId.startsWith('drivers.') ||
+    nodeId.startsWith('segments.') ||
+    nodeId === 'diagnosis.evaluation'
+  ) {
+    return 2;
+  }
+  if (DAG_WAVE_1_NODE_SET.has(nodeId)) return 1;
+  return 1;
+}
 
 const PLACEHOLDER_RE = /\{(F[1-9][0-9]{0,2}|G[1-9][0-9]?|R[1-9][0-9]?)\}/gu;
 const DIGIT_RE = /[0-9０-９]/u;
@@ -983,12 +1056,190 @@ export function buildSectionTokens(
 }
 
 const CROSS_CHAPTER_SYNTHESIS_DIGEST_NODES: ReadonlySet<string> = new Set([
-  'abstract',
+  'diagnosis.problems',
+  'plan.measures',
+  'plan.priority',
   'plan.feasibility',
+  'abstract',
   'conclusion.findings',
   'conclusion.suggestions',
   'conclusion.limits',
 ]);
+
+const QUANTITATIVE_SIGNAL_RE =
+  /[0-9]+(?:\.[0-9]+)?%|p\s*[<≤=]|R\^?2|β|OR\s*[=≈]|χ²|ρ\s*=|α\s*=|KMO|VIF|轮廓系数|个百分点|均值|Better|Worse|CFI|RMSEA/iu;
+const ANALYTICAL_CLAIM_SIGNAL_RE =
+  /短板|痛点|瓶颈|分化|显著|高出|高于|低于|最低|最高|预测|正向|负向|象限|必备|期望|魅力|聚类|低评组|高评组|异质性|边际|止损|试点|优先级|剪刀差|反差|约束|症结/u;
+const GENERIC_OPENER_RE =
+  /^(?:本节|本章|为识别|为检验|为考察|为全面|围绕上述|下面|接下来|首先说明|首先介绍)/u;
+
+function cleanSectionDigestSentence(raw: string): string {
+  return raw
+    .replace(/(?<!\*)\*\*([^*]+)\*\*(?!\*)/gu, '$1')
+    .replace(/[（(]?(?:具体|对应|详细|详见|参见|见|如)?\s*\[\[(?:图|表|式|引):[^\]\n]+\]\]\s*(?:所示|所列|所载)?[)）]?/gu, '')
+    .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
+    .replace(/[，,；;]\s*([。！？!?])/gu, '$1')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function collectSectionProseParagraphs(sec: ReportSection): string[] {
+  const out: string[] = [];
+  const pushLines = (text: string) => {
+    for (const rawLine of text.split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^【教学模拟数据[^】]*】$/u.test(line)) continue;
+      if (/^关键词[:：]/u.test(line)) continue;
+      if (/尚未写入正式正文|待补写/u.test(line) && line.length < 70) continue;
+      out.push(line);
+    }
+  };
+  pushLines(sec.body);
+  for (const blk of sec.blocks ?? []) {
+    if (blk.kind === 'paragraph') pushLines(blk.text);
+  }
+  return out;
+}
+
+function extractSectionAnalyticalDigest(sec: ReportSection, charBudget: number): string {
+  if (charBudget <= 0) return '';
+  const paragraphs = collectSectionProseParagraphs(sec);
+  if (!paragraphs.length) return '';
+
+  type ScoredSentence = {
+    order: number;
+    text: string;
+    score: number;
+  };
+  const candidates: ScoredSentence[] = [];
+  let seq = 0;
+
+  paragraphs.forEach((para, pIdx) => {
+    const sentences = para
+      .split(/(?<=[。！？!?])/u)
+      .map(cleanSectionDigestSentence)
+      .filter(s => s.length >= 10);
+    sentences.forEach((text, sIdx) => {
+      const isLastInPara = sIdx === sentences.length - 1;
+      const isLastInSec = pIdx === paragraphs.length - 1 && isLastInPara;
+      const hasQuant = QUANTITATIVE_SIGNAL_RE.test(text);
+      const hasAnalytical = ANALYTICAL_CLAIM_SIGNAL_RE.test(text);
+      let score = 0;
+      if (isLastInSec) score += 5;
+      else if (isLastInPara) score += 2;
+      if (hasQuant) score += 3;
+      if (hasAnalytical) score += 3;
+      if (pIdx === paragraphs.length - 1) score += 1;
+      if (GENERIC_OPENER_RE.test(text) && !hasQuant && !hasAnalytical) score -= 2;
+      candidates.push({ order: seq++, text, score });
+    });
+  });
+
+  if (!candidates.length) {
+    const fallback = cleanSectionDigestSentence(paragraphs[paragraphs.length - 1] ?? paragraphs[0] ?? '');
+    return fallback.length > charBudget ? `${fallback.slice(0, Math.max(1, charBudget - 1))}…` : fallback;
+  }
+
+  const ranked = [...candidates].sort((a, b) => b.score - a.score || b.order - a.order);
+  const picked: ScoredSentence[] = [];
+  let used = 0;
+
+  for (const cand of ranked) {
+    if (used + cand.text.length <= charBudget) {
+      picked.push(cand);
+      used += cand.text.length;
+    } else if (picked.length === 0) {
+      const clipped = `${cand.text.slice(0, Math.max(1, charBudget - 1))}…`;
+      picked.push({ ...cand, text: clipped });
+      used = clipped.length;
+      break;
+    }
+  }
+
+  picked.sort((a, b) => a.order - b.order);
+  return picked.map(p => p.text).join('');
+}
+
+/**
+ * Extract a compact high-signal digest from completed Wave 2 empirical sections so Wave 3
+ * diagnosis & action chapters (`diagnosis.problems`, `plan.measures`, `plan.feasibility`)
+ * directly cite actual Chapter 4–7 findings, bottlenecks, and subgroup contrasts.
+ */
+export function buildEmpiricalFindingDigest(content: EditorContent, maxChars = 2400): string {
+  const empiricalSections: { title: string; section: ReportSection }[] = [];
+  for (const sec of content.report) {
+    const node = matchBlueprintNode(sec.title);
+    if (!node || !DAG_WAVE_2_NODE_SET.has(node.id)) continue;
+    if (!collectSectionProseParagraphs(sec).length) continue;
+    empiricalSections.push({ title: sec.title.replace(/\s+/gu, ' ').trim(), section: sec });
+  }
+  if (!empiricalSections.length) return '';
+
+  const perSectionBudget = Math.max(160, Math.min(360, Math.floor((maxChars - 120) / empiricalSections.length)));
+  const lines: string[] = [];
+  let totalChars = 0;
+  for (const item of empiricalSections) {
+    const digest = extractSectionAnalyticalDigest(item.section, perSectionBudget);
+    if (!digest) continue;
+    const line = `· ${item.title}：${digest}`;
+    if (totalChars + line.length > maxChars && lines.length > 0) break;
+    lines.push(line);
+    totalChars += line.length + 1;
+  }
+  if (!lines.length) return '';
+  return (
+    '\n已完成的实证核心章节发现接力摘要（源自前序实证章节的关键量化发现、短板瓶颈与分群结论，请在本节诊断与对策中精准呼应）：\n' +
+    lines.join('\n')
+  );
+}
+
+/**
+ * Build a synthesis-oriented chapter digest for Wave 4 sections (`abstract`, `conclusion.*`),
+ * prioritizing concluding analytical claims and quantitative findings from completed empirical
+ * & action chapters over naive opening-character slices.
+ */
+export function buildChapterSynthesisDigest(
+  content: EditorContent,
+  nodeId: string,
+  budget = 4200,
+): { title: string; excerpt: string }[] {
+  const entries: { title: string; section: ReportSection; weight: number }[] = [];
+  for (const sec of content.report) {
+    const node = matchBlueprintNode(sec.title);
+    if (node?.id === nodeId || node?.kind === 'references' || node?.kind === 'appendix') continue;
+    if (!collectSectionProseParagraphs(sec).length) continue;
+    const id = node?.id ?? '';
+    const isHighPriority =
+      id === 'data.cleaning' ||
+      DAG_WAVE_2_NODE_SET.has(id) ||
+      DAG_WAVE_3_NODE_SET.has(id) ||
+      (nodeId === 'abstract' && id.startsWith('conclusion.'));
+    const title = sec.title.replace(/\s+/gu, ' ').trim().slice(0, 80) || '未命名章节';
+    entries.push({ title, section: sec, weight: isHighPriority ? 3 : 1 });
+  }
+  if (!entries.length) return [];
+
+  const totalWeight = entries.reduce((sum, e) => sum + e.weight, 0);
+  const out: { title: string; excerpt: string }[] = [];
+  let remaining = Math.max(0, budget);
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (remaining <= 0) {
+      out.push({ title: entry.title, excerpt: '' });
+      continue;
+    }
+    const proportional = Math.floor((budget * entry.weight) / Math.max(1, totalWeight));
+    const cap = entry.weight >= 3 ? 380 : 140;
+    const floor = entry.weight >= 3 ? 120 : 65;
+    const share = Math.min(remaining, Math.min(cap, Math.max(Math.min(floor, remaining), proportional)));
+    const excerpt = extractSectionAnalyticalDigest(entry.section, share);
+    remaining = Math.max(0, remaining - excerpt.length);
+    out.push({ title: entry.title, excerpt });
+  }
+  return out;
+}
 
 function buildCrossChapterEvidenceDigest(
   results: readonly ResultSnapshot[],
@@ -1106,10 +1357,12 @@ export function buildFullReportSectionPrompt(input: {
   preservedNotes?: ReadonlyMap<string, readonly string[]>;
   fullRun?: boolean;
   competitionName?: string;
+  abstractBudgetMode?: 'single_page_960' | 'double_page_1680';
+  empiricalDigest?: string;
 }): string {
   const section = draftSection(input.nodeId);
   const isSynthesis = SYNTHESIS_NODES.has(input.nodeId);
-  const outline = isSynthesis ? reportOutline(input.content, input.nodeId, 2600) : undefined;
+  const outline = isSynthesis ? buildChapterSynthesisDigest(input.content, input.nodeId, 4200) : undefined;
   const methods = [...new Set(input.held.results.map(r => r.method))];
   const registered = (family: RegExp) => methods.some(m => family.test(m));
   const planSection = input.contract.mode === 'plan' || PLAN_NODE.test(input.nodeId);
@@ -1147,7 +1400,9 @@ export function buildFullReportSectionPrompt(input: {
   }
   if (input.nodeId === 'abstract') {
     specificRules.push(
-      '本节为全篇【摘要】：有实际结果时必须写出正文 4 段共 920–1030 中文字的单页高密五步摘要（① 现实背景与核心矛盾张力 → ② 三阶段分层 PPS 抽样、跳题路由分母归口、预试 CR/KMO 净化与游程随机性核验 → ③ 阶梯式核心实证发现含描述/相关/控制总体满意度 OLS/Logistic/CFA-SEM 路径与聚类雷达、IPA×KANO×帕累托短板 → ④ 嵌合基层实情与当地特色政策工具的分层落地举措及量化核验监测口径；严禁写成四五百字的简短提纲；缺少结果时才明确写待验证）；最后单独第 5 段以“关键词：”开头，列出五到七个中文关键词，用顿号分隔。引用图表仅允许使用下方 exhibits 列表已分配的 {G1}..{Gn}，严禁编造列表外 {G编号}，更严禁将事实库 {F编号} 误写为 {G编号}。',
+      input.abstractBudgetMode === 'double_page_1680'
+        ? '本节为全篇摘要：有实际结果时必须写出正文 4–6 段共 1500–1850 中文字的整双页高密摘要（① 现实背景与核心矛盾张力 → ② 多阶段分层 PPS 抽样、跳题路由分母归口、预试净化与游程随机性核验 → ③ 阶梯式核心实证发现含描述/相关/控制总体满意度 OLS/Logistic/CFA-SEM 路径与聚类雷达、IPA×KANO×帕累托短板 → ④ 嵌合基层实情与当地特色政策工具的分层落地举措及量化核验监测口径；严禁跨页悬空半页；缺少结果时才明确写待验证）；最后单独末段以“关键词：”开头，列出 3–5 个核心术语，用全角中文分号“；”分隔。引用图表仅允许使用下方 exhibits 列表已分配的 {G1}..{Gn}，严禁编造列表外 {G编号}，更严禁将事实库 {F编号} 误写为 {G编号}。'
+        : '本节为全篇摘要：有实际结果时必须写出正文 4 段共 920–990 中文字的单页高密五步摘要（① 现实背景与核心矛盾张力 → ② 三阶段分层 PPS 抽样、跳题路由分母归口、预试 CR/KMO 净化与游程随机性核验 → ③ 阶梯式核心实证发现含描述/相关/控制总体满意度 OLS/Logistic/CFA-SEM 路径与聚类雷达、IPA×KANO×帕累托短板 → ④ 嵌合基层实情与当地特色政策工具的分层落地举措及量化核验监测口径；严禁写成四五百字的简短提纲，更严禁超出单页滑入跨页悬空死区；缺少结果时才明确写待验证）；最后单独第 5 段以“关键词：”开头，列出 3–5 个核心术语，用全角中文分号“；”分隔。引用图表仅允许使用下方 exhibits 列表已分配的 {G1}..{Gn}，严禁编造列表外 {G编号}，更严禁将事实库 {F编号} 误写为 {G编号}。',
     );
   } else if (input.nodeId === 'intro.literature') {
     specificRules.push(
@@ -1300,6 +1555,10 @@ export function buildFullReportSectionPrompt(input: {
     !pending && input.contract.mode !== 'plan' && CROSS_CHAPTER_SYNTHESIS_DIGEST_NODES.has(input.nodeId)
       ? buildCrossChapterEvidenceDigest(input.held.results, input.preservedNotes, input.contract.mode)
       : '';
+  const empiricalDigestBlock =
+    !pending && input.contract.mode !== 'plan' && DAG_WAVE_3_NODE_SET.has(input.nodeId)
+      ? (input.empiricalDigest ?? buildEmpiricalFindingDigest(input.content, 2400))
+      : '';
   const styleMotherLead = MOTHER_INSIGHT_NODES.has(input.nodeId) ? '紧扣主线张力，' : '';
   const competitionName = (input.competitionName ?? input.contract.competitionName ?? '').trim() || '“益普索杯”第十七届全国大学生市场调查与分析大赛';
   return (
@@ -1324,9 +1583,11 @@ export function buildFullReportSectionPrompt(input: {
     steeringBlock +
     rhetoricBlock +
     '\n【写作体例】\n' +
-    `中文学术调查报告语体（${styleMotherLead}短句立判接带括号统计复句错落行文）；正文中严禁出现方头括号【】、直角引号「」或『』以及非数学公式花括号{}，一律采用中文规范双引号“”与标准学术标点；严禁在正文段落中使用“名词/方法名/指标名：解释性描述”的词典式标签冒号起句，须将方法名称、统计指标与实证发现自然融合进连贯的中文学术叙述段中；图文互文讲究自然衔接（先点明为何看图再精准指代 {G编号}，重点拆解极值反差、分布形态或非显著断点并顺势引出下阶解释，避免机械八股套话）；定量图只从冻结结果提取，概念配图不写虚构数值；章尾按逻辑缺口自然过渡，每节输出二至六段（每段一百到二百二十字，单段不换行），合并提交件（含标题页、摘要、目录、正文与参考文献）控制在竞赛六十五页篇幅上限内。\n` +
+    `中文学术调查报告语体（${styleMotherLead}短句立判接带括号统计复句错落行文）；正文中严禁出现方头括号【】、直角引号「」或『』以及非数学公式花括号{}，一律采用中文规范双引号“”与标准学术标点；严禁在正文段落中使用“名词/方法名/指标名：解释性描述”的词典式标签冒号起句，须将方法名称、统计指标与实证发现自然融合进连贯的中文学术叙述段中；图文互文讲究自然衔接（先点明为何看图再精准指代 {G编号}，重点拆解极值反差、分布形态或非显著断点并顺势引出下阶解释，避免机械八股套话）；定量图只从冻结结果提取，概念配图不写虚构数值；章尾按逻辑缺口自然过渡，每节输出三至八段（每段一百到二百二十字，单段不换行），合并提交件（含标题页、摘要、目录、正文与参考文献）控制在竞赛六十五页篇幅上限内。\n` +
+    '白描实证文风准则：用主谓宾短句直陈样本、检验量与业务含义；先给核心发现与数字再做方法阐释；少用“在……宏大背景下”“旨在提供有力抓手”“赋能闭环生态”“不难发现”“综上所述可以看出”等空泛套话；句式长短交错，保留学术克制与自然留白。\n' +
     (specificRules.length ? `【本节专项要求】\n${specificRules.join('\n')}\n` : '') +
     crossChapterDigestBlock +
+    empiricalDigestBlock +
     evidenceBlock +
     '\n只输出严格合法的 JSON 对象：{"paragraphs":[{"text":"段落正文"}]}，不要输出任何额外解释。\n' +
     `资料 JSON：${JSON.stringify(material)}`
@@ -1982,94 +2243,120 @@ function cleanCaptionTopicForPointer(raw: string): string {
   return (cleaned || '本项指标').slice(0, 26);
 }
 
-function methodAwareExhibitTransition(
+const TERM_STOPWORDS = new Set([
+  '分析', '统计', '结果', '分布', '情况', '特征', '模型', '检验', '指标', '数据',
+  '调查', '研究', '汇总', '一览', '本节', '样本', '受访', '受访者', '总体', '主要',
+]);
+
+function extractOverlapTerms(sources: readonly (string | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const add = (term: string) => {
+    const t = term.trim();
+    if (t.length >= 2 && t.length <= 20 && !TERM_STOPWORDS.has(t)) seen.add(t);
+  };
+  for (const raw of sources) {
+    if (!raw) continue;
+    const cleaned = raw
+      .replace(/^(?:表|图)\s*\d+(?:\s*[-－—.．]\s*\d+)*\s*/u, '')
+      .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f（）()《》“”"'：:；;，,。？?!！、—–/-]+/gu, ' ')
+      .trim();
+    if (!cleaned) continue;
+    for (const seg of cleaned.split(/\s+/u)) {
+      if (!seg) continue;
+      if (/^[A-Za-z][A-Za-z0-9_-]{1,15}$/u.test(seg)) {
+        add(seg);
+        continue;
+      }
+      add(seg);
+      // Extract meaningful Chinese sub-terms split on functional connectors so partial title overlap matches naturally
+      for (const sub of seg.split(/[的与及和对比在基于关于围绕针对]+/u)) {
+        const s = sub.trim();
+        if (s.length >= 2 && s.length <= 12) add(s);
+        if (s.length > 6) {
+          add(s.slice(0, 4));
+          add(s.slice(-4));
+        }
+      }
+    }
+  }
+  return [...seen];
+}
+
+function buildInlineExhibitClause(
   method: string | undefined,
   topicLabel: string,
   token: string,
   idx: number,
-  attachedInline: boolean,
+  endsWithParen: boolean,
 ): string {
   const pick = (variants: readonly string[]) => variants[idx % variants.length];
-  if (attachedInline) {
+  if (endsWithParen) {
     switch (method) {
       case 'regression':
-        return pick([`回归估计结果列示于${token}。`, `参数拟合与检验详见${token}。`]);
+        return pick([`，回归参数详见${token}`, `，拟合检核参见${token}`]);
       case 'logistic':
-        return pick([`模型优势比估计详见${token}。`, `离散选择检验结果见${token}。`]);
+        return pick([`，优势比估计见${token}`, `，边际测算参见${token}`]);
       case 'validity':
       case 'alpha':
-        return pick([`信效度检核见${token}。`, `量表检验结果详见${token}。`]);
+        return pick([`，信效度检核见${token}`, `，量表指标详见${token}`]);
       case 'cluster':
       case 'profile':
-        return pick([`分群对比结果见${token}。`, `组别特征剖面详见${token}。`]);
+      case 'cluster-radar':
+        return pick([`，分群剖面见${token}`, `，类别对比详见${token}`]);
       case 'ipa':
       case 'kano':
-        return pick([`归类与排序结果见${token}。`, `优先级划分详见${token}。`]);
+      case 'pareto':
+        return pick([`，优先排序见${token}`, `，“${topicLabel}”参见${token}`]);
       case 'crosstab':
       case 'correlation':
-        return pick([`列联与检验明细见${token}。`, `统计关联结果详见${token}。`]);
+        return pick([`，关联明细见${token}`, `，列联检验详见${token}`]);
       case 'wordcloud':
       case 'text-mining':
       case 'cooccurrence':
-        return pick([`高频语义分布见${token}。`, `文本结构呈现详见${token}。`]);
-      case 'infographic':
-      case 'diagram':
-      case 'framework':
-      case 'summary-card':
-      case 'macro-trend':
-        return pick([`结构概览详见${token}。`, `维度映射参见${token}。`]);
+        return pick([`，语义结构见${token}`, `，词频图谱参见${token}`]);
+      case 'sem':
+      case 'sem-fit':
+      case 'sem-paths':
+        return pick([`，路径适配见${token}`, `，方程检核详见${token}`]);
       default:
-        return pick([`详见${token}。`, `明细列示于${token}。`, `分布参见${token}。`]);
+        return pick([`，“${topicLabel}”见${token}`, `，对应明细参见${token}`]);
     }
   }
   switch (method) {
     case 'regression':
-      return pick([`线性估计、共线性与拟合检核见${token}。`, `多元方程系数及诊断结果列示于${token}。`]);
+      return pick([`（回归参数与检验见${token}）`, `（“${topicLabel}”拟合见${token}）`]);
     case 'logistic':
-      return pick([`二元选择优势比及边际估算见${token}。`, `概率预测与模型区分度指标详见${token}。`]);
+      return pick([`（优势比与边际见${token}）`, `（“${topicLabel}”估计见${token}）`]);
     case 'validity':
-      return pick([`因子特征值及载荷分布见${token}。`, `旋转载荷与效度检验结果详见${token}。`]);
     case 'alpha':
-      return pick([`内部一致性信度指标汇总于${token}。`, `分量表信度检核结果列示于${token}。`]);
+      return pick([`（信效度检核见${token}）`, `（“${topicLabel}”指标见${token}）`]);
     case 'cluster':
-      return pick([`标准化聚类轮廓与中心特征参见${token}。`, `群体分群特征及类别分布见${token}。`]);
     case 'profile':
-      return pick([`各组得分剖面与组间比较见${token}。`, `非参数差异分布及对比结果详见${token}。`]);
+    case 'cluster-radar':
+      return pick([`（分群剖面对比见${token}）`, `（“${topicLabel}”轮廓见${token}）`]);
     case 'ipa':
-      return pick([`重要度—表现象限分布位置见${token}。`, `候选指标象限归属情况详见${token}。`]);
     case 'kano':
-      return pick([`正反评价归类与敏感系数见${token}。`, `需求属性分类与系数汇总于${token}。`]);
+    case 'pareto':
+      return pick([`（“${topicLabel}”排序见${token}）`, `（象限归类详见${token}）`]);
     case 'crosstab':
-      return pick([`不同群体在“${topicLabel}”上的分布见${token}。`, `“${topicLabel}”的交叉列联与卡方见${token}。`]);
     case 'correlation':
-      return pick([`核心维度秩相关矩阵列示于${token}。`, `指标间两两相关性检验结果见${token}。`]);
-    case 'multi-response':
-      return pick([`“${topicLabel}”的普及率与响应构成见${token}。`, `多选痛点占比排序分布详见${token}。`]);
-    case 'text-mining':
+      return pick([`（列联与相关见${token}）`, `（“${topicLabel}”检验见${token}）`]);
     case 'wordcloud':
-      return pick([`开放文本在“${topicLabel}”上的高频特征见${token}。`, `受访者主动建言语义焦点参见${token}。`]);
+    case 'text-mining':
     case 'cooccurrence':
-      return pick([`语料中的词项共现关系详见${token}。`, `核心构念关联网络图谱参见${token}。`]);
-    case 'framework':
-    case 'diagram':
-      return pick([`“${topicLabel}”的框架与路由关系参见${token}。`, `研究设计结构与衔接流程见${token}。`]);
-    case 'macro-trend':
-      return pick([`行业供给规模与渗透趋势参考见${token}。`, `宏观演进轨迹与场景背景详见${token}。`]);
-    case 'summary-card':
-    case 'infographic':
-      return pick([`“${topicLabel}”的核心维度概览见${token}。`, `多维指标结构化汇总呈现于${token}。`]);
-    case 'sampling-frame':
-      return pick([`分层配额与抽样单元分配见${token}。`, `三阶段 PPS 配额明细列于${token}。`]);
-    case 'runs-test':
-      return pick([`序列游程随机性检核见${token}。`, `Runs 检验临界统计量列于${token}。`]);
+      return pick([`（高频语义结构见${token}）`, `（“${topicLabel}”图谱见${token}）`]);
     case 'sem':
     case 'sem-fit':
     case 'sem-paths':
-      return pick([`潜变量模型适配与路径见${token}。`, `结构方程检验指标列于${token}。`]);
-    case 'cluster-radar':
-      return pick([`多簇维均分轮廓雷达见${token}。`, `群体轮廓强弱项对比详见${token}。`]);
-    case 'pareto':
-      return pick([`核心短板帕累托排序见${token}。`, `累积占比与关键少数列于${token}。`]);
+      return pick([`（路径与适配见${token}）`, `（“${topicLabel}”检核见${token}）`]);
+    case 'infographic':
+    case 'diagram':
+    case 'framework':
+    case 'summary-card':
+    case 'macro-trend':
+      return pick([`（“${topicLabel}”概览见${token}）`, `（结构映射参见${token}）`]);
+    case 'sampling-frame':
+    case 'runs-test':
     case 'pilot':
     case 'pilot-pretest':
     case 'pilot-purification':
@@ -2077,18 +2364,117 @@ function methodAwareExhibitTransition(
     case 'denominator-reconciliation':
     case 'pilot-decision-matrix':
     case 'stop-loss':
-      return pick([`“${topicLabel}”核查指标见${token}。`, `“${topicLabel}”过程台账见${token}。`]);
-    default: {
-      const leadFrames: readonly ((topic: string, tok: string) => string)[] = [
-        (t, tok) => `“${t}”指标详见${tok}。`,
-        (t, tok) => `针对“${t}”见${tok}。`,
-        (t, tok) => `关于“${t}”参见${tok}。`,
-        (t, tok) => `结合“${t}”见${tok}。`,
-        (t, tok) => `“${t}”汇总列于${tok}。`,
-        (t, tok) => `围绕“${t}”参见${tok}。`,
-      ];
-      return leadFrames[idx % leadFrames.length](topicLabel, token);
-    }
+      return pick([`（“${topicLabel}”台账见${token}）`, `（核查明细详见${token}）`]);
+    default:
+      return pick([`（“${topicLabel}”明细见${token}）`, `（“${topicLabel}”参见${token}）`, `（“${topicLabel}”详见${token}）`]);
+  }
+}
+
+function buildSubstantiveExhibitFallback(
+  method: string | undefined,
+  topicLabel: string,
+  token: string,
+  idx: number,
+): string {
+  const pick = (variants: readonly string[]) => variants[idx % variants.length];
+  switch (method) {
+    case 'regression':
+      return pick([
+        `在控制相关协变量的基础上，围绕“${topicLabel}”估计的多元线性参数、共线性指标与模型拟合结果集中列示于${token}。`,
+        `为剥离潜在混杂干扰并识别净预测方向，针对“${topicLabel}”开展的回归系数与稳健检核结果详见${token}。`,
+      ]);
+    case 'logistic':
+      return pick([
+        `为刻画核心预测构念对目标转化状态的边际影响，围绕“${topicLabel}”测算的优势比及区间估计明细列示于${token}。`,
+        `结合离散选择模型的拟合与区分度诊断，针对“${topicLabel}”的二元回归参数与平均边际效应参见${token}。`,
+      ]);
+    case 'validity':
+      return pick([
+        `为核查各观测题项在潜构念上的聚合与区分结构，围绕“${topicLabel}”计算的特征值与旋转因子载荷分布详见${token}。`,
+        `依据探索性因子分析与球形度检验结果，针对“${topicLabel}”形成的量表结构效度核验明细列示于${token}。`,
+      ]);
+    case 'alpha':
+      return pick([
+        `在进入多变量建模前需先核验测量稳定性，围绕“${topicLabel}”测算的各分量表内部一致性信度汇总于${token}。`,
+        `为评估问卷核心维度的同质性水平，针对“${topicLabel}”统计的信度系数及题项结构检核结果详见${token}。`,
+      ]);
+    case 'cluster':
+    case 'cluster-radar':
+      return pick([
+        `为揭示总体均值背后隐藏的受众异质性分化，围绕“${topicLabel}”提取的标准化分群中心与维度轮廓对比参见${token}。`,
+        `依据轮廓系数优选的分群方案，针对“${topicLabel}”勾勒的各细分群体特征差异与规模结构详见${token}。`,
+      ]);
+    case 'profile':
+      return pick([
+        `针对不同受访亚群在关键体验维度上的分布落差，围绕“${topicLabel}”开展的组间非参数比较结果列示于${token}。`,
+        `为识别关键人口与行为特征对应的评价分化，围绕“${topicLabel}”整理的各组得分剖面详见${token}。`,
+      ]);
+    case 'ipa':
+      return pick([
+        `立足满意度隐性重要性与实际表现的二维落差，针对“${topicLabel}”划分的四象限位置及改进优先序参见${token}。`,
+        `为将有限治理资源聚焦于高敏感短板维度，围绕“${topicLabel}”构建的重要度与绩效象限映射详见${token}。`,
+      ]);
+    case 'kano':
+      return pick([
+        `结合正反配对题项对需求敏感度的区分能力，针对“${topicLabel}”测算的属性归类与敏感系数汇总于${token}。`,
+        `为区分必备底线项与期望增值项的边际作用，围绕“${topicLabel}”形成的需求分类诊断结果详见${token}。`,
+      ]);
+    case 'pareto':
+      return pick([
+        `为进一步厘清有限资源下的整改先后次序，围绕“${topicLabel}”绘制的帕累托累积占比与关键短板排序集中呈现于${token}。`,
+        `基于高频痛点的累积贡献梯度，针对“${topicLabel}”识别出的核心少数制约因素与排序结果详见${token}。`,
+      ]);
+    case 'crosstab':
+      return pick([
+        `为检验不同受访群体在核心状态分布上的结构差异，围绕“${topicLabel}”整理的交叉列联与卡方统计明细见${token}。`,
+        `结合群际频数与行百分比的对照结构，针对“${topicLabel}”开展的列联独立性检验结果详见${token}。`,
+      ]);
+    case 'correlation':
+      return pick([
+        `在构建多元回归方程前需审视变量间的双变量关联方向，围绕“${topicLabel}”计算的秩相关矩阵列示于${token}。`,
+        `为厘清各核心构念之间的共变强度与方向，针对“${topicLabel}”形成的两两相关性检验结果详见${token}。`,
+      ]);
+    case 'multi-response':
+      return pick([
+        `考虑到受访者常同时面临多项服务摩擦，围绕“${topicLabel}”测算的多选题个案普及率与响应构成排序详见${token}。`,
+        `从响应频次与个案覆盖率双重口径审视，针对“${topicLabel}”汇总的痛点集中度分布参见${token}。`,
+      ]);
+    case 'text-mining':
+    case 'wordcloud':
+      return pick([
+        `在主动填写开放建议的受访者语料中，围绕“${topicLabel}”提取的高频语义焦点与词频分布结构呈现于${token}。`,
+        `为补充结构化量表之外的一线原声线索，针对“${topicLabel}”整理的高频文本特征可视化结果参见${token}。`,
+      ]);
+    case 'cooccurrence':
+      return pick([
+        `基于既有研究主题词的共现聚类网络，围绕“${topicLabel}”梳理的核心构念演进与关联脉络呈现于${token}。`,
+        `为定位现有学术探讨的焦点与微观空白，针对“${topicLabel}”构建的关键词共现图谱参见${token}。`,
+      ]);
+    case 'sem':
+    case 'sem-fit':
+    case 'sem-paths':
+      return pick([
+        `为检验潜变量理论框架与样本协方差结构的相容程度，围绕“${topicLabel}”估计的结构方程适配与路径参数详见${token}。`,
+        `结合潜构念间的直接与间接传导假设，针对“${topicLabel}”测算的标准化路径系数与检验结果列示于${token}。`,
+      ]);
+    case 'sampling-frame':
+    case 'runs-test':
+    case 'pilot':
+    case 'pilot-pretest':
+    case 'pilot-purification':
+    case 'quality-control':
+    case 'denominator-reconciliation':
+    case 'pilot-decision-matrix':
+    case 'stop-loss':
+      return pick([
+        `为确保抽样口径、清洗留痕与试点验证全链条可复核，围绕“${topicLabel}”登记的对应核查台账与明细指标见${token}。`,
+        `紧扣田野质控与可证伪评估要求，针对“${topicLabel}”汇总的阶段过程核验参数列示于${token}。`,
+      ]);
+    default:
+      return pick([
+        `为使文字论证与量化证据形成严密互证，本节围绕“${topicLabel}”整理的对应统计呈现与明细结构参见${token}。`,
+        `紧扣本节核心分析议题的实证支撑需要，围绕“${topicLabel}”汇总的结构化结果集中列示于${token}。`,
+      ]);
   }
 }
 
@@ -2099,9 +2485,26 @@ function countParagraphExhibits(prose: string): number {
   return (prose.match(EXHIBIT_CITATION_TOKEN_RE) ?? []).length;
 }
 
-function appendSentenceToProse(prose: string, tail: string): string {
+function weaveExhibitClauseBeforePeriod(
+  prose: string,
+  method: string | undefined,
+  topicLabel: string,
+  token: string,
+  idx: number,
+): string {
   const trimmed = prose.trim();
-  return trimmed ? `${trimmed.replace(/[。；]?$/u, '。')}${tail}` : tail;
+  if (!trimmed) return buildSubstantiveExhibitFallback(method, topicLabel, token, idx);
+  const terminalMatch = /([。！？!?])$/u.exec(trimmed);
+  const stem = terminalMatch ? trimmed.slice(0, -1).trimEnd() : trimmed.replace(/[，,；;]+$/u, '').trimEnd();
+  const closing = terminalMatch ? terminalMatch[1] : '。';
+  const endsWithParen = /[）)]$/u.test(stem);
+  const clause = buildInlineExhibitClause(method, topicLabel, token, idx, endsWithParen);
+  return `${stem}${clause}${closing}`;
+}
+
+function hasUsableBodyProse(body: string): boolean {
+  const withoutBanner = body.replace(/^\s*【教学模拟数据[^】]*】\s*/u, '').trim();
+  return withoutBanner.length > 0 && !/^关键词[:：]/u.test(withoutBanner);
 }
 
 function attachMissingExhibitsInFullRun(
@@ -2119,72 +2522,73 @@ function attachMissingExhibitsInFullRun(
     const token = `[[${blk.kind === 'chart' ? '图' : '表'}:${blk.id}]]`;
     const snap = results.find(r => r.id === blk.evidenceId);
     const methodRe = snap ? EXHIBIT_METHOD_CUE[snap.method] : undefined;
-    const varTerms = [
+    const topicLabel = cleanCaptionTopicForPointer(blk.text || snap?.title || sec.title);
+    const exactPhrases = [
       ...(snap?.variables ?? []),
       blk.text,
       snap?.title ?? '',
     ]
       .map(s => s.replace(/[？?（）()]/gu, '').trim())
-      .filter(s => s.length >= 2 && s.length <= 16);
+      .filter(s => s.length >= 2 && s.length <= 18);
+    const overlapTerms = extractOverlapTerms([...(snap?.variables ?? []), blk.text, snap?.title, topicLabel]);
 
     const scoreText = (prose: string): number => {
       let score = 0;
-      if (methodRe && methodRe.test(prose)) score += 4;
-      for (const term of varTerms) {
-        if (prose.includes(term)) score += 2;
+      if (methodRe && methodRe.test(prose)) score += 5;
+      for (const phrase of exactPhrases) {
+        if (prose.includes(phrase)) score += 3;
+      }
+      for (const term of overlapTerms) {
+        if (prose.includes(term)) score += 1.5;
       }
       return score;
     };
 
     const blkPos = nextBlocks.findIndex(b => b.id === blk.id);
 
-    // 1. Rotate across existing paragraphs (< 2 exhibit citations per paragraph) preferring zero-citation and proximal slots
+    // 1. Always prefer weaving into the highest keyword/title-overlapping existing prose paragraph (< 2 exhibit citations)
     let bestSlot: { kind: 'body' } | { kind: 'block'; index: number } | null = null;
     let bestAdjustedScore = -Infinity;
 
-    if (
-      nextBody.trim() &&
-      !/^\s*【教学模拟数据[^】]*】/u.test(nextBody) &&
-      countParagraphExhibits(nextBody) < MAX_EXHIBITS_PER_PARAGRAPH
-    ) {
-      const rawScore = scoreText(nextBody);
-      if (rawScore > 0) {
-        bestAdjustedScore = rawScore - countParagraphExhibits(nextBody) * 2;
-        bestSlot = { kind: 'body' };
-      }
+    if (hasUsableBodyProse(nextBody) && countParagraphExhibits(nextBody) < MAX_EXHIBITS_PER_PARAGRAPH) {
+      const citeCount = countParagraphExhibits(nextBody);
+      const adjScore = scoreText(nextBody) - citeCount * 3 + (blkPos >= 0 && blkPos <= 2 ? 0.5 : 0);
+      bestAdjustedScore = adjScore;
+      bestSlot = { kind: 'body' };
     }
     for (let idx = 0; idx < nextBlocks.length; idx++) {
       const cand = nextBlocks[idx];
-      if (cand.kind !== 'paragraph' || /^关键词[:：]/u.test(cand.text.trim())) continue;
+      if (cand.kind !== 'paragraph' || !cand.text.trim() || /^关键词[:：]/u.test(cand.text.trim())) continue;
       const citeCount = countParagraphExhibits(cand.text);
       if (citeCount >= MAX_EXHIBITS_PER_PARAGRAPH) continue;
-      const rawScore = scoreText(cand.text);
-      if (rawScore <= 0) continue;
-      let adjScore = rawScore - citeCount * 2;
-      if (blkPos >= 0 && idx <= blkPos) adjScore += 1;
+      let adjScore = scoreText(cand.text) - citeCount * 3;
+      if (blkPos >= 0) {
+        if (idx === blkPos - 1) adjScore += 1.5;
+        else if (idx < blkPos) adjScore += 1;
+        adjScore -= Math.abs(idx - blkPos) * 0.05;
+      }
       if (adjScore > bestAdjustedScore) {
         bestAdjustedScore = adjScore;
         bestSlot = { kind: 'block', index: idx };
       }
     }
 
-    const topicLabel = cleanCaptionTopicForPointer(blk.text || snap?.title || sec.title);
     if (bestSlot) {
-      const inlineTail = methodAwareExhibitTransition(snap?.method, topicLabel, token, mIdx, true);
       if (bestSlot.kind === 'body') {
-        nextBody = appendSentenceToProse(nextBody, inlineTail);
+        nextBody = weaveExhibitClauseBeforePeriod(nextBody, snap?.method, topicLabel, token, mIdx);
       } else {
         const prev = nextBlocks[bestSlot.index];
         nextBlocks[bestSlot.index] = {
           ...prev,
-          text: appendSentenceToProse(prev.text, inlineTail),
+          text: weaveExhibitClauseBeforePeriod(prev.text, snap?.method, topicLabel, token, mIdx),
         };
       }
       continue;
     }
 
-    // 2. Otherwise insert a concise 1-sentence bridge paragraph block before the exhibit (preventing > 2 cites per paragraph)
-    const pointerSentence = methodAwareExhibitTransition(snap?.method, topicLabel, token, mIdx, false);
+    // 2. Fallback ONLY when the section has zero prose paragraphs OR all existing paragraphs already reached the 2-cite cap:
+    // insert a substantive 2-clause analytical sentence (never a 12-char stub fragment).
+    const fallbackSentence = buildSubstantiveExhibitFallback(snap?.method, topicLabel, token, mIdx);
 
     if (nextBlocks.length < MAX_SECTION_BLOCKS) {
       ptrSeq++;
@@ -2197,7 +2601,7 @@ function attachMissingExhibitsInFullRun(
       const bridgeBlock: ReportBlock = {
         id: pid,
         kind: 'paragraph',
-        text: pointerSentence,
+        text: fallbackSentence,
         evidenceId: '',
         valueColumn: 0,
       };
@@ -2207,10 +2611,10 @@ function attachMissingExhibitsInFullRun(
         nextBlocks.push(bridgeBlock);
       }
     } else {
-      // At MAX_SECTION_BLOCKS cap: prefer any eligible (< 2 cites) paragraph nearest blkPos before touching fuller slots
+      // At MAX_SECTION_BLOCKS cap: weave into the paragraph with fewest exhibit citations nearest blkPos
       const paraIndices = nextBlocks
         .map((b, idx) => ({ b, idx }))
-        .filter(({ b }) => b.kind === 'paragraph' && !/^关键词[:：]/u.test(b.text.trim()))
+        .filter(({ b }) => b.kind === 'paragraph' && b.text.trim() && !/^关键词[:：]/u.test(b.text.trim()))
         .sort((a, b) => {
           const aCount = countParagraphExhibits(a.b.text);
           const bCount = countParagraphExhibits(b.b.text);
@@ -2221,24 +2625,15 @@ function attachMissingExhibitsInFullRun(
           return a.idx - b.idx;
         });
       const fallbackPara = paraIndices[0];
-      if (fallbackPara && countParagraphExhibits(fallbackPara.b.text) < MAX_EXHIBITS_PER_PARAGRAPH) {
+      if (fallbackPara) {
         nextBlocks[fallbackPara.idx] = {
           ...fallbackPara.b,
-          text: appendSentenceToProse(fallbackPara.b.text, pointerSentence),
+          text: weaveExhibitClauseBeforePeriod(fallbackPara.b.text, snap?.method, topicLabel, token, mIdx),
         };
-      } else if (
-        nextBody.trim() &&
-        !/^\s*【教学模拟数据[^】]*】/u.test(nextBody) &&
-        countParagraphExhibits(nextBody) < MAX_EXHIBITS_PER_PARAGRAPH
-      ) {
-        nextBody = appendSentenceToProse(nextBody, pointerSentence);
-      } else if (fallbackPara) {
-        nextBlocks[fallbackPara.idx] = {
-          ...fallbackPara.b,
-          text: appendSentenceToProse(fallbackPara.b.text, pointerSentence),
-        };
+      } else if (hasUsableBodyProse(nextBody)) {
+        nextBody = weaveExhibitClauseBeforePeriod(nextBody, snap?.method, topicLabel, token, mIdx);
       } else {
-        nextBody = appendSentenceToProse(nextBody, pointerSentence);
+        nextBody = nextBody.trim() ? `${nextBody.trim()}\n${fallbackSentence}` : fallbackSentence;
       }
     }
   }
@@ -2389,23 +2784,162 @@ export function finalizeReport(
   if (options?.fullRun && (content.references?.length ?? 0) > 0) {
     const uncitedRefs = referenceNumbers({ ...content, report: reportSections }).uncited.filter(r => r.verification === 'verified');
     if (uncitedRefs.length > 0) {
-      const targetIdx = reportSections.findIndex(s =>
-        ['intro.literature', 'intro.background', 'design.methods'].includes(matchBlueprintNode(s.title)?.id ?? ''),
-      );
-      if (targetIdx >= 0) {
-        const sec = reportSections[targetIdx];
-        const refTokens = uncitedRefs.map(r => `[[引:${r.id}]]`).join('');
-        const nextBody = sec.body.trim()
-          ? (/([。！？!?；;])\s*$/u.test(sec.body)
-              ? sec.body.replace(/([。！？!?；;])\s*$/u, `${refTokens}$1`)
-              : `${sec.body}${refTokens}。`)
-          : `既有方法与理论依据详见相关文献${refTokens}。`;
-        reportSections[targetIdx] = change(
-          sec,
-          nextBody,
-          `章节“${sec.title}”补全已核验文献正文引证 ${uncitedRefs.map(r => r.id).join('、')}`,
-          'citations',
+      const REF_SECTION_WEIGHT: Readonly<Record<string, number>> = {
+        'intro.literature': 4,
+        'intro.background': 3,
+        'design.methods': 2,
+        'design.content': 1.5,
+        'intro.significance': 1,
+        'drivers.model': 1,
+        'diagnosis.evaluation': 1,
+      };
+      const REF_TOKEN_RE = /\[\[引:[^\]\n]+\]\]/gu;
+      const countRefs = (text: string) => (text.match(REF_TOKEN_RE) ?? []).length;
+
+      type RefSlot = {
+        secIdx: number;
+        nodeId: string;
+        sectionWeight: number;
+        kind: 'body' | 'block';
+        blockIdx: number;
+      };
+      const slots: RefSlot[] = [];
+      reportSections.forEach((sec, secIdx) => {
+        const node = matchBlueprintNode(sec.title);
+        const nodeId = node?.id ?? '';
+        if (!(nodeId in REF_SECTION_WEIGHT)) return;
+        const sectionWeight = REF_SECTION_WEIGHT[nodeId];
+        if (hasUsableBodyProse(sec.body)) {
+          slots.push({ secIdx, nodeId, sectionWeight, kind: 'body', blockIdx: -1 });
+        }
+        (sec.blocks ?? []).forEach((blk, blockIdx) => {
+          if (blk.kind === 'paragraph' && blk.text.trim() && !/^关键词[:：]/u.test(blk.text.trim())) {
+            slots.push({ secIdx, nodeId, sectionWeight, kind: 'block', blockIdx });
+          }
+        });
+      });
+
+      const insertRefIntoParagraph = (para: string, token: string, refTerms: readonly string[]): string => {
+        const sentences = para.split(/(?<=[。！？!?；;])/u).filter(s => s.length > 0);
+        if (sentences.length <= 1) {
+          return /([。！？!?；;])\s*$/u.test(para)
+            ? para.replace(/([。！？!?；;])\s*$/u, `${token}$1`)
+            : `${para}${token}。`;
+        }
+        let bestIdx = sentences.length - 1;
+        let bestScore = -Infinity;
+        sentences.forEach((sent, idx) => {
+          if (/^\s*【教学模拟数据[^】]*】\s*$/u.test(sent)) return;
+          let score = -countRefs(sent) * 4;
+          for (const term of refTerms) {
+            if (sent.includes(term)) score += 3;
+          }
+          if (idx === sentences.length - 1) score += 0.5;
+          if (score > bestScore) {
+            bestScore = score;
+            bestIdx = idx;
+          }
+        });
+        const target = sentences[bestIdx];
+        sentences[bestIdx] = /([。！？!?；;])\s*$/u.test(target)
+          ? target.replace(/([。！？!?；;])\s*$/u, `${token}$1`)
+          : `${target}${token}`;
+        return sentences.join('');
+      };
+
+      const touchedRefIdsBySec = new Map<number, string[]>();
+      const beforeSnapshotBySec = new Map<number, { body: string; combined: string }>();
+
+      if (slots.length > 0) {
+        for (const ref of uncitedRefs) {
+          const refTerms = extractOverlapTerms([
+            ref.title,
+            ref.source,
+            ref.locator,
+            Array.isArray(ref.authors) ? ref.authors.join(' ') : String(ref.authors ?? ''),
+          ]);
+          const getSlotText = (slot: RefSlot): string => {
+            const sec = reportSections[slot.secIdx];
+            return slot.kind === 'body' ? sec.body : (sec.blocks?.[slot.blockIdx]?.text ?? '');
+          };
+
+          let bestSlot = slots[0];
+          let bestScore = -Infinity;
+          for (const slot of slots) {
+            const text = getSlotText(slot);
+            const existingRefs = countRefs(text);
+            let score = slot.sectionWeight - existingRefs * 6;
+            for (const term of refTerms) {
+              if (text.includes(term)) score += 3;
+            }
+            if (score > bestScore) {
+              bestScore = score;
+              bestSlot = slot;
+            }
+          }
+
+          const sec = reportSections[bestSlot.secIdx];
+          if (!beforeSnapshotBySec.has(bestSlot.secIdx)) {
+            beforeSnapshotBySec.set(bestSlot.secIdx, {
+              body: sec.body,
+              combined: sectionCombinedProse(sec),
+            });
+          }
+          const token = `[[引:${ref.id}]]`;
+          if (bestSlot.kind === 'body') {
+            reportSections[bestSlot.secIdx] = {
+              ...sec,
+              body: insertRefIntoParagraph(sec.body, token, refTerms),
+            };
+          } else {
+            const nextBlocks = [...(sec.blocks ?? [])];
+            const prevBlk = nextBlocks[bestSlot.blockIdx];
+            nextBlocks[bestSlot.blockIdx] = {
+              ...prevBlk,
+              text: insertRefIntoParagraph(prevBlk.text, token, refTerms),
+            };
+            reportSections[bestSlot.secIdx] = {
+              ...sec,
+              blocks: nextBlocks,
+            };
+          }
+          const list = touchedRefIdsBySec.get(bestSlot.secIdx) ?? [];
+          list.push(ref.id);
+          touchedRefIdsBySec.set(bestSlot.secIdx, list);
+        }
+
+        for (const [secIdx, refIds] of touchedRefIdsBySec.entries()) {
+          const sec = reportSections[secIdx];
+          const before = beforeSnapshotBySec.get(secIdx)!;
+          const afterCombined = sectionCombinedProse(sec);
+          if (afterCombined === before.combined) continue;
+          const reason = `章节“${sec.title}”按主题分布补全已核验文献正文引证 ${refIds.join('、')}`;
+          repairs.push(reason);
+          revisions.push({
+            id: `finishing-${revisions.length + 1}-${sec.id}`,
+            nodeId: matchBlueprintNode(sec.title)?.id ?? sec.id,
+            sectionId: sec.id,
+            before: sec.body !== before.body ? before.body : before.combined,
+            after: sec.body !== before.body ? sec.body : afterCombined,
+            reason,
+            checkIds: ['citations'],
+            kind: 'finishing',
+          });
+        }
+      } else {
+        const targetIdx = reportSections.findIndex(s =>
+          ['intro.literature', 'intro.background', 'design.methods'].includes(matchBlueprintNode(s.title)?.id ?? ''),
         );
+        if (targetIdx >= 0) {
+          const sec = reportSections[targetIdx];
+          const refTokens = uncitedRefs.map(r => `[[引:${r.id}]]`).join('');
+          reportSections[targetIdx] = change(
+            sec,
+            `既有方法与理论依据详见相关文献${refTokens}。`,
+            `章节“${sec.title}”补全已核验文献正文引证 ${uncitedRefs.map(r => r.id).join('、')}`,
+            'citations',
+          );
+        }
       }
     }
   }
@@ -2971,29 +3505,8 @@ function balanceTruncatedAcademicDelimiters(text: string): string {
   return out;
 }
 
-function buildDigitFreeAbstractExpansionPool(reportTitle: string): string[] {
-  const cleanSubject = reportTitle
-    .replace(/[\u3010\u3011\u300c\u300d\u300e\u300f]/gu, '')
-    .replace(/[—–-]{1,2}.*$/u, '')
-    .replace(/(?:调查研究报告|实证调查报告|调查报告|研究报告|实证研究)$/u, '')
-    .trim()
-    .slice(0, 26) || '核心调查议题';
-
-  return [
-    `围绕“${cleanSubject}”的现实供需张力，本研究在抽样设计与质控环节同步执行预调查纯化、注意力题筛查、完成时耗截尾与游程随机性核验，确保多阶段样本在目标人群结构上的稳健代表性。`,
-    `在计量识别策略上，研究将潜变量测量模型、控制混杂协变量后的多维回归检验、异质性客群聚类以及重要性绩效优先级排序相互印证，并使用未参与聚类的外生行为指标完成交叉效度核验。`,
-    `针对各细分人群在服务触点体验、价格承受区间与核心痛点诉求上的结构性分化，研究逐一明确执行责任主体、资源配置优先级、阶段推进排期以及可追踪复盘的量化考核红线。`,
-    `同时，鉴于截面调查数据反映的是受访时点上的稳健统计关联与边际预测关系而非单向因果决定，正文在推论边界部分系统交代了区域样本外推前提与后续纵向回访追踪方案。`,
-    `上述从田野抽样质控、多模型交叉验证到分主体靶向治理的完整证据链条，为相关主管部门与运营主体优化公共资源投放与服务供给提供了扎实可核的实证参考依据。`,
-    `在此基础上，研究进一步结合一线深度访谈原声编码与微观成本收益核算台账，对高频服务摩擦节点背后的制度成因与场景约束展开定性定量三角互证分析，使改进方案兼顾用户获得感与运营可持续性。`,
-    `此外，通过对不同人口学层级与使用频次子样本开展异质性稳健性复核，研究排除了单源共同方法偏差与极端观测值对核心路径参数方向及显著性结论的潜在干扰。`,
-    `最终形成的分层分类优化路线图将短期痛点修补、中期供给流程再造与长期动态监测机制有机衔接，确保各项治理举措在成本可控前提下实现精准触达与稳步落地。`,
-  ];
-}
-
 function calibrateAbstractSectionLength(
   section: ReportSection,
-  reportTitle: string,
   preferredBand: 'auto' | 'single_page' | 'double_page',
   enableCalibration: boolean,
 ): {
@@ -3051,10 +3564,7 @@ function calibrateAbstractSectionLength(
     return metrics.nonWsChars >= minB && metrics.layoutChars <= maxB;
   };
 
-  if (
-    !enableCalibration ||
-    (preferredBand === 'auto' && beforeMetrics.nonWsChars < 480)
-  ) {
+  if (!enableCalibration || beforeMetrics.nonWsChars < 480) {
     const inSingle = checkInBand(beforeMetrics, REDTEAM_ABSTRACT_SINGLE_PAGE_BAND);
     const inDouble = checkInBand(beforeMetrics, REDTEAM_ABSTRACT_DOUBLE_PAGE_BAND);
     return {
@@ -3079,7 +3589,7 @@ function calibrateAbstractSectionLength(
 
   const chosenBandName: 'single_page' | 'double_page' =
     preferredBand === 'double_page' ||
-    (preferredBand === 'auto' && beforeMetrics.layoutChars > 1280)
+    (preferredBand === 'auto' && beforeMetrics.layoutChars > 1450)
       ? 'double_page'
       : 'single_page';
   const [bandMin, bandMax] =
@@ -3087,18 +3597,11 @@ function calibrateAbstractSectionLength(
       ? REDTEAM_ABSTRACT_DOUBLE_PAGE_BAND
       : REDTEAM_ABSTRACT_SINGLE_PAGE_BAND;
 
-  // Also ensure total non-whitespace chars INCLUDING `关键词：...` stays <= bandMax when possible
-  // so both `report-benchmark.ts` (excludes keywords) and `audit_report_draft.py` (includes keywords) pass!
-  const effectiveMaxLayout = Math.max(
-    bandMin + 45,
-    Math.min(bandMax, bandMax - Math.min(42, keywordNonWs)),
-  );
+  // Enforce strict upper ceiling & dead-zone trimming without injecting zero-digit bureaucratic filler.
+  const exceedsCeiling = (m: { nonWsChars: number; layoutChars: number }) =>
+    m.layoutChars > bandMax || m.nonWsChars + keywordNonWs > bandMax;
 
-  if (
-    beforeMetrics.nonWsChars >= bandMin &&
-    beforeMetrics.layoutChars <= bandMax &&
-    beforeMetrics.nonWsChars + keywordNonWs <= bandMax
-  ) {
+  if (!exceedsCeiling(beforeMetrics)) {
     return {
       section,
       audit: {
@@ -3109,7 +3612,7 @@ function calibrateAbstractSectionLength(
         layoutCharsBefore: beforeMetrics.layoutChars,
         layoutCharsAfter: beforeMetrics.layoutChars,
         targetBand: chosenBandName,
-        withinTargetBand: true,
+        withinTargetBand: checkInBand(beforeMetrics, [bandMin, bandMax]),
         adjusted: false,
       },
     };
@@ -3117,10 +3620,7 @@ function calibrateAbstractSectionLength(
 
   const workingParas = initialParas.length > 0 ? [...initialParas] : [''];
 
-  // Step A: Trim if exceeding `bandMax` (or `nonWsChars + keywordNonWs > bandMax`)
-  const exceedsCeiling = (m: { nonWsChars: number; layoutChars: number }) =>
-    m.layoutChars > bandMax || m.nonWsChars + keywordNonWs > bandMax;
-
+  // Trim trailing non-token sentences/clauses when exceeding `bandMax` (or dead-zone overflow)
   let curMetrics = measureAbstractCoreMetrics(workingParas);
   if (exceedsCeiling(curMetrics)) {
     const tokenProtectedRe = /\[\[(?:图|表|式|引):[^\]\n]+\]\]|【教学模拟数据/u;
@@ -3167,64 +3667,6 @@ function calibrateAbstractSectionLength(
           clauses.pop();
           workingParas[pIdx] = candidatePara;
           curMetrics = trialMetrics;
-        }
-      }
-    }
-  }
-
-  // Step B: Expand with 100% digit-free academic synthesis sentences if below `bandMin`
-  curMetrics = measureAbstractCoreMetrics(workingParas);
-  if (curMetrics.nonWsChars < bandMin) {
-    const pool = buildDigitFreeAbstractExpansionPool(reportTitle);
-    const targetMinNonWs = bandMin + 16;
-    for (const extraSentence of pool) {
-      if (curMetrics.nonWsChars >= targetMinNonWs) break;
-      const lastIdx = workingParas.length - 1;
-      const baseLast = workingParas[lastIdx]
-        ? /([。！？!?])$/u.test(workingParas[lastIdx].trim())
-          ? workingParas[lastIdx].trim()
-          : `${workingParas[lastIdx].trim()}。`
-        : '';
-      const fullTrial = `${baseLast}${extraSentence}`;
-      const trialParas = workingParas.map((p, k) => (k === lastIdx ? fullTrial : p));
-      const trialMetrics = measureAbstractCoreMetrics(trialParas);
-      if (trialMetrics.layoutChars <= effectiveMaxLayout) {
-        workingParas[lastIdx] = fullTrial;
-        curMetrics = trialMetrics;
-        continue;
-      }
-      // Fit partial clauses of `extraSentence` without exceeding `effectiveMaxLayout`
-      const subClauses = extraSentence
-        .split(/(?<=[，；])/u)
-        .map(c => c.trim())
-        .filter(Boolean);
-      let acc = '';
-      for (const cl of subClauses) {
-        const nextAcc = balanceTruncatedAcademicDelimiters(`${acc}${cl}`);
-        const subTrialParas = workingParas.map((p, k) =>
-          k === lastIdx ? `${baseLast}${nextAcc}` : p,
-        );
-        const subMetrics = measureAbstractCoreMetrics(subTrialParas);
-        if (subMetrics.layoutChars <= effectiveMaxLayout) {
-          acc = `${acc}${cl}`;
-          if (subMetrics.nonWsChars >= bandMin) {
-            workingParas[lastIdx] = `${baseLast}${nextAcc}`;
-            curMetrics = subMetrics;
-            break;
-          }
-        } else {
-          break;
-        }
-      }
-      if (acc && curMetrics.nonWsChars < bandMin) {
-        const settled = balanceTruncatedAcademicDelimiters(acc);
-        const subTrialParas = workingParas.map((p, k) =>
-          k === lastIdx ? `${baseLast}${settled}` : p,
-        );
-        const subMetrics = measureAbstractCoreMetrics(subTrialParas);
-        if (subMetrics.layoutChars <= bandMax) {
-          workingParas[lastIdx] = `${baseLast}${settled}`;
-          curMetrics = subMetrics;
         }
       }
     }
@@ -3407,7 +3849,6 @@ export function polishReportAgainstRedTeamRules(
     if (isAbstractSection && !abstractAudit.found) {
       const calibrated = calibrateAbstractSectionLength(
         workingSec,
-        content.title,
         preferredAbstractBand,
         calibrateAbstract,
       );
@@ -3513,8 +3954,15 @@ export async function generateFullReportWithAgent(input: {
   const supplied = input.base ? structuredClone(input.base)
     : input.existingDesign ? { design: structuredClone(input.existingDesign), dataset: null, report: structuredClone(input.existingReport ?? createEditorContent()) } : undefined;
   const mode: ProjectResearchMode = input.mode ?? (supplied ? supplied.dataset?.kind === 'simulated' ? 'demonstration' : supplied.dataset ? 'empirical' : 'plan' : 'demonstration');
-  const wantedNodes = new Set(input.sectionNodes ?? [...WAVE_1_SECTION_NODES, ...WAVE_2_SYNTHESIS_NODES]);
-  const allowedNodes = new Set([...WAVE_1_SECTION_NODES, ...WAVE_2_SYNTHESIS_NODES]);
+  let wantedNodes = new Set(input.sectionNodes ?? [...WAVE_1_SECTION_NODES, ...WAVE_2_SYNTHESIS_NODES]);
+  const allowedNodes = new Set([
+    ...WAVE_1_SECTION_NODES,
+    ...WAVE_2_SYNTHESIS_NODES,
+    ...DAG_WAVE_1_FRAMING_NODES,
+    ...DAG_WAVE_2_EMPIRICAL_NODES,
+    ...DAG_WAVE_3_DIAGNOSIS_ACTION_NODES,
+    ...DAG_WAVE_4_SYNTHESIS_NODES,
+  ]);
   if (!wantedNodes.size || [...wantedNodes].some(n => !allowedNodes.has(n))) throw new FullReportInputError('invalid_sections', '请选择有效且非空的报告章节。');
   await validateFullReportBase(supplied, mode, project);
   throwIfAborted(signal);
@@ -3633,7 +4081,7 @@ export async function generateFullReportWithAgent(input: {
   let activeStudyPlan: StudyPlanDSL | undefined;
   let studyPlanDirective = '';
   const explicitPolymorphicOptIn = Boolean(input.polymorphicStudyPlan);
-  if ((isFullRun || explicitPolymorphicOptIn) && !halted) {
+  if (explicitPolymorphicOptIn && !halted) {
     const seedTopic = (topicText || pack.report.title || pack.design.title || '').trim();
     if (seedTopic) {
       try {
@@ -3647,11 +4095,23 @@ export async function generateFullReportWithAgent(input: {
         });
         throwIfAborted(signal);
         activeStudyPlan = resolvedPlan.plan;
-        studyPlanDirective = resolvedPlan.promptDirective;
-        if (explicitPolymorphicOptIn && !supplied) {
+        // Strip duplicate all-section motherInsight line; canonical MotherInsight is gated exclusively via storyline-brief.ts.
+        studyPlanDirective = resolvedPlan.promptDirective
+          .split(/\r?\n/u)
+          .filter(line => !/^全篇母洞察主线[:：]/u.test(line.trim()))
+          .join('\n')
+          .trim();
+        if (isFullRun) {
           const dslMod = await loadPipelineStudyPlanDsl();
           throwIfAborted(signal);
           pack.report = dslMod.applyPolymorphicTopologyToReport(pack.report, activeStudyPlan);
+          const topoWritableNodes = pack.report.report
+            .map(sec => matchBlueprintNode(sec.title))
+            .filter((node): node is NonNullable<typeof node> => Boolean(node && (node.kind === 'section' || node.kind === 'abstract') && allowedNodes.has(node.id)))
+            .map(node => node.id);
+          if (topoWritableNodes.length > 0) {
+            wantedNodes = new Set(topoWritableNodes);
+          }
         }
       } catch (error) {
         throwIfAborted(signal);
@@ -3726,7 +4186,11 @@ export async function generateFullReportWithAgent(input: {
   }
 
   const preservedNotes = collectPreservedResultNotes(pack.report);
-  const baseStoryline = buildDeterministicStorylineBrief(pack, topic, mode);
+  const rawBaseStoryline = buildDeterministicStorylineBrief(pack, topic, mode);
+  const baseStoryline: StorylineBrief =
+    explicitPolymorphicOptIn && activeStudyPlan?.motherInsight
+      ? { ...rawBaseStoryline, motherInsight: activeStudyPlan.motherInsight }
+      : rawBaseStoryline;
   let activeStoryline = baseStoryline;
   if (isFullRun && !halted && mode !== 'plan') {
     try {
@@ -3755,6 +4219,14 @@ export async function generateFullReportWithAgent(input: {
       void error;
     }
   }
+  const activeAbstractBudgetMode: 'single_page_960' | 'double_page_1680' =
+    input.preferredAbstractBand === 'double_page'
+      ? 'double_page_1680'
+      : input.preferredAbstractBand === 'single_page'
+        ? 'single_page_960'
+        : explicitPolymorphicOptIn && activeStudyPlan?.abstractBudgetMode === 'double_page_1680'
+          ? 'double_page_1680'
+          : 'single_page_960';
 
   const contract = buildSkillPackContract(pack, topic, mode);
   const existingByNode = new Map<string, ReportSection>();
@@ -3776,9 +4248,17 @@ export async function generateFullReportWithAgent(input: {
   const methods = [...new Set(results.map(r => r.method))];
   const labels = categoryLabels(results, pack.design);
   const drafted = new Map<string, { drafts: string[]; tokens: SectionTokenMap }>();
-  const wave1Nodes = WAVE_1_SECTION_NODES.filter(n => wantedNodes.has(n));
-  const wave2Nodes = WAVE_2_SYNTHESIS_NODES.filter(n => wantedNodes.has(n));
-  const totalNodes = wave1Nodes.length + wave2Nodes.length;
+  const dagWave1Nodes = DAG_WAVE_1_FRAMING_NODES.filter(n => wantedNodes.has(n));
+  const dagWave2Nodes = DAG_WAVE_2_EMPIRICAL_NODES.filter(n => wantedNodes.has(n));
+  const dagWave3Nodes = DAG_WAVE_3_DIAGNOSIS_ACTION_NODES.filter(n => wantedNodes.has(n));
+  const dagWave4ConclusionNodes = DAG_WAVE_4_SYNTHESIS_NODES.filter(n => n !== 'abstract' && wantedNodes.has(n));
+  const dagWave4AbstractNodes = wantedNodes.has('abstract') ? ['abstract'] : [];
+  const totalNodes =
+    dagWave1Nodes.length +
+    dagWave2Nodes.length +
+    dagWave3Nodes.length +
+    dagWave4ConclusionNodes.length +
+    dagWave4AbstractNodes.length;
   let completedNodes = 0;
   let workingReport = pack.report;
   for (const nodeId of wantedNodes) workingReport = targetSection(workingReport, nodeId).content;
@@ -3858,7 +4338,12 @@ export async function generateFullReportWithAgent(input: {
       source: trace.status === 'repaired_fallback' ? '保留原稿或待补写说明（未更新正文）' : `整稿协作 · ${wave === 1 ? '章节' : '综合'}初稿（待审查）`,
       trace, report: workingReport, completed: completedNodes, total: totalNodes });
   };
-  const draftOneSection = async (nodeId: string, wave: 1 | 2): Promise<SectionGenerationTrace> => {
+  const draftOneSection = async (
+    nodeId: string,
+    wave: 1 | 2,
+    dagWave: 1 | 2 | 3 | 4,
+    empiricalDigest?: string,
+  ): Promise<SectionGenerationTrace> => {
     throwIfAborted(signal);
     const start = Date.now();
     const title = blueprintNode(nodeId).title;
@@ -3874,12 +4359,22 @@ export async function generateFullReportWithAgent(input: {
       storyline: activeStoryline,
       preservedNotes,
       fullRun: isFullRun,
+      abstractBudgetMode: activeAbstractBudgetMode,
+      ...(empiricalDigest ? { empiricalDigest } : {}),
     });
     let failure = new FullReportProviderError(halted ? 'run_stopped' : 'content_rejected');
     let feedback = '';
     let rawParagraphs = 0;
     let droppedParaTotal = 0;
     const dropReasons: string[] = [];
+    let attempt1Backup:
+      | {
+          cleanParagraphs: string[];
+          cleanDrafts: string[];
+          hydrated: ReturnType<typeof verifyAndHydrateV2Section>;
+          truncated: boolean;
+        }
+      | null = null;
     for (let attempt = 1; attempt <= 2 && !halted; attempt++) {
       let raw: string;
       try {
@@ -3896,7 +4391,7 @@ export async function generateFullReportWithAgent(input: {
       } catch {
         droppedParaTotal++;
         dropReasons.push('章节返回内容不是有效的段落结构');
-        feedback = '\n上一稿不符合 JSON 段落结构，请按规定输出 paragraphs 数组。';
+        feedback = '\n上一稿不符合 JSON 段落结构，请按规定输出完整闭合的 {"paragraphs":[{"text":"..."}]} 数组。';
         continue; // The response was received: only a known content rejection may request a rewrite.
       }
       rawParagraphs += hydrated.paragraphs.length + hydrated.droppedParagraphs;
@@ -3916,9 +4411,30 @@ export async function generateFullReportWithAgent(input: {
         feedback = '\n上一稿含违规模拟或元数据字样，请按真实市场调查实证口吻重写。';
         continue;
       }
+      // Safe optional telemetry hook (integrates Phase 3B verifier telemetry when present):
+      // retry once on truncated JSON or Swiss-cheese high drop ratio (> 34%) instead of silently keeping degraded prose.
+      const verifiedTelemetry = hydrated as { truncated?: boolean; droppedRatio?: number };
+      const attemptTotalParas = hydrated.paragraphs.length + hydrated.droppedParagraphs;
+      const effectiveDropRatio =
+        typeof verifiedTelemetry.droppedRatio === 'number' && Number.isFinite(verifiedTelemetry.droppedRatio)
+          ? verifiedTelemetry.droppedRatio
+          : attemptTotalParas > 0
+            ? hydrated.droppedParagraphs / attemptTotalParas
+            : 0;
+      const isTruncated = verifiedTelemetry.truncated === true;
+      const isHighDropRatio = effectiveDropRatio > 0.34;
+      if (attempt === 1 && (isTruncated || isHighDropRatio)) {
+        attempt1Backup = { cleanParagraphs, cleanDrafts, hydrated, truncated: isTruncated };
+        const causeSummary = isTruncated
+          ? '上一稿返回疑似截断或 JSON 未完整闭合'
+          : `上一稿被核验剔除比例偏高（约 ${Math.round(effectiveDropRatio * 100)}%）`;
+        const uniqueDropHints = [...new Set(hydrated.dropReasons)].slice(0, 4).join('；');
+        feedback = `\n${causeSummary}${uniqueDropHints ? `（主要原因：${uniqueDropHints}）` : ''}。请完整闭合输出严格合法的 JSON 对象 {"paragraphs":[{"text":"..."}]}，控制段落精炼紧凑，严格核对登记证据三线表的精确数值与行—实体归属后重新输出完整本节。`;
+        continue;
+      }
       drafted.set(nodeId, { drafts: cleanDrafts, tokens });
       const trace: SectionGenerationTrace = {
-        nodeId, title, wave, advisor: advisorForNode(nodeId)?.id ?? null, status: 'llm_generated',
+        nodeId, title, wave, dagWave, advisor: advisorForNode(nodeId)?.id ?? null, status: 'llm_generated',
         rawParagraphs, keptParagraphs: cleanParagraphs.length, droppedParagraphs: droppedParaTotal, dropReasons,
         citedFacts: hydrated.citedFacts, citedExhibits: hydrated.citedExhibits, citedReferences: hydrated.citedReferences,
         durationMs: Date.now() - start, tokens: nodeTokens(nodeId),
@@ -3926,8 +4442,21 @@ export async function generateFullReportWithAgent(input: {
       commit(nodeId, wave, cleanParagraphs, trace);
       return trace;
     }
+    if (attempt1Backup && !halted && !attempt1Backup.truncated) {
+      drafted.set(nodeId, { drafts: attempt1Backup.cleanDrafts, tokens });
+      const trace: SectionGenerationTrace = {
+        nodeId, title, wave, dagWave, advisor: advisorForNode(nodeId)?.id ?? null, status: 'llm_generated',
+        rawParagraphs, keptParagraphs: attempt1Backup.cleanParagraphs.length, droppedParagraphs: droppedParaTotal, dropReasons,
+        citedFacts: attempt1Backup.hydrated.citedFacts,
+        citedExhibits: attempt1Backup.hydrated.citedExhibits,
+        citedReferences: attempt1Backup.hydrated.citedReferences,
+        durationMs: Date.now() - start, tokens: nodeTokens(nodeId),
+      };
+      commit(nodeId, wave, attempt1Backup.cleanParagraphs, trace);
+      return trace;
+    }
     const trace: SectionGenerationTrace = {
-      nodeId, title, wave, advisor: advisorForNode(nodeId)?.id ?? null, status: 'repaired_fallback',
+      nodeId, title, wave, dagWave, advisor: advisorForNode(nodeId)?.id ?? null, status: 'repaired_fallback',
       rawParagraphs, keptParagraphs: 0, droppedParagraphs: droppedParaTotal || dropReasons.length, dropReasons,
       citedFacts: [], citedExhibits: [], citedReferences: [], durationMs: Date.now() - start,
       tokens: nodeTokens(nodeId), error: failure.message, errorCode: failure.code, httpStatus: failure.status, outcomeUnknown: failure.unknown,
@@ -3935,9 +4464,24 @@ export async function generateFullReportWithAgent(input: {
     commit(nodeId, wave, [fallbackSections.get(nodeId) ?? ''], trace);
     return trace;
   };
-  traces.push(...await runWithConcurrency(wave1Nodes, concurrency, nodeId => draftOneSection(nodeId, 1)));
+  // 4-Wave Epistemic Dependency Execution:
+  // Wave 1 (Framing & Design) -> Wave 2 (Empirical Core) -> Wave 3 (Diagnosis & Action w/ EmpiricalFindingDigest) -> Wave 4 (Conclusion -> Abstract w/ ChapterSynthesisDigest)
+  traces.push(...await runWithConcurrency(dagWave1Nodes, concurrency, nodeId => draftOneSection(nodeId, 1, 1)));
   throwIfAborted(signal);
-  traces.push(...await runWithConcurrency(wave2Nodes, Math.min(concurrency, 4), nodeId => draftOneSection(nodeId, 2)));
+  traces.push(...await runWithConcurrency(dagWave2Nodes, concurrency, nodeId => draftOneSection(nodeId, 1, 2)));
+  throwIfAborted(signal);
+  const empiricalFindingDigest = mode !== 'plan' ? buildEmpiricalFindingDigest(workingReport, 2400) : '';
+  traces.push(
+    ...await runWithConcurrency(
+      dagWave3Nodes,
+      Math.min(concurrency, 3),
+      nodeId => draftOneSection(nodeId, 1, 3, empiricalFindingDigest),
+    ),
+  );
+  throwIfAborted(signal);
+  traces.push(...await runWithConcurrency(dagWave4ConclusionNodes, Math.min(concurrency, 3), nodeId => draftOneSection(nodeId, 2, 4)));
+  throwIfAborted(signal);
+  traces.push(...await runWithConcurrency(dagWave4AbstractNodes, 1, nodeId => draftOneSection(nodeId, 2, 4)));
   throwIfAborted(signal);
   const benchmarkBeforeRepair = benchmarkReport(workingReport);
   const flagged = (content: EditorContent, sectionId: string) => sectionIssues(content, sectionId, benchmarkReport).filter(issue => issue.check.id !== 'captions');
@@ -4035,7 +4579,9 @@ export async function generateFullReportWithAgent(input: {
       wantedNodes: isFullRun ? null : wantedNodes,
       preferredAbstractBand:
         input.preferredAbstractBand ??
-        (activeStudyPlan?.abstractBudgetMode === 'double_page_1680' ? 'double_page' : 'auto'),
+        (explicitPolymorphicOptIn && activeStudyPlan?.abstractBudgetMode === 'double_page_1680'
+          ? 'double_page'
+          : 'single_page'),
     });
     repairedReport = redTeamPolish.content;
     revisions.push(...redTeamPolish.revisions);

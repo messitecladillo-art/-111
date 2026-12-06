@@ -99,7 +99,7 @@ test('slash commands, rooms and everyday phrasings route to what they name', () 
   assert.match(text(route('下一步做什么？', ctx()).turn), /下一步：问卷还没有题目/);
   assert.match(text(route('查一下进度', ctx()).turn), /整体照度 0%/);
   const scoped = route('问卷还缺什么', ctx()).turn;
-  assert.match(text(scoped), /问卷设计里光到不了的角落有 1 处/);
+  assert.match(text(scoped), /问卷设计里尚待补齐的证据盲区有 1 处/);
   assert.doesNotMatch(text(scoped), /数据分析/);
   assert.equal(route('/清空', ctx()).turn.cards[0].kind, 'confirm', 'clearing asks first');
   assert.match(text(route('/xyz', ctx()).turn), /没有 \/xyz 这个命令/);
@@ -112,7 +112,7 @@ test('a sentence naming two rooms asks which first; questions about terms go to 
   assert.deepEqual(route('什么是设计效应', ctx()), { lookup: '设计效应', explicit: true });
   assert.deepEqual(route('设计效应', ctx()), { lookup: '设计效应', explicit: false });
   assert.deepEqual(route('/查 设计效应', ctx()), { lookup: '设计效应', explicit: true });
-  assert.match(text(route('请帮我把第三章的结论改得更有说服力一些然后发给老师', ctx()).turn), /听不懂这句话，也不会去猜/);
+  assert.match(text(route('请帮我把第三章的结论改得更有说服力一些然后发给老师', ctx()).turn), /当前为指令模式，未匹配到内置指令/);
   assert.deepEqual(mentionedRooms('去问卷室看看数据').map(r => r.id), ['design', 'analysis'], 'the longer name ranks first');
 });
 
@@ -120,8 +120,8 @@ test('knowledge answers are quoted from reviewed entries, and loose matches are 
   const entry = { id: 'design-effect', name: '设计效应', englishName: 'design effect', definition: '实际设计下的方差与简单随机抽样方差之比。', formula: { tex: '\\mathrm{DEFF}=\\frac{a}{b}' }, sources: [{ title: '统计手册' }], review: { status: 'reviewed' } };
   const answer = lookupTurn('设计效应', [{ entry, match: 'name', ambiguous: false }], true);
   assert.deepEqual(answer.cards[0], { kind: 'entry', id: 'design-effect', name: '设计效应', english: 'design effect', definition: entry.definition, formula: entry.formula.tex, sources: ['统计手册'], reviewed: true });
-  assert.match(text(lookupTurn('无此词', [], true)), /知识镜里没有“无此词”/);
-  assert.match(text(lookupTurn('随便说说', [{ entry, match: 'fuzzy', ambiguous: false }], false)), /听不懂/);
+  assert.match(text(lookupTurn('无此词', [], true)), /方法知识库里没有“无此词”/);
+  assert.match(text(lookupTurn('随便说说', [{ entry, match: 'fuzzy', ambiguous: false }], false)), /未匹配到内置指令/);
   const ambiguous = lookupTurn('效应', [{ entry, match: 'fuzzy', ambiguous: false }, { entry: { ...entry, id: 'x', name: '效应量' }, match: 'fuzzy', ambiguous: false }], true);
   assert.deepEqual(ambiguous.chips.map(c => c.action.text), ['查一下 设计效应', '查一下 效应量']);
 });
@@ -297,4 +297,125 @@ test('router, storyboard, kano, and sampling helpers emit zero corner or lenticu
     () => classAdjust(['高频用户'], [false], [1]),
     err => !bracketRe.test(err.message),
   );
+});
+
+test('Phase 1A regressions: theme toggle dark->light->dark deadlock fix, smart thread titles, and dynamic /编程 variable resolution', async () => {
+  const fs = await import('node:fs');
+  const vm = await import('node:vm');
+  const { createRequire } = await import('node:module');
+  const ts = createRequire(import.meta.url)('typescript');
+
+  // 1) Theme toggle deadlock regression: light -> dark -> light -> dark with loadedShellKitMod active
+  const shellSrc = fs.readFileSync(new URL('../components/agent/AgentShell.tsx', import.meta.url), 'utf8');
+  const sf = ts.createSourceFile('AgentShell.tsx', shellSrc, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const wanted = new Set(['THEME_KEY', 'THEME_EVENT', 'memTheme', 'readAgentTheme', 'subscribeAgentTheme', 'saveTheme', 'switchTheme']);
+  const pieces = [];
+  for (const st of sf.statements) {
+    if (ts.isVariableStatement(st) && st.declarationList.declarations.some(d => wanted.has(d.name.getText(sf)))) pieces.push(st.getText(sf));
+    else if (ts.isFunctionDeclaration(st) && st.name && wanted.has(st.name.text)) pieces.push(st.getText(sf));
+  }
+  const store = new Map();
+  const docEl = { dataset: {} };
+  const listeners = new Map();
+  const dispatch = ev => { for (const fn of listeners.get(ev.type) ?? []) fn(ev); };
+  const shellKitStub = {
+    saveTheme(v) { store.set('evix.workbench.theme.v1', v); dispatch({ type: 'evix:theme-change' }); },
+    switchTheme(next) { this.saveTheme(next); },
+  };
+  const js = ts.transpileModule(
+    `let loadedShellKitMod = null;\nconst loadShellKit = () => { loadedShellKitMod = globalThis.__shellKit; return Promise.resolve(loadedShellKitMod); };\n${pieces.join('\n')}\nglobalThis.themeOps = { readAgentTheme, subscribeAgentTheme, saveTheme, switchTheme };`,
+    { compilerOptions: { module: ts.ModuleKind.None, target: ts.ScriptTarget.ES2022 } },
+  ).outputText;
+  const themeVm = vm.createContext({
+    __shellKit: shellKitStub,
+    Event: class { constructor(type) { this.type = type; } },
+    document: { documentElement: docEl },
+    window: {
+      localStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) },
+      matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }),
+      addEventListener: (t, fn) => { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(fn); },
+      removeEventListener: (t, fn) => { listeners.get(t)?.delete(fn); },
+      dispatchEvent: dispatch,
+    },
+  });
+  themeVm.globalThis = themeVm;
+  vm.runInContext(js, themeVm);
+  let notifications = 0;
+  const unsub = themeVm.themeOps.subscribeAgentTheme(() => { notifications += 1; });
+  assert.equal(themeVm.themeOps.readAgentTheme(), 'light');
+  themeVm.themeOps.switchTheme('dark', {});
+  assert.equal(themeVm.themeOps.readAgentTheme(), 'dark');
+  assert.equal(docEl.dataset.theme, 'dark');
+  themeVm.themeOps.switchTheme('light', {});
+  assert.equal(themeVm.themeOps.readAgentTheme(), 'light');
+  assert.equal(docEl.dataset.theme, 'light');
+  themeVm.themeOps.switchTheme('dark', {});
+  assert.equal(themeVm.themeOps.readAgentTheme(), 'dark');
+  assert.equal(docEl.dataset.theme, 'dark');
+  assert.ok(notifications >= 3);
+  unsub();
+
+  // 2) Smart thread titles: slash normalization & punctuation-boundary truncation
+  const prevWin = globalThis.window;
+  const fakeStore = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  globalThis.window = { localStorage: fakeStore(), sessionStorage: fakeStore(), addEventListener() {} };
+  try {
+    const { stamp, threads } = await import('../components/agent/threads.ts?phase1a-title');
+    threads.bind('phase1a-user');
+    threads.append([{ ...stamp(), role: 'user', text: '/硅基推演' }]);
+    assert.equal(threads.view('phase1a-user').threads[0].title, '硅基预演会话');
+    threads.draft();
+    threads.append([{ ...stamp(), role: 'user', text: '/全报告 社区助餐服务质量评估' }]);
+    assert.equal(threads.view('phase1a-user').threads[0].title, '社区助餐服务质量评估');
+    threads.draft();
+    threads.append([{ ...stamp(), role: 'user', text: '我想调研城市社区老年助餐服务的满意度，顺便请帮我分析一下不同年龄段的差异' }]);
+    assert.equal(threads.view('phase1a-user').threads[0].title, '我想调研城市社区老年助餐服务的满意度…');
+    threads.draft();
+    threads.append([{ ...stamp(), role: 'user', text: '什么是分层多阶段整群抽样的设计效应？请给出详细公式说明。' }]);
+    assert.equal(threads.view('phase1a-user').threads[0].title, '什么是分层多阶段整群抽样的设计效应？');
+  } finally {
+    globalThis.window = prevWin;
+  }
+
+  // 3) Dynamic /编程 code generator with real Questionnaire variables + backward compatibility
+  const { buildCodeStudioCardData } = await import('../lib/agent/studios.ts');
+  const bareCode = buildCodeStudioCardData(ctx(), '');
+  assert.match(bareCode.recipes[0].snippets.python, /df\["Q1"\], df\["Q2"\]/);
+  assert.match(bareCode.recipes[1].snippets.python, /dims = \["Q3", "Q4", "Q5", "Q6", "Q7"\]/);
+  assert.match(bareCode.recipes[4].snippets.python, /sm\.OLS\(df\["Q11"\]/);
+
+  const customDesign = {
+    schema: 'questionnaire-design/v1',
+    classification: 'proposed',
+    title: '智能充电桩使用体验调研',
+    objective: '分析维度感知与复购意愿关联',
+    population: '新能源车主',
+    geography: '武汉市',
+    period: '2026 年 12 月',
+    recruitment: '社区分层抽样',
+    introduction: '',
+    pilotNotes: '',
+    questions: [
+      { id: 'q-grp', variable: 'OWNER_TYPE', text: '您的车辆用途？', type: 'single', required: true, purpose: 'background', researchQuestion: '', construct: '车主身份', analysis: 'comparison', decisionUse: '分组比较', source: '自编', choices: [{ code: '1', label: '私家车' }, { code: '2', label: '营运车' }], min: null, max: null, minLabel: '', maxLabel: '', reverse: false, condition: null },
+      { id: 'q-ch', variable: 'CHARGE_MODE', text: '常用充电方式？', type: 'single', required: true, purpose: 'research', researchQuestion: 'RQ1', construct: '充电方式', analysis: 'association', decisionUse: '交叉检验', source: '自编', choices: [{ code: '1', label: '社区慢充' }, { code: '2', label: '快充站' }], min: null, max: null, minLabel: '', maxLabel: '', reverse: false, condition: null },
+      { id: 'q-d1', variable: 'WAIT_TIME', text: '排队等待时间满意度', type: 'likert', required: true, purpose: 'research', researchQuestion: 'RQ2', construct: '等待时长', analysis: 'measurement', decisionUse: 'IPA', source: '自编', choices: [], min: 1, max: 5, minLabel: '很不满意', maxLabel: '非常满意', reverse: false, condition: null },
+      { id: 'q-d2', variable: 'PRICE_FAIR', text: '计价透明满意度', type: 'likert', required: true, purpose: 'research', researchQuestion: 'RQ2', construct: '计价透明', analysis: 'measurement', decisionUse: 'IPA', source: '自编', choices: [], min: 1, max: 5, minLabel: '很不满意', maxLabel: '非常满意', reverse: false, condition: null },
+      { id: 'q-d3', variable: 'APP_EASE', text: '预约扫码便利度', type: 'likert', required: true, purpose: 'research', researchQuestion: 'RQ2', construct: '预约便利', analysis: 'measurement', decisionUse: 'IPA', source: '自编', choices: [], min: 1, max: 5, minLabel: '很不满意', maxLabel: '非常满意', reverse: false, condition: null },
+      { id: 'q-attn', variable: 'ATTN_CHECK', text: '质量核查题：本题请选择 5', type: 'single', required: true, purpose: 'screening', researchQuestion: '', construct: '注意力检测', analysis: 'routing', decisionUse: '清洗', source: '自编', choices: [{ code: '1', label: '1' }, { code: '5', label: '5' }], min: null, max: null, minLabel: '', maxLabel: '', reverse: false, condition: null },
+      { id: 'q-sat', variable: 'OVERALL_SAT', text: '总体满意度评价', type: 'likert', required: true, purpose: 'research', researchQuestion: 'RQ3', construct: '总体满意度', analysis: 'association', decisionUse: '因变量', source: '自编', choices: [], min: 1, max: 5, minLabel: '很不满意', maxLabel: '非常满意', reverse: false, condition: null },
+      { id: 'q-int', variable: 'REUSE_INTENT', text: '持续使用与推荐意愿', type: 'likert', required: true, purpose: 'research', researchQuestion: 'RQ3', construct: '持续使用意愿', analysis: 'association', decisionUse: '回归因变量', source: '自编', choices: [], min: 1, max: 5, minLabel: '很不愿意', maxLabel: '非常愿意', reverse: false, condition: null },
+    ],
+  };
+  const dynCode = buildCodeStudioCardData(ctx(), '', customDesign);
+  assert.match(dynCode.recipes[0].snippets.python, /df\["OWNER_TYPE"\], df\["CHARGE_MODE"\]/);
+  assert.match(dynCode.recipes[0].snippets.r, /df\$OWNER_TYPE, df\$CHARGE_MODE/);
+  assert.match(dynCode.recipes[0].snippets.spss, /\/TABLES = OWNER_TYPE BY CHARGE_MODE/);
+  assert.match(dynCode.recipes[1].snippets.python, /dims = \["WAIT_TIME", "PRICE_FAIR", "APP_EASE"\]/);
+  assert.match(dynCode.recipes[1].snippets.python, /df\[\["OVERALL_SAT"\]\]/);
+  assert.match(dynCode.recipes[2].snippets.spss, /COMPUTE attention_ok = \(ATTN_CHECK = 5\)\./);
+  assert.match(dynCode.recipes[2].snippets.spss, /WAIT_TIME = PRICE_FAIR AND PRICE_FAIR = APP_EASE/);
+  assert.match(dynCode.recipes[3].snippets.python, /df\[\["WAIT_TIME", "PRICE_FAIR", "APP_EASE"\]\]/);
+  assert.match(dynCode.recipes[4].snippets.python, /sm\.OLS\(df\["REUSE_INTENT"\]/);
+  assert.match(dynCode.recipes[4].snippets.r, /lm\(REUSE_INTENT ~ WAIT_TIME \+ PRICE_FAIR \+ APP_EASE \+ OVERALL_SAT/);
+  assert.doesNotMatch(dynCode.recipes.map(r => `${r.snippets.python}\n${r.snippets.r}\n${r.snippets.spss}`).join('\n'), /\bQ(?:1|2|3|4|5|6|7|8|9|10|11)\b/);
 });

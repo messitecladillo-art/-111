@@ -21,6 +21,69 @@ const ORBITS: Orbit[] = [
   { rx: .43, ry: .4, tilt: -.46, phase: .76, speed: .014, kind: 0 },
   { rx: .67, ry: .34, tilt: .1, phase: .31, speed: -.012, kind: 2 },
 ];
+const CALIPER_SPANS = [15, 21, 16, 24] as const;
+const CALIPER_HALFH = [5.5, 6.5, 5, 6.8] as const;
+
+function caliperWaveSpring(openProgress: number): number {
+  const p = Math.max(0, Math.min(1, openProgress));
+  const ramp = Math.min(1, p / 0.62);
+  const base = 1 - Math.pow(1 - ramp, 3);
+  const tail = p > 0.55 ? (p - 0.55) / 0.45 : 0;
+  const spring = tail > 0
+    ? 0.085 * Math.sin(TAU * 1.4 * tail) * Math.exp(-3.5 * tail) * (1 - tail) * (1 - tail)
+    : 0;
+  return base + spring;
+}
+
+/** Draws a single EVI-X hexagonal-seal-to-caliper mark (⬡ → 〔 · 〕) on a 2D canvas. */
+export function drawCaliperSeal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  halfH: number,
+  span: number,
+  openProgress: number,
+  strokeStyle: string,
+  alpha: number,
+): void {
+  if (alpha < 0.008) return;
+  const s = caliperWaveSpring(openProgress);
+  const halfGap = span * 0.5 * s;
+  const bevel = halfH * (0.866 - 0.42 * s);
+  const kneeY = halfH * 0.5;
+
+  ctx.save();
+  ctx.strokeStyle = strokeStyle;
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = 0.9;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'miter';
+
+  // Left three-segment caliper polyline (fuses at top & bottom vertices when s = 0)
+  ctx.beginPath();
+  ctx.moveTo(x - halfGap, y - halfH);
+  ctx.lineTo(x - halfGap - bevel, y - kneeY);
+  ctx.lineTo(x - halfGap - bevel, y + kneeY);
+  ctx.lineTo(x - halfGap, y + halfH);
+  ctx.stroke();
+
+  // Right three-segment caliper polyline
+  ctx.beginPath();
+  ctx.moveTo(x + halfGap, y - halfH);
+  ctx.lineTo(x + halfGap + bevel, y - kneeY);
+  ctx.lineTo(x + halfGap + bevel, y + kneeY);
+  ctx.lineTo(x + halfGap, y + halfH);
+  ctx.stroke();
+
+  if (s > 0.35 && halfGap > 2.5) {
+    ctx.globalAlpha = alpha * Math.min(1, (s - 0.35) / 0.4) * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x - halfGap * 0.34, y);
+    ctx.lineTo(x + halfGap * 0.34, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 
 /** Conceptual evidence constellation. It carries no research or task state. */
 export default function HeroAtmosphere({ running, eclipseRef, className }: Props) {
@@ -148,6 +211,27 @@ export default function HeroAtmosphere({ running, eclipseRef, className }: Props
           ctx.globalAlpha *= .7;
           ctx.fillStyle = `rgb(${COLORS[orbit.kind]})`;
           ctx.beginPath(); ctx.arc(x, y, beacon === 0 ? 1.25 : .8, 0, TAU); ctx.fill();
+
+          // Subtle phase-wave caliper seals (⬡ → 〔 · 〕) riding the outer orbital rhythm.
+          const sealAngle = angle + Math.PI * 0.5;
+          const sealPt = orbitPoint(orbit, sealAngle);
+          const sx = sealPt.x + ox, sy = sealPt.y + oy;
+          if (beyondHorizon(sx, sy)) {
+            const clear = clearance(sx, sy);
+            if (clear > 0.08) {
+              const wave = 0.5 + 0.5 * Math.sin(elapsed * 0.68 - index * 0.85 - beacon * 1.55);
+              drawCaliperSeal(
+                ctx,
+                sx,
+                sy,
+                CALIPER_HALFH[index],
+                CALIPER_SPANS[index],
+                wave,
+                `rgb(${COLORS[orbit.kind]})`,
+                clear * (beacon === 0 ? 0.34 : 0.22),
+              );
+            }
+          }
         }
       });
 

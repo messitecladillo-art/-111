@@ -664,6 +664,242 @@ def test_fmt_p_and_autonomous_prose_never_emit_zero_p_or_corner_brackets(tmp_pat
     assert "p < 0.0001" in joined
 
 
+def test_custom_survey_derives_dynamic_constructs_and_hypotheses_without_elderly_hardcoding(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVIXLOCAL_AUTHORED_SLEEP", "0")
+    questions = [
+        {
+            "id": "q_screen",
+            "variable": "Q1_screen",
+            "text": "近期是否使用过校园数字学习平台",
+            "type": "single",
+            "purpose": "screening",
+            "construct": "准入甄别",
+            "choices": [{"code": "1", "label": "使用过"}, {"code": "0", "label": "未使用"}],
+        },
+        {
+            "id": "q_attn",
+            "variable": "Q2_attn",
+            "text": "注意力检测题：本题请直接选择 4 分",
+            "type": "likert",
+            "purpose": "attention",
+            "construct": "注意力核验",
+            "min": 1,
+            "max": 5,
+        },
+        {
+            "id": "q_grade",
+            "variable": "grade_group",
+            "text": "年级分层",
+            "type": "single",
+            "purpose": "background",
+            "construct": "背景特征",
+            "choices": [{"code": "ug", "label": "本科生"}, {"code": "pg", "label": "研究生"}],
+        },
+        {"id": "q_c1", "variable": "Q3", "text": "课程视频结构清晰", "type": "likert", "purpose": "research", "construct": "内容质量", "min": 1, "max": 5},
+        {"id": "q_c2", "variable": "Q4", "text": "案例更新及时贴合前沿", "type": "likert", "purpose": "research", "construct": "内容质量", "min": 1, "max": 5},
+        {"id": "q_c3", "variable": "Q5", "text": "讲义与习题匹配度高", "type": "likert", "purpose": "research", "construct": "内容质量", "min": 1, "max": 5},
+        {"id": "q_i1", "variable": "Q6", "text": "移动端检索响应顺畅", "type": "likert", "purpose": "research", "construct": "交互体验", "min": 1, "max": 5},
+        {"id": "q_i2", "variable": "Q7", "text": "笔记与批注工具易上手", "type": "likert", "purpose": "research", "construct": "交互体验", "min": 1, "max": 5},
+        {"id": "q_out", "variable": "course_wtp", "text": "付费购买进阶课程意愿", "type": "number", "purpose": "outcome", "construct": "付费意愿", "min": 1, "max": 100},
+    ]
+    rows = []
+    for i in range(60):
+        base_c = 2 + (i % 4)
+        base_i = 1 + ((i * 2) % 5)
+        grade = "ug" if i % 2 == 0 else "pg"
+        wtp = round(20.0 + 11.5 * base_c + 4.5 * base_i + (8.0 if grade == "pg" else -3.0) + (i % 3), 2)
+        rows.append({
+            "answers": {
+                "q_screen": "1",
+                "q_attn": 4,
+                "q_grade": grade,
+                "q_c1": min(5, max(1, base_c)),
+                "q_c2": min(5, max(1, base_c + (1 if i % 5 == 0 else 0))),
+                "q_c3": min(5, max(1, base_c - (1 if i % 7 == 0 else 0))),
+                "q_i1": min(5, max(1, base_i)),
+                "q_i2": min(5, max(1, base_i + (1 if i % 4 == 0 else 0))),
+                "q_out": wtp,
+            },
+            "visibility": {q["id"]: True for q in questions},
+        })
+
+    sandbox = build_inline_sandbox(
+        title="高校数字学习平台付费意愿调查",
+        questions=questions,
+        rows=rows,
+        classification="actual",
+    )
+    provider = AuthoredProvider(tmp_path)
+    run = asyncio.run(
+        execute_autonomous_research_core(
+            project_id="custom-edtech-proj",
+            goal="高校数字学习平台内容质量对课程付费意愿的影响机制",
+            geography="北京市海淀区",
+            dataset_mode="inline_dataset",
+            lease_mode="pi_autonomous",
+            max_tool_calls=28,
+            sandbox=sandbox,
+            dataset_title="高校数字学习平台付费意愿调查",
+            provider=provider,
+        )
+    )
+
+    assert run["status"] == "completed"
+    # Verify EpistemicGraph hypotheses are dynamically generated without elderly/renewal hardcoding
+    nodes_by_id = {n["id"]: n for n in run["epistemicGraph"]["nodes"]}
+    h1_label = nodes_by_id["hyp-h1"]["label"]
+    h2_label = nodes_by_id["hyp-h2"]["label"]
+    assert "内容质量" in h1_label
+    assert "course_wtp" in h1_label
+    assert "续航" not in h2_label and "续费" not in h2_label
+
+    # Verify scale reliability used actual construct metadata and excluded screening/attention items
+    purify_steps = [s for s in run["reasoningTrace"] if s["operator"] == "purify_scale_reliability"]
+    assert len(purify_steps) >= 2
+    used_constructs = {s["args"].get("construct_name") for s in purify_steps}
+    assert "service_perception" not in used_constructs
+    assert "内容质量" in used_constructs
+    assert "交互体验" in used_constructs
+    for step in purify_steps:
+        used_vars = set(step["args"].get("variables") or [])
+        assert "Q1_screen" not in used_vars
+        assert "Q2_attn" not in used_vars
+
+
+def test_autonomous_cli_live_provider_opt_in_gate(monkeypatch):
+    from application import autonomous_cli
+
+    monkeypatch.delenv("EVIX_AUTONOMOUS_LIVE", raising=False)
+    monkeypatch.delenv("EVIX_PROVIDER_MODE", raising=False)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-opt-out-key")
+    assert autonomous_cli._live_provider_opted_in() is False
+
+    monkeypatch.setenv("EVIX_AUTONOMOUS_LIVE", "1")
+    assert autonomous_cli._live_provider_opted_in() is True
+    resolved = autonomous_cli._resolve_live_provider_config()
+    assert resolved is not None
+    cfg, key = resolved
+    assert cfg["provider"] == "deepseek"
+    assert key == "sk-test-opt-out-key"
+
+
+def test_autonomous_cli_live_privacy_strips_unvalidated_choices_and_50_distinct_freetext_cells():
+    from application import autonomous_cli
+    from application.providers import LiveProvider
+    from infrastructure.llm import AgentModelTurn
+
+    free_text_vals = [f"受访者独特文本_{i:02d}：联系方式13800138{i:03d}" for i in range(1, 51)]
+    raw_names = ["张三", "李四", "王五"]
+    questions = [
+        {
+            "id": "col_1",
+            "variable": "open_feedback",
+            "text": "open_feedback",
+            "type": "single",
+            # Simulate a legacy/unpatched client leaking 20 of 50 free-text values into choices
+            "choices": [{"code": v, "label": v} for v in free_text_vals[:20]],
+        },
+        {
+            "id": "col_2",
+            "variable": "respondent_name",
+            "text": "respondent_name",
+            "type": "single",
+            "choiceSource": "inferred",
+            "choices": [{"code": n, "label": n} for n in raw_names],
+        },
+        {
+            "id": "q_living",
+            "variable": "living_mode",
+            "text": "居住方式",
+            "type": "single",
+            "choiceSource": "questionnaire",
+            "choices": [{"code": "1", "label": "独居"}, {"code": "2", "label": "与家人共居"}],
+        },
+        {
+            "id": "q_score",
+            "variable": "satisfaction",
+            "text": "总体满意度",
+            "type": "likert",
+            "choiceSource": "questionnaire",
+            "min": 1,
+            "max": 5,
+            "choices": [],
+        },
+    ]
+    rows = [
+        {
+            "answers": {
+                "col_1": free_text_vals[i],
+                "col_2": raw_names[i % len(raw_names)],
+                "q_living": "越界自由文本PII" if i == 0 else ("1" if i % 2 == 0 else "2"),
+                "q_score": (i % 5) + 1,
+            },
+            "visibility": {"col_1": True, "col_2": True, "q_living": True, "q_score": True},
+        }
+        for i in range(50)
+    ]
+    payload = {
+        "action": "start",
+        "datasetMode": "inline_dataset",
+        "goal": "隐私隔离测试",
+        "geography": "测试区",
+        "maxToolCalls": 8,
+        "inlineDataset": {
+            "title": "隐私隔离测试数据",
+            "classification": "user_provided",
+            "questions": questions,
+            "rows": rows,
+        },
+    }
+
+    # 1. Sandbox-level defense in depth
+    mode, _title, sandbox = autonomous_cli._build_sandbox(payload, None, "隐私隔离测试", redact_for_live=True)
+    assert mode == "inline_dataset"
+    q_by_id = {q["id"]: q for q in sandbox.questions}
+    assert q_by_id["col_1"]["type"] == "text"
+    assert q_by_id["col_1"]["choices"] == []
+    assert q_by_id["col_2"]["choices"] == [
+        {"code": "cat_1", "label": "类别1"},
+        {"code": "cat_2", "label": "类别2"},
+        {"code": "cat_3", "label": "类别3"},
+    ]
+    assert q_by_id["q_living"]["choices"] == [{"code": "1", "label": "独居"}, {"code": "2", "label": "与家人共居"}]
+    assert sandbox.raw_responses[0].answers.get("q_living") is None
+    assert "col_1" not in sandbox.raw_responses[0].answers
+    assert sandbox.raw_responses[0].visibility["col_1"] is False
+
+    serialized_sandbox = str(sandbox.questions) + str([r.answers for r in sandbox.raw_responses])
+    for leaked in (*free_text_vals, *raw_names, "越界自由文本PII"):
+        assert leaked not in serialized_sandbox
+
+    # 2. Outbound LiveProvider prompt-level defense in depth
+    captured_messages: list[list[dict]] = []
+
+    class _StubLiveProvider(LiveProvider):
+        async def agent_step(self, config, key, messages, **kwargs):
+            captured_messages.append(messages)
+            return AgentModelTurn(text='{"summary": "完成脱敏测试", "snapshot_ids": []}', tool_calls=(), reasoning="", usage=None)
+
+    asyncio.run(
+        autonomous_cli._run_with_provider(
+            payload,
+            _StubLiveProvider(),
+            service_config={"provider": "deepseek", "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+            decrypted_key="sk-test-live-privacy",
+        )
+    )
+    assert len(captured_messages) >= 1
+    outbound_text = "\n".join(str(m.get("content") or "") for batch in captured_messages for m in batch)
+    for leaked in (*free_text_vals, *raw_names, "越界自由文本PII"):
+        assert leaked not in outbound_text
+    # Validated questionnaire choices remain available to the live planner
+    assert "与家人共居" in outbound_text
+    # Unvalidated inferred choices are redacted to count only in <sandbox-context>
+    assert '"choiceCount":3' in outbound_text
+
+
+
+
 
 
 

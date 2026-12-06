@@ -587,9 +587,24 @@ test('[39/56] banDecorativeSummaryCards defaults to true and applyPolymorphicTop
   assert.equal(plan.banDecorativeSummaryCards, true);
 
   const base = createEditorContent();
+  const populatedBase = {
+    ...base,
+    report: [
+      ...base.report,
+      {
+        id: 's-drivers-model',
+        title: '（一）多元线性回归与驱动模型',
+        body: '旧模板草稿。',
+        source: '',
+        blocks: [{ id: 'blk-reg-1', kind: 'formula', text: 'Y = \\beta_0 + \\beta_1 X', evidenceId: '', valueColumn: 0 }],
+      },
+      { id: 's-appendix-1', title: '附录一 调查问卷', body: '问卷全文。', source: '' },
+    ],
+  };
+  assert.ok(populatedBase.report.length > 6, 'Precondition: input report already has > 6 sections');
   // Valid minimal 1x1 PNG base64 placeholder is not required when illustrations are stripped; verify filtering logic
   const withMockArt = {
-    ...base,
+    ...populatedBase,
     illustrations: [
       {
         schema: 'SectionIllustration/v1',
@@ -606,6 +621,16 @@ test('[39/56] banDecorativeSummaryCards defaults to true and applyPolymorphicTop
   const updated = applyPolymorphicTopologyToReport(withMockArt, plan);
   assert.equal(updated.illustrations, undefined, 'Decorative summary cards must be stripped when banned');
   assert.ok(updated.report.length > 10);
+  const appliedChapters = updated.report.filter(s => reportHeadingLevel(s.title) === 1);
+  assert.equal(appliedChapters.length, plan.chapterCount, 'Polymorphic chapter topology must be applied even when report.length > 6');
+  assert.ok(
+    updated.report.some(s => (s.blocks ?? []).some(b => b.id === 'blk-reg-1')),
+    'Attached evidence blocks must migrate cleanly onto matching polymorphic sections',
+  );
+  assert.ok(
+    updated.report.some(s => s.id === 's-appendix-1'),
+    'Existing appendices must be preserved after references',
+  );
   const parsed = parseEditorContent(updated);
   assert.equal(parsed.accent, plan.accent);
 });

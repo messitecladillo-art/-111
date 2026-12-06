@@ -259,9 +259,11 @@ export function CommandPopupList({
 
 export function AttachPopupMenu({
   onOpen,
+  onPickFiles,
   onClose,
 }: {
   onOpen: (room: RoomId) => void;
+  onPickFiles?: () => void;
   onClose: () => void;
 }) {
   return (
@@ -269,13 +271,24 @@ export function AttachPopupMenu({
       className={styles.menu}
       data-place="above"
       role="menu"
-      aria-label="在右侧打开对应模块添加文件或数据"
+      aria-label="添加本地文件或在右侧打开对应模块"
       style={{ left: 0 }}
     >
       <div className={styles.menuHead}>
         <span>导入研究素材与数据</span>
         <span className={styles.menuStatusPill} data-online="true">0 积分</span>
       </div>
+      {onPickFiles && (
+        <>
+          <div className={styles.menuGroup}>
+            {renderMenuItem('local-files', '选择本地图片或各类文件', onPickFiles, onClose, {
+              note: '支持直接拖入 · 点击可重命名',
+              icon: <Icon name="plus" size={15} />,
+            })}
+          </div>
+          <div className={styles.menuDivider} role="separator" />
+        </>
+      )}
       <div className={styles.menuGroup}>
         {renderMenuItem('analysis', '导入调查数据表格', () => onOpen('analysis'), onClose, {
           note: '数据分析',

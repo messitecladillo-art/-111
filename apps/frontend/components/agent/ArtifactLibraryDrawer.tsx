@@ -153,6 +153,7 @@ export type ArtifactLibraryControllerHandle = {
   onSelect: (id: string) => void;
   onUse: (id: string) => void;
   onEdit: (id: string) => void;
+  onRename?: (id: string, nextTitle: string) => void;
   onExport: (id: string) => void;
   onArchive: (id: string) => void;
   onCommand: (id: string, text: string) => void;
@@ -263,6 +264,42 @@ export default function ArtifactLibraryDrawer({
   const resolvedPreview =
     artifacts.preview ?? (artifacts.selectedRecord ? renderArtifactPreviewValue(artifacts.selectedRecord.value) : null);
 
+  const sendArtifactToChat = useCallback(
+    (item: ArtifactShelfItem) => {
+      void import('@/lib/agent/chat-attachments').then(mod => {
+        const category =
+          item.kind === 'file' && item.thumbnailUrl
+            ? 'image'
+            : item.kind === 'formula'
+              ? 'text'
+              : item.kind;
+        mod.dispatchAttachToChat([
+          {
+            id: `artifact-${item.id}`,
+            name: item.title,
+            category,
+            mime: item.thumbnailUrl?.startsWith('data:image/svg+xml')
+              ? 'image/svg+xml'
+              : item.thumbnailUrl?.startsWith('data:image/jpeg')
+                ? 'image/jpeg'
+                : item.thumbnailUrl?.startsWith('data:image/webp')
+                  ? 'image/webp'
+                  : item.thumbnailUrl
+                    ? 'image/png'
+                    : 'application/octet-stream',
+            origin: '素材架',
+            artifactId: item.id,
+            artifactVersion: item.version,
+            ...(item.fingerprint ? { artifactHash: item.fingerprint } : {}),
+            ...(mod.isSafeLocalImageDataUrl(item.thumbnailUrl) ? { previewDataUrl: item.thumbnailUrl } : {}),
+            ...(item.detail ? { excerpt: item.detail } : {}),
+          },
+        ]);
+      });
+    },
+    [],
+  );
+
   return (
     <ArtifactShelf
       items={artifacts.items}
@@ -275,6 +312,8 @@ export default function ArtifactLibraryDrawer({
       onClose={onClose}
       onUse={artifacts.onUse}
       onEdit={artifacts.onEdit}
+      onRename={artifacts.onRename}
+      onSendToChat={sendArtifactToChat}
       onExport={artifacts.onExport}
       onArchive={artifacts.onArchive}
       onCommand={artifacts.onCommand}

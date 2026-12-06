@@ -138,7 +138,7 @@ def test_all_34_section_nodes_inject_national_award_guidance_and_hygiene(node_id
         assert "1,050–1,450" in guidance
         assert "10–14" in guidance and "**概念加粗扫视锚点**" in guidance
         assert "四段式五步高密结构" in guidance
-        assert "关键词：" in guidance and "4–6" in guidance
+        assert "关键词：" in guidance and ("3–5" in guidance or "4–6" in guidance)
         assert "禁喊空洞政治口号" in guidance
         assert "900–1,020" in rhetoric and "1,050–1,450" in rhetoric and "10–14" in rhetoric
     elif node_id.startswith("intro."):

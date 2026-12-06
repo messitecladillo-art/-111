@@ -6665,6 +6665,20 @@ export function benchmarkReport(content: EditorContent): BenchmarkResult {
   for (const number of latexExhibitNumbers(latex)) numbers.add(number);
   const exhibitReferences = (text: string) => [...text.matchAll(FIGURE_REFERENCE)].filter(m => numbers.has(exhibitNumber(m[1]))).length
     + [...text.matchAll(FIGURE_TOKEN)].filter(m => labels.get(m[2])?.kind === (m[1] === '图' ? 'figure' : 'table')).length;
+  const referencedExhibits = (text: string): Set<string> => {
+    const cited = new Set<string>();
+    for (const m of text.matchAll(FIGURE_REFERENCE)) {
+      const key = exhibitNumber(m[1]);
+      if (numbers.has(key)) cited.add(key);
+    }
+    for (const m of text.matchAll(FIGURE_TOKEN)) {
+      const lbl = labels.get(m[2]);
+      if (lbl?.kind === (m[1] === '图' ? 'figure' : 'table')) {
+        cited.add(exhibitNumber(lbl.reference));
+      }
+    }
+    return cited;
+  };
 
   const checks: BenchmarkCheck[] = [];
   const add = (id: string, dimension: BenchmarkDimension, label: string, score: number | null, detail: string, fixes: BenchmarkFix[] = []) => {
@@ -6680,9 +6694,35 @@ export function benchmarkReport(content: EditorContent): BenchmarkResult {
   const abstractChars = abstractBodyLines.join('').length;
   const abstractLayoutChars = abstractBodyLines.map(l => l.replace(/\*\*([^*\r\n]{1,60}?)\*\*/gu, '$1')).join('').length;
   const [abstractMin, abstractMax] = BENCHMARK_TARGETS.abstract;
-  add('abstract', 'structure', '摘要已撰写', !abstract ? null : abstractChars ? 1 : 0,
-    !abstract ? '没有摘要章节。' : `摘要约 ${thousands(abstractChars)} 字；${abstractMin}–${abstractMax} 字仅作写作参考，按适用要求和内容调整。`, fixIfMissing('abstract'));
   const inAbstractSpillZone = abstractLayoutChars > 1050 && abstractLayoutChars <= 1450;
+  const abstractHasAnchor =
+    /[0-9０-９]/u.test(abstractBodyLines.join(''))
+    || Boolean(keywordLine && keywordLine.replace(/^关键词[:：]\s*/u, '').trim().length > 0);
+  const abstractScore = !abstract
+    ? null
+    : abstractChars === 0
+      ? 0
+      : abstractChars < 260
+        ? 0.25
+        : inAbstractSpillZone || !abstractHasAnchor
+          ? 0.65
+          : 1;
+  add(
+    'abstract',
+    'structure',
+    '摘要已撰写',
+    abstractScore,
+    !abstract
+      ? '没有摘要章节。'
+      : abstractChars > 0 && abstractChars < 260
+        ? `摘要仅约 ${thousands(abstractChars)} 字，尚属简略草稿（建议至少 260 字以上，竞赛参考 ${abstractMin}–${abstractMax} 字）。`
+        : inAbstractSpillZone
+          ? `摘要排版净字数约 ${thousands(abstractLayoutChars)} 字，落入 1,051–1,450 字跨页悬空区间，建议调整至 880–1,040 字单页或 1,500–1,850 字双页。`
+          : !abstractHasAnchor && abstractChars > 0
+            ? `摘要约 ${thousands(abstractChars)} 字，但缺少关键数值或关键词锚点；建议补充核心量化结果与关键词。`
+            : `摘要约 ${thousands(abstractChars)} 字；${abstractMin}–${abstractMax} 字仅作写作参考，按适用要求和内容调整。`,
+    fixIfMissing('abstract'),
+  );
   add('abstractPageLock', 'structure', '摘要版面不落入跨页悬空区间', inAbstractSpillZone ? 0 : null,
     inAbstractSpillZone
       ? `摘要排版净字数约 ${thousands(abstractLayoutChars)} 字，落入 1,051–1,450 字单页溢出悬空死区（小四号宋体 1.25 倍行距下第 2 页仅悬空数行）；请精简至 900–1,020 字锁死单页，或扩充至 1,500–1,850 字排满整双页。`
@@ -6736,9 +6776,15 @@ export function benchmarkReport(content: EditorContent): BenchmarkResult {
   const samplingChars = sampling.flatMap(s => s.lines).join('').length;
   const samplingTable = sampling.some(s => (s.section.blocks ?? []).some(b => b.kind === 'table') || s.lines.some(l => isCaption(l) && l.startsWith('表')))
     || captions('表').some(l => /抽样|入样|样本分配/.test(l));
-  add('sampling', 'design', '抽样设计文字记录', sampling.length ? (samplingChars > 0 ? 1 : 0) : null,
-    `${sampling.length ? `抽样设计约 ${thousands(samplingChars)} 字` : '没有抽样设计小节'}；${samplingTable ? '有' : '缺少'}抽样框或入样单位表。`,
-    [...fixIfMissing('design.sampling'), go('sampling')]);
+  const samplingScore = !sampling.length ? null : samplingChars === 0 ? 0 : samplingChars < 100 ? 0.35 : 1;
+  add(
+    'sampling',
+    'design',
+    '抽样设计文字记录',
+    samplingScore,
+    `${sampling.length ? `抽样设计约 ${thousands(samplingChars)} 字${samplingChars > 0 && samplingChars < 100 ? '（尚属简略占位，建议补足抽样框与分配方案至 100 字以上）' : ''}` : '没有抽样设计小节'}；${samplingTable ? '有' : '缺少'}抽样框或入样单位表。`,
+    [...fixIfMissing('design.sampling'), go('sampling')],
+  );
   const samplingFormula = sampling.some(s => (s.section.blocks ?? []).some(b => b.kind === 'formula'))
     || blocks.some(b => b.kind === 'formula' && /n_\{?0\}?|\\frac\{[^}]*[zZ]/.test(b.text)) || /n_\{?0\}?\s*=/.test(latex);
   const sampleSizeMentioned = prose.some(l => /样本量/.test(l) && /公式|计算|置信|误差/.test(l));
@@ -6752,8 +6798,19 @@ export function benchmarkReport(content: EditorContent): BenchmarkResult {
   const pilot = /(预调查|预调研|预测试)[^。\n]{0,60}?[0-9０-９]+/u.test(proseText) ? 1 : /预调查|预调研|预测试/.test(proseText) ? 0.5 : 0;
   add('pilot', 'design', '预调查文字记录', pilot || has('data.pilot') ? pilot : null, pilot === 1 ? '预调查及其样本量已说明。' : pilot ? '提到了预调查，但没有样本量或检验结果。' : '没有预调查的说明。', fixIfMissing('data.pilot'));
   const qcChars = written('design.qc');
-  add('qualityControl', 'design', '质量控制文字记录', has('design.qc') ? (qcChars > 0 ? 1 : 0) : null,
-    qcChars > 0 ? '已有质量控制文字；执行过程与处理日志需核对。' : '质量控制小节尚未撰写。', fixIfMissing('design.qc'));
+  const qcScore = !has('design.qc') ? null : qcChars === 0 ? 0 : qcChars < 100 ? 0.35 : 1;
+  add(
+    'qualityControl',
+    'design',
+    '质量控制文字记录',
+    qcScore,
+    qcChars >= 100
+      ? '已有质量控制文字；执行过程与处理日志需核对。'
+      : qcChars > 0
+        ? `质量控制仅约 ${thousands(qcChars)} 字，内容过于简略（建议补足事前、事中、事后核查要点至 100 字以上）。`
+        : '质量控制小节尚未撰写。',
+    fixIfMissing('design.qc'),
+  );
 
   // 数据质量
   const CLEANING = [/注意力|甄别题|陷阱题|测谎/, /作答时长|答题时长|用时过短|作答时间/, /逻辑矛盾|前后矛盾|逻辑检验|逻辑校验/, /规律作答|直线作答|连续相同|同一选项/, /缺失值|缺失处理/];
@@ -6796,9 +6853,16 @@ export function benchmarkReport(content: EditorContent): BenchmarkResult {
   add('tableCount', 'figures', '表的数量', null, `正文识别到 ${tables} 张表；数量不计分，避免重复同一证据。`);
   const titled = evidenceBlocks.filter(b => b.text.trim()).length;
   add('captions', 'figures', '图表有标题', evidenceBlocks.length ? share(titled, evidenceBlocks.length) : null, `${titled} / ${evidenceBlocks.length} 个图表块填写了标题。`);
+  const totalExhibitCount = figures + tables;
   const references = exhibitReferences(proseText);
-  add('figureReferences', 'figures', '正文引用图表', figures + tables ? (references ? 1 : 0) : null,
-    `正文引用图表 ${references} 次，图表共 ${figures + tables} 个；每个图表都应在正文中被引用并解读。`);
+  const referencedExhibitCount = referencedExhibits(proseText).size;
+  add(
+    'figureReferences',
+    'figures',
+    '正文引用图表',
+    totalExhibitCount ? Math.min(1, referencedExhibitCount / totalExhibitCount) : null,
+    `正文引用图表 ${references} 次，图表共 ${totalExhibitCount} 个（已覆盖 ${Math.min(referencedExhibitCount, totalExhibitCount)}/${totalExhibitCount} 个）；每个图表都应在正文中被引用并解读。`,
+  );
   const lengths = paragraphs.map(l => l.length).sort((a, b) => a - b);
   const median = lengths.length ? (lengths[(lengths.length - 1) >> 1] + lengths[lengths.length >> 1]) / 2 : 0;
   const [low, high] = BENCHMARK_TARGETS.paragraphMedian;

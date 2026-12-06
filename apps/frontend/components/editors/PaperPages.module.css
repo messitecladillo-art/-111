@@ -37,6 +37,9 @@
 .page[data-active-page="true"], .page[data-has-highlight="true"], .page[aria-busy="true"] { content-visibility: visible; contain-intrinsic-size: none; }
 .page[aria-busy="true"] { background: linear-gradient(90deg, #f6f8f7, #fff, #f6f8f7); }
 .body { position: absolute; top: 25.4mm; left: 31.8mm; overflow-x: visible; overflow-y: clip; }
+.body[data-table-continuation="true"]::before { content: ""; position: absolute; top: 0; inset-inline: 0; border-top: 1.5pt solid #000; pointer-events: none; z-index: 2; }
+.runningHeader { position: absolute; top: 13mm; left: 31.8mm; inline-size: 146.4mm; padding-bottom: 2.5pt; border-bottom: 0.5pt solid rgba(15, 23, 42, 0.22); color: #475569; font: 8.5pt/12pt "Times New Roman", SimSun, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; user-select: none; }
+.tableContinuationCue { position: absolute; top: calc(25.4mm - 12.5pt); left: 31.8mm; inline-size: 146.4mm; color: #334155; font: 9pt/11pt "Times New Roman", SimSun, "Songti SC", "Noto Serif CJK SC", serif; text-align: right; pointer-events: none; user-select: none; }
 .slice { will-change: transform; }
 .folio { position: absolute; inset-inline: 0; bottom: 12.7mm; color: #000; font: 12pt/15.552pt "Times New Roman", SimSun, "Songti SC", serif; text-align: center; }
 
@@ -64,15 +67,15 @@
 .hint { background: #fbf6e9; box-shadow: inset 2px 0 #e2c27a; }
 .keywords { font-family: "Times New Roman", SimHei, "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-weight: 700; }
 
-.h1, .h2, .special, .coverTitle { font-family: "Times New Roman", SimHei, "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-weight: 400; }
+.h1, .h2, .h3, .special, .coverTitle { font-family: var(--font-heading, "Times New Roman", SimHei, "Heiti SC", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif); font-weight: 700; font-synthesis: weight; }
 .h1 { font-size: 15pt; line-height: 24.3pt; text-align: center; font-weight: 700; text-indent: 0; }
-.h2 { font-size: 14pt; line-height: 22.68pt; text-align: left; text-indent: 0; }
-.h3 { text-align: left; text-indent: 0; }
-.special { font-size: 14pt; line-height: 22.68pt; text-align: center; text-indent: 0; }
+.h2 { font-size: 14pt; line-height: 22.68pt; text-align: left; font-weight: 700; text-indent: 0; }
+.h3 { font-size: 12pt; line-height: 19.44pt; text-align: left; font-weight: 700; text-indent: 0; }
+.special { font-size: 14pt; line-height: 22.68pt; text-align: center; font-weight: 700; text-indent: 0; }
 .title { font-size: 16pt; font-weight: 700; line-height: 20.736pt; text-align: center; text-indent: 0; }
 .cover { block-size: 234mm; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 34pt 8pt 16pt; box-sizing: border-box; text-align: center; text-indent: 0; }
 .cover[data-has-art="true"] { padding: 2pt 0 6pt; justify-content: space-between; }
-.coverArtScrim { inline-size: 100%; max-block-size: 92mm; box-sizing: border-box; padding: 12pt 12pt 20pt; border-radius: 6pt; background: linear-gradient(180deg, rgba(252, 250, 245, 0.90) 0%, rgba(252, 250, 245, 0.76) 72%, rgba(252, 250, 245, 0) 100%); display: flex; flex-direction: column; align-items: center; gap: 10pt; }
+.coverArtScrim { inline-size: 100%; max-block-size: 104mm; box-sizing: border-box; padding: 12pt 12pt 20pt; border-radius: 6pt; background: linear-gradient(180deg, rgba(252, 250, 245, 0.90) 0%, rgba(252, 250, 245, 0.76) 72%, rgba(252, 250, 245, 0) 100%); display: flex; flex-direction: column; align-items: center; gap: 10pt; }
 .cover[data-has-art="true"] .coverEyebrow { color: #1e293b; font-weight: 600; }
 .cover[data-has-art="true"] .coverTitle { padding-bottom: 6pt; font-size: 20.5pt; line-height: 31pt; color: #0f172a; text-shadow: 0 1px 2px rgba(252, 250, 245, 0.92); }
 .cover[data-has-art="true"] .coverSubtitle { padding-top: 2pt; font-size: 12.5pt; line-height: 20pt; color: #1e293b; text-shadow: 0 1px 2px rgba(252, 250, 245, 0.9); }
@@ -92,14 +95,12 @@
 .coverMeta dt { margin: 0; font-family: "Times New Roman", SimHei, "Heiti SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-weight: 700; color: #1e293b; }
 .coverMeta dd { margin: 0; color: #334155; }
 
-/* A contents line as Word sets one: the title runs on at full width, and the page number sits at the right end of its
-   last line, with the leader filling the space between; only a number that no longer fits there moves to a line of its
-   own. The leader runs out from under the number and the title covers it. */
-.entry { overflow: hidden; margin-left: calc((var(--level, 1) - 1) * 12pt); background: #fff; text-align: left; text-indent: 0; cursor: pointer; }
-.entryText { position: relative; z-index: 1; background: inherit; }
-.entryPage { position: relative; float: right; background: inherit; font-variant-numeric: tabular-nums; }
-.entryPage::before { content: "........................................................................................................................................................................................................"; position: absolute; right: 100%; letter-spacing: .12em; white-space: nowrap; pointer-events: none; }
-.entry[data-linked="true"] { background: #ecf4f3; }
+/* Transparent TOC row with a flex-1 bottom-dotted leader so page frames and watermarks show cleanly through. */
+.entry { display: flex; align-items: baseline; gap: 4pt; margin-left: calc((var(--level, 1) - 1) * 12pt); background: transparent; text-align: left; text-indent: 0; cursor: pointer; }
+.entryText { flex: 0 1 auto; min-inline-size: 0; background: transparent; }
+.entryLeader { flex: 1 0 12pt; border-bottom: 0.75pt dotted currentColor; opacity: 0.55; background: transparent; pointer-events: none; }
+.entryPage { flex: none; background: transparent; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.entry[data-linked="true"] { background: rgba(15, 118, 110, 0.08); border-radius: 2pt; }
 
 .ref { padding-left: 10mm; text-indent: -10mm; }
 .refNo { display: inline-block; min-inline-size: 10mm; text-indent: 0; }
@@ -119,10 +120,10 @@
 .table table:has(thead th:nth-child(6)):not([data-dense="true"]):not([data-wide="true"]) thead th,
 .table table:has(thead th:nth-child(6)):not([data-dense="true"]):not([data-wide="true"]) td,
 .table table:has(thead th:nth-child(6)):not([data-dense="true"]):not([data-wide="true"]) tbody th { padding: 1.5pt 2.2pt; }
-.table table[data-dense="true"] { font-size: 8.5pt; line-height: 11.6pt; }
-.table table[data-dense="true"] thead th, .table table[data-dense="true"] td, .table table[data-dense="true"] tbody th { padding: 1.5pt 2pt; }
-.table table[data-wide="true"] { font-size: 7.5pt; line-height: 10.5pt; }
-.table table[data-wide="true"] thead th, .table table[data-wide="true"] td, .table table[data-wide="true"] tbody th { padding: 1.5pt 1.6pt; }
+.table table[data-dense="true"] { font-size: 8.8pt; line-height: 11.8pt; }
+.table table[data-dense="true"] thead th, .table table[data-dense="true"] td, .table table[data-dense="true"] tbody th { padding: 1.8pt 2.2pt; }
+.table table[data-wide="true"] { font-size: 8.2pt; line-height: 11.2pt; }
+.table table[data-wide="true"] thead th, .table table[data-wide="true"] td, .table table[data-wide="true"] tbody th { padding: 1.8pt 2pt; }
 .table table td[data-num="true"] { min-inline-size: 3.2em; white-space: nowrap; word-break: keep-all; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
 .table table td[data-prose="true"], .table table tbody th[data-prose="true"] { text-align: left; }
 .table p { margin: 0 !important; padding: 2pt 0 6pt; color: #000; font-size: 9pt; line-height: 11.664pt; text-align: left !important; text-indent: 0 !important; }
@@ -446,8 +447,20 @@
 
   .table table,
   .table table thead th,
-  .coverMeta {
+  .coverMeta,
+  .runningHeader,
+  .entryLeader,
+  .body[data-table-continuation="true"]::before {
     border-color: CanvasText !important;
+  }
+
+  .runningHeader,
+  .tableContinuationCue {
+    color: CanvasText;
+  }
+
+  .entryLeader {
+    opacity: 1;
   }
 
   .flow [data-xref-source],

@@ -198,7 +198,7 @@ export function createFullReportHandler(options:Options={}){
           }
         : undefined;
       const run=async()=>{
-        const result=await (options.generate??generateFullReportWithAgent)({topic:input.topic,mode:input.mode,base:input.base,sectionNodes:input.sectionNodes,steeringNotes:input.steeringNotes,project,signal,concurrency:Math.min(input.concurrency??3,typeof preflight.maxConcurrency==='number'?Math.max(1,preflight.maxConcurrency):3),sectionGenerator,...(onEvidenceGap?{onEvidenceGap}:{}),onProgress:event=>{if(event.phase==='done')return;send({type:event.phase==='contract'?'init':event.phase==='repair'?'repair':'section',...event});}});
+        const result=await (options.generate??generateFullReportWithAgent)({topic:input.topic,mode:input.mode,base:input.base,sectionNodes:input.sectionNodes,steeringNotes:input.steeringNotes,...(input.polymorphicStudyPlan!==undefined?{polymorphicStudyPlan:input.polymorphicStudyPlan}:{}),project,signal,concurrency:Math.min(input.concurrency??3,typeof preflight.maxConcurrency==='number'?Math.max(1,preflight.maxConcurrency):3),sectionGenerator,...(onEvidenceGap?{onEvidenceGap}:{}),onProgress:event=>{if(event.phase==='done')return;send({type:event.phase==='contract'?'init':event.phase==='repair'?'repair':'section',...event});}});
         signal.throwIfAborted();
         if(preflight.providerMode==='fixture'){
           result.quality.checks.push({id:'provider_fixture',label:'模型服务模式',status:'warning',detail:'本轮使用合成服务回执，仅用于验证流程，未完成真实模型生成验收。'});

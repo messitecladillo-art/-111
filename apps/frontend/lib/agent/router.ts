@@ -266,7 +266,7 @@ function blindSpots(ctx: RouterContext, scope?: RoomId): AgentTurn {
   if (!spots.length) return { lines: [[t(`${where}没有盲区，`), t('检查全部通过', 'gold'), t('。')]], chips: [recommend(say('下一步做什么'))] };
   const shown = spots.slice(0, 8), rooms = [...new Set(shown.map(c => c.go))];
   return {
-    lines: [[t(`${where}里光到不了的角落有 `), t(String(spots.length), 'gold'), t(' 处，按研究动线依次列出。')]],
+    lines: [[t(`${where}里尚待补齐的证据盲区有 `), t(String(spots.length), 'gold'), t(' 处，按研究动线依次列出。')]],
     cards: [{
       kind: 'tool', title: '读取 · 盲区',
       lines: [...shown.map((c: LightCheck) => [t('✕ ', 'error'), t(`${named(c.room)} · `, 'dim'), t(c.label), t(`　${c.detail}`, 'dim')]),
@@ -308,13 +308,13 @@ function nextStep(ctx: RouterContext): AgentTurn {
 function trace(ctx: RouterContext, arg = ''): AgentTurn {
   const traces = ctx.traces ?? [], wanted = arg.trim(), key = exhibitKey(wanted);
   if (!traces.length) return {
-    lines: [[t('报告里还没有来自登记结果的图表。')], [t('在数据分析里完成一项分析并发送到报告，或从抽样设计插入抽样框，就能沿光路回溯到数据与题目。', 'dim')]],
+    lines: [[t('报告里还没有来自登记结果的图表。')], [t('在数据分析里完成一项分析并发送到报告，或从抽样设计插入抽样框，就能溯源证据链回到数据与题目。', 'dim')]],
     chips: [recommend({ label: '打开数据分析', action: { type: 'open', room: 'analysis' } }), { label: '打开报告与 PPT', action: { type: 'open', room: 'editor' } }],
   };
   const chosen = wanted ? traces.filter(x => exhibitKey(x.reference) === key || x.title.includes(wanted)) : traces.length === 1 ? traces : [];
   if (chosen.length === 1) {
     const x = chosen[0];
-    return { lines: [[t(x.reference, 'strong'), t(`“${x.title}”的数字，沿光路回到来处。`)]], cards: [{ kind: 'trace', reference: x.reference, title: x.title, steps: x.steps }] };
+    return { lines: [[t(x.reference, 'strong'), t(`“${x.title}”的数字已溯源证据链。`)]], cards: [{ kind: 'trace', reference: x.reference, title: x.title, steps: x.steps }] };
   }
   return {
     lines: wanted ? [[t('报告里没有'), t(`“${wanted}”`, 'strong'), t('，可以回溯的图表如下。')]] : [[t('报告里有 '), t(String(traces.length), 'gold'), t(' 个来自登记结果的图表，回溯哪一个？')]],
@@ -375,9 +375,9 @@ function results(ctx: RouterContext, query = ''): AgentTurn {
       ...(confirmed.length ? [{ kind: 'tool' as const, title: '已确认的研究发现', lines: confirmed.slice(0, 6).map(f => [t(f.title, 'strong'), t(`　${f.interpretation}`, 'dim')]) }] : []),
     ],
     chips: analyses.some(r => !held.placed.includes(r.id))
-      ? [recommend(say('把结果写进报告')), say('沿光路回溯来处')]
+      ? [recommend(say('把结果写进报告')), say('溯源证据链')]
       : analyses.length
-        ? [say('沿光路回溯来处'), { label: '打开报告与 PPT', action: { type: 'open', room: 'editor' } }]
+        ? [say('溯源证据链'), { label: '打开报告与 PPT', action: { type: 'open', room: 'editor' } }]
         : [recommend({ label: '打开数据分析', action: { type: 'open', room: 'analysis' } }), { label: '打开报告与 PPT', action: { type: 'open', room: 'editor' } }],
   };
 }
@@ -499,7 +499,10 @@ function choose(rooms: Room[]): AgentTurn {
 }
 
 const unknown = (): AgentTurn => ({
-  lines: [[t('指令模式下我听不懂这句话，也不会去猜。')], [t('可以说“下一步做什么”“还缺什么”“打开问卷设计”，或输入 ', 'dim'), t('/', 'teal'), t(' 查看全部隐藏命令。', 'dim')]],
+  lines: [
+    [t('当前为指令模式，未匹配到内置指令；可输入 '), t('/', 'teal'), t(' 查看可用指令，或切换自由对话模式直接提问。')],
+    [t('也可以直接说“下一步做什么”“还缺什么”“打开问卷设计”。', 'dim')],
+  ],
   chips: [recommend(say('下一步做什么')), say('查看使用帮助', '帮助')],
 });
 
@@ -688,7 +691,7 @@ function slash(body: string, ctx: RouterContext): Routed {
     case '硅基推演': return { turn: buildSiliconTheaterTurn(ctx, arg) };
     case '备赛': return { turn: buildCoachTurn(ctx) };
     case '绘图': return { turn: buildChartStudioTurn(ctx, arg) };
-    case '编程': return { turn: buildCodeStudioTurn(ctx, arg) };
+    case '编程': return { turn: buildCodeStudioTurn(ctx, arg, ctx.design) };
     case '撰稿': return { turn: buildWritingStudioTurn(ctx, arg) };
     case '照度': return { turn: status(ctx, scope) };
     case '印鉴': return { turn: sealStatus(ctx) };
@@ -700,7 +703,7 @@ function slash(body: string, ctx: RouterContext): Routed {
     case '起草': return draftTarget(ctx, arg);
     case '生成': return { generate: arg };
     case '查': return arg ? { lookup: arg, explicit: true }
-      : { turn: { lines: [[t('查什么？例如 '), t('/查 设计效应', 'teal'), t('。')]], chips: [{ label: '打开知识镜', action: { type: 'search' } }] } };
+      : { turn: { lines: [[t('查什么？例如 '), t('/查 设计效应', 'teal'), t('。')]], chips: [{ label: '打开方法知识库', action: { type: 'search' } }] } };
     case '夜': return { turn: ctx.theme === 'dark' ? { lines: [[t('现在就是深色主题。')]] } : { lines: [[t('已切换到深色主题。')]], act: { type: 'theme', theme: 'dark' } } };
     case '昼': return { turn: ctx.theme === 'light' ? { lines: [[t('现在就是浅色主题。')]] } : { lines: [[t('已切换到浅色主题。')]], act: { type: 'theme', theme: 'light' } } };
     case '清空': return { turn: { lines: [[t('删除之前请先确认。')]], cards: [{ kind: 'confirm', title: '删除这段对话', lines: [[t('只删除这段对话记录；问卷、数据与报告都不受影响。', 'dim')]], confirm: { label: '删除', action: { type: 'clear' } }, cancel: '保留' }] } };
@@ -716,7 +719,7 @@ const HELP = /^(帮助|help|你能做什么|你会什么|你可以做什么|能�
 const NEXT = /下一步|接下来|该做什么|先做什么|从哪(里)?开始|怎么开始/u;
 const AUTONOMOUS = /^(?:启动|运行|打开|进入)?自主(?:研究|统计)?探索$|react.*探索/iu;
 const BLIND = /盲区|还缺|缺什么|缺了什么|哪里不足|哪里还暗|短板|没通过/u;
-const STATUS = /照度|进度|到哪了|到哪一步|完成了多少|整体情况|现在怎么样|项目状态/u;
+const STATUS = /照度|完备度|进度|到哪了|到哪一步|完成了多少|整体情况|现在怎么样|项目状态/u;
 const SEAL = /印鉴|九门印鉴|核验印鉴|循证印鉴|核验码/u;
 const FULL_REPORT = /(?:自动|一键|全流程|ai|大模型).{0,6}(?:生成|起草|撰写|写)(?:整份|全篇|完整|全套|全)?报告|(?:生成|起草|撰写)全报告/iu;
 const DEMO = /铸造|教学模拟研究|全链条演示|国奖标杆|标杆样板/u;
@@ -863,7 +866,7 @@ export function route(raw: string, ctx: RouterContext): Routed {
   if (SILICON_THEATER.test(input)) return { turn: buildSiliconTheaterTurn(ctx, input) };
   if (COACH.test(input)) return { turn: buildCoachTurn(ctx) };
   if (PLOT_STUDIO.test(input)) return { turn: buildChartStudioTurn(ctx, input) };
-  if (CODE_STUDIO.test(input)) return { turn: buildCodeStudioTurn(ctx, input) };
+  if (CODE_STUDIO.test(input)) return { turn: buildCodeStudioTurn(ctx, input, ctx.design) };
   if (WRITING_STUDIO.test(input)) return { turn: buildWritingStudioTurn(ctx, input) };
   {
     const doiMatch = DOI_TOKEN.exec(input);
@@ -940,7 +943,7 @@ export function toolTurn(action: ChatAction, ctx: RouterContext): Routed {
     case 'studio': {
       switch (action.args.kind) {
         case 'chart': return { turn: buildChartStudioTurn(ctx) };
-        case 'code': return { turn: buildCodeStudioTurn(ctx) };
+        case 'code': return { turn: buildCodeStudioTurn(ctx, '', ctx.design) };
         case 'writing': return { turn: buildWritingStudioTurn(ctx) };
         case 'coach': return { turn: buildCoachTurn(ctx) };
       }
@@ -971,16 +974,16 @@ export function lookupTurn(query: string, hits: readonly KnowledgeHit[], explici
   const strong = hits.filter(h => h.match === 'name' || h.match === 'alias' || h.match === 'prefix');
   const pool = explicit ? hits : strong;
   if (!pool.length) return explicit
-    ? { lines: [[t('知识镜里没有'), t(`“${query}”`, 'strong'), t('。')], [t('换一个说法，或打开知识镜浏览全部词条。', 'dim')]], chips: [{ label: '打开知识镜', action: { type: 'search' } }] }
+    ? { lines: [[t('方法知识库里没有'), t(`“${query}”`, 'strong'), t('。')], [t('换一个说法，或打开方法知识库浏览全部词条。', 'dim')]], chips: [{ label: '打开方法知识库', action: { type: 'search' } }] }
     : unknown();
   const top = pool[0], exact = top.match === 'name' || top.match === 'alias';
   if (top.ambiguous || (!exact && pool.length > 1)) return {
-    lines: [[t(`“${query}”`, 'strong'), t('在知识镜里可能对应以下词条。')]],
+    lines: [[t(`“${query}”`, 'strong'), t('在方法知识库里可能对应以下词条。')]],
     chips: pool.slice(0, 5).map(h => say(h.entry.name, `查一下 ${h.entry.name}`)),
   };
   const e = top.entry;
   return {
-    lines: [[t('知识镜中的'), t(`“${e.name}”`, 'strong'), t('原文照录如下。')]],
+    lines: [[t('方法知识库中的'), t(`“${e.name}”`, 'strong'), t('原文照录如下。')]],
     cards: [{ kind: 'entry', id: e.id, name: e.name, ...(e.englishName ? { english: e.englishName } : {}), definition: e.definition,
       ...(e.formula?.tex ? { formula: e.formula.tex } : {}), sources: e.sources.map(s => s.title).slice(0, 3), reviewed: e.review.status === 'reviewed' }],
     chips: pool.slice(1, 4).map(h => say(h.entry.name, `查一下 ${h.entry.name}`)),

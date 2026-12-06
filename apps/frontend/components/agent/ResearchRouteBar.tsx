@@ -79,7 +79,7 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
           <Icon name="grid" />
           概览
         </button>
-        {ROUTE_GROUPS.map(group => {
+        {ROUTE_GROUPS.map((group, idx) => {
           const active = !!currentStep && group.steps.includes(currentStep.id);
           const expanded = openGroup === group.id;
           const panelId = `${routeId}-${group.id}`;
@@ -99,6 +99,7 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
                   setOpenGroup(expanded ? null : group.id);
                 }}
               >
+                <span className={styles.groupIndex} aria-hidden="true">{String(idx + 1).padStart(2, '0')}</span>
                 <EvixIcon name={group.icon} size={14} className={styles.groupIcon} />
                 <span className={styles.groupText}>
                   <span>{group.label}</span>
@@ -108,8 +109,8 @@ export default function ResearchRouteBar({ current, overviewActive, onSelect, on
               </button>
               {expanded && (
                 <ul className={styles.steps} id={panelId}>
-                  {RESEARCH_STAGES.filter(step => group.steps.includes(step.id)).map((step, idx) => (
-                    <li key={step.id} style={{ '--step-i': idx } as CSSProperties}>
+                  {RESEARCH_STAGES.filter(step => group.steps.includes(step.id)).map((step, stepIdx) => (
+                    <li key={step.id} style={{ '--step-i': stepIdx } as CSSProperties}>
                       <button
                         type="button"
                         className={styles.step}

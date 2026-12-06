@@ -7,6 +7,7 @@ import { currentSectionIllustration } from './page-art-schema.ts';
 import type { EditorContent } from './editor-model.ts';
 import { figureInk, resolveFrameInk } from './figure-palette.ts';
 import { LATEX_IMAGE_LIMITS, type LatexCompileInput, type LatexImage } from './latex-report.ts';
+import { defaultProjectVisualStyle, figureFor, reportFigureSVG } from './report-figure.ts';
 import { figureSVG } from './report-figures.ts';
 import { resultFor } from './research-quality.ts';
 import { coverImageFile, FRAME_IMAGE_FILE, pageArtBytes, sectionIllustrationDataUrl, type SectionIllustration } from './page-art.ts';
@@ -63,19 +64,59 @@ export async function latexImages(content: EditorContent, input: LatexCompileInp
   const ink = await resolveFrameInk(figureInk(content));
   const ids = input.figureImages ?? [];
   if (ids.length > LATEX_IMAGE_LIMITS.count) throw Error(`图表超过 ${LATEX_IMAGE_LIMITS.count} 幅，请拆分报告后再编译。`);
+  const chartBlocks = content.report.flatMap(section => section.blocks ?? []).filter(b => b.kind === 'chart');
+  const visualStyle = content.visualStyle ?? defaultProjectVisualStyle();
   const images: LatexImage[] = [];
   for (const key of ids) {
-    // A key is "result id#plotted column" (see latexChartExhibits); the figure is the one the Word export draws.
-    const at = key.lastIndexOf('#'), r = resultFor(content.quality, key.slice(0, at)), column = Number(key.slice(at + 1));
-    const illustration = currentSectionIllustration(content.illustrations, r);
-    if (illustration) {
-      images.push(await illustrationToLatexImage(illustration, toPng, r.title));
-      continue;
+    let svg: string;
+    let title: string;
+    if (key.startsWith('figure:')) {
+      const figureId = key.slice('figure:'.length);
+      const figure = figureFor(content, figureId);
+      title = figure.title;
+      svg = reportFigureSVG(figure, visualStyle, ink, { omitTitle: true });
+    } else {
+      // A key is "result id#plotted column" (or optional "result id#plotted column#figure id").
+      const lastHash = key.lastIndexOf('#');
+      const tail = lastHash >= 0 ? key.slice(lastHash + 1) : '';
+      let resultId = lastHash >= 0 ? key.slice(0, lastHash) : key;
+      let column = Number(tail);
+      let explicitFigureId = '';
+      if (lastHash >= 0 && !/^\d+$/.test(tail)) {
+        const prevHash = resultId.lastIndexOf('#');
+        if (prevHash >= 0) {
+          explicitFigureId = tail;
+          column = Number(resultId.slice(prevHash + 1));
+          resultId = resultId.slice(0, prevHash);
+        }
+      }
+      const r = resultFor(content.quality, resultId);
+      title = r.title;
+      const illustration = currentSectionIllustration(content.illustrations, r);
+      if (illustration) {
+        images.push(await illustrationToLatexImage(illustration, toPng, r.title));
+        continue;
+      }
+      const hasUnfiguredExact = !explicitFigureId && chartBlocks.some(
+        b => b.evidenceId === r.id && !b.figureId && (column === 0 || (b.valueColumn ?? 1) === column),
+      );
+      const matchedBlock = explicitFigureId
+        ? chartBlocks.find(b => b.figureId === explicitFigureId && b.evidenceId === r.id)
+        : hasUnfiguredExact
+          ? undefined
+          : chartBlocks.find(b => b.evidenceId === r.id && Boolean(b.figureId) && (column === 0 || (b.valueColumn ?? 1) === column))
+            ?? chartBlocks.find(b => b.evidenceId === r.id && Boolean(b.figureId));
+      const resolvedFigureId = explicitFigureId || matchedBlock?.figureId;
+      if (resolvedFigureId) {
+        const figure = figureFor(content, resolvedFigureId, matchedBlock?.evidenceId ?? r.id);
+        svg = reportFigureSVG(figure, visualStyle, ink, { omitTitle: true });
+      } else {
+        svg = await figureSVG(r, column || 1, ink);
+      }
     }
-    const svg = await figureSVG(r, column || 1, ink);
     let png = await toPng(svg, 1600);
     if (png.bytes.length > LATEX_IMAGE_LIMITS.bytes) png = await toPng(svg, 1200);
-    if (png.bytes.length > LATEX_IMAGE_LIMITS.bytes) throw Error(`“${r.title}”的图过大，无法嵌入 PDF。`);
+    if (png.bytes.length > LATEX_IMAGE_LIMITS.bytes) throw Error(`“${title}”的图过大，无法嵌入 PDF。`);
     images.push({ mime: 'image/png', data: base64(png.bytes), widthPx: png.width, heightPx: png.height });
   }
   if (images.reduce((s, x) => s + x.data.length * 3 / 4, 0) > LATEX_IMAGE_LIMITS.total) throw Error('方法图合计过大，请拆分报告后再编译。');

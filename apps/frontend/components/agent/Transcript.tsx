@@ -7,12 +7,45 @@ import { Spans } from './Glyphs';
 import { Icon } from './icons';
 import type { WritingModelStatus } from './StudioCards';
 import ReportWorkstation from '@/components/figures/report-workstation/ReportWorkstationLazy';
+import type { ThreadAttachment } from '@/lib/agent/chat-attachments';
 import type { Message, ModelCall } from './threads';
 import styles from './AgentShell.module.css';
+
+const SAFE_IMG_DATA_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/u;
+const KNOWN_FILE_EXT_RE = /\.(png|jpe?g|webp|svg|csv|tsv|xlsx|sav|pdf|docx|pptx|txt|md|json)$/iu;
+const FORBIDDEN_FILE_CHARS_RE = /[<>:"/\\|?*\u0000-\u001f\u3010\u3011\u300c\u300d\u300e\u300f]/gu;
+const ATT_CAT_LABELS: Record<string, string> = {
+  image: '图片', dataset: '数据表', document: '文档', chart: '图表', table: '三线表',
+  cover: '封面', frame: '页框', diagram: '示意图', text: '文稿', file: '文件',
+};
+
+function splitAttStemExt(name: string): { stem: string; ext: string } {
+  const m = KNOWN_FILE_EXT_RE.exec(name.trim());
+  if (!m || m.index === 0) return { stem: name.trim(), ext: '' };
+  return { stem: name.trim().slice(0, m.index), ext: name.trim().slice(m.index) };
+}
+
+function safeRenameAtt(current: string, raw: string): string {
+  const clean = raw.replace(FORBIDDEN_FILE_CHARS_RE, '').replace(/\s+/gu, ' ').trim();
+  if (!clean) return current;
+  const orig = splitAttStemExt(current), next = splitAttStemExt(clean);
+  const stem = (next.ext ? next.stem : clean).replace(/^\.+|\.+$/gu, '').trim();
+  if (!stem) return current;
+  const ext = next.ext || orig.ext;
+  return `${stem.slice(0, Math.max(1, 140 - ext.length)).trimEnd()}${ext}`;
+}
+
+function compactSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 type Handlers = {
   onAction: (action: AgentAction) => void;
   onAnswer: (id: string, answer: 'confirmed' | 'cancelled', action?: AgentAction) => void;
+  onRenameAttachment?: (messageId: string, attachmentId: string, nextName: string) => void;
   writingModelStatus?: WritingModelStatus;
 };
 
@@ -119,18 +152,105 @@ export default memo(function Transcript({ messages, scrollRef, activeCallIds, wo
   </div>;
 });
 
-function MessageView({ message, active, showWork, onAction, onAnswer, writingModelStatus }: { message: Message; active: boolean; showWork: boolean } & Handlers) {
+function UserAttachmentChip({
+  messageId,
+  att,
+  onRenameAttachment,
+}: {
+  messageId: string;
+  att: ThreadAttachment;
+  onRenameAttachment?: (messageId: string, attachmentId: string, nextName: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(att.name);
+  const safeThumb =
+    typeof att.previewDataUrl === 'string' &&
+    att.previewDataUrl.length <= 4_000_000 &&
+    SAFE_IMG_DATA_RE.test(att.previewDataUrl)
+      ? att.previewDataUrl
+      : null;
+  const size = compactSize(att.sizeBytes);
+  const sub = [ATT_CAT_LABELS[att.category] ?? '文件', size, att.origin].filter(Boolean).join(' · ');
+
+  const commit = (raw: string) => {
+    setEditing(false);
+    const next = safeRenameAtt(att.name, raw);
+    if (next === att.name) return;
+    onRenameAttachment?.(messageId, att.id, next);
+    void import('@/lib/agent/chat-attachments').then(m => m.renameStashedAttachmentFile(att.id, next)).catch(() => {});
+  };
+
+  return (
+    <div className={styles.msgAttachmentChip} role="listitem" data-editing={editing ? 'true' : undefined}>
+      {safeThumb ? (
+        // eslint-disable-next-line @next/next/no-img-element -- validated local base64 image thumbnail
+        <img src={safeThumb} alt="" className={styles.attachmentThumb} width={28} height={28} />
+      ) : (
+        <span className={styles.attachmentKindTag} aria-hidden="true">
+          {ATT_CAT_LABELS[att.category] ?? '文件'}
+        </span>
+      )}
+      <div className={styles.attachmentMeta}>
+        {editing ? (
+          <input
+            type="text"
+            className={styles.attachmentRenameInput}
+            autoFocus
+            value={draft}
+            maxLength={140}
+            aria-label={`重命名文件 ${att.name}（回车保存，退出键取消）`}
+            onFocus={e => {
+              const { stem } = splitAttStemExt(e.currentTarget.value);
+              e.currentTarget.setSelectionRange(0, stem.length);
+            }}
+            onChange={e => setDraft(e.target.value)}
+            onBlur={e => commit(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                commit(e.currentTarget.value);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setEditing(false);
+              }
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className={styles.attachmentNameBtn}
+            title={`${att.name}（点击重命名）`}
+            onClick={() => {
+              setDraft(att.name);
+              setEditing(true);
+            }}
+          >
+            {att.name}
+          </button>
+        )}
+        <span className={styles.attachmentSub}>{sub}</span>
+      </div>
+    </div>
+  );
+}
+
+function MessageView({ message, active, showWork, onAction, onAnswer, onRenameAttachment, writingModelStatus }: { message: Message; active: boolean; showWork: boolean } & Handlers) {
   const isAgent = message.role === 'agent';
   const hasTools = isAgent && !!message.toolCalls?.length;
   const hasCards = isAgent && !!message.turn.cards?.length;
   const hasRichReply = isAgent && hasRichReplyBlocks(message.turn.lines);
   const extras = useTranscriptExtras(hasTools || hasCards || hasRichReply);
 
-  if (message.role === 'user') return <div className={`${styles.message} ${styles.user}`}><p>{message.text}</p></div>;
+  if (message.role === 'user') return <div className={`${styles.message} ${styles.user}`}>
+    {!!message.attachments?.length && <div className={styles.msgAttachments} role="list" aria-label="随附研究文件，点击文件名可重命名">
+      {message.attachments.map(att => <UserAttachmentChip key={att.id} messageId={message.id} att={att} onRenameAttachment={onRenameAttachment} />)}
+    </div>}
+    {message.text && <p>{message.text}</p>}
+  </div>;
   if (message.role === 'pending') return <div className={styles.message} data-role="agent" data-live="true"><div className={styles.reply}>
-    {showWork ? <ReportWorkstation inline kind="research" heading="正在查询知识镜"
+    {showWork ? <ReportWorkstation inline kind="research" heading="正在查询方法知识库"
       state={{ phase: 'writing', detail: message.query, completed: 0, total: 0 }} />
-      : <p>正在查知识镜“<CleanText text={message.query} />”</p>}
+      : <p>正在查方法知识库“<CleanText text={message.query} />”</p>}
   </div></div>;
 
   const { turn } = message;

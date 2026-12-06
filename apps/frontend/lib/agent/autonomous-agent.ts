@@ -246,9 +246,12 @@ export type AutonomousInlineDatasetPayload = {
     variable: string;
     text: string;
     type: 'single' | 'multi' | 'likert' | 'number' | 'text';
+    purpose?: string;
+    construct?: string;
     min?: number | null;
     max?: number | null;
     choices?: { code: string; label: string }[];
+    choiceSource?: 'questionnaire' | 'inferred';
   }>;
   rows: Array<{ answers: Record<string, unknown>; visibility: Record<string, boolean> }>;
 };
@@ -257,10 +260,13 @@ export type AutonomousRunRequest = {
   idempotencyKey?: string;
   goal: string;
   geography?: string;
+  design?: Pick<Questionnaire, 'geography'> | null;
   datasetMode: AutonomousDatasetMode;
   leaseMode?: AutonomousLeaseMode;
   maxToolCalls?: number;
   projectId?: string;
+  serviceId?: string | null;
+  serviceRevision?: number | null;
   inlineDataset?: AutonomousInlineDatasetPayload | null;
 };
 
@@ -269,6 +275,27 @@ export type AutonomousAuthContext = {
   projectId?: string | null;
   csrfToken?: string | null;
 };
+
+function resolveChoiceCode(choices: ReadonlyArray<{ code: string; label: string }>, raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || !choices.length) return trimmed;
+  const byCode = choices.find(c => c.code === trimmed);
+  if (byCode) return byCode.code;
+  const byLabel = choices.find(c => c.label.trim() === trimmed);
+  if (byLabel) return byLabel.code;
+  const lower = trimmed.toLowerCase();
+  const byCodeCi = choices.find(c => c.code.toLowerCase() === lower);
+  if (byCodeCi) return byCodeCi.code;
+  const byLabelCi = choices.find(c => c.label.trim().toLowerCase() === lower);
+  if (byLabelCi) return byLabelCi.code;
+  return trimmed;
+}
+
+const UNMATCHED_CATEGORY_FORBIDDEN_RE = /[\r\n\t。！？!?；;：:，,]/u;
+
+function isShortCleanCategoryValue(value: string): boolean {
+  return value.length >= 1 && value.length <= 16 && !UNMATCHED_CATEGORY_FORBIDDEN_RE.test(value);
+}
 
 /**
  * Strip all open-text PII columns and export coded numeric/categorical matrices for the backend ISA sandbox.
@@ -294,30 +321,80 @@ export function serializeDatasetForAutonomousSandbox(
         variable: q.variable,
         text: q.text,
         type: q.type,
+        purpose: q.purpose,
+        construct: q.construct,
         min: q.min ?? null,
         max: q.max ?? null,
         choices: (q.choices ?? []).map(c => ({ code: c.code, label: c.label })),
+        choiceSource: 'questionnaire' as const,
+        rawToCode: null as Map<string, string> | null,
         isOpenText: q.type === 'text',
         colIdx: idx,
       };
     }
-    const sampleNums = rawRows
-      .slice(0, 50)
-      .map(r => r[idx]?.trim() ?? '')
+    const nonEmptyVals = rawRows
+      .map(r => (r[idx] ?? '').trim())
       .filter(Boolean);
-    const numCount = sampleNums.filter(v => Number.isFinite(Number(v))).length;
-    const isNumeric = sampleNums.length > 0 && numCount / sampleNums.length >= 0.7;
-    const uniqueCats = [...new Set(sampleNums)].slice(0, 20);
-    const isOpenText = !isNumeric && uniqueCats.length >= Math.max(12, Math.floor(sampleNums.length * 0.85));
+    const numCount = nonEmptyVals.filter(v => Number.isFinite(Number(v))).length;
+    const isNumeric = nonEmptyVals.length > 0 && numCount / nonEmptyVals.length >= 0.7;
+    // Count ALL distinct non-empty values first without prematurely capping before checking cardinality.
+    const distinctValues = isNumeric ? [] : [...new Set(nonEmptyVals)];
+    const distinctCount = distinctValues.length;
+    const isInferredCategorical =
+      !isNumeric
+      && distinctCount >= 2
+      && distinctCount <= 10
+      && distinctValues.every(isShortCleanCategoryValue);
+    const isOpenText = !isNumeric && !isInferredCategorical;
+    let inferredType: 'text' | 'likert' | 'number' | 'single' = 'single';
+    let inferredMin: number | null = null;
+    let inferredMax: number | null = null;
+    if (isOpenText) {
+      inferredType = 'text';
+    } else if (isNumeric) {
+      const allNumericVals = nonEmptyVals
+        .map(Number)
+        .filter(Number.isFinite);
+      if (allNumericVals.length > 0) {
+        const minV = Math.min(...allNumericVals);
+        const maxV = Math.max(...allNumericVals);
+        const allInt = allNumericVals.every(v => Number.isInteger(v));
+        if (allInt && minV >= 1 && maxV <= 5) {
+          inferredType = 'likert';
+          inferredMin = 1;
+          inferredMax = 5;
+        } else if (allInt && minV >= 1 && maxV <= 7) {
+          inferredType = 'likert';
+          inferredMin = 1;
+          inferredMax = 7;
+        } else {
+          inferredType = 'number';
+          inferredMin = minV;
+          inferredMax = maxV;
+        }
+      } else {
+        inferredType = 'number';
+      }
+    }
+    const rawToCode = isInferredCategorical
+      ? new Map(distinctValues.map((val, i) => [val, `cat_${i + 1}`]))
+      : null;
+    const inferredChoices = isInferredCategorical
+      ? distinctValues.map((_, i) => ({ code: `cat_${i + 1}`, label: `类别${i + 1}` }))
+      : [];
     const qid = `col_${idx + 1}`;
     return {
       id: qid,
       variable: cleanHeader,
       text: cleanHeader,
-      type: (isOpenText ? 'text' : isNumeric ? 'likert' : 'single') as 'text' | 'likert' | 'single',
-      min: isNumeric ? 1 : null,
-      max: isNumeric ? 5 : null,
-      choices: isNumeric || isOpenText ? [] : uniqueCats.map(c => ({ code: c, label: c })),
+      type: inferredType,
+      purpose: undefined as string | undefined,
+      construct: undefined as string | undefined,
+      min: inferredMin,
+      max: inferredMax,
+      choices: inferredChoices,
+      choiceSource: 'inferred' as const,
+      rawToCode,
       isOpenText,
       colIdx: idx,
     };
@@ -329,9 +406,12 @@ export function serializeDatasetForAutonomousSandbox(
       variable: col.variable,
       text: col.text.slice(0, 200),
       type: col.type,
+      ...(col.purpose ? { purpose: col.purpose } : {}),
+      ...(col.construct ? { construct: col.construct } : {}),
       min: col.min,
       max: col.max,
       choices: col.choices,
+      choiceSource: col.choiceSource,
     });
   }
 
@@ -351,10 +431,17 @@ export function serializeDatasetForAutonomousSandbox(
       } else if (col.type === 'likert' || col.type === 'number') {
         const parsed = Number(cell);
         answers[col.id] = Number.isFinite(parsed) ? parsed : null;
+      } else if (col.rawToCode) {
+        answers[col.id] = col.rawToCode.get(cell) ?? null;
       } else if (col.type === 'multi') {
-        answers[col.id] = cell.split(/[,，;|]+/).map(s => s.trim()).filter(Boolean);
+        const exactWhole = col.choices.find(
+          c => c.code === cell || c.label.trim() === cell,
+        );
+        answers[col.id] = exactWhole
+          ? [exactWhole.code]
+          : cell.split(/[,，;；|]+/).map(s => resolveChoiceCode(col.choices, s)).filter(Boolean);
       } else {
-        answers[col.id] = cell;
+        answers[col.id] = col.choices.length ? resolveChoiceCode(col.choices, cell) : cell;
       }
     }
     return { answers, visibility };
@@ -372,14 +459,21 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-function buildAutonomousRequestPayload(request: AutonomousRunRequest) {
+export function buildAutonomousRequestPayload(request: AutonomousRunRequest) {
+  const cleanServiceId = typeof request.serviceId === 'string' ? request.serviceId.trim() : '';
+  const hasServiceRevision =
+    typeof request.serviceRevision === 'number'
+    && Number.isInteger(request.serviceRevision)
+    && request.serviceRevision >= 1;
   return {
     idempotencyKey: request.idempotencyKey ?? crypto.randomUUID(),
-    goal: request.goal.trim() || '县域服务采纳机制与异质性分化自主探索',
-    geography: request.geography?.trim() || '县域',
+    goal: request.goal.trim() || '调研核心构念与异质性机制自主探索',
+    geography: request.geography?.trim() || request.design?.geography?.trim() || '目标调研区域',
     datasetMode: request.datasetMode,
     leaseMode: request.leaseMode ?? 'pi_autonomous',
     maxToolCalls: request.maxToolCalls ?? 26,
+    ...(cleanServiceId ? { serviceId: cleanServiceId } : {}),
+    ...(cleanServiceId && hasServiceRevision ? { serviceRevision: request.serviceRevision } : {}),
     ...(request.inlineDataset ? { inlineDataset: request.inlineDataset } : {}),
   };
 }
@@ -729,6 +823,8 @@ export async function resumeAutonomousResearch(params: {
       datasetMode: basePayload.datasetMode,
       leaseMode: 'milestone_gated',
       maxToolCalls: basePayload.maxToolCalls,
+      ...(basePayload.serviceId ? { serviceId: basePayload.serviceId } : {}),
+      ...(basePayload.serviceRevision !== undefined ? { serviceRevision: basePayload.serviceRevision } : {}),
       projectId: params.request.projectId ?? params.run.projectId ?? 'local-studio',
       checkpoint: params.run.checkpoint ?? null,
       epistemicGraph: params.run.epistemicGraph,
@@ -805,6 +901,7 @@ export function autonomousReviewLabel(run: AutonomousRunView, reviewed: boolean)
 export async function hydrateAutonomousRunToQuality(
   run: AutonomousRunView,
   existingQuality?: ResearchQuality,
+  alignedDataset?: DatasetValue | null,
 ): Promise<ResearchQuality> {
   const resultsMap = new Map<string, ResultSnapshot>();
   for (const r of existingQuality?.results ?? []) {
@@ -813,6 +910,11 @@ export async function hydrateAutonomousRunToQuality(
 
   const currentIds = new Set<string>();
   const simulatedSource = simulatedAutonomousRun(run);
+  const reboundDataset = alignedDataset && isAutonomousRunScopedToDataset(run, alignedDataset)
+    ? alignedDataset
+    : null;
+  const targetSourceHash = reboundDataset ? reboundDataset.sourceHash : run.datasetSummary.sha256;
+  const targetSourceName = reboundDataset?.name.trim() || '';
   for (const raw of run.registeredResults) {
     if (raw.sourceHash && raw.sourceHash !== run.datasetSummary.sha256) continue;
     const safeTotal = Math.max(0, Math.min(5000, Math.round(raw.total || 0)));
@@ -836,9 +938,9 @@ export async function hydrateAutonomousRunToQuality(
     const draft = parseResultSnapshot({
       id: raw.id.slice(0, 80),
       title: (sanitizeAdvisorDisplayText(raw.title.trim()) || raw.title.trim() || '深度统计分析回执').slice(0, 145),
-      sourceName: (raw.sourceName.trim() || run.datasetSummary.title).slice(0, 230),
+      sourceName: (targetSourceName || raw.sourceName.trim() || run.datasetSummary.title).slice(0, 230),
       sourceUrl: '',
-      sourceHash: run.datasetSummary.sha256,
+      sourceHash: targetSourceHash,
       resultHash: '0'.repeat(64),
       classification: simulatedSource ? 'simulated' : 'user_provided',
       method: raw.method.slice(0, 80),
@@ -903,18 +1005,61 @@ export async function hydrateAutonomousRunToQuality(
   return parseResearchQuality({ version: 1, results, findings: [...findings.values()] });
 }
 
+const AUTONOMOUS_SUMMARY_HEADERS = ['快照标识', '分析方法', '有效样本', '关键发现摘要', '诊断状态'] as const;
+
+function isAutonomousSummaryTable(headers: readonly string[]): boolean {
+  return (
+    headers.length === AUTONOMOUS_SUMMARY_HEADERS.length
+    && AUTONOMOUS_SUMMARY_HEADERS.every((header, idx) => headers[idx] === header)
+  );
+}
+
 /**
- * Guarantee the workspace dataset carries an exact matching sourceHash for validated report hydration.
+ * Verify that an autonomous run belongs to the current workspace wide-table dataset scope
+ * before preserving the uploaded CSV and rebinding registered snapshot hashes to it.
+ */
+export function isAutonomousRunScopedToDataset(
+  run: AutonomousRunView,
+  existing: DatasetValue | null,
+): existing is DatasetValue {
+  if (!existing || !/^[a-f0-9]{64}$/u.test(existing.sourceHash)) return false;
+  if (!existing.table.rows.length || !existing.table.headers.length) return false;
+  if (isAutonomousSummaryTable(existing.table.headers)) return false;
+  if (simulatedAutonomousRun(run) !== (existing.kind === 'simulated')) return false;
+  if (existing.sourceHash === run.datasetSummary.sha256) return true;
+  if (run.datasetSummary.datasetMode !== 'inline_dataset') return false;
+
+  const expectedRows = Math.min(existing.table.rows.length, 2000);
+  const expectedVars = Math.min(existing.table.headers.length, 60);
+  if (run.datasetSummary.rawRowCount !== expectedRows) return false;
+  if (run.datasetSummary.variables !== expectedVars) return false;
+  const existingName = existing.name.trim();
+  if (existingName && run.datasetSummary.title.trim() !== existingName.slice(0, 150)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Guarantee the workspace dataset carries an exact matching sourceHash for validated report hydration,
+ * preserving real respondent wide-tables ONLY when the autonomous run belongs to that dataset's scope.
  */
 export function buildAlignedDatasetValue(
   run: AutonomousRunView,
   existing: DatasetValue | null,
 ): DatasetValue | null {
   if (!run.registeredResults.length) return existing;
-  if (existing && existing.sourceHash === run.datasetSummary.sha256) {
+  if (
+    existing
+    && existing.sourceHash === run.datasetSummary.sha256
+    && simulatedAutonomousRun(run) === (existing.kind === 'simulated')
+  ) {
     return existing;
   }
-  const headers = ['快照标识', '分析方法', '有效样本', '关键发现摘要', '诊断状态'];
+  if (isAutonomousRunScopedToDataset(run, existing)) {
+    return existing;
+  }
+  const headers = [...AUTONOMOUS_SUMMARY_HEADERS];
   const rows = run.registeredResults.slice(0, 30).map(r => [
     r.id,
     r.method,
@@ -938,6 +1083,47 @@ export function buildAlignedDatasetValue(
       `本次运行登记了 ${run.registeredResults.length} 项计算结果`,
     ],
   };
+}
+
+/**
+ * Atomically reconcile dataset and ResearchQuality snapshots for an autonomous run commit so that:
+ * 1) Preserved uploaded wide-tables keep their respondent rows and CSV sourceHash while every committed
+ *    ResultSnapshot cleanly rebinds to `dataset.sourceHash` + `dataset.name` with recomputed `resultHash`;
+ * 2) Absent or out-of-scope datasets consistently adopt the sandbox dataset so `r.sourceHash === dataset.sourceHash`
+ *    and `verifyResearchQuality(quality)` ALWAYS hold.
+ */
+export async function reconcileAutonomousRunCommit(
+  run: AutonomousRunView,
+  existingDataset: DatasetValue | null,
+  existingQuality?: ResearchQuality,
+): Promise<{ dataset: DatasetValue | null; quality: ResearchQuality }> {
+  const dataset = buildAlignedDatasetValue(run, existingDataset);
+  if (!run.registeredResults.length) {
+    return {
+      dataset,
+      quality: await hydrateAutonomousRunToQuality(run, existingQuality),
+    };
+  }
+  const targetHash = dataset?.sourceHash ?? run.datasetSummary.sha256;
+  const scopedExistingQuality: ResearchQuality | undefined = existingQuality
+    ? (() => {
+        const keptResults = existingQuality.results.filter(r => r.sourceHash === targetHash);
+        const keptIds = new Set(keptResults.map(r => r.id));
+        const incomingIds = new Set(
+          run.registeredResults
+            .filter(r => !r.sourceHash || r.sourceHash === run.datasetSummary.sha256)
+            .map(r => r.id.slice(0, 80)),
+        );
+        const scopedFindings = existingQuality.findings.map(finding => {
+          const stillReachable = finding.evidenceIds.every(id => keptIds.has(id) || incomingIds.has(id));
+          if (stillReachable) return finding;
+          return { ...finding, status: 'draft' as const, evidenceIds: [], confirmedHashes: {} };
+        });
+        return { version: 1, results: keptResults, findings: scopedFindings };
+      })()
+    : undefined;
+  const quality = await hydrateAutonomousRunToQuality(run, scopedExistingQuality, dataset);
+  return { dataset, quality };
 }
 
 function sanitizeEpistemicMemoryItem(raw: unknown): ProjectEpistemicMemoryItem | null {
@@ -2000,7 +2186,7 @@ export function sanitizeAdvisorDisplayText(text: string): string {
       '服务感知',
     ],
     [
-      /\bconstruct:([A-Za-z0-9_]+)\b/giu,
+      /\bconstruct:([\u4e00-\u9fffA-Za-z0-9_]+)/giu,
       '$1综合分',
     ],
     [

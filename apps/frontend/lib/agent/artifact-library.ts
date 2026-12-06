@@ -6,6 +6,7 @@ import { appendQualityResult } from '../quality-layouts.ts';
 import { appendBlocks, SIMULATED_MARK } from '../report-placement.ts';
 import { parseReportBlock, parseResultSnapshot, verifyResearchQuality, type ReportBlock, type ResultSnapshot } from '../research-quality.ts';
 import { assertTrueVector } from '../vector-svg.ts';
+import { applySafeFileRename, sanitizeTitleRename } from './chat-attachments.ts';
 import type { SectionRevisionProposal } from './section-revision.ts';
 
 export type ArtifactKind = 'cover'|'frame'|'diagram'|'chart'|'table'|'formula'|'text'|'file';
@@ -157,6 +158,71 @@ export async function captureArtifacts(scope:string,seeds:readonly ArtifactSeed[
   const frozen=clone(seeds);
   const items=await Promise.all(frozen.map(async seed=>{await verifyArtifactResult(seed.value);return {seed,hash:await artifactHash(seed.value)};}));
   return updateArtifactLibrary(scope,before=>mergeArtifacts(before,items,new Date().toISOString()));
+}
+
+const DEFAULT_EXT_BY_IMAGE_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/svg+xml': '.svg',
+};
+
+const VALID_EXT_RE_BY_IMAGE_MIME: Record<string, RegExp> = {
+  'image/png': /\.png$/iu,
+  'image/jpeg': /\.jpe?g$/iu,
+  'image/webp': /\.webp$/iu,
+  'image/svg+xml': /\.svg$/iu,
+};
+
+function computeRenamedArtifactTitle(target: ArtifactRecord, rawTitle: string): string {
+  if (target.value.type === 'file') {
+    const extRe = VALID_EXT_RE_BY_IMAGE_MIME[target.value.mime];
+    const fallbackExt = DEFAULT_EXT_BY_IMAGE_MIME[target.value.mime] ?? '';
+    let baseCurrent = target.title;
+    if (extRe && fallbackExt && !extRe.test(baseCurrent)) {
+      baseCurrent = `${baseCurrent}${fallbackExt}`;
+    }
+    let nextTitle = applySafeFileRename(baseCurrent, rawTitle, { lockExt: true, maxLength: 180 });
+    if (extRe && fallbackExt && !extRe.test(nextTitle)) {
+      nextTitle = `${nextTitle.slice(0, Math.max(1, 180 - fallbackExt.length))}${fallbackExt}`;
+    }
+    return nextTitle;
+  }
+  return sanitizeTitleRename(target.title, rawTitle, 150);
+}
+
+/** Renames an artifact display title in place while keeping its hashed value and version identity immutable. */
+export function renameArtifactRecord(
+  library: ArtifactLibrary,
+  id: string,
+  rawTitle: string,
+): ArtifactLibrary {
+  const index = library.records.findIndex(r => r.id === id);
+  if (index < 0) return library;
+  const target = library.records[index];
+  const nextTitle = computeRenamedArtifactTitle(target, rawTitle);
+  if (nextTitle === target.title) return library;
+
+  const nextRecord: ArtifactRecord = {
+    ...target,
+    title: nextTitle,
+    updatedAt: new Date().toISOString(),
+  };
+  const nextLibrary: ArtifactLibrary = {
+    schema: 'ArtifactLibrary/v1',
+    revision: library.revision + 1,
+    records: library.records.map(r => (r.id === id ? nextRecord : r)),
+  };
+  return validateArtifactLibrary(nextLibrary);
+}
+
+/** Atomic single-transaction rename that preserves concurrent status and archived updates from other tabs. */
+export function renameArtifactInLibrary(
+  scope: string,
+  id: string,
+  rawTitle: string,
+): Promise<ArtifactLibrary> {
+  return updateArtifactLibrary(scope, before => renameArtifactRecord(before, id, rawTitle));
 }
 
 /** Reuse is an editor operation; files remain independently downloadable until an image-placement editor exists. */

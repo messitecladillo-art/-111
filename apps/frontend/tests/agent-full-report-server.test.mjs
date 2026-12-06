@@ -198,3 +198,22 @@ test('empirical gap supplement failure degrades gracefully to gap_skipped withou
   assert.equal(done.ok,true);
   assert.equal(done.pack.report.quality.results.length,1);
 });
+
+test('polymorphicStudyPlan boolean is allowlisted, hashed in inputRevision when true, and forwarded to generate',async()=>{
+  const baseInput=await input();
+  const falseInput=await input({polymorphicStudyPlan:false});
+  const trueInput=await input({polymorphicStudyPlan:true});
+  assert.equal(baseInput.inputRevision,falseInput.inputRevision,'omitted and false preserve legacy revision hash');
+  assert.notEqual(baseInput.inputRevision,trueInput.inputRevision,'polymorphicStudyPlan:true updates revision hash');
+  assert.equal(parseFullReportRequest(trueInput).polymorphicStudyPlan,true);
+  assert.throws(()=>parseFullReportRequest({...trueInput,polymorphicStudyPlan:'yes'}));
+
+  let observedFlag;
+  const handler=createFullReportHandler({
+    fetcher:async(_url,init)=>preflight(JSON.parse(init.body)),
+    generate:async options=>{observedFlag=options.polymorphicStudyPlan;return result(trueInput);},
+  });
+  const res=await handler(request(trueInput));
+  assert.equal(res.status,200);
+  assert.equal(observedFlag,true);
+});

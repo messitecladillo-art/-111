@@ -7,7 +7,7 @@ import styles from './ReportWorkstation.module.css';
 const STATIONS: ReadonlyArray<{ kind: WorkKind; short: string; label: string; summary: string }> = [
   { kind: 'survey', short: 'FORM', label: '问卷设计', summary: '构念映射、题项矩阵与测度校准' },
   { kind: 'analysis', short: 'STAT', label: '计量建模', summary: '检验统计量、效应量与稳健性检验' },
-  { kind: 'research', short: 'REF', label: '知识镜检索', summary: '统计词条公式与实证边界核对' },
+  { kind: 'research', short: 'REF', label: '方法知识库', summary: '统计词条公式与实证边界核对' },
   { kind: 'report', short: 'TYPE', label: '成文排版', summary: 'A4 五章实证蓝图与三线表定稿' },
 ];
 
@@ -45,15 +45,15 @@ export default function AnatomyStageCard({
   const phase = busy ? 'writing' : 'waiting';
 
   return (
-    <div className={styles.stageShell} role="region" aria-label="证见镜室等轴测实验台">
+    <div className={styles.stageShell} role="region" aria-label="证见工作台等轴测实验台">
       <div className={styles.stageTop}>
         <div className={styles.stageTitleGroup}>
           <span className={styles.stageEyebrow}>
             <i aria-hidden="true" />
-            ANATOMY INSTRUMENT · 镜室几何装置
+            ANATOMY INSTRUMENT · 工作台几何装置
           </span>
           <span className={styles.stageMetric}>
-            照度 <b>{pct}%</b> · 盲区 <b>{blindCount}</b>
+            完备度 <b>{pct}%</b> · 盲区 <b>{blindCount}</b>
           </span>
         </div>
         <div className={styles.stageTabs} role="tablist" aria-label="切换装置工位">

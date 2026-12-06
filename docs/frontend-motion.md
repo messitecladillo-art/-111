@@ -71,3 +71,26 @@
 - 早于最后构建打开的临时硅基页面仍持有旧资源，已撤回其最终版本验收；失效引用场景在加载当前资源的新页面重新验证。截图、浏览器资源和独立复核记录保存在本地忽略的 `.collab/runs/20261010-motion-complete/` 下。
 
 本轮未重新执行真实邮件、付费模型、完整登录生命周期、权限撤销、Office 在线编辑或硬件性能测量；已有相关验收与待办继续按总进度表记录。减少动态行为完成源码及自动化检查，未切换实际系统偏好；不将其表述为系统级浏览器验收。
+
+## 证见括印动态几何与纸墨编排体系（Caliper-Seal Kinetic & Archival UI System）
+
+在统一苹果级状态动效词典之上，前端引入证见标志性的**证见括印（`⬡ → 〔 · 〕`）**动态几何与纸墨编排体系，直接映射至 `apps/frontend/app/globals.css`、`components/motion/CaliperSeal.tsx`、`components/agent/MirrorRoom.tsx`、`components/landing/HeroAtmosphere.tsx`、`components/landing/TourAtmosphere.tsx`、`components/landing/LandingPage.module.css` 与 `components/preflight/SubmissionPreflight.module.css`。
+
+### 三项生成法则
+
+1. **以证定宽（Evidence-Measured Aperture）**：静止闭合态下，左右两条对称三段折线在上下顶点闭合为六边形印章（`⬡`）；激活或展开时，依据文本、统计量或阶段标签的实测宽度水平旋开为精准卡尺括号（`〔 · 〕`），尾段施加阻尼弹簧回弹：`sin(2π * 1.4 * tail) * exp(-3.5 * tail) * (1 - tail)^2`。
+2. **以序定位（Relational Topology）**：提供四种结构拓扑模式——中轴流（`spine`，研究流程与章节目录）、细线网格（`grid`，`1px` 宣纸墨线与 `9px` 建筑微点阵底衬）、放射环轨（`orbit`，多维顾问与体检共识）以及流动曲带（`ribbon`，实时推理与撰稿进度）。
+3. **以距定时（Distance-Ranked Wave Propagation）**：按序位或二维对角距离 `(row + col)` 以 `--evix-caliper-step: 28ms` 阶梯波次展开；系统开启 `prefers-reduced-motion: reduce` 时，`--evix-caliper-step` 立即塌缩至 `0.01ms`，矢量括印直接落位至静态完全展开态（`u = 1`）。
+
+### 三角色字体分工
+
+| 角色 | 令牌与特性 | 适用位置 |
+| --- | --- | --- |
+| 编辑衬线体 | `--font-editorial-serif`（`"Noto Serif SC", "Songti SC", "STSong", Georgia, serif`） | 页面主标题、章节大题与核心实证论断 |
+| 清晰无衬线体 | `--wb-sans` / 系统无衬线字族 | 导航项、操作按钮、表单标签与常规交互控件 |
+| 等宽对齐数字 | `font-variant-numeric: tabular-nums` + 等宽字族 | 序号（`01 / 06`）、样本量（`n = 628`）、显著性（`p < 0.001`）与文件大小 |
+
+### 纸墨与高对比度边界
+
+- `:root` 统一提供 `--font-editorial-serif`、`--evix-caliper-gap: 6px`、`--evix-caliper-step: 28ms`、`--evix-caliper-ink` 与 `--evix-mat-dot`，并开放 `.evix-caliper-chip`、`.evix-archival-mat` 通用工具类。
+- 所有新增与重构过渡均零 `transition: all` 且绑定规范时长令牌；在 `@media (forced-colors: active)` 下禁用纯装饰微点阵底纹，仅使用标准系统语义色关键字（`Canvas`、`CanvasText`、`ButtonText`、`Highlight`、`HighlightText` 等），杜绝裸色值。

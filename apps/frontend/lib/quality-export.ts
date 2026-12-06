@@ -76,42 +76,61 @@ async function preview(svg:string){
 export type MathSlot={omml:string;display:boolean};
 export const mathPlaceholder=(index:number)=>`§§OMML${index}§§`;
 /** `section` is the ID of the section being written; captions look their numbers up by section and block. */
-export type WordContext={labels:Map<string,BlockLabel>;math:MathSlot[];where:string;section:string;citations:ReadonlyMap<string,number>};
+export type WordContext={labels:Map<string,BlockLabel>;math:MathSlot[];where:string;section:string;citations:ReadonlyMap<string,number>;usedResults?:ResultSnapshot[];deferNotes?:boolean};
 /** A4 text width (210 mm − 2 × 31.8 mm) in twentieths of a point, and in pixels for images. */
 export const TEXT_WIDTH={twips:8300,px:553} as const;
+/** Matches PaperPages.module.css:109 `max-block-size: 98mm` at 96 CSS px/in (~370 px). */
+const MAX_WORD_FIGURE_HEIGHT_PX=Math.round((98/25.4)*96);
+function fitWordFigurePx(intrinsicWidth:number,intrinsicHeight:number):{width:number;height:number}{
+ const safeW=Math.max(1,intrinsicWidth),safeH=Math.max(1,intrinsicHeight);
+ let width:number=TEXT_WIDTH.px;
+ let height=Math.max(1,Math.round(TEXT_WIDTH.px*safeH/safeW));
+ if(height>MAX_WORD_FIGURE_HEIGHT_PX){
+  height=MAX_WORD_FIGURE_HEIGHT_PX;
+  width=Math.max(1,Math.round(height*safeW/safeH));
+ }
+ return {width,height};
+}
+type ReportFigureSvgRenderer=(
+ value:ReportFigure,
+ style:ReturnType<typeof defaultProjectVisualStyle>,
+ projectInk?:ReturnType<typeof figureInk>,
+ options?:{omitTitle?:boolean},
+)=>string;
+const renderReportFigureSvg:ReportFigureSvgRenderer=reportFigureSVG;
 export {splitInlineMath, splitInlineBold};
 const BOLD_BODY_FONT={ascii:'Times New Roman',hAnsi:'Times New Roman',eastAsia:'宋体',cs:'Times New Roman',hint:'eastAsia'} as const;
 
 const PPTX_SUPERSCRIPTS:Record<string,string>={'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾',n:'ⁿ',i:'ⁱ',T:'ᵀ','*':'*'};
 const PPTX_SUBSCRIPTS:Record<string,string>={'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'⁶','7':'⁷','8':'⁸','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎',a:'ₐ',e:'ₑ',h:'ₕ',i:'ᵢ',j:'ⱼ',k:'ₖ',l:'ₗ',m:'ₘ',n:'ₙ',o:'ₒ',p:'ₚ',r:'ᵣ',s:'ₛ',t:'ₜ',u:'ᵤ',v:'ᵥ',x:'ₓ'};
 const PPTX_GREEK_RULES:ReadonlyArray<[RegExp,string]>=[
- [/\\alpha\b/gu,'α'],[/\\beta\b/gu,'β'],[/\\gamma\b/gu,'γ'],[/\\Gamma\b/gu,'Γ'],
- [/\\delta\b/gu,'δ'],[/\\Delta\b/gu,'Δ'],[/\\varepsilon\b|\\epsilon\b/gu,'ε'],[/\\zeta\b/gu,'ζ'],
- [/\\eta\b/gu,'η'],[/\\vartheta\b|\\theta\b/gu,'θ'],[/\\Theta\b/gu,'Θ'],[/\\iota\b/gu,'ι'],
- [/\\kappa\b/gu,'κ'],[/\\lambda\b/gu,'λ'],[/\\Lambda\b/gu,'Λ'],[/\\mu\b/gu,'μ'],
- [/\\nu\b/gu,'ν'],[/\\xi\b/gu,'ξ'],[/\\Xi\b/gu,'Ξ'],[/\\pi\b/gu,'π'],[/\\Pi\b/gu,'Π'],
- [/\\varrho\b|\\rho\b/gu,'ρ'],[/\\varsigma\b|\\sigma\b/gu,'σ'],[/\\Sigma\b/gu,'Σ'],
- [/\\tau\b/gu,'τ'],[/\\upsilon\b/gu,'υ'],[/\\varphi\b|\\phi\b/gu,'φ'],[/\\Phi\b/gu,'Φ'],
- [/\\chi\b/gu,'χ'],[/\\psi\b/gu,'ψ'],[/\\Psi\b/gu,'Ψ'],[/\\omega\b/gu,'ω'],[/\\Omega\b/gu,'Ω'],
- [/\\ell\b/gu,'ℓ'],
+ [/\\alpha(?![A-Za-z])/gu,'α'],[/\\beta(?![A-Za-z])/gu,'β'],[/\\gamma(?![A-Za-z])/gu,'γ'],[/\\Gamma(?![A-Za-z])/gu,'Γ'],
+ [/\\delta(?![A-Za-z])/gu,'δ'],[/\\Delta(?![A-Za-z])/gu,'Δ'],[/\\varepsilon(?![A-Za-z])|\\epsilon(?![A-Za-z])/gu,'ε'],[/\\zeta(?![A-Za-z])/gu,'ζ'],
+ [/\\eta(?![A-Za-z])/gu,'η'],[/\\vartheta(?![A-Za-z])|\\theta(?![A-Za-z])/gu,'θ'],[/\\Theta(?![A-Za-z])/gu,'Θ'],[/\\iota(?![A-Za-z])/gu,'ι'],
+ [/\\kappa(?![A-Za-z])/gu,'κ'],[/\\lambda(?![A-Za-z])/gu,'λ'],[/\\Lambda(?![A-Za-z])/gu,'Λ'],[/\\mu(?![A-Za-z])/gu,'μ'],
+ [/\\nu(?![A-Za-z])/gu,'ν'],[/\\xi(?![A-Za-z])/gu,'ξ'],[/\\Xi(?![A-Za-z])/gu,'Ξ'],[/\\pi(?![A-Za-z])/gu,'π'],[/\\Pi(?![A-Za-z])/gu,'Π'],
+ [/\\varrho(?![A-Za-z])|\\rho(?![A-Za-z])/gu,'ρ'],[/\\varsigma(?![A-Za-z])|\\sigma(?![A-Za-z])/gu,'σ'],[/\\Sigma(?![A-Za-z])/gu,'Σ'],
+ [/\\tau(?![A-Za-z])/gu,'τ'],[/\\upsilon(?![A-Za-z])/gu,'υ'],[/\\varphi(?![A-Za-z])|\\phi(?![A-Za-z])/gu,'φ'],[/\\Phi(?![A-Za-z])/gu,'Φ'],
+ [/\\chi(?![A-Za-z])/gu,'χ'],[/\\psi(?![A-Za-z])/gu,'ψ'],[/\\Psi(?![A-Za-z])/gu,'Ψ'],[/\\omega(?![A-Za-z])/gu,'ω'],[/\\Omega(?![A-Za-z])/gu,'Ω'],
+ [/\\ell(?![A-Za-z])/gu,'ℓ'],
 ];
 const PPTX_OP_RULES:ReadonlyArray<[RegExp,string]>=[
- [/\\leqslant\b|\\leq?\b/gu,'≤'],[/\\geqslant\b|\\geq?\b/gu,'≥'],[/\\neq?\b/gu,'≠'],
- [/\\approx\b/gu,'≈'],[/\\equiv\b/gu,'≡'],[/\\thicksim\b|\\sim\b/gu,'~'],
- [/\\pm\b/gu,'±'],[/\\mp\b/gu,'∓'],[/\\times\b/gu,'×'],[/\\div\b/gu,'÷'],
- [/\\cdot\b/gu,'·'],[/\\ast\b/gu,'*'],[/\\notin\b/gu,'∉'],[/\\in\b/gu,'∈'],
- [/\\subseteq\b/gu,'⊆'],[/\\subset\b/gu,'⊂'],
- [/\\longrightarrow\b|\\rightarrow\b|\\to\b/gu,'→'],[/\\leftarrow\b/gu,'←'],
- [/\\Leftrightarrow\b|\\leftrightarrow\b/gu,'↔'],[/\\Rightarrow\b/gu,'⇒'],
- [/\\infty\b/gu,'∞'],[/\\partial\b/gu,'∂'],[/\\nabla\b/gu,'∇'],
- [/\\sum\b/gu,'∑'],[/\\prod\b/gu,'∏'],[/\\mid\b/gu,'|'],
+ [/\\leqslant(?![A-Za-z])|\\leq?(?![A-Za-z])/gu,'≤'],[/\\geqslant(?![A-Za-z])|\\geq?(?![A-Za-z])/gu,'≥'],[/\\neq?(?![A-Za-z])/gu,'≠'],
+ [/\\approx(?![A-Za-z])/gu,'≈'],[/\\equiv(?![A-Za-z])/gu,'≡'],[/\\thicksim(?![A-Za-z])|\\sim(?![A-Za-z])/gu,'~'],
+ [/\\pm(?![A-Za-z])/gu,'±'],[/\\mp(?![A-Za-z])/gu,'∓'],[/\\times(?![A-Za-z])/gu,'×'],[/\\div(?![A-Za-z])/gu,'÷'],
+ [/\\cdot(?![A-Za-z])/gu,'·'],[/\\ast(?![A-Za-z])/gu,'*'],[/\\notin(?![A-Za-z])/gu,'∉'],[/\\in(?![A-Za-z])/gu,'∈'],
+ [/\\subseteq(?![A-Za-z])/gu,'⊆'],[/\\subset(?![A-Za-z])/gu,'⊂'],
+ [/\\longrightarrow(?![A-Za-z])|\\rightarrow(?![A-Za-z])|\\to(?![A-Za-z])/gu,'→'],[/\\leftarrow(?![A-Za-z])/gu,'←'],
+ [/\\Leftrightarrow(?![A-Za-z])|\\leftrightarrow(?![A-Za-z])/gu,'↔'],[/\\Rightarrow(?![A-Za-z])/gu,'⇒'],
+ [/\\infty(?![A-Za-z])/gu,'∞'],[/\\partial(?![A-Za-z])/gu,'∂'],[/\\nabla(?![A-Za-z])/gu,'∇'],
+ [/\\sum(?![A-Za-z])/gu,'∑'],[/\\prod(?![A-Za-z])/gu,'∏'],[/\\mid(?![A-Za-z])/gu,'|'],
  [/\\%/gu,'%'],[/\\‰/gu,'‰'],[/\\_/gu,'_'],
- [/\\(?:,|;|:|!|quad\b|qquad\b)/gu,' '],
+ [/\\(?:,|;|:|!|quad(?![A-Za-z])|qquad(?![A-Za-z]))/gu,' '],
 ];
 
 export function texToSlideUnicode(tex:string):string{
- let out=tex.trim().replace(/\\(?:left|right|[bB]igl|[bB]igr|[bB]ig)\b/gu,'');
- const wrapperRe=/\\(?:text|mathrm|mathbf|mathit|mathsf|mathcal|operatorname|boldsymbol)\{([^{}]*)\}/gu;
+ let out=tex.trim().replace(/\\(?:left|right|[bB]igl|[bB]igr|[bB]ig)(?![A-Za-z])/gu,'');
+ const wrapperRe=/\\(?:text|mathrm|mathbf|mathit|mathsf|mathcal|mathbbm?|mathfrak|operatorname|boldsymbol)\{([^{}]*)\}/gu;
  while(wrapperRe.test(out)){wrapperRe.lastIndex=0;out=out.replace(wrapperRe,'$1');}
  for(const [re,rep] of PPTX_GREEK_RULES)out=out.replace(re,rep);
  out=out.replace(/\\(?:widehat|hat)\{\s*([A-Za-z\u0370-\u03ffℓ])\s*\}/gu,'$1\u0302');
@@ -521,7 +540,7 @@ export async function buildMarkdownBooktabsWordTable(
   widths[flexIdx]=Math.max(380,widths[flexIdx]+(TEXT_WIDTH.twips-sumW));
  }
 
- const cellMargins=wideTable?{top:36,bottom:36,left:42,right:42}:{top:48,bottom:48,left:64,right:64};
+ const cellMargins=wideTable?{top:18,bottom:18,left:32,right:32}:{top:24,bottom:24,left:48,right:48};
  const cellRunBase=wideTable?{size:18,sizeComplexScript:18}:{size:21,sizeComplexScript:21};
  const none={style:BorderStyle.NONE,size:0,color:'FFFFFF'};
  const rule=(sz:number)=>({style:BorderStyle.SINGLE,size:sz,color:'000000'});
@@ -596,6 +615,12 @@ export function insertMath(documentXml:string,math:readonly MathSlot[]):string{
   return slot.display?`<m:oMathPara><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>${slot.omml}</m:oMathPara>`:slot.omml;
  });
 }
+export async function buildSectionNoteParagraph(used:ResultSnapshot[],ctx:WordContext){
+ const notes=sectionNotes(used);
+ if(!notes)return null;
+ const {Paragraph}=await import('docx');
+ return new Paragraph({style:'ReportNote',children:await captionRuns(notes,ctx)});
+}
 export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:SvgPreviewRenderer=preview,context?:WordContext){
  const {Paragraph,TextRun,Table,TableRow,TableCell,AlignmentType,BorderStyle,WidthType,ImageRun,VerticalAlign,VerticalMergeType}=await import('docx');
  const {figureSVG,svgSize}=await import('./report-figures.ts');
@@ -607,18 +632,27 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
  const splitBlockLines=(text:string)=>{const raw=text.split(/\r\n|\r|\n/),kept=raw.filter(l=>l.trim().length>0);return kept.length?kept:[raw[0]??''];};
  const out:(InstanceType<typeof Paragraph>|InstanceType<typeof Table>)[]=[];
  const none={style:BorderStyle.NONE,size:0,color:'FFFFFF'},rule=(size:number)=>({style:BorderStyle.SINGLE,size,color:'000000'});
- const used:ResultSnapshot[]=[];
+ const used:ResultSnapshot[]=ctx.usedResults??[];
  for(const [index,b] of blocks.entries()){
   if(b.kind==='formula'){
-   // Display equation: a borderless three-cell row keeps Word's display style and puts the number at the right margin.
-   ctx.math.push({omml:texToOmml(b.text,true),display:true});
+   // Display equation: a borderless three-cell row [650, 7000, 650] (~124mm center) keeps Word display style & right-aligned number.
    const label=blockLabel(ctx.labels,sectionId,b.id)?.label??'';
-   // Side cells are wide enough for a number such as （12-10） on one line.
-   const side=1400,middle=TEXT_WIDTH.twips-2*side;
-   const cell=(width:number,children:InstanceType<typeof Paragraph>[])=>new TableCell({width:{size:width,type:WidthType.DXA},verticalAlign:VerticalAlign.CENTER,borders:{top:none,bottom:none,left:none,right:none},children});
-   out.push(new Table({width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},columnWidths:[side,middle,side],borders:{top:none,bottom:none,left:none,right:none,insideHorizontal:none,insideVertical:none},rows:[new TableRow({cantSplit:true,children:[
+   let equationRuns:InstanceType<typeof TextRun>[];
+   try{
+    ctx.math.push({omml:texToOmml(b.text,true),display:true});
+    equationRuns=[new TextRun(mathPlaceholder(ctx.math.length-1))];
+   }catch(err){
+    const msg=err instanceof Error?err.message:String(err);
+    // Malformed brace/argument TeX still fails fast; exotic/unsupported macros degrade safely to readable Unicode math runs.
+    if(/Expected\s+['"}a-z]|Got group|Extra\s+\}|公式为空/iu.test(msg))throw err;
+    equationRuns=textRuns(TextRun,texToSlideUnicode(b.text),{font:{ascii:'Cambria Math',hAnsi:'Cambria Math',eastAsia:'宋体',cs:'Cambria Math',hint:'default'}});
+   }
+   const side=650,middle=TEXT_WIDTH.twips-2*side;
+   const eqMargins={top:0,bottom:0,left:0,right:0};
+   const cell=(width:number,children:InstanceType<typeof Paragraph>[])=>new TableCell({width:{size:width,type:WidthType.DXA},margins:eqMargins,verticalAlign:VerticalAlign.CENTER,borders:{top:none,bottom:none,left:none,right:none},children});
+   out.push(new Table({width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},columnWidths:[side,middle,side],margins:eqMargins,borders:{top:none,bottom:none,left:none,right:none,insideHorizontal:none,insideVertical:none},rows:[new TableRow({cantSplit:true,children:[
     cell(side,[new Paragraph({style:'ReportEquation'})]),
-    cell(middle,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.CENTER,children:[new TextRun(mathPlaceholder(ctx.math.length-1))]})]),
+    cell(middle,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.CENTER,children:equationRuns})]),
     cell(side,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.RIGHT,children:[new TextRun(label)]})]),
    ]})]}));
    continue;
@@ -663,18 +697,18 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
    const illustration=!figure?currentSectionIllustration(c.illustrations, r):undefined;
    if(illustration){
     const bytes=sectionIllustrationBytes(illustration);
-    const height=Math.max(1,Math.round(TEXT_WIDTH.px*illustration.heightPx/illustration.widthPx));
+    const {width,height}=fitWordFigurePx(illustration.widthPx,illustration.heightPx);
     const illTitle=sanitizeExportAltText(plainCaption,'专题统计配图');
     const illDescr=sanitizeExportAltText(`${plainCaption}（${sourceLine(r)}；${illustration.note}）`,'专题统计配图');
-    out.push(new Paragraph({style:'ReportFigure',keepNext:true,keepLines:true,children:[new ImageRun({type:illustration.mime==='image/jpeg'?'jpg':'png',data:bytes,transformation:{width:TEXT_WIDTH.px,height},altText:{title:illTitle,description:illDescr,name:b.id}})]}));
+    out.push(new Paragraph({style:'ReportFigure',keepNext:true,keepLines:true,children:[new ImageRun({type:illustration.mime==='image/jpeg'?'jpg':'png',data:bytes,transformation:{width,height},altText:{title:illTitle,description:illDescr,name:b.id}})]}));
     out.push(new Paragraph({style:'ReportFigureCaption',keepNext:noted||!!figure?.note,keepLines:true,children:await captionRuns(rawCaption,ctx)}));
    }else{
-    const svg=figure?reportFigureSVG(figure,c.visualStyle??defaultProjectVisualStyle(),figureInk(c)):await figureSVG(r,b.valueColumn,figureInk(c));
-    // Figures share one width and size their height to the content; Word keeps the same proportions.
-    const size=svgSize(svg),height=Math.round(TEXT_WIDTH.px*size.height/size.width);
+    const svg=figure?renderReportFigureSvg(figure,c.visualStyle??defaultProjectVisualStyle(),figureInk(c),{omitTitle:true}):await figureSVG(r,b.valueColumn,figureInk(c));
+    // Figures cap proportionally at 98mm (~370px) matching PaperPages.module.css:109 while keeping true aspect ratio.
+    const size=svgSize(svg),{width,height}=fitWordFigurePx(size.width,size.height);
     const figTitle=sanitizeExportAltText(plainCaption,'统计矢量图表');
     const figDescr=sanitizeExportAltText(`${plainCaption}（${sourceLine(r)}）`,'统计矢量图表');
-    out.push(new Paragraph({style:'ReportFigure',keepNext:true,keepLines:true,children:[new ImageRun({type:'svg',data:new TextEncoder().encode(svg),fallback:{type:'png',data:await renderSvg(svg)},transformation:{width:TEXT_WIDTH.px,height},altText:{title:figTitle,description:figDescr,name:b.id}})]}));
+    out.push(new Paragraph({style:'ReportFigure',keepNext:true,keepLines:true,children:[new ImageRun({type:'svg',data:new TextEncoder().encode(svg),fallback:{type:'png',data:await renderSvg(svg)},transformation:{width,height},altText:{title:figTitle,description:figDescr,name:b.id}})]}));
     out.push(new Paragraph({style:'ReportFigureCaption',keepNext:noted||!!figure?.note,keepLines:true,children:await captionRuns(rawCaption,ctx)}));
    }
   }else{
@@ -694,7 +728,7 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
     const flexIdx=widths.reduce((best,w,idx)=>(!numericCol[idx]&&w>widths[best]?idx:best),0);
     widths[flexIdx]=Math.max(480,widths[flexIdx]+(TEXT_WIDTH.twips-sumW));
    }
-   const cellMargins={top:40,bottom:40,left:48,right:48};
+   const cellMargins=wideTable?{top:18,bottom:18,left:32,right:32}:{top:24,bottom:24,left:42,right:42};
    const cellRunBase=wideTable?{size:18,sizeComplexScript:18}:{};
    out.push(new Paragraph({style:'ReportTableCaption',keepNext:true,keepLines:true,children:await captionRuns(rawCaption,ctx)}));
    const all=[table.headers,...table.rows];
@@ -704,14 +738,16 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
    // A parent unit repeated on its children's rows (a sampling frame) is one vertically merged cell; covered cells stay empty.
    const spans=figure?null:tableSpans(r,table),span=(i:number,col:number)=>i===0||!spans?1:spans[i-1][col];
    const rowMergesDown=(i:number)=>i+1<all.length&&all[i].some((_,col)=>span(i+1,col)===0);
-   const rows=all.map((row,i)=>new TableRow({tableHeader:i===0,cantSplit:true,children:row.map((cell,col)=>new TableCell({width:{size:widths[col],type:WidthType.DXA},margins:cellMargins,verticalAlign:VerticalAlign.CENTER,...(span(i,col)===0?{verticalMerge:VerticalMergeType.CONTINUE}:span(i,col)>1?{verticalMerge:VerticalMergeType.RESTART}:{}),borders:{top:i===0?rule(12):none,bottom:i===0?rule(6):i===all.length-1?rule(12):none,left:none,right:none},children:[new Paragraph({style:'ReportTableText',alignment:i>0&&proseCol[col]?AlignmentType.LEFT:AlignmentType.CENTER,keepNext:small?i<all.length-1||follows:i===0||rowMergesDown(i),keepLines:true,children:span(i,col)===0?[]:textRuns(TextRun,normalizeAcademicPunctuation(String(cell)),{...cellRunBase,bold:i===0})})]}))}));
+   const rows=await Promise.all(all.map(async(row,i)=>new TableRow({tableHeader:i===0,cantSplit:true,children:await Promise.all(row.map(async(cell,col)=>new TableCell({width:{size:widths[col],type:WidthType.DXA},margins:cellMargins,verticalAlign:VerticalAlign.CENTER,...(span(i,col)===0?{verticalMerge:VerticalMergeType.CONTINUE}:span(i,col)>1?{verticalMerge:VerticalMergeType.RESTART}:{}),borders:{top:i===0?rule(12):none,bottom:i===0?rule(6):i===all.length-1?rule(12):none,left:none,right:none},children:[new Paragraph({style:'ReportTableText',alignment:i>0&&proseCol[col]?AlignmentType.LEFT:AlignmentType.CENTER,keepNext:small?i<all.length-1||follows:i===0||rowMergesDown(i),keepLines:true,children:span(i,col)===0?[]:await richRuns(String(cell),ctx,{...cellRunBase,...(i===0?{bold:true}:{})})})]})))})));
    out.push(new Table({width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},columnWidths:widths,margins:cellMargins,rows,borders:{top:none,bottom:none,left:none,right:none,insideHorizontal:none,insideVertical:none}}));
    if(table.note)out.push(new Paragraph({style:'ReportSource',keepNext:noted,children:await captionRuns(table.note,ctx)}));
   }
   if(b.kind==='chart'&&figure?.note)out.push(new Paragraph({style:'ReportSource',keepNext:noted,children:await captionRuns(figure.note,ctx)}));
  }
- const notes=sectionNotes(used);
- if(notes)out.push(new Paragraph({style:'ReportNote',children:await captionRuns(notes,ctx)}));
+ if(!ctx.deferNotes){
+  const notes=sectionNotes(used);
+  if(notes)out.push(new Paragraph({style:'ReportNote',children:await captionRuns(notes,ctx)}));
+ }
  return out;
 }
 /** One line of at most the width a box holds, shortened with an ellipsis; CJK characters take a full em, others about half. */
@@ -726,11 +762,17 @@ function textLines(text:string,w:number,fs:number){
 function fitText(text:string,w:number,h:number,fs:number){if(textLines(text,w,fs)*fs*1.22>h*72)throw Error('文本超出对象尺寸，请扩大对象或分拆幻灯片。');}
 async function addSvgFigure(slide:PptxGenJS.Slide,svg:string,box:{x:number;y:number;w:number;h:number;objectName:string},renderSvg:SvgPreviewRenderer,altText='统计矢量图表'){
  const png=await renderSvg(svg);if(png.length<8||![137,80,78,71,13,10,26,10].every((v,i)=>png[i]===v))throw Error('SVG 兼容预览不是有效 PNG。');
+ // Preserve intrinsic SVG aspect ratio via centered letterbox inside `box` (leaving PNG raster dimensions untouched).
+ const {svgSize}=await import('./report-figures.ts');
+ const intrinsic=svgSize(svg);
+ const fit=Math.min(box.w/Math.max(1,intrinsic.width),box.h/Math.max(1,intrinsic.height));
+ const fittedW=Math.max(0.1,intrinsic.width*fit),fittedH=Math.max(0.1,intrinsic.height*fit);
+ const fittedBox={...box,x:box.x+(box.w-fittedW)/2,y:box.y+(box.h-fittedH)/2,w:fittedW,h:fittedH};
  // PptxGenJS4's Node path otherwise substitutes IMG_BROKEN. Patch only the
  // newly created preview relation, retaining its authoritative SVG relation.
  const media=(slide as unknown as {_relsMedia?:{isSvgPng?:boolean;type?:string;data?:string}[]})._relsMedia;
  if(!media)throw Error('PPT SVG 兼容层不可用。');const offset=media.length;
- slide.addImage({...box,data:svgURI(svg),altText:sanitizeExportAltText(altText,'统计矢量图表')});
+ slide.addImage({...fittedBox,data:svgURI(svg),altText:sanitizeExportAltText(altText,'统计矢量图表')});
  const fallback=media.slice(offset).find(rel=>rel.isSvgPng&&rel.type==='image/png');
  if(!fallback)throw Error('PPT SVG 兼容层未生成预览关系。');fallback.data=`data:image/png;base64,${b64(png)}`;fallback.isSvgPng=false;
 }
@@ -793,9 +835,9 @@ export async function addQualityObjects(slide:PptxGenJS.Slide,pptx:PptxGenJS,obj
     if(rows.length>15||r.headers.length>8||cellWidth<=0||rowH.reduce((sum,height)=>sum+height,0)>box.h-.35)throw Error('表格容量超出幻灯片，请分拆表格或扩大对象。');
     const none={type:'solid' as const,pt:0,color:'FFFFFF'};
     const rule=(pt:number)=>({type:'solid' as const,pt,color:'000000'});
-    const cells=rows.map((row,i)=>row.map(text=>({text,options:{bold:i===0,align:'center' as const,
+    const cells=rows.map((row,i)=>row.map(text=>({text,options:{bold:i===0,color:i===0?o.color.slice(1):'1E293B',align:'center' as const,
       border:[i===0?rule(1.5):none,none,i===0?rule(.75):i===rows.length-1?rule(1.5):none,none] as [PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps,PptxGenJS.BorderProps]}})));
-    slide.addTable(cells,{...box,h:box.h-.35,fontSize:fs,fontFace:'Microsoft YaHei',color:o.color.slice(1),align:'center',valign:'middle',margin:2,autoPage:false,rowH,border:none});
+    slide.addTable(cells,{...box,h:box.h-.35,fontSize:fs,fontFace:'Microsoft YaHei',color:'1E293B',align:'center',valign:'middle',margin:2,autoPage:false,rowH,border:none});
    }
    const caption=oneLine(plainPptText(r.method==='sampling-frame'?`${normalizeAcademicPunctuation(r.title)} · 本研究抽样设计`:r.method==='ahp'?`${normalizeAcademicPunctuation(r.title)} · ${normalizeAcademicPunctuation(r.sourceName)}`:`${countLabel ?? `n=${r.n} / ${r.total}`} · ${normalizeAcademicPunctuation(r.sourceName)}`),box.w,13);fitText(caption,box.w,.27,13);
    const capName=`${o.id}.caption`;altMap?.set(capName,sanitizeExportAltText(`图表题注“${caption}”`,'幻灯片图表题注'));

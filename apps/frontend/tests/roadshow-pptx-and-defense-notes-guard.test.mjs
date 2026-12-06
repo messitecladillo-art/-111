@@ -1398,3 +1398,33 @@ test('CI-FE-27.42 — Read-only disabled=true locks roadshow and defense buttons
   harness.rerender();
   assert.equal(harness.findByAriaLabel('分镜写入预览'), undefined);
 });
+
+test('CI-FE-27.43 — Phase 4C 6-Archetype Engine covers all 6 distinct visual layouts across 10 stages with >= 16pt projector-legible body text', async () => {
+  const archetypes = new Set(ROADSHOW_STAGE_BLUEPRINTS.map(bp => bp.presentationArchetype));
+  assert.equal(archetypes.size, 6, `Expected 6 distinct presentation archetypes, got: ${[...archetypes].join(', ')}`);
+  for (const expected of [
+    'cover-hero',
+    'kpi-metric-cards',
+    'full-width-roadmap',
+    'assertion-evidence-split',
+    'three-pillar-matrix',
+    'action-closure-timeline',
+  ]) {
+    assert.ok(archetypes.has(expected), `Missing presentationArchetype "${expected}"`);
+  }
+
+  const content = await buildGrandFinalsContentFixture();
+  const slides = forgeNationalAwardRoadshowSlides(content);
+  assert.equal(slides.length, 10);
+  for (const slide of slides) {
+    assert.ok(Array.isArray(slide.objects) && slide.objects.length >= 4, `${slide.id} must carry archetype visual objects`);
+    const bodyTextObjs = slide.objects.filter(o => o.kind === 'text' && !o.id.endsWith('-obj-pg'));
+    assert.ok(bodyTextObjs.length >= 2, `${slide.id} must carry title + executive text objects`);
+    for (const txtObj of bodyTextObjs) {
+      assert.ok(
+        txtObj.fontSize >= 16,
+        `${slide.id}/${txtObj.id} fontSize ${txtObj.fontSize}pt must be >= 16pt projector-legible`,
+      );
+    }
+  }
+});

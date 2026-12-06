@@ -1,26 +1,28 @@
+'use client';
+
+import CaliperSeal from '../motion/CaliperSeal';
 import styles from './MirrorRoom.module.css';
 
-const ASCII = `+--------------------------------+
-|  E V I - X   /   M I R R O R   |
-|  [Q]---[D]---[I]---[A]         |
-|  > await research intent_      |
-+--------------------------------+`;
+const STAGES = ['选题', '问卷', '抽样', '检验', '成文'] as const;
 
 export default function MirrorRoom({ compact = false }: { compact?: boolean }) {
-  const frames = compact ? 4 : 7;
-  return <div className={styles.room} data-compact={compact || undefined} aria-hidden="true">
-    <span className={styles.grid}/>
-    {Array.from({ length: frames }, (_, index) => <span key={index} className={styles.frame} style={{
-      width: `${44 + index * 8}%`,
-      opacity: 0.62 - index * 0.07,
-      transform: `translate(-50%, -50%) translateZ(${index * -42}px) rotateX(57deg) rotateZ(45deg)`,
-      animationDelay: `${index * -0.9}s`,
-    }}/>)}
-    <span className={styles.axis}>Q → D → I → A</span>
-    <span className={styles.cornerA}>+</span><span className={styles.cornerB}>+</span>
-    <span className={styles.cornerC}>+</span><span className={styles.cornerD}>+</span>
-    <div className={styles.core}><pre className={styles.ascii}>{ASCII}</pre></div>
-    <span className={styles.scan}/>
-    <span className={styles.label}>证见镜室 · 00</span>
-  </div>;
+  return (
+    <div className={styles.room} data-compact={compact || undefined} aria-hidden="true">
+      <span className={styles.dotMat} />
+      <span className={styles.hairlineFrame} />
+      <span className={styles.axisH} />
+      <span className={styles.axisV} />
+      <span className={styles.tickTL}>01 · 证见括印</span>
+      <span className={styles.tickTR}>EVI-X · ARCHIVAL</span>
+      <span className={styles.cornerA} />
+      <span className={styles.cornerB} />
+      <span className={styles.cornerC} />
+      <span className={styles.cornerD} />
+      <div className={styles.stage}>
+        <CaliperSeal mode={compact ? 'spine' : 'orbit'} compact={compact} items={STAGES} />
+      </div>
+      <span className={styles.tickBL}>〔 Q → D → I → A 〕</span>
+      <span className={styles.tickBR}>05 / 05</span>
+    </div>
+  );
 }

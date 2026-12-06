@@ -2153,28 +2153,93 @@ export async function buildCompetitionSubmissionZip(
     options.renderSvg,
   );
 
+  const stripSlideObjects = (slide: EditorContent['slides'][number]) => {
+    const { objects: _dropObjects, ...plain } = slide;
+    void _dropObjects;
+    return plain;
+  };
   const plainFallbackPptxSource: EditorContent = parseEditorContent({
     ...split.mainVolume,
-    slides: split.roadshowSlides.map(({ objects: _dropObjects, ...plain }) => {
-      void _dropObjects;
-      return plain;
-    }),
+    slides: split.roadshowSlides.map(stripSlideObjects),
   });
   const hasSvgRenderer = typeof options.renderSvg === 'function' || typeof document !== 'undefined';
   let roadshowPptxBlob: Blob;
+  let enrichedPptxSlides: EditorContent['slides'];
   try {
-    const enrichedPptxSlides = await enrichRoadshowSlidesWithVisualObjectsForPptx(
+    enrichedPptxSlides = await enrichRoadshowSlidesWithVisualObjectsForPptx(
       split.roadshowSlides,
       split.mainVolume,
       hasSvgRenderer,
     );
+  } catch {
+    enrichedPptxSlides = split.roadshowSlides;
+  }
+  try {
     const enrichedPptxSource: EditorContent = parseEditorContent({
       ...split.mainVolume,
       slides: enrichedPptxSlides,
     });
     roadshowPptxBlob = await buildPptx(enrichedPptxSource, options.renderSvg);
   } catch {
-    roadshowPptxBlob = await buildPptx(plainFallbackPptxSource, options.renderSvg);
+    // Per-slide isolated fallback: keep 100% of charts/tables/visuals on every valid slide,
+    // gracefully trimming or falling back ONLY the individual slide(s) whose object layout failed.
+    const resilientSlides: EditorContent['slides'] = [];
+    for (const slide of enrichedPptxSlides) {
+      if (!slide.objects?.length) {
+        resilientSlides.push(slide);
+        continue;
+      }
+      let accepted: EditorContent['slides'][number] | null = null;
+      try {
+        const singleSource = parseEditorContent({
+          ...split.mainVolume,
+          slides: [slide],
+        });
+        await buildPptx(singleSource, options.renderSvg);
+        accepted = slide;
+      } catch {
+        // Attempt per-object trim on the failing slide before falling back to plain layout.
+        const survivingObjects: SlideObject[] = [];
+        for (const obj of slide.objects) {
+          try {
+            const objProbe = parseEditorContent({
+              ...split.mainVolume,
+              slides: [{ ...slide, objects: [obj] }],
+            });
+            await buildPptx(objProbe, options.renderSvg);
+            survivingObjects.push(obj);
+          } catch {
+            // Drop only the offending object on this slide.
+          }
+        }
+        if (
+          survivingObjects.length > 0 &&
+          survivingObjects.some(o => o.kind === 'chart' || o.kind === 'table')
+        ) {
+          try {
+            const trimmedSlide = { ...slide, objects: survivingObjects };
+            const trimmedProbe = parseEditorContent({
+              ...split.mainVolume,
+              slides: [trimmedSlide],
+            });
+            await buildPptx(trimmedProbe, options.renderSvg);
+            accepted = trimmedSlide;
+          } catch {
+            accepted = null;
+          }
+        }
+      }
+      resilientSlides.push(accepted ?? stripSlideObjects(slide));
+    }
+    try {
+      const resilientSource = parseEditorContent({
+        ...split.mainVolume,
+        slides: resilientSlides,
+      });
+      roadshowPptxBlob = await buildPptx(resilientSource, options.renderSvg);
+    } catch {
+      roadshowPptxBlob = await buildPptx(plainFallbackPptxSource, options.renderSvg);
+    }
   }
 
   const handcardTextRaw = buildDefenseHandcardMarkdown({

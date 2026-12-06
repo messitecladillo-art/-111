@@ -5,20 +5,28 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  DAG_WAVE_1_FRAMING_NODES,
+  DAG_WAVE_2_EMPIRICAL_NODES,
+  DAG_WAVE_3_DIAGNOSIS_ACTION_NODES,
+  DAG_WAVE_4_SYNTHESIS_NODES,
   WAVE_1_SECTION_NODES,
   WAVE_2_SYNTHESIS_NODES,
   assembleInterleavedSection,
+  buildChapterSynthesisDigest,
   buildDeterministicStorylineBrief,
+  buildEmpiricalFindingDigest,
   buildFullReportSectionPrompt,
   buildSectionTokens,
   buildSkillPackContract,
   buildStorylinePrompt,
   checkCrossSectionEcho,
   deduplicateReportFormulas,
+  finalizeReport,
   formatSectionEvidenceTables,
   generateFullReportWithAgent,
   parseAndHydrateSectionDraft,
   parseStorylineBrief,
+  polishReportAgainstRedTeamRules,
   sanitizeV2Paragraph,
   sectionCorpusSkillBlock,
   verifyAndHydrateV2Section,
@@ -897,7 +905,9 @@ test('full 28-section demonstration run integrates RichDemoPack, deduplicates fo
   });
 
   // Wave-6 prompt contract & localGovernancePolicies assertions
-  assert.match(abstractPromptSeen, /920–1030\s*中文字/u, 'abstract enforces 920–1030 Chinese chars single-page high-density lock');
+  assert.match(abstractPromptSeen, /920–990\s*中文字/u, 'abstract enforces 920–990 Chinese chars single-page high-density lock');
+  assert.match(abstractPromptSeen, /3–5 个核心术语，用全角中文分号“；”分隔/u, 'abstract keywords harmonized to 3-5 semicolon-separated terms');
+  assert.match(abstractPromptSeen, /每节输出三至八段/u, 'section paragraph range harmonized to 3-8 paragraphs');
   assert.match(planMeasuresPromptSeen, /基层微观实情与当地特色政策工具锚定清单/u, 'plan.measures injects localGovernancePolicies');
   assert.match(planMeasuresPromptSeen, /适老化|长者数字驿站|家庭医生签约|银龄互助/u, 'silver-health blueprint localGovernancePolicies flow into storyline');
   assert.match(planMeasuresPromptSeen, /加强顶层设计、加大宣传力度、完善监管机制、形成多方合力/u, 'plan.measures explicitly blacklists empty slogans');
@@ -1119,4 +1129,232 @@ test('Wave-7 empirical mode enforces zero simulation/AI disclosure leaks, skips 
   }
   assert.doesNotThrow(() => parseEditorContent(empRes.report));
   await verifyResearchQuality(empRes.report.quality);
+});
+
+test('Phase 3A: single-source StudyPlan (zero split-brain), 4-wave epistemic DAG, synthesis digests, telemetry retry, and natural exhibit/citation weaving', async () => {
+  // 1. Standard 10-chapter run must NEVER leak StudyPlanDSL 6/7/8-chapter directives or duplicate motherInsight across sections,
+  //    AND must execute in strict 4-wave epistemic DAG order (Wave 1 -> Wave 2 -> Wave 3 -> Wave 4 Conclusion -> Wave 4 Abstract).
+  const dispatchOrder = [];
+  const promptsByNode = new Map();
+  const wave2EmpiricalMarkers = {
+    'drivers.model': '多元回归检验确认启发式透明支持对持续意愿呈独立正向预测，构成核心可干预抓手外的关键驱动路径。',
+    'segments.cluster': '轮廓系数优选三类异质群体，低评组在规则透明度与操作门槛上呈现明显短板洼地。',
+    'diagnosis.evaluation': '象限与需求归类一致锁定信息透明缺口与异常响应滞后为优先修补瓶颈。',
+  };
+  const stdRes = await generateFullReportWithAgent({
+    mode: 'demonstration',
+    topic: TOPIC,
+    concurrency: 6,
+    includeCoverArt: false,
+    sectionGenerator: async req => {
+      if (req.purpose === 'blueprint' || req.purpose === 'storyline') return { content: '{}' };
+      dispatchOrder.push(req.nodeId);
+      promptsByNode.set(req.nodeId, req.prompt);
+      const customLine = wave2EmpiricalMarkers[req.nodeId];
+      const paras = customLine
+        ? [
+            { text: `本节围绕核心观测结构展开系统拆解。` },
+            { text: customLine },
+          ]
+        : [
+            { text: `围绕节点对应研究问题展开说明，结合已登记资料界定分析范围。` },
+            ...(req.nodeId === 'abstract'
+              ? [{ text: '关键词：智能学习工具；规范认知；持续意愿；教学模拟' }]
+              : []),
+          ];
+      return { content: JSON.stringify({ paragraphs: paras }) };
+    },
+  });
+
+  // Zero split-brain on default 10-chapter run
+  assert.equal(stdRes.studyPlan, undefined, 'default 10-chapter run must not silently attach polymorphic StudyPlanDSL');
+  for (const nonMotherNode of ['design.sampling', 'drivers.model', 'plan.measures']) {
+    const p = promptsByNode.get(nonMotherNode) ?? '';
+    assert.doesNotMatch(p, /差异化章节拓扑（共 [678] 章/u, `${nonMotherNode} must not receive conflicting 6/7/8-chapter directive`);
+    assert.doesNotMatch(p, /全篇母洞察主线：/u, `${nonMotherNode} must not receive duplicate all-section motherInsight`);
+  }
+
+  // Strict 4-wave epistemic DAG barrier verification
+  const idxOf = id => dispatchOrder.indexOf(id);
+  const maxW1 = Math.max(...DAG_WAVE_1_FRAMING_NODES.filter(n => idxOf(n) >= 0).map(idxOf));
+  const minW2 = Math.min(...DAG_WAVE_2_EMPIRICAL_NODES.filter(n => idxOf(n) >= 0).map(idxOf));
+  const maxW2 = Math.max(...DAG_WAVE_2_EMPIRICAL_NODES.filter(n => idxOf(n) >= 0).map(idxOf));
+  const minW3 = Math.min(...DAG_WAVE_3_DIAGNOSIS_ACTION_NODES.filter(n => idxOf(n) >= 0).map(idxOf));
+  const maxW3 = Math.max(...DAG_WAVE_3_DIAGNOSIS_ACTION_NODES.filter(n => idxOf(n) >= 0).map(idxOf));
+  const minW4Conc = Math.min(...DAG_WAVE_4_SYNTHESIS_NODES.filter(n => n !== 'abstract' && idxOf(n) >= 0).map(idxOf));
+  const maxW4Conc = Math.max(...DAG_WAVE_4_SYNTHESIS_NODES.filter(n => n !== 'abstract' && idxOf(n) >= 0).map(idxOf));
+  const absIdx = idxOf('abstract');
+
+  assert.ok(maxW1 < minW2, `Wave 1 (${maxW1}) must finish before Wave 2 (${minW2}) starts`);
+  assert.ok(maxW2 < minW3, `Wave 2 (${maxW2}) must finish before Wave 3 (${minW3}) starts`);
+  assert.ok(maxW3 < minW4Conc, `Wave 3 (${maxW3}) must finish before Wave 4 conclusions (${minW4Conc}) start`);
+  assert.ok(maxW4Conc < absIdx, `Wave 4 conclusions (${maxW4Conc}) must finish before abstract (${absIdx}) starts`);
+
+  // Wave 3 receives both CROSS_CHAPTER_SYNTHESIS_DIGEST_NODES and Wave 2 EmpiricalFindingDigest
+  for (const w3Node of ['diagnosis.problems', 'plan.measures', 'plan.feasibility']) {
+    const p = promptsByNode.get(w3Node) ?? '';
+    assert.match(p, /跨章已登记核心证据对账摘要/u, `${w3Node} receives cross-chapter quantitative digest`);
+    assert.match(p, /已完成的实证核心章节发现接力摘要/u, `${w3Node} receives completed Wave 2 EmpiricalFindingDigest`);
+    assert.match(p, /规则透明度与操作门槛上呈现明显短板洼地/u, `${w3Node} sees actual Wave 2 cluster bottleneck`);
+    assert.match(p, /信息透明缺口与异常响应滞后为优先修补瓶颈/u, `${w3Node} sees actual Wave 2 evaluation bottleneck`);
+  }
+
+  // Direct unit check on buildEmpiricalFindingDigest & buildChapterSynthesisDigest (concluding claims > opening boilerplate)
+  const empDigest = buildEmpiricalFindingDigest(stdRes.report, 2400);
+  assert.match(empDigest, /启发式透明支持对持续意愿呈独立正向预测/u);
+  const synDigest = buildChapterSynthesisDigest(stdRes.report, 'abstract', 4200);
+  const driversEntry = synDigest.find(item => /回归|驱动|模型/u.test(item.title));
+  assert.ok(driversEntry && driversEntry.excerpt.includes('启发式透明支持对持续意愿呈独立正向预测'));
+
+  // 2. Explicit polymorphicStudyPlan opt-in genuinely applies 6/7/8-chapter topology with unified single motherInsight
+  const polyPrompts = new Map();
+  const polyRes = await generateFullReportWithAgent({
+    mode: 'demonstration',
+    topic: '杭州市社区老年助餐服务供需错配与可持续运营调查研究',
+    polymorphicStudyPlan: true,
+    concurrency: 4,
+    includeCoverArt: false,
+    sectionGenerator: async req => {
+      if (req.purpose === 'blueprint' || req.purpose === 'storyline') return { content: '{}' };
+      polyPrompts.set(req.nodeId, req.prompt);
+      return {
+        content: JSON.stringify({
+          paragraphs: [
+            { text: '结合本节登记证据与研究框架推进论证，并交代样本适用边界。' },
+            ...(req.nodeId === 'abstract' ? [{ text: '关键词：老年助餐；供需错配；价格阈值；分层治理' }] : []),
+          ],
+        }),
+      };
+    },
+  });
+  assert.ok(polyRes.studyPlan, 'explicit polymorphic opt-in attaches activeStudyPlan');
+  assert.ok([6, 7, 8].includes(polyRes.studyPlan.chapterCount));
+  const polyChapters = polyRes.report.report.filter(s => /^[一二三四五六七八九十]+、/u.test(s.title));
+  assert.equal(polyChapters.length, polyRes.studyPlan.chapterCount, 'rendered report genuinely adopts polymorphic chapter count');
+  assert.equal(polyRes.storyline.motherInsight, polyRes.studyPlan.motherInsight, 'unified single canonical motherInsight');
+  assert.doesNotMatch(
+    polyPrompts.get('drivers.model') ?? '',
+    /全篇母洞察主线：/u,
+    'non-mother-insight section never receives duplicate motherInsight even in polymorphic mode',
+  );
+
+  // 3. Zero bureaucratic abstract padding: crisp single-page / shorter abstract is NOT bloated with filler, while dead-zone overflow trims cleanly
+  const crispAbsBody = '本研究围绕社区助餐服务的真实供需错配与体验短板展开系统实证检验。'.repeat(28); // ~840 chars (< 900)
+  const crispDoc = {
+    ...createEditorContent(),
+    report: [{ id: 's-abs', title: '摘要', body: `${crispAbsBody}\n关键词：社区助餐；供需错配；满意度`, source: '' }],
+  };
+  const crispPolished = polishReportAgainstRedTeamRules(crispDoc, { preferredAbstractBand: 'single_page' });
+  assert.equal(crispPolished.abstractAudit.adjusted, false, 'short/crisp abstract is never padded with zero-digit bureaucratic filler');
+  assert.equal(crispPolished.content.report[0].body, crispDoc.report[0].body);
+
+  const deadZoneBody = Array.from({ length: 24 }, (_, i) => `第${i + 1}条实证分析指出社区助餐在餐食适口度与配送时效上存在显著分化结构并形成重点改进序列。`).join('');
+  const deadZoneDoc = {
+    ...createEditorContent(),
+    report: [{ id: 's-abs', title: '摘要', body: `${deadZoneBody}\n关键词：社区助餐；供需错配；满意度`, source: '' }],
+  };
+  const trimmedPolished = polishReportAgainstRedTeamRules(deadZoneDoc, { preferredAbstractBand: 'auto' });
+  assert.equal(trimmedPolished.abstractAudit.targetBand, 'single_page', 'dead-zone (1020..1450) trims to single_page instead of bloating to double_page');
+  assert.ok(trimmedPolished.abstractAudit.layoutCharsAfter <= 1020, `expected trimmed <= 1020, got ${trimmedPolished.abstractAudit.layoutCharsAfter}`);
+
+  // 4. Swiss-cheese high drop-ratio (> 34%) on attempt 1 triggers attempt 2 retry with focused JSON/evidence reminder
+  const retryAttempts = [];
+  const retryRes = await generateFullReportWithAgent({
+    mode: 'plan',
+    base: { design: newQuestionnaire(), dataset: null, report: createEditorContent() },
+    sectionNodes: ['design.population'],
+    concurrency: 1,
+    sectionGenerator: async req => {
+      retryAttempts.push({ attempt: req.attempt, prompt: req.prompt });
+      if (req.attempt === 1) {
+        // 2 of 3 paragraphs carry unbacked numbers -> 67% dropped (> 34%)!
+        return {
+          content: JSON.stringify({
+            paragraphs: [
+              { text: '本节拟界定研究对象与覆盖边界，明确纳入与排除口径。' },
+              { text: '本次调查已经回收了 999 名受访者的有效答卷。' },
+              { text: '其中老年群体占比高达 88.8%，满意度均分为 4.91 分。' },
+            ],
+          }),
+        };
+      }
+      return {
+        content: JSON.stringify({
+          paragraphs: [
+            { text: '本节拟界定研究对象、抽样框边界与纳入排除标准，并说明后续实证覆盖限制。' },
+            { text: '研究对象划分兼顾高频使用与未接触人群，便于后续对比分析。' },
+          ],
+        }),
+      };
+    },
+  });
+  assert.deepEqual(retryAttempts.map(a => a.attempt), [1, 2], 'high drop ratio (>34%) on attempt 1 retries attempt 2');
+  assert.match(retryAttempts[1].prompt, /完整闭合输出严格合法的 JSON 对象/u);
+  assert.equal(retryRes.traces[0].keptParagraphs, 2);
+
+  // 5. Natural exhibit weaving (inline before closing period, zero 12-char stub paragraphs) & distributed uncited references
+  const weaveDoc = {
+    ...createEditorContent(),
+    references: [
+      { id: 'ref-tam', authors: ['Davis'], year: '1989', title: '技术接受模型与感知有用性研究', source: 'MIS Quarterly', locator: 'p.319', verification: 'verified', doi: '', url: '' },
+      { id: 'ref-servqual', authors: ['Parasuraman'], year: '1988', title: '服务质量差距模型与满意度测量', source: 'Journal of Retailing', locator: 'p.12', verification: 'verified', doi: '', url: '' },
+      { id: 'ref-kano', authors: ['Kano'], year: '1984', title: '魅力质量与必备需求二维分类模型', source: 'Quality', locator: 'p.39', verification: 'verified', doi: '', url: '' },
+    ],
+    quality: {
+      version: 1,
+      results: [
+        { id: 'res-pareto', title: '核心短板帕累托排序图', sourceName: 'sim', sourceUrl: '', sourceHash: 'a'.repeat(64), resultHash: 'b'.repeat(64), classification: 'simulated', method: 'pareto', n: 500, total: 500, headers: ['短板', '占比'], rows: [['配送时效', 42]], metrics: [], warnings: [], variables: ['配送时效'] },
+      ],
+      findings: [],
+    },
+    report: [
+      {
+        id: 's-lit',
+        title: '（三）文献综述',
+        body: '既有关于技术接受模型与感知有用性的研究揭示了采纳动机形成机理。',
+        source: '',
+        blocks: [
+          { id: 'p-lit-2', kind: 'paragraph', text: '服务质量差距模型强调期望与感知落差对满意度测量的关键作用。', evidenceId: '', valueColumn: 0 },
+          { id: 'p-lit-3', kind: 'paragraph', text: '二维需求分类框架进一步区分了必备需求与魅力质量属性对体验的非线性影响。', evidenceId: '', valueColumn: 0 },
+        ],
+      },
+      {
+        id: 's-eval',
+        title: '（一）满意度评价与诊断',
+        body: '整体评价显示基础服务体验保持稳定，但局部触点仍存在改进空间。',
+        source: '',
+        blocks: [
+          { id: 'p-eval-2', kind: 'paragraph', text: '从核心短板与配送时效的累积贡献来看，少数高频痛点集中制约了满意度提升。', evidenceId: '', valueColumn: 0 },
+          { id: 'ch-pareto', kind: 'chart', text: '核心短板帕累托排序图', evidenceId: 'res-pareto', valueColumn: 1 },
+        ],
+      },
+      {
+        id: 's-empty-eval',
+        title: '（二）现存问题归纳',
+        body: '',
+        source: '',
+        blocks: [
+          { id: 'ch-pareto-2', kind: 'chart', text: '核心短板帕累托排序图', evidenceId: 'res-pareto', valueColumn: 1 },
+        ],
+      },
+    ],
+  };
+  const finWeave = finalizeReport(weaveDoc, new Map(), undefined, 'empirical', { fullRun: true });
+  const evalOut = finWeave.content.report.find(s => s.id === 's-eval');
+  // No standalone stub paragraph created when eligible prose paragraphs exist; woven inline into matching paragraph p-eval-2 BEFORE closing period!
+  assert.equal(evalOut.blocks.filter(b => b.kind === 'paragraph').length, 1, 'must NOT create standalone stub paragraph when prose exists');
+  const wovenPara = evalOut.blocks.find(b => b.id === 'p-eval-2').text;
+  assert.match(wovenPara, /（[^）]*\[\[图:ch-pareto\]\]）\u3002$/u, `expected smooth parenthetical woven before closing period, got: ${wovenPara}`);
+
+  // When a section has zero prose paragraphs, fallback is a substantive 2-clause analytical sentence (never a 12-char stub)
+  const emptyEvalOut = finWeave.content.report.find(s => s.id === 's-empty-eval');
+  const fallbackPara = emptyEvalOut.blocks.find(b => b.kind === 'paragraph')?.text ?? '';
+  assert.ok(fallbackPara.length >= 35 && fallbackPara.includes('，') && fallbackPara.includes('[[图:ch-pareto-2]]'), `expected substantive 2-clause analytical fallback, got: ${fallbackPara}`);
+
+  // Uncited references distributed across matching paragraphs (NOT chained [1][2][3] onto paragraph 1!)
+  const litOut = finWeave.content.report.find(s => s.id === 's-lit');
+  assert.match(litOut.body, /\[\[引:ref-tam\]\]/u, 'ref-tam matched into paragraph 1');
+  assert.doesNotMatch(litOut.body, /\[\[引:ref-servqual\]\]|\[\[引:ref-kano\]\]/u, 'paragraph 1 must not dump all uncited references in a chain');
+  assert.match(litOut.blocks.find(b => b.id === 'p-lit-2').text, /\[\[引:ref-servqual\]\]/u, 'ref-servqual matched into paragraph 2');
+  assert.match(litOut.blocks.find(b => b.id === 'p-lit-3').text, /\[\[引:ref-kano\]\]/u, 'ref-kano matched into paragraph 3');
 });

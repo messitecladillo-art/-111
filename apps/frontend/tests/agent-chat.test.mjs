@@ -49,7 +49,7 @@ test('a refusal before any call is told apart from an outcome that is not yet kn
 test('each tool the model asks for runs exactly as its command does', () => {
   assert.deepEqual(toolTurn({ tool: 'next', args: {} }, ctx()), route('/下一步', ctx()));
   assert.deepEqual(toolTurn({ tool: 'light', args: {} }, ctx()), route('/照度', ctx()));
-  assert.match(text(toolTurn({ tool: 'blind', args: { room: 'design' } }, ctx()).turn), /问卷设计里光到不了的角落/);
+  assert.match(text(toolTurn({ tool: 'blind', args: { room: 'design' } }, ctx()).turn), /问卷设计里尚待补齐的证据盲区/);
   assert.deepEqual(toolTurn({ tool: 'open', args: { room: 'analysis' } }, ctx()).turn.act, { type: 'open', room: 'analysis' });
   assert.equal(toolTurn({ tool: 'open', args: { room: 'analysis' } }, ctx('analysis')).turn.act, undefined, 'an open module is not opened again');
   assert.deepEqual(toolTurn({ tool: 'lookup', args: { query: '设计效应' } }, ctx()), { lookup: '设计效应', explicit: true });

@@ -1,11 +1,18 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import type { EvixOpenChatFileDetail } from '@/lib/agent/chat-attachments';
 import {
   buildLiteratureStudy, LITERATURE_STUDY_LIMITS, parseLiteratureStudy, suggestLiteratureEvidence,
   type LiteratureStudy, type StudyDomain, type StudyEvidence, type StudyPaper,
 } from '@/lib/agent/literature-study';
 import styles from './LiteratureStudyPanel.module.css';
+
+const PAPER_BAD_CHARS_RE = /[\u0000-\u001f\u3010\u3011\u300c\u300d\u300e\u300f]/gu;
+function safePaperTitle(current: string, raw: string): string {
+  const clean = raw.replace(PAPER_BAD_CHARS_RE, '').replace(/\s+/gu, ' ').trim().slice(0, 120);
+  return clean || current;
+}
 
 const roles = [
   { id: 'lead', name: '研究负责人', task: '确认本轮问题与资料范围', output: '研究范围', tab: 'evidence' },
@@ -44,6 +51,9 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
   const [range, setRange] = useState({ start: '', end: '' });
   const [confirmedScope, setConfirmedScope] = useState<{ value: LiteratureStudy; direction: string } | null>(null);
   const [links, setLinks] = useState<Record<string, string>>({});
+  const [dragOverPdf, setDragOverPdf] = useState(false);
+  const [renamingPaper, setRenamingPaper] = useState(false);
+  const [paperTitleDraft, setPaperTitleDraft] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const scopeHeader = useRef<HTMLElement>(null);
   const reviewOutput = useRef<HTMLDivElement>(null);
@@ -128,11 +138,7 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
     setLinks(Object.fromEntries(urls.current));
   }
 
-  async function importPdf(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    const restoreId = reattach.current;
-    reattach.current = null;
+  async function importPdfFile(file: File, restoreId: string | null = null) {
     if (!file || locked) return;
     const selectedRange = !restoreId && (range.start || range.end) ? { startPage: Number(range.start), endPage: Number(range.end) } : undefined;
     if (selectedRange && (!Number.isSafeInteger(selectedRange.startPage) || !Number.isSafeInteger(selectedRange.endPage) ||
@@ -185,6 +191,67 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
         setReading('');
       }
     }
+  }
+
+  async function importPdf(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    const restoreId = reattach.current;
+    reattach.current = null;
+    if (!file) return;
+    await importPdfFile(file, restoreId);
+  }
+
+  const importPdfFileRef = useRef(importPdfFile);
+  useLayoutEffect(() => { importPdfFileRef.current = importPdfFile; });
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    const onOpenChatFile = (event: Event) => {
+      const detail = (event as CustomEvent<EvixOpenChatFileDetail | undefined>).detail;
+      if (!detail || detail.room !== 'diagnose' || !detail.file) return;
+      void importPdfFileRef.current(detail.file, null);
+    };
+    window.addEventListener('evix:open-chat-file', onOpenChatFile);
+    if (typeof document !== 'undefined') {
+      void import('@/lib/agent/chat-attachments')
+        .then(mod => {
+          const pending = mod.consumePendingChatFileForRoom('diagnose');
+          if (pending?.file) void importPdfFileRef.current(pending.file, null);
+        })
+        .catch(() => {});
+    }
+    return () => { window.removeEventListener('evix:open-chat-file', onOpenChatFile); };
+  }, []);
+
+  function commitPaperRename(raw: string) {
+    setRenamingPaper(false);
+    if (!paper || locked) return;
+    const nextTitle = safePaperTitle(paper.title, raw);
+    if (nextTitle === paper.title) return;
+    try {
+      revise({
+        ...value,
+        papers: value.papers.map(item => (item.id === paper.id ? { ...item, title: nextTitle } : item)),
+      });
+      setError('');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '文献标题更新失败。');
+    }
+  }
+
+  function handlePaperDragStart(event: DragEvent<HTMLElement>, source: StudyPaper) {
+    if (!event.dataTransfer) return;
+    try {
+      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.setData('application/x-evix-asset', JSON.stringify({
+        name: source.title.endsWith('.pdf') ? source.title : `${source.title}.pdf`,
+        category: 'document',
+        mime: 'application/pdf',
+        origin: '文献研究',
+        excerpt: `共 ${source.pageCount} 页 · 已读 ${source.pages.length} 页`,
+      }));
+      event.dataTransfer.setData('text/plain', source.title);
+    } catch { /* DataTransfer restricted */ }
   }
 
   function saveQuote() {
@@ -247,7 +314,25 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
       </label>
     </header>
 
-    <div className={styles.import}>
+    <div
+      className={styles.import}
+      data-dragover={dragOverPdf ? 'true' : undefined}
+      onDragOver={event => {
+        if (locked) return;
+        event.preventDefault();
+        if (!dragOverPdf) setDragOverPdf(true);
+      }}
+      onDragLeave={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOverPdf(false);
+      }}
+      onDrop={event => {
+        event.preventDefault();
+        setDragOverPdf(false);
+        if (locked) return;
+        const dropped = event.dataTransfer.files?.[0];
+        if (dropped) void importPdfFile(dropped, null);
+      }}
+    >
       <div className={styles.materialStats}><span><strong>{value.papers.length}</strong> 篇文献</span><span><strong>{value.evidence.length}</strong> 条原文证据</span>{executed && <span><strong>{result?.candidates.length ?? 0}</strong> 个候选选题</span>}</div>
       <input type="file" accept="application/pdf,.pdf" ref={input} hidden aria-label="导入文献 PDF 文件" onChange={event => void importPdf(event)} />
       <button type="button" className={!value.papers.length ? styles.primary : undefined} disabled={locked} onClick={() => { reattach.current = null; input.current?.click(); }}><span aria-hidden="true">＋</span>导入文献 PDF</button>
@@ -299,6 +384,45 @@ export default function LiteratureStudyPanel({ value, direction, disabled, onCha
           </select></label>
         </div>
         <div className={styles.pageMeta}>
+          <span
+            className={styles.paperChip}
+            draggable={!renamingPaper}
+            onDragStart={event => handlePaperDragStart(event, paper)}
+            title="点击文献标题直接重命名，或将此文献拖入左侧对话框"
+          >
+            {renamingPaper ? (
+              <input
+                type="text"
+                className={styles.paperRenameInput}
+                autoFocus
+                value={paperTitleDraft}
+                maxLength={120}
+                aria-label={`重命名文献 ${paper.title}（回车保存，退出键取消）`}
+                onFocus={event => event.currentTarget.select()}
+                onChange={event => setPaperTitleDraft(event.target.value)}
+                onBlur={event => commitPaperRename(event.currentTarget.value)}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    commitPaperRename(event.currentTarget.value);
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setRenamingPaper(false);
+                  }
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className={styles.paperRenameBtn}
+                disabled={locked}
+                onClick={() => { setPaperTitleDraft(paper.title); setRenamingPaper(true); }}
+              >
+                <span>{paper.title}</span>
+                <small>改名</small>
+              </button>
+            )}
+          </span>
           <span>已读取 {paper.pages.length} / {paper.pageCount} 页</span>
           {links[paper.id] ? <a href={`${links[paper.id]}#page=${page.page}`} target="_blank" rel="noopener noreferrer">打开 PDF 原页 ↗</a>
             : <button type="button" disabled={locked} onClick={() => { reattach.current = paper.id; input.current?.click(); }}>重新关联 PDF 原件</button>}

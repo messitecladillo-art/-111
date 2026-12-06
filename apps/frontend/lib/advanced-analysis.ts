@@ -19,7 +19,7 @@ import type { FigurePlan } from './report-figures.ts';
 import type { ReportInsert } from './report-insert.ts';
 import { ADVANCED_NODES } from './report-placement.ts';
 import { digestText, snapshotRecipe } from './research-quality.ts';
-import { exhibitName } from './report-templates.ts';
+import { exhibitName, leadFor } from './report-templates.ts';
 
 export type AdvancedSpec =
   | { method: 'validity'; items: number[] }
@@ -166,8 +166,9 @@ export function runAdvanced(spec: AdvancedSpec, table: SurveyTable, missingCodes
       }
       const fit = logisticRegression(y, predictors);
       if ('refused' in fit) return { refused: refusalText(fit.refused) };
-      return withFigure({ method: 'logistic', title: `${names[0]}影响因素`, variables: names, n: data.n, total: data.total, invalid: data.invalid, writing: logisticWriting(fit, names[0], names[0]) },
-        `${names[0]}影响因素的发生比比率及其 95% 置信区间`, { kind: 'forest', rows: fit.coefficients.slice(1).map(c => ({ name: c.name, estimate: c.oddsRatio, low: c.oddsRatioCi[0], high: c.oddsRatioCi[1] })) });
+      const event = names[0].replace(/^(?:是否|有无)/u, '').trim() || names[0];
+      return withFigure({ method: 'logistic', title: `${names[0]}影响因素`, variables: names, n: data.n, total: data.total, invalid: data.invalid, writing: logisticWriting(fit, names[0], event) },
+        `${event}影响因素的发生比比率及其 95% 置信区间`, { kind: 'forest', rows: fit.coefficients.slice(1).map(c => ({ name: c.name, estimate: c.oddsRatio, low: c.oddsRatioCi[0], high: c.oddsRatioCi[1] })) });
     }
     case 'ipa': {
       const k = spec.performance.length, performance = data.columns.slice(0, k), importance = spec.importance ? data.columns.slice(k, 2 * k) : null;
@@ -258,7 +259,7 @@ export const MAX_PREDICTORS = 13, MAX_ATTRIBUTES = 14, MAX_ITEMS = 24;
 function withFigure(run: Omit<AdvancedRun, 'chart' | 'figure'>, caption: string, data: MethodFigureData): AdvancedRun {
   const metrics = figureMetrics(data);
   if (!metrics) return { ...run, chart: null, figure: null };
-  return { ...run, chart: { caption, metrics }, figure: methodFigure({ method: run.method, headers: run.writing.table.headers, metrics }, ACCENT) };
+  return { ...run, chart: { caption, metrics }, figure: methodFigure({ method: run.method, n: run.n, headers: run.writing.table.headers, rows: run.writing.table.rows, metrics }, ACCENT) };
 }
 // The silhouette compares every row with every other; past this many rows it is taken on an evenly spaced sample
 // of rows (as sklearn's sample_size does), which keeps a large import from freezing the page.
@@ -272,7 +273,12 @@ function silhouetteSample<T>(rows: readonly T[], assignments: readonly number[])
  * The insert that writes a run into its blueprint section: method paragraph, formulas, 式中 paragraph, the table
  * (registered as a result of this method, without a computation receipt) and the reading that cites it.
  */
-export async function advancedInsert(run: AdvancedRun, source: { name: string; hash: string; simulated: boolean }, scope: readonly string[] = []): Promise<ReportInsert> {
+export async function advancedInsert(
+  run: AdvancedRun,
+  source: { name: string; hash: string; simulated: boolean },
+  scope: readonly string[] = [],
+  options: { leadVariant?: number } = {},
+): Promise<ReportInsert> {
   const table = run.writing.table;
   // AHP weighs the experts' pairwise judgements, not the survey: its result names that input, never the loaded data.
   const origin = run.method === 'ahp'
@@ -284,6 +290,7 @@ export async function advancedInsert(run: AdvancedRun, source: { name: string; h
   }, { title: table.caption, sourceUrl: '', ...origin, variables: run.variables.slice(0, 4) });
   const node = ADVANCED_METHODS.find(m => m.id === run.method)!.node, at = run.writing.formulas.length + 2;
   const cites = run.chart ? `[[表:@${at}]]和[[图:@${at + 2}]]` : `[[表:@${at}]]`;
+  const leadIn = leadFor(cites, options.leadVariant);
   return { id: crypto.randomUUID(), node, source: '数据分析 · 高级方法', items: [
     { kind: 'paragraph', text: run.writing.text },
     ...run.writing.formulas.map(tex => ({ kind: 'formula' as const, tex })),
@@ -293,6 +300,6 @@ export async function advancedInsert(run: AdvancedRun, source: { name: string; h
     { kind: 'paragraph', text: table.note },
     ...(run.chart ? [{ kind: 'figure' as const, result, caption: exhibitName(run.chart.caption, 'chart') }] : []),
     // The reading cites the table (and figure) above it: "@N" names the insert's own item N, resolved when the insert is applied.
-    { kind: 'paragraph', text: `由${cites}可知，${run.writing.reading}` },
+    { kind: 'paragraph', text: `${leadIn}${run.writing.reading}` },
   ] };
 }

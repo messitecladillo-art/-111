@@ -1328,3 +1328,76 @@ test('ultra-long 48-to-56-char study titles keep single-page abstract strictly w
     );
   }
 });
+
+test('Phase 2C: non-singular DEMO_SURVEY_CSV, EviXPlatform rich-study entry, and 5-archetype rich-study de-cloning', async () => {
+  const { DEMO_SURVEY_CSV, analyzeReliability, parseSurveyCsv } = await import('../lib/survey-analysis.ts');
+
+  // 1. DEMO_SURVEY_CSV non-singular covariance & healthy alpha in [0.80, 0.88]
+  const demoTable = parseSurveyCsv(DEMO_SURVEY_CSV);
+  const demoRel = analyzeReliability(demoTable, { columns: [1, 2, 3], reverse: [3], min: 1, max: 5, missingCodes: [] });
+  assert.equal(demoRel.total, 12);
+  assert.equal(demoRel.missingRows, 1);
+  assert.equal(demoRel.outOfRangeRows, 1);
+  assert.equal(demoRel.n, 10);
+  assert.ok(demoRel.alpha !== null && demoRel.alpha >= 0.80 && demoRel.alpha <= 0.88, `alpha=${demoRel.alpha}`);
+  const validRows = demoTable.rows.filter(r => r[1] !== '99' && r[2] !== '');
+  const pearson = (a, b) => {
+    const ma = a.reduce((s, x) => s + x, 0) / a.length;
+    const mb = b.reduce((s, x) => s + x, 0) / b.length;
+    let num = 0, da = 0, db = 0;
+    for (let i = 0; i < a.length; i++) {
+      num += (a[i] - ma) * (b[i] - mb);
+      da += (a[i] - ma) ** 2;
+      db += (b[i] - mb) ** 2;
+    }
+    return num / Math.sqrt(da * db);
+  };
+  for (const [cA, cB] of [[1, 2], [1, 3], [2, 3], [1, 4], [2, 4], [3, 4]]) {
+    const r = pearson(validRows.map(x => Number(x[cA])), validRows.map(x => Number(x[cB])));
+    assert.ok(Math.abs(r) < 0.92, `DEMO_SURVEY_CSV cols (${cA},${cB}) collinear: r=${r.toFixed(4)}`);
+  }
+
+  // 2. EviXPlatform loadBenchmark uses buildRichDemoPack consistently without silent downgrade to buildDemoPack
+  const evixSrc = fs.readFileSync(new URL('../components/EviXPlatform.tsx', import.meta.url), 'utf8');
+  assert.match(evixSrc, /buildRichDemoPack\(id === 'current' \? undefined : id, expected\.design \?\? null/u);
+  assert.equal(evixSrc.includes('buildDemoPack('), false, 'EviXPlatform must not silently downgrade to legacy buildDemoPack');
+
+  // 3. 5 generic archetypes: distinct KANO pairs 1-3, distinct strata weights, transparent macro-trend sourceName, domain refs (no 周晓虹), rotated leads
+  const archTopics = [
+    '城市社区垃圾分类激励政策与居民分类意愿研究',
+    '城市低空无人机即时物流服务采纳意愿与安全信任调查',
+    '城市非遗手工皮影文旅体验、文化认同与二次消费意愿调查',
+    '医院无陪护病房服务质量、医患信任与照护偏好调查',
+    '都市宠物医疗保险服务认知度、信任边界与续保意愿调查',
+  ];
+  const kano123Sigs = new Set();
+  const strataWeightSigs = new Set();
+  const issuedSet = new Set();
+  for (const topic of archTopics) {
+    const pack = await buildRichDemoPack(topic);
+    const kano123 = pack.blueprint.kanoFeatures.slice(0, 3).map(f => f.name.replace(pack.blueprint.shortTitle, '')).join('|');
+    kano123Sigs.add(kano123);
+    assert.doesNotMatch(kano123, /收费与限制细则前置公示|分步情景提示与方案比选/u, `cloned KANO 1-3 on ${topic}`);
+
+    const macroSnap = pack.report.quality?.results.find(r => r.method === 'macro-trend');
+    assert.equal(macroSnap?.sourceName, '公开行业研报与课题背景基准测算（教学推演口径）', `generic macro-trend sourceName on ${topic}`);
+
+    const ppsSnap = pack.report.quality?.results.find(r => r.method === 'sampling-frame');
+    assert.ok(ppsSnap);
+    const wSig = ppsSnap.rows.slice(0, 5).map(r => r[3]).join(',');
+    assert.notEqual(wSig, '26,23,20,17,14', `cloned PPS strata weights on ${topic}`);
+    strataWeightSigs.add(wSig);
+    issuedSet.add(ppsSnap.total);
+
+    assert.equal(pack.report.references?.length, 14);
+    assert.equal(JSON.stringify(pack.report.references).includes('周晓虹'), false, `non-intergenerational topic "${topic}" must not cite 周晓虹`);
+    assert.deepEqual(danglingReferences(pack.report), []);
+
+    const readingBlocks = pack.report.report.flatMap(s => s.blocks ?? []).filter(b => b.kind === 'paragraph' && /\[\[(?:图|表):/u.test(b.text));
+    const repetitiveLeads = readingBlocks.filter(b => /^由\[\[(?:图|表):/u.test(b.text));
+    assert.ok(readingBlocks.length >= 10 && repetitiveLeads.length < readingBlocks.length * 0.5, `excessive repeated 由表/由图可知 leads (${repetitiveLeads.length}/${readingBlocks.length}) on ${topic}`);
+  }
+  assert.equal(kano123Sigs.size, 5, 'all 5 generic archetypes must have distinct KANO pairs 1-3');
+  assert.equal(strataWeightSigs.size, 5, 'all 5 generic archetypes must have distinct PPS strata weights');
+  assert.ok(issuedSet.size >= 4, 'sample sizes should vary across archetypes');
+});

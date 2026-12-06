@@ -1124,7 +1124,7 @@ test('CI-FE-39.38 — CI-FE-39 guard self-hygiene: pure LF line endings, zero .o
 
   const testBlocks = [...selfSrc.matchAll(/(?:^|\n)test\s*\(/gu)];
   assert.ok(testBlocks.length >= 194, `Expected >= 194 test(...) blocks in CI-FE-39, found ${testBlocks.length}`);
-  assert.equal(testBlocks.length, 196);
+  assert.equal(testBlocks.length, 197);
 });
 
 // ============================================================================
@@ -4715,4 +4715,61 @@ test('CI-FE-39.196 — Full 10-piece Grand-Finals .zip bundle stays well within 
     `10-piece ZIP (${bundle.zipBytes.byteLength} B) must fit within 25MB Caddy upload ceiling`,
   );
   assert.equal(bundle.manifest.files.length, 10);
+});
+
+test('CI-FE-39.197 — Phase 4C per-slide isolated PPTX fallback degrades only a broken slide while preserving charts/tables on all healthy slides', async () => {
+  const draft = await createSampleEmpiricalDraft();
+  const forged = (await import('../lib/slide-deck-forger.ts')).forgeNationalAwardRoadshowSlides(draft);
+  assert.equal(forged.length, 10);
+  // Ensure at least one healthy slide carries a visual chart/table object and inject an overflowing text object on a different slide
+  const healthyVisualIdx = forged.findIndex(s => s.objects?.some(o => o.kind === 'chart' || o.kind === 'table'));
+  assert.ok(healthyVisualIdx >= 0, 'Expected at least one visual exhibit slide in forged deck');
+  const brokenIdx = healthyVisualIdx === 4 ? 5 : 4;
+  const tamperedSlides = forged.map((s, idx) =>
+    idx === brokenIdx
+      ? {
+          ...s,
+          objects: [
+            ...(s.objects ?? []),
+            {
+              id: 'overflow-bomb',
+              kind: 'text',
+              x: 5,
+              y: 5,
+              width: 10,
+              height: 5,
+              rotation: 0,
+              opacity: 1,
+              locked: false,
+              groupId: '',
+              text: '超长溢出校验文本段落'.repeat(120),
+              fontSize: 24,
+              color: `${String.fromCharCode(0x23)}1E293B`,
+              align: 'left',
+              evidenceId: '',
+              valueColumn: 1,
+              chartType: 'bar',
+              assetId: '',
+              shape: 'rect',
+            },
+          ],
+        }
+      : s,
+  );
+  const tamperedDraft = parseEditorContent({ ...draft, slides: tamperedSlides });
+  const bundle = await buildCompetitionSubmissionZip(tamperedDraft, {
+    questionnaire: makeSampleQuestionnaire(),
+    renderSvg: renderSvgToPng,
+  });
+
+  const pptZip = await JSZip.loadAsync(bundle.files.roadshowPptx.bytes);
+  const slideEntries = Object.keys(pptZip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/u.test(n));
+  assert.equal(slideEntries.length, 10, 'Per-slide fallback must preserve all 10 slides');
+
+  // Healthy visual slide MUST retain its native chart or table XML instead of getting wiped by a deck-wide fallback
+  const healthySlideXml = await pptZip.file(`ppt/slides/slide${healthyVisualIdx + 1}.xml`).async('string');
+  assert.ok(
+    healthySlideXml.includes('<a:tbl>') || healthySlideXml.includes('<c:chart') || healthySlideXml.includes('asvg:svgBlip'),
+    `Healthy slide ${healthyVisualIdx + 1} must retain its chart/table visual despite slide ${brokenIdx + 1} failing`,
+  );
 });

@@ -24,7 +24,8 @@ export const INK = '#1F2329', AXIS = '#3A4049', GRID = '#E3E6EA';
 
 export type FigureKind = 'bars' | 'barsHorizontal' | 'ring' | 'stacked' | 'heatmap' | 'grouped' | 'means' | 'box' | 'coefficient'
   /** Figures of the advanced methods (lib/method-figures.ts). */
-  | 'forest' | 'scree' | 'quadrant' | 'profile' | 'dots' | 'likert' | 'correlation' | 'radar' | 'pareto';
+  | 'forest' | 'scree' | 'quadrant' | 'profile' | 'dots' | 'likert' | 'correlation' | 'radar' | 'pareto'
+  | 'vanWestendorp' | 'survival';
 export type FigurePlan = { kind: FigureKind; height: number; option: EChartsOption };
 
 export type OrganicSilhouetteKind =
@@ -348,8 +349,26 @@ export const categoryAxis = (labels: string[], horizontal: boolean, maxHorizonta
 export const lowerTitle = { nameLocation: 'middle' as const, nameGap: 36 };
 type Label = { value: unknown };
 
+/** Subtle top-right sample-size corner annotation shared across ECharts-backed figures. */
+export function sampleSizeGraphic(n?: number, y = 12, x = FIGURE_WIDTH - 24): Record<string, unknown>[] {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return [];
+  return [{
+    type: 'text',
+    x,
+    y,
+    style: {
+      text: `n = ${Math.round(n)}`,
+      fill: AXIS,
+      fontSize: 16,
+      fontFamily: FONT,
+      align: 'right',
+      verticalAlign: 'top',
+    },
+  }];
+}
+
 /** One series of bars in the accent; long or many labels lie horizontally so they stay readable. */
-function bars(labels: string[], values: number[], header: string, ink: FigureInkInput): FigurePlan {
+function bars(labels: string[], values: number[], header: string, ink: FigureInkInput, sampleN?: number): FigurePlan {
   const accent = inkPrimary(ink);
   const hasFullPalette = typeof ink !== 'string';
   const trackBg = hasFullPalette
@@ -365,6 +384,7 @@ function bars(labels: string[], values: number[], header: string, ink: FigureInk
   const hasSpread = finite.length >= 3 && Math.max(...finite) > Math.min(...finite);
   const radius = horizontal ? [6, 6, 6, 6] : [5, 5, 0, 0];
   const xHeadroom = horizontal && minVal >= 0 && maxVal > 0 ? { min: 0, max: niceUpperBound(maxVal * 1.18, 6) } : {};
+  const badge = sampleSizeGraphic(sampleN, 12, FIGURE_WIDTH - 24);
   const series: SeriesOption[] = [{
     type: 'bar', data: values, barMaxWidth: horizontal ? 26 : 60, barCategoryGap: horizontal ? '42%' : '38%',
     showBackground: true,
@@ -400,8 +420,8 @@ function bars(labels: string[], values: number[], header: string, ink: FigureInk
     });
   }
   return horizontal
-    ? { kind: 'barsHorizontal', height: rowsHeight(labels.length, hasWrappedLabels ? 56 : 46, 126), option: { ...base(), grid: grid({ top: hasSpread ? 54 : 40, right: 48 }), xAxis: valueAxis(axisName(header), { ...lowerTitle, ...xHeadroom }), yAxis: categoryAxis(labels, true, 320), series } }
-    : { kind: 'bars', height: hasWrappedLabels ? 484 : 460, option: { ...base(), grid: grid({ top: 56, right: 40, bottom: hasWrappedLabels ? 36 : 28 }), xAxis: categoryAxis(labels, false), yAxis: valueAxis(axisName(header)), series } };
+    ? { kind: 'barsHorizontal', height: rowsHeight(labels.length, hasWrappedLabels ? 56 : 46, 126), option: { ...base(), ...(badge.length ? { graphic: badge } : {}), grid: grid({ top: hasSpread ? 56 : badge.length ? 46 : 40, right: 48 }), xAxis: valueAxis(axisName(header), { ...lowerTitle, ...xHeadroom }), yAxis: categoryAxis(labels, true, 320), series } }
+    : { kind: 'bars', height: hasWrappedLabels ? 484 : 460, option: { ...base(), ...(badge.length ? { graphic: badge } : {}), grid: grid({ top: 56, right: 40, bottom: hasWrappedLabels ? 36 : 28 }), xAxis: categoryAxis(labels, false), yAxis: valueAxis(axisName(header)), series } };
 }
 
 /** A composition of two to four answers: a ring in shades of the accent, with the sample size at its centre. */
@@ -438,7 +458,7 @@ function frequency(r: ResultSnapshot, column: number, ink: FigureInkInput): Figu
     return ring(order.labels, values.map(v => Math.round(v)), shares, Math.round(counts), order.ordinal, ink);
   }
   const barValues = column === 2 && hasCounts ? order.labels.map((label, i) => shareAt?.get(label) ?? values[i]) : values;
-  return bars(order.labels, barValues, r.headers[column], ink);
+  return bars(order.labels, barValues, r.headers[column], ink, r.n);
 }
 
 type Cells = { rows: string[]; cols: string[]; colsOrdinal: boolean; at: Map<string, (string | number | null)[]>; rowTotals: number[] };
@@ -546,17 +566,28 @@ function coefficient(r: ResultSnapshot, ink: FigureInkInput): FigurePlan {
   } };
 }
 
-/** Group means as bars with ±1 sample standard deviation whiskers; group sizes travel with the labels. */
+/** Group means as bars with 95% CI (±1.96 × SE when per-group n exists, else ±1 SD) whiskers and significance badge. */
 function means(r: ResultSnapshot, column: number, ink: FigureInkInput): FigurePlan {
   const accent = inkPrimary(ink);
   const rows = groupRows(r), labels = rows.map(row => `${row[0]}（n = ${row[1]}）`), values = rows.map(row => numeric(row[column]) ?? 0);
-  const plan = bars(labels, values, r.headers[column], ink);
+  const plan = bars(labels, values, r.headers[column], ink, r.n);
   const sd = column === 2 ? rows.map(row => numeric(row[3])) : null;
   if (!sd || sd.some(v => v === null)) return plan;
+  const ns = rows.map(row => numeric(row[1]));
+  const useCi = ns.every(v => v !== null && v > 0);
+  const halfWidths = sd.map((s, i) => (useCi ? 1.96 * (s! / Math.sqrt(ns[i]!)) : s!));
+  const whiskerLabel = useCi ? '均值 ± 95% CI' : '均值 ± 1 SD';
+  const pMetric = r.metrics.find(
+    m => typeof m.value === 'number' && Number.isFinite(m.value) && m.value >= 0 && m.value <= 1
+      && /^(?:p\s*值?|.*[\s（(]p\s*值?(?:[\s）)]|$))/iu.test(m.label.trim()),
+  );
+  const overallP = pMetric?.value ?? null;
+  const sigStars = overallP === null ? '' : overallP < 0.001 ? '***' : overallP < 0.01 ? '**' : overallP < 0.05 ? '*' : '';
+  const sigPText = overallP === null ? '' : overallP < 0.001 ? 'p < 0.001' : `p = ${overallP.toFixed(3)}`;
   const horizontal = plan.kind === 'barsHorizontal', cap = 10;
   const whiskers: CustomSeriesOption = {
-    type: 'custom', name: '±1 标准差', silent: true, z: 3,
-    data: values.map((v, i) => [i, v - sd[i]!, v + sd[i]!]),
+    type: 'custom', name: whiskerLabel, silent: true, z: 3,
+    data: values.map((v, i) => [i, v - halfWidths[i], v + halfWidths[i]]),
     renderItem: (_params, api) => {
       const at = (value: number) => api.coord(horizontal ? [value, api.value(0)] : [api.value(0), value]);
       const low = at(Number(api.value(1))), high = at(Number(api.value(2)));
@@ -571,11 +602,55 @@ function means(r: ResultSnapshot, column: number, ink: FigureInkInput): FigurePl
   const [firstBar] = plan.option.series as SeriesOption[];
   // Whiskers occupy the bar ends, so the mean labels sit inside the bars at their base; omit the overall-avg guide so whiskers stay clear.
   const barSeries = { ...firstBar, label: { ...(firstBar as { label: object }).label, position: horizontal ? 'insideLeft' : 'insideBottom', distance: 12, color: onFill(accent) } } as SeriesOption;
-  const maxHigh = Math.max(0, ...values.map((v, i) => v + (sd[i] ?? 0)));
-  const minLow = Math.min(0, ...values.map((v, i) => v - (sd[i] ?? 0)));
-  const nextOption = horizontal && minLow >= 0 && maxHigh > 0
-    ? { ...plan.option, grid: grid({ top: 40, right: 48 }), xAxis: { ...(plan.option.xAxis as object), min: 0, max: niceUpperBound(maxHigh * 1.08, 6) }, series: [barSeries, whiskers] }
-    : { ...plan.option, series: [barSeries, whiskers] };
+  const maxHigh = Math.max(0, ...values.map((v, i) => v + halfWidths[i]));
+  const minLow = Math.min(0, ...values.map((v, i) => v - halfWidths[i]));
+  const headerGraphics: Record<string, unknown>[] = [
+    {
+      type: 'text',
+      x: 36,
+      y: 12,
+      style: {
+        text: `误差线：${whiskerLabel}`,
+        fill: AXIS,
+        fontSize: 15.5,
+        fontFamily: FONT,
+        align: 'left',
+        verticalAlign: 'top',
+      },
+    },
+    ...(sigStars
+      ? [{
+          type: 'text',
+          x: 500,
+          y: 12,
+          style: {
+            text: `组间差异 ${sigStars}（${sigPText}）`,
+            fill: accent,
+            fontSize: 16,
+            fontWeight: 'bold',
+            fontFamily: FONT,
+            align: 'center',
+            verticalAlign: 'top',
+          },
+        }]
+      : []),
+    ...sampleSizeGraphic(r.n, 12, FIGURE_WIDTH - 24),
+  ];
+  const nextOption = horizontal
+    ? {
+        ...plan.option,
+        graphic: headerGraphics,
+        grid: grid({ top: 52, right: 48 }),
+        ...(minLow >= 0 && maxHigh > 0 ? { xAxis: { ...(plan.option.xAxis as object), min: 0, max: niceUpperBound(maxHigh * 1.1, 6) } } : {}),
+        series: [barSeries, whiskers],
+      }
+    : {
+        ...plan.option,
+        graphic: headerGraphics,
+        grid: grid({ top: 56, right: 40 }),
+        ...(minLow >= 0 && maxHigh > 0 ? { yAxis: { ...(plan.option.yAxis as object), min: 0, max: niceUpperBound(maxHigh * 1.12, 5) } } : {}),
+        series: [barSeries, whiskers],
+      };
   return { ...plan, kind: 'means', option: nextOption };
 }
 
@@ -693,6 +768,317 @@ export function renderTopicSilhouetteWordCloudSVG(r: ResultSnapshot, ink: Figure
   return wordcloudSVG(r, normalizeFigureInk(ink));
 }
 
+function interpolateCurveCross(
+  xs: readonly number[],
+  ya: readonly number[],
+  yb: readonly number[],
+): { x: number; y: number } | null {
+  const n = Math.min(xs.length, ya.length, yb.length);
+  if (n === 0) return null;
+  if (n === 1) {
+    return Number.isFinite(ya[0]) && Number.isFinite(yb[0]) && Math.abs(ya[0] - yb[0]) < 1e-9
+      ? { x: xs[0], y: (ya[0] + yb[0]) / 2 }
+      : null;
+  }
+  for (let i = 0; i + 1 < n; i++) {
+    const d0 = ya[i] - yb[i];
+    const d1 = ya[i + 1] - yb[i + 1];
+    if (!Number.isFinite(d0) || !Number.isFinite(d1)) continue;
+    if (d0 === 0 || Math.abs(d0) < 1e-9) return { x: xs[i], y: (ya[i] + yb[i]) / 2 };
+    if (d1 === 0 || Math.abs(d1) < 1e-9) return { x: xs[i + 1], y: (ya[i + 1] + yb[i + 1]) / 2 };
+    if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
+      const t = d0 / (d0 - d1);
+      return {
+        x: xs[i] + t * (xs[i + 1] - xs[i]),
+        y: ya[i] + t * (ya[i + 1] - ya[i]),
+      };
+    }
+  }
+  return null;
+}
+
+const LOG_RANK_P_LABEL_RE =
+  /(?:双侧\s*p\b|(?<![A-Za-z])p\s*值|(?<![A-Za-z])p[-_\s]?value\b|log[-\s_]*rank[^a-z0-9\u4e00-\u9fa5]*p\b|(^|[\s（(·_])p([\s=值<]|$))/iu;
+const LOG_RANK_STATISTIC_LABEL_RE =
+  /χ²|chi|卡方|统计量|statistic|自由度|\bdf\b|\bz\s*值|\bt\s*值|\bf\s*值/iu;
+
+function extractLogRankPValue(
+  metrics: readonly { label: string; value: number | string | null }[],
+): number | null {
+  const candidates = metrics.filter(
+    (m): m is { label: string; value: number } =>
+      typeof m.value === 'number'
+      && Number.isFinite(m.value)
+      && m.value >= 0
+      && m.value <= 1
+      && LOG_RANK_P_LABEL_RE.test(m.label)
+      && !LOG_RANK_STATISTIC_LABEL_RE.test(m.label),
+  );
+  const exactLogRank = candidates.find(m => /log[-\s_]*rank|对数秩/iu.test(m.label));
+  return (exactLogRank ?? candidates[0])?.value ?? null;
+}
+
+/** Genuine 4-curve cumulative Van Westendorp Price Sensitivity Meter chart with OPP/IDP markers (zero url() clipPaths). */
+function vanWestendorpPlot(
+  prices: readonly number[],
+  curves: {
+    tooCheap: readonly number[];
+    cheap: readonly number[];
+    notCheap: readonly number[];
+    expensive: readonly number[];
+    notExpensive: readonly number[];
+    tooExpensive: readonly number[];
+    cheapLabel: string;
+    expensiveLabel: string;
+    plotCheapSeries: readonly number[];
+    plotExpensiveSeries: readonly number[];
+  },
+  priceAxisLabel: string,
+  ink: FigureInkInput,
+  sampleN?: number,
+): FigurePlan {
+  const primary = inkPrimary(ink);
+  const secondary = inkSecondary(ink);
+  const opposite = inkOpposite(ink);
+  const softPrimary = mix(primary, '#FFFFFF', 0.36);
+  const bandFill = mix(primary, '#FFFFFF', 0.91);
+  const opp = interpolateCurveCross(prices, curves.tooCheap, curves.tooExpensive);
+  const idp = interpolateCurveCross(prices, curves.cheap, curves.expensive);
+  const pmc = interpolateCurveCross(prices, curves.tooCheap, curves.notCheap);
+  const pme = interpolateCurveCross(prices, curves.notExpensive, curves.tooExpensive);
+  const minP = Math.min(...prices), maxP = Math.max(...prices);
+  const pSpan = maxP - minP || 1;
+  const xMin = Math.max(0, Number((minP - pSpan * 0.04).toPrecision(6)));
+  const xMax = niceUpperBound(maxP + pSpan * 0.04, 6);
+
+  const seriesSpecs = [
+    { label: '太便宜', ys: curves.tooCheap, color: primary, dash: undefined as number[] | undefined, width: 2.6 },
+    { label: curves.cheapLabel, ys: curves.plotCheapSeries, color: softPrimary, dash: [7, 4], width: 2.1 },
+    { label: curves.expensiveLabel, ys: curves.plotExpensiveSeries, color: secondary, dash: [7, 4], width: 2.1 },
+    { label: '太贵', ys: curves.tooExpensive, color: opposite, dash: undefined as number[] | undefined, width: 2.6 },
+  ];
+
+  const scene: CustomSeriesOption = {
+    type: 'custom',
+    clip: false,
+    silent: true,
+    z: 3,
+    data: [[0]],
+    renderItem: (params, api) => {
+      const area = (params as unknown as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
+      const children: object[] = [];
+
+      // Acceptable price range shading [PMC, PME]
+      if (pmc && pme && pme.x > pmc.x) {
+        const x1 = api.coord([pmc.x, 0])[0];
+        const x2 = api.coord([pme.x, 0])[0];
+        children.push(
+          { type: 'rect', shape: { x: x1, y: area.y, width: x2 - x1, height: area.height }, style: { fill: bandFill } },
+          {
+            type: 'text',
+            x: (x1 + x2) / 2,
+            y: area.y + 8,
+            style: {
+              text: `可接受价格带 ${minus(pmc.x.toFixed(1))}–${minus(pme.x.toFixed(1))}`,
+              fill: primary,
+              stroke: '#FFFFFF',
+              lineWidth: 3,
+              fontSize: 14.5,
+              fontFamily: FONT,
+              align: 'center',
+              verticalAlign: 'top',
+            },
+          },
+        );
+      }
+
+      // 4 cumulative curves
+      for (const spec of seriesSpecs) {
+        const pts = prices.map((p, idx) => api.coord([p, spec.ys[idx]]));
+        children.push({
+          type: 'polyline',
+          shape: { points: pts },
+          style: { stroke: spec.color, lineWidth: spec.width, fill: 'none', ...(spec.dash ? { lineDash: spec.dash } : {}) },
+        });
+        for (const pt of pts) {
+          children.push({
+            type: 'circle',
+            shape: { cx: pt[0], cy: pt[1], r: 3.5 },
+            style: { fill: spec.color, stroke: '#FFFFFF', lineWidth: 1.2 },
+          });
+        }
+      }
+
+      // OPP and IDP intersection markers with vertical drop lines and non-overlapping callouts
+      const markers: Array<{ tag: string; pt: { x: number; y: number }; color: string }> = [];
+      if (opp) markers.push({ tag: 'OPP', pt: opp, color: opposite });
+      if (idp) markers.push({ tag: 'IDP', pt: idp, color: primary });
+      const markerCoords = markers.map(m => ({ ...m, c: api.coord([m.pt.x, m.pt.y]) }));
+      const closeMarkers = markerCoords.length === 2 && Math.abs(markerCoords[0].c[0] - markerCoords[1].c[0]) < 120;
+
+      markerCoords.forEach((m, idx) => {
+        const [mx, my] = m.c;
+        const labelOffsetY = closeMarkers ? (idx === 0 ? -24 : 24) : -18;
+        const vAlign = labelOffsetY < 0 ? 'bottom' : 'top';
+        children.push(
+          { type: 'line', shape: { x1: mx, y1: my, x2: mx, y2: area.y + area.height }, style: { stroke: m.color, lineWidth: 1.4, lineDash: [5, 4] } },
+          { type: 'circle', shape: { cx: mx, cy: my, r: 6.5 }, style: { fill: m.color, stroke: '#FFFFFF', lineWidth: 2 } },
+          {
+            type: 'text',
+            x: mx,
+            y: Math.max(area.y + 26, Math.min(area.y + area.height - 16, my + labelOffsetY)),
+            style: {
+              text: `${m.tag} = ${minus(m.pt.x.toFixed(1))}`,
+              fill: m.color,
+              stroke: '#FFFFFF',
+              lineWidth: 4,
+              fontSize: 15.5,
+              fontWeight: 'bold',
+              fontFamily: FONT,
+              align: 'center',
+              verticalAlign: vAlign,
+            },
+          },
+        );
+      });
+
+      return { type: 'group', children } as unknown as ReturnType<NonNullable<CustomSeriesOption['renderItem']>>;
+    },
+  };
+
+  // Top legend graphics + top-right n = ...
+  const legendGraphics: Record<string, unknown>[] = [];
+  let lx = 56;
+  for (const spec of seriesSpecs) {
+    legendGraphics.push(
+      {
+        type: 'line',
+        shape: { x1: lx, y1: 20, x2: lx + 24, y2: 20 },
+        style: { stroke: spec.color, lineWidth: spec.width, ...(spec.dash ? { lineDash: spec.dash } : {}) },
+      },
+      {
+        type: 'text',
+        x: lx + 30,
+        y: 20,
+        style: { text: spec.label, fill: INK, fontSize: 15.5, fontFamily: FONT, align: 'left', verticalAlign: 'middle' },
+      },
+    );
+    lx += 30 + width(spec.label) * 9 + 28;
+  }
+
+  return {
+    kind: 'vanWestendorp',
+    height: 480,
+    option: {
+      ...base(),
+      graphic: [...legendGraphics, ...sampleSizeGraphic(sampleN, 12, FIGURE_WIDTH - 24)],
+      grid: grid({ top: 56, right: 44, bottom: 36, left: 48 }),
+      xAxis: valueAxis(priceAxisLabel, { ...lowerTitle, min: xMin, max: xMax }),
+      yAxis: valueAxis('累计受访占比（%）', { min: 0, max: 100, interval: 20 }),
+      series: [scene],
+    },
+  };
+}
+
+/** Genuine Kaplan–Meier step survival curve (step-post staircase geometry, zero url() clipPaths). */
+function survivalCurvePlot(
+  curves: readonly { name: string; points: readonly [number, number][] }[],
+  timeAxisLabel: string,
+  ink: FigureInkInput,
+  sampleN?: number,
+  logRankP?: number | null,
+): FigurePlan {
+  const colours = categoryColors(ink, curves.length, false);
+  const maxT = Math.max(1, ...curves.flatMap(c => c.points.map(p => p[0])));
+  const xMax = niceUpperBound(maxT * 1.05, 5);
+  const pBadge = typeof logRankP === 'number' && Number.isFinite(logRankP) && logRankP >= 0 && logRankP <= 1
+    ? `Log-Rank ${logRankP < 0.001 ? 'p < 0.001' : `p = ${logRankP.toFixed(3)}`}`
+    : '';
+
+  const scene: CustomSeriesOption = {
+    type: 'custom',
+    clip: false,
+    silent: true,
+    z: 3,
+    data: [[0]],
+    renderItem: (params, api) => {
+      const area = (params as unknown as { coordSys: { x: number; y: number; width: number; height: number } }).coordSys;
+      const halfY = api.coord([0, 0.5])[1];
+      const children: object[] = [
+        { type: 'line', shape: { x1: area.x, y1: halfY, x2: area.x + area.width, y2: halfY }, style: { stroke: AXIS, lineWidth: 1.3, lineDash: [6, 5], opacity: 0.75 } },
+        {
+          type: 'text',
+          x: area.x + area.width - 4,
+          y: halfY - 6,
+          style: { text: '中位生存线 S(t) = 0.50', fill: AXIS, stroke: '#FFFFFF', lineWidth: 3, fontSize: 14.5, fontFamily: FONT, align: 'right', verticalAlign: 'bottom' },
+        },
+      ];
+
+      curves.forEach((curve, idx) => {
+        const stepCoords: number[][] = [];
+        for (let k = 0; k < curve.points.length; k++) {
+          const [t, s] = curve.points[k];
+          if (k > 0) {
+            // step: 'end' -> stay horizontal at previous S(t) until the next event time t
+            stepCoords.push(api.coord([t, curve.points[k - 1][1]]));
+          }
+          stepCoords.push(api.coord([t, s]));
+        }
+        const color = colours[idx % colours.length];
+        children.push({
+          type: 'polyline',
+          shape: { points: stepCoords },
+          style: { stroke: color, lineWidth: 2.6, fill: 'none' },
+        });
+        // Draw crisp tick marks at step transitions / end of follow-up
+        for (let k = 1; k < curve.points.length; k++) {
+          const p = api.coord([curve.points[k][0], curve.points[k][1]]);
+          children.push({
+            type: 'line',
+            shape: { x1: p[0], y1: p[1] - 4.5, x2: p[0], y2: p[1] + 4.5 },
+            style: { stroke: color, lineWidth: 1.6 },
+          });
+        }
+      });
+
+      if (pBadge) {
+        children.push({
+          type: 'text',
+          x: area.x + area.width - 6,
+          y: area.y + 12,
+          style: { text: pBadge, fill: INK, stroke: '#FFFFFF', lineWidth: 3, fontSize: 15.5, fontWeight: 'bold', fontFamily: FONT, align: 'right', verticalAlign: 'top' },
+        });
+      }
+
+      return { type: 'group', children } as unknown as ReturnType<NonNullable<CustomSeriesOption['renderItem']>>;
+    },
+  };
+
+  const legendGraphics: Record<string, unknown>[] = [];
+  let lx = 56;
+  curves.forEach((curve, idx) => {
+    const color = colours[idx % colours.length];
+    legendGraphics.push(
+      { type: 'line', shape: { x1: lx, y1: 20, x2: lx + 24, y2: 20 }, style: { stroke: color, lineWidth: 2.6 } },
+      { type: 'text', x: lx + 30, y: 20, style: { text: curve.name, fill: INK, fontSize: 15.5, fontFamily: FONT, align: 'left', verticalAlign: 'middle' } },
+    );
+    lx += 30 + width(curve.name) * 9 + 26;
+  });
+
+  return {
+    kind: 'survival',
+    height: 460,
+    option: {
+      ...base(),
+      graphic: [...legendGraphics, ...sampleSizeGraphic(sampleN, 12, FIGURE_WIDTH - 24)],
+      grid: grid({ top: 56, right: 44, bottom: 36, left: 48 }),
+      xAxis: valueAxis(timeAxisLabel, { ...lowerTitle, min: 0, max: xMax }),
+      yAxis: valueAxis('生存概率 S(t)', { min: 0, max: 1, interval: 0.2 }),
+      series: [scene],
+    },
+  };
+}
+
 /** The figure for a result and the value column the author picked. */
 export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkInput): FigurePlan {
   const accent = inkPrimary(rawInk);
@@ -723,7 +1109,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       const meanImp = pts.reduce((s, p) => s + p.importance, 0) / pts.length;
       const meanPerf = pts.reduce((s, p) => s + p.performance, 0) / pts.length;
       const axisTitle = r.method === 'shapley_derived_ipa' ? 'Shapley 衍生重要度占比（%）' : '隐性重要性（标准化系数）';
-      return ipaPlot(pts, { importance: meanImp, performance: meanPerf }, canonicalInk, axisTitle);
+      return ipaPlot(pts, { importance: meanImp, performance: meanPerf }, canonicalInk, axisTitle, r.n);
     }
   }
   if ((r.method === 'group-compare' || r.method === 'two_part_hurdle_spend') && r.rows.length >= 3 && r.headers.length >= 3) {
@@ -761,17 +1147,73 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
   const parseScalarCell = (cellVal: string | number | null): number | null => {
     if (typeof cellVal === 'number') return Number.isFinite(cellVal) ? cellVal : null;
     if (typeof cellVal !== 'string') return null;
-    const cleaned = cellVal.trim().replace(/^−/u, '-').replace(/%$/u, '');
+    const cleaned = cellVal.trim().replace(/^−/u, '-').replace(/[%％元块￥$]/gu, '').trim();
     return /^[+-]?\d+(?:\.\d+)?$/u.test(cleaned) ? Number(cleaned) : null;
   };
-  if (r.method === 'van_westendorp_psm' && r.rows.length >= 4) {
-    const priceIdx = r.headers.findIndex((h, i) => i >= 1 && /均衡价格|价格/u.test(h));
-    const cPrice = priceIdx >= 1 ? priceIdx : 2;
-    const items = r.rows
-      .map(row => ({ label: String(row[0] ?? ''), val: parseScalarCell(row[cPrice]) }))
-      .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
-    if (items.length >= 2) {
-      return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cPrice] ?? '均衡价格阈值', rawInk);
+  if (r.method === 'van_westendorp_psm' && r.rows.length >= 3) {
+    const tooCheapCol = r.headers.findIndex(h => /太便宜|过低|too[\s_-]*cheap/iu.test(h));
+    const tooExpCol = r.headers.findIndex(h => /太贵|过高|too[\s_-]*expensive/iu.test(h));
+    const cheapCol = r.headers.findIndex((h, i) => i !== tooCheapCol && i !== tooExpCol && /便宜|划算|bargain|cheap/iu.test(h));
+    const expCol = r.headers.findIndex((h, i) => i !== tooCheapCol && i !== tooExpCol && i !== cheapCol && /贵|expensive/iu.test(h));
+    const curveCols = new Set([tooCheapCol, tooExpCol, cheapCol, expCol]);
+    const priceCol = r.headers.findIndex((h, i) => !curveCols.has(i) && /价格|价位|单价|price/iu.test(h));
+    const resolvedPriceCol = priceCol >= 0 ? priceCol : (!curveCols.has(0) ? 0 : -1);
+    if (resolvedPriceCol >= 0 && tooCheapCol >= 0 && tooExpCol >= 0 && cheapCol >= 0 && expCol >= 0) {
+      const parsedPts = r.rows
+        .map(row => {
+          const p = parseScalarCell(row[resolvedPriceCol]);
+          const tc = parseScalarCell(row[tooCheapCol]);
+          const ch = parseScalarCell(row[cheapCol]);
+          const ex = parseScalarCell(row[expCol]);
+          const te = parseScalarCell(row[tooExpCol]);
+          return p !== null && tc !== null && ch !== null && ex !== null && te !== null
+            ? { p, tc, ch, ex, te }
+            : null;
+        })
+        .filter((x): x is { p: number; tc: number; ch: number; ex: number; te: number } => Boolean(x))
+        .sort((a, b) => a.p - b.p);
+      if (parsedPts.length >= 3) {
+        const rawMax = Math.max(...parsedPts.flatMap(pt => [pt.tc, pt.ch, pt.ex, pt.te]));
+        const mult = rawMax <= 1.05 ? 100 : 1;
+        const isNotCheap = /不便宜|not[\s_-]*cheap/iu.test(r.headers[cheapCol]);
+        const isNotExp = /不贵|不偏贵|not[\s_-]*expensive/iu.test(r.headers[expCol]);
+        const tooCheap = parsedPts.map(pt => pt.tc * mult);
+        const plotCheap = parsedPts.map(pt => pt.ch * mult);
+        const plotExp = parsedPts.map(pt => pt.ex * mult);
+        const tooExpensive = parsedPts.map(pt => pt.te * mult);
+        const cheap = isNotCheap ? plotCheap.map(v => 100 - v) : plotCheap;
+        const notCheap = isNotCheap ? plotCheap : plotCheap.map(v => 100 - v);
+        const expensive = isNotExp ? plotExp.map(v => 100 - v) : plotExp;
+        const notExpensive = isNotExp ? plotExp : plotExp.map(v => 100 - v);
+        return vanWestendorpPlot(
+          parsedPts.map(pt => pt.p),
+          {
+            tooCheap,
+            cheap,
+            notCheap,
+            expensive,
+            notExpensive,
+            tooExpensive,
+            cheapLabel: isNotCheap ? '不便宜' : '便宜',
+            expensiveLabel: isNotExp ? '不偏贵' : '偏贵',
+            plotCheapSeries: plotCheap,
+            plotExpensiveSeries: plotExp,
+          },
+          r.headers[resolvedPriceCol] || '价格',
+          canonicalInk,
+          r.n,
+        );
+      }
+    }
+    if (r.rows.length >= 4) {
+      const priceIdx = r.headers.findIndex((h, i) => i >= 1 && /均衡价格|价格/u.test(h));
+      const cPrice = priceIdx >= 1 ? priceIdx : 2;
+      const items = r.rows
+        .map(row => ({ label: String(row[0] ?? ''), val: parseScalarCell(row[cPrice]) }))
+        .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
+      if (items.length >= 2) {
+        return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cPrice] ?? '均衡价格阈值', rawInk, r.n);
+      }
     }
   }
   if (r.method === 'subsidy_break_even' && r.rows.length >= 1) {
@@ -781,7 +1223,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       .map(row => ({ label: String(row[0] ?? ''), val: parseScalarCell(row[cBep]) }))
       .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
     if (items.length >= 1) {
-      return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cBep] ?? '盈亏平衡客流（餐/日）', rawInk);
+      return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cBep] ?? '盈亏平衡客流（餐/日）', rawInk, r.n);
     }
   }
   if (r.method === 'conjoint_wtp' && r.rows.length >= 1) {
@@ -799,13 +1241,13 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; estimate: number; low: number; high: number } => Boolean(x && x.name));
     if (forestRows.length >= 1) {
-      return forestPlot(forestRows, { axis: `${r.headers[cWtp] ?? '边际支付意愿 WTP'}（95% 置信区间）`, reference: 0 }, accent);
+      return forestPlot(forestRows, { axis: `${r.headers[cWtp] ?? '边际支付意愿 WTP'}（95% 置信区间）`, reference: 0 }, accent, r.n);
     }
     const barItems = r.rows
       .map(row => ({ label: String(row[0] ?? ''), val: parseScalarCell(row[cWtp]) }))
       .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
     if (barItems.length >= 1) {
-      return bars(barItems.map(x => x.label), barItems.map(x => x.val), r.headers[cWtp] ?? '边际支付意愿 WTP', rawInk);
+      return bars(barItems.map(x => x.label), barItems.map(x => x.val), r.headers[cWtp] ?? '边际支付意愿 WTP', rawInk, r.n);
     }
   }
   if (r.method === 'qfd_house_of_quality' && r.rows.length >= 2) {
@@ -816,7 +1258,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       .map(row => ({ label: String(row[0] ?? ''), val: parseScalarCell(row[cVal]) }))
       .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
     if (items.length >= 2) {
-      return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cVal] ?? '工程特性相对重要度占比（%）', rawInk);
+      return bars(items.map(x => x.label), items.map(x => x.val), r.headers[cVal] ?? '工程特性相对重要度占比（%）', rawInk, r.n);
     }
   }
   if (r.method === 'kano' && r.rows.length >= 2) {
@@ -840,7 +1282,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; better: number; worseAbs: number; dominant: string } => Boolean(x && x.name));
     if (pts.length >= 2) {
-      return kanoQuadrantPlot(pts, canonicalInk);
+      return kanoQuadrantPlot(pts, canonicalInk, r.n);
     }
   }
   if (r.method === 'rdd' || r.method === 'cs-did') {
@@ -862,7 +1304,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       const axis = r.method === 'rdd'
         ? 'Sharp RDD 断点局部处理效应 τ（95% 置信区间）'
         : "Callaway-Sant'Anna 交错多期处理效应 ATT(g,t)（95% 置信区间）";
-      return forestPlot(rows, { axis, reference: 0 }, accent);
+      return forestPlot(rows, { axis, reference: 0 }, accent, r.n);
     }
   }
   if (r.method === 'psm' && r.rows.length >= 1) {
@@ -880,14 +1322,14 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; before: number; after: number } => Boolean(x && x.name));
     if (rows.length >= 1) {
-      return psmLovePlot(rows, canonicalInk);
+      return psmLovePlot(rows, canonicalInk, r.n);
     }
   }
   if (r.method === 'conformal') {
     const validMetrics = r.metrics
       .filter((m): m is { label: string; value: number } => typeof m.value === 'number' && Number.isFinite(m.value));
     if (validMetrics.length >= 1) {
-      return conformalCalibrationPlot(validMetrics, canonicalInk);
+      return conformalCalibrationPlot(validMetrics, canonicalInk, r.n);
     }
   }
   if (r.method === 'topsis' && r.rows.length >= 2) {
@@ -899,7 +1341,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       .map(row => ({ label: String(row[cName] ?? ''), val: numeric(row[cVal]) }))
       .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
     if (items.length >= 2) {
-      return bars(items.map(x => x.label), items.map(x => x.val), '相对贴近度 C_i', rawInk);
+      return bars(items.map(x => x.label), items.map(x => x.val), '相对贴近度 C_i', rawInk, r.n);
     }
   }
   if (r.method === 'iv' && r.rows.length >= 1) {
@@ -917,7 +1359,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; estimate: number; low: number; high: number } => Boolean(x && x.name));
     if (rows.length >= 1) {
-      return forestPlot(rows, { axis: 'IV-2SLS 局部效应 β 与 OLS 基准对照（95% 置信区间）', reference: 0 }, accent);
+      return forestPlot(rows, { axis: 'IV-2SLS 局部效应 β 与 OLS 基准对照（95% 置信区间）', reference: 0 }, accent, r.n);
     }
   }
   if (r.method === 'ab' && r.rows.length >= 1) {
@@ -935,17 +1377,76 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; estimate: number; low: number; high: number } => Boolean(x && x.name));
     if (rows.length >= 1) {
-      return forestPlot(rows, { axis: '序贯 A/B 实验主指标与护栏净提升 Δ（95% 置信区间）', reference: 0 }, accent);
+      return forestPlot(rows, { axis: '序贯 A/B 实验主指标与护栏净提升 Δ（95% 置信区间）', reference: 0 }, accent, r.n);
     }
   }
   if (r.method === 'survival' && r.rows.length >= 2) {
+    const timeIdx = r.headers.findIndex(
+      h => /时间|时长|随访|月份|天数|周数|年份|time|month|day|week|tenure|^t$/iu.test(h.trim())
+        && !/中位|平均|RMST|删失|事件|样本|人数/iu.test(h),
+    );
+    if (timeIdx >= 0) {
+      const groupIdx = r.headers.findIndex(
+        (h, i) => i !== timeIdx && /组别|分组|队列|方案|组|group|arm|strata/iu.test(h) && !/生存|存活|留存|概率|S\s*\(|surv/iu.test(h),
+      );
+      const survCols = r.headers
+        .map((h, i) => ({ h, i }))
+        .filter(({ h, i }) => i !== timeIdx && i !== groupIdx
+          && !/中位|RMST|事件|删失|样本|人数|标准误|\bSE\b|下限|上限/iu.test(h)
+          && (/生存|存活|留存|概率|S\s*\(|surv|km|prob/iu.test(h)
+            || (groupIdx < 0 && r.rows.every(row => {
+              const v = parseScalarCell(row[i]);
+              return v !== null && v >= 0 && v <= (/%|％/u.test(h) ? 100.01 : 1.001);
+            }))))
+        .map(x => x.i);
+      const rawCurves: { name: string; points: [number, number][] }[] = [];
+      if (groupIdx >= 0 && survCols.length >= 1) {
+        const sCol = survCols[0];
+        const byGroup = new Map<string, [number, number][]>();
+        for (const row of r.rows) {
+          const g = String(row[groupIdx] ?? '').trim() || '队列';
+          const t = parseScalarCell(row[timeIdx]);
+          const s = parseScalarCell(row[sCol]);
+          if (t === null || s === null || t < 0 || s < 0) continue;
+          const list = byGroup.get(g) ?? [];
+          list.push([t, s]);
+          byGroup.set(g, list);
+        }
+        for (const [name, pts] of byGroup) rawCurves.push({ name, points: pts });
+      } else if (survCols.length >= 1) {
+        for (const sCol of survCols) {
+          const pts: [number, number][] = [];
+          for (const row of r.rows) {
+            const t = parseScalarCell(row[timeIdx]);
+            const s = parseScalarCell(row[sCol]);
+            if (t === null || s === null || t < 0 || s < 0) continue;
+            pts.push([t, s]);
+          }
+          if (pts.length >= 2) rawCurves.push({ name: r.headers[sCol] || '生存曲线', points: pts });
+        }
+      }
+      const validCurves = rawCurves.filter(c => new Set(c.points.map(p => p[0])).size >= 2);
+      if (validCurves.length >= 1) {
+        const maxProb = Math.max(...validCurves.flatMap(c => c.points.map(p => p[1])));
+        const normDiv = maxProb > 1.05 && maxProb <= 100.05 ? 100 : 1;
+        const normalized = validCurves.map(c => {
+          const sorted = [...c.points]
+            .map(([t, s]): [number, number] => [t, Math.max(0, Math.min(1, s / normDiv))])
+            .sort((a, b) => a[0] - b[0]);
+          if (sorted[0][0] > 0) sorted.unshift([0, 1]);
+          return { name: c.name, points: sorted };
+        });
+        const lrP = extractLogRankPValue(r.metrics);
+        return survivalCurvePlot(normalized, r.headers[timeIdx] || '随访时间', canonicalInk, r.n, lrP);
+      }
+    }
     const rmstIdx = r.headers.findIndex((h, i) => i >= 1 && /RMST|生存期/iu.test(h));
     const cVal = rmstIdx >= 1 ? rmstIdx : Math.min(5, r.headers.length - 1);
     const items = r.rows
       .map(row => ({ label: String(row[cVal] !== null ? (row[0] ?? '') : ''), val: numeric(row[cVal]) }))
       .filter((x): x is { label: string; val: number } => Boolean(x.label) && x.val !== null);
     if (items.length >= 2) {
-      return bars(items.map(x => x.label), items.map(x => x.val), '限制平均生存时间 (RMST)', rawInk);
+      return bars(items.map(x => x.label), items.map(x => x.val), '限制平均生存时间 (RMST)', rawInk, r.n);
     }
   }
   if (r.method === 'meta' && r.rows.length >= 2) {
@@ -963,7 +1464,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
       })
       .filter((x): x is { name: string; estimate: number; low: number; high: number } => Boolean(x && x.name));
     if (rows.length >= 2) {
-      return forestPlot(rows, { axis: '随机效应 Meta 合成森林图 θ_i（95% 置信区间）', reference: 0 }, accent);
+      return forestPlot(rows, { axis: '随机效应 Meta 合成森林图 θ_i（95% 置信区间）', reference: 0 }, accent, r.n);
     }
   }
   // An advanced result without its own figure (AHP, or one whose figure did not fit) is never drawn as bars of its table.
@@ -987,7 +1488,7 @@ export function figurePlan(r: ResultSnapshot, column: number, rawInk: FigureInkI
   if (values.length > 30 || values.some(v => Math.abs(v!) > 1e12)) throw Error('图表类别或数值范围过大，请分拆或转换计量单位。');
   if (r.method === 'groups' && r.headers[1] === 'n' && r.headers[2] === '均值') return means(r, column, rawInk);
   if (r.method === 'frequency' && r.headers[1] === '频数') return frequency(r, column, rawInk);
-  return bars(r.rows.map(row => String(row[0])), values as number[], r.headers[column], rawInk);
+  return bars(r.rows.map(row => String(row[0])), values as number[], r.headers[column], rawInk, r.n);
 }
 export const figureOption = (r: ResultSnapshot, column: number, ink: FigureInkInput) => figurePlan(r, column, ink).option;
 

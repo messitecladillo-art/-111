@@ -589,8 +589,7 @@ export function useWorkbenchModules(observeReport = false, projectId: string | n
       const [{ hasUserResearchSource }] = await Promise.all([import('@/lib/agent/report-run'), loadDraftRuntime()]);
       if (!currentScope() || hasUserResearchSource(expected)) return false;
       if (customPack) pack = customPack;
-      else if (!expected.design) pack = await (await import('@/lib/agent/rich-study')).buildRichDemoPack(id === 'current' ? undefined : id, null, { classification: 'simulated' });
-      else pack = await (await import('@/lib/agent/demo-study')).buildDemoPack(id === 'current' ? undefined : id, expected.design);
+      else pack = await (await import('@/lib/agent/rich-study')).buildRichDemoPack(id === 'current' ? undefined : id, expected.design ?? null, { classification: 'simulated' });
     } catch { return false; }
     return applyCandidate(pack, expected) === 'applied';
   }, [currentScope, applyCandidate]);

@@ -1,6 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  applySafeFileRename,
+  isSafeLocalImageDataUrl,
+  sanitizeTitleRename,
+  serializeEvixDragAsset,
+  splitFileStemAndExt,
+  svgToBase64DataUrl,
+} from '@/lib/agent/chat-attachments';
 import type { EditorContent } from '@/lib/editor-model';
 import { applyCoverImage, applyFrameImage, applySectionIllustration } from '@/lib/editor-model';
 import { figureInk, paletteFromPixels, parseFigurePalette, resolveFrameInk, type FigurePalette } from '@/lib/figure-palette';
@@ -589,6 +597,89 @@ export default function ImageWorkshopStudio({
   const [frameCandidates, setFrameCandidates] = useState<FrameArtCandidateItem[]>([]);
   const [adoptedCoverCandId, setAdoptedCoverCandId] = useState<string | null>(null);
   const [adoptedFrameCandId, setAdoptedFrameCandId] = useState<string | null>(null);
+  const [customAssetNames, setCustomAssetNames] = useState<Record<string, string>>({});
+  const [renamingAssetKey, setRenamingAssetKey] = useState<string | null>(null);
+  const [assetNameDraft, setAssetNameDraft] = useState('');
+
+  const getAssetName = (key: string, fallback: string) => customAssetNames[key] || fallback;
+
+  const commitAssetRename = (key: string, fallback: string, raw: string, isFileName = false) => {
+    setRenamingAssetKey(null);
+    const current = getAssetName(key, fallback);
+    const next = isFileName ? applySafeFileRename(current, raw) : sanitizeTitleRename(current, raw, 80);
+    if (next === current) return;
+    setCustomAssetNames(prev => ({ ...prev, [key]: next }));
+    setStatus(`已将素材名称更新为“${next}”。`);
+  };
+
+  const renderRenamableTitle = (key: string, fallback: string, isFileName = false) => {
+    const label = getAssetName(key, fallback);
+    if (renamingAssetKey === key) {
+      return (
+        <input
+          type="text"
+          autoFocus
+          value={assetNameDraft}
+          maxLength={100}
+          aria-label={`重命名 ${label}（回车保存，退出键取消）`}
+          onClick={e => e.stopPropagation()}
+          onFocus={e => {
+            const { stem } = splitFileStemAndExt(e.currentTarget.value);
+            e.currentTarget.setSelectionRange(0, stem.length);
+          }}
+          onChange={e => setAssetNameDraft(e.target.value)}
+          onBlur={e => commitAssetRename(key, fallback, e.currentTarget.value, isFileName)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              commitAssetRename(key, fallback, e.currentTarget.value, isFileName);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setRenamingAssetKey(null);
+            }
+          }}
+          style={{
+            width: '100%',
+            fontSize: 11,
+            fontWeight: 600,
+            padding: '2px 5px',
+            borderRadius: 4,
+            border: '1px solid var(--c-accent, #0f766e)',
+            background: 'var(--c-raise, #ffffff)',
+            color: 'inherit',
+          }}
+        />
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={e => {
+          e.stopPropagation();
+          setAssetNameDraft(label);
+          setRenamingAssetKey(key);
+        }}
+        title={`${label}（点击直接重命名，卡片可拖入对话框）`}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: 0,
+          border: 'none',
+          background: 'transparent',
+          color: 'inherit',
+          fontSize: 11,
+          fontWeight: 650,
+          lineHeight: 1.25,
+          textAlign: 'left',
+          cursor: 'text',
+          maxWidth: '100%',
+        }}
+      >
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+      </button>
+    );
+  };
   const [zoomCandidate, setZoomCandidate] = useState<{
     title: string;
     badge: string;
@@ -1150,6 +1241,7 @@ export default function ImageWorkshopStudio({
       if (!dataUrl || !b64) return;
       setCachedLayeredArt(null);
       if (kind === 'backdrop') {
+        setCustomAssetNames(prev => ({ ...prev, 'layer-backdrop': file.name }));
         setCustomBackdropB64(b64);
         void detectBackdropInkModeFromDataUrl(dataUrl).then(detectedInk => {
           setCustomInkMode(detectedInk);
@@ -1165,6 +1257,7 @@ export default function ImageWorkshopStudio({
           );
         });
       } else {
+        setCustomAssetNames(prev => ({ ...prev, 'layer-reference': file.name }));
         setCustomReferenceB64(b64);
         setLayeredCover(prev => ({
           ...prev,
@@ -1963,17 +2056,18 @@ export default function ImageWorkshopStudio({
     || Boolean(applyingPresetCoverId);
 
   const downloadAsset = () => {
+    const customLive = customAssetNames[`live-${task}`];
     if (isPageArtTask && activeA4PreviewSrc) {
       const a = document.createElement('a');
       a.href = activeA4PreviewSrc;
-      a.download = `evix-${task}.png`;
+      a.download = customLive ? applySafeFileRename(`evix-${task}.png`, customLive) : `evix-${task}.png`;
       a.click();
       return;
     }
     if (viewMode === 'live' && liveImageUrl) {
       const a = document.createElement('a');
       a.href = liveImageUrl;
-      a.download = `evix-${task}-${modelId}.png`;
+      a.download = customLive ? applySafeFileRename(`evix-${task}-${modelId}.png`, customLive) : `evix-${task}-${modelId}.png`;
       a.click();
       return;
     }
@@ -1981,7 +2075,7 @@ export default function ImageWorkshopStudio({
     const url = URL.createObjectURL(new Blob([previewSvg], { type: 'image/svg+xml;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `evix-${task}.svg`;
+    a.download = customLive ? applySafeFileRename(`evix-${task}.svg`, customLive) : `evix-${task}.svg`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -2442,9 +2536,25 @@ export default function ImageWorkshopStudio({
               style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 7 }}
             >
               {/* ① 参照图 */}
-              <div className={styles.itemCard} style={{ padding: 6, gap: 4 }}>
+              <div
+                className={styles.itemCard}
+                draggable={renamingAssetKey !== 'layer-reference'}
+                onDragStart={e => {
+                  const refName = getAssetName('layer-reference', '版式参照图.png');
+                  serializeEvixDragAsset(e.dataTransfer, {
+                    name: refName,
+                    category: 'image',
+                    mime: 'image/png',
+                    origin: '封面参照图',
+                    ...(isSafeLocalImageDataUrl(layeredCover.referenceUrl)
+                      ? { previewDataUrl: layeredCover.referenceUrl }
+                      : {}),
+                  });
+                }}
+                style={{ padding: 6, gap: 4 }}
+              >
                 <div className={styles.row} style={{ justifyContent: 'space-between' }}>
-                  <strong style={{ fontSize: 10.5 }}>① 参照图</strong>
+                  {renderRenamableTitle('layer-reference', '① 参照图', true)}
                   <span style={{ fontSize: 9.5, color: '#64748b' }}>
                     {layeredCover.anchors.titleDirection === 'vertical' ? '竖排留白参考' : '横排留白参考'}
                   </span>
@@ -2477,9 +2587,25 @@ export default function ImageWorkshopStudio({
               </div>
 
               {/* ② 无字背景底图 */}
-              <div className={styles.itemCard} style={{ padding: 6, gap: 4 }}>
+              <div
+                className={styles.itemCard}
+                draggable={renamingAssetKey !== 'layer-backdrop'}
+                onDragStart={e => {
+                  const bgName = getAssetName('layer-backdrop', '无字背景底图.png');
+                  serializeEvixDragAsset(e.dataTransfer, {
+                    name: bgName,
+                    category: 'cover',
+                    mime: 'image/png',
+                    origin: '封面无字底图',
+                    ...(isSafeLocalImageDataUrl(layeredCover.backdropUrl)
+                      ? { previewDataUrl: layeredCover.backdropUrl }
+                      : {}),
+                  });
+                }}
+                style={{ padding: 6, gap: 4 }}
+              >
                 <div className={styles.row} style={{ justifyContent: 'space-between' }}>
-                  <strong style={{ fontSize: 10.5 }}>② 无字背景底图</strong>
+                  {renderRenamableTitle('layer-backdrop', '② 无字背景底图', true)}
                   <span style={{ fontSize: 9.5, color: '#0f766e' }}>零文字净空</span>
                 </div>
                 <div style={{ position: 'relative' }}>
@@ -2797,9 +2923,22 @@ export default function ImageWorkshopStudio({
             {coverCandidates.map(cand => {
               const src = pageArtDataUrl(cand.coverImage);
               const isSelected = adoptedCoverCandId === cand.id;
+              const candKey = `cover-${cand.id}`;
+              const candName = getAssetName(candKey, cand.label);
               return (
                 <div
                   key={cand.id}
+                  draggable={renamingAssetKey !== candKey}
+                  onDragStart={e =>
+                    serializeEvixDragAsset(e.dataTransfer, {
+                      name: `${candName}.png`,
+                      category: 'cover',
+                      mime: 'image/png',
+                      origin: '视觉生图工坊',
+                      ...(isSafeLocalImageDataUrl(src) ? { previewDataUrl: src } : {}),
+                      excerpt: cand.badge,
+                    })
+                  }
                   style={{
                     display: 'grid',
                     gap: 5,
@@ -2813,7 +2952,7 @@ export default function ImageWorkshopStudio({
                     {/* eslint-disable-next-line @next/next/no-img-element -- candidate A4 cover data URL preview */}
                     <img
                       src={src}
-                      alt={cand.label}
+                      alt={candName}
                       style={{
                         width: '100%',
                         aspectRatio: '210 / 297',
@@ -2822,12 +2961,12 @@ export default function ImageWorkshopStudio({
                         border: '1px solid rgba(15,23,42,0.08)',
                         cursor: 'zoom-in',
                       }}
-                      onClick={() => openZoomDialog({ title: cand.label, badge: cand.badge, src })}
+                      onClick={() => openZoomDialog({ title: candName, badge: cand.badge, src })}
                     />
                     <button
                       type="button"
-                      aria-label={`放大预览${cand.label}`}
-                      onClick={() => openZoomDialog({ title: cand.label, badge: cand.badge, src })}
+                      aria-label={`放大预览${candName}`}
+                      onClick={() => openZoomDialog({ title: candName, badge: cand.badge, src })}
                       style={{
                         position: 'absolute',
                         right: 4,
@@ -2848,7 +2987,7 @@ export default function ImageWorkshopStudio({
                       <span>放大</span>
                     </button>
                   </div>
-                  <strong style={{ fontSize: 11, lineHeight: 1.25 }}>{cand.label}</strong>
+                  {renderRenamableTitle(candKey, cand.label)}
                   <span style={{ fontSize: 10, color: '#64748b', lineHeight: 1.2 }}>{cand.badge}</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     {[cand.figurePalette.primary, cand.figurePalette.secondary, cand.figurePalette.opposite].map((hex, idx) => (
@@ -2914,9 +3053,22 @@ export default function ImageWorkshopStudio({
             {frameCandidates.map(cand => {
               const src = pageArtDataUrl(cand.frameImage);
               const isSelected = adoptedFrameCandId === cand.id && Boolean(content.frameImage);
+              const candKey = `frame-${cand.id}`;
+              const candName = getAssetName(candKey, cand.label);
               return (
                 <div
                   key={cand.id}
+                  draggable={renamingAssetKey !== candKey}
+                  onDragStart={e =>
+                    serializeEvixDragAsset(e.dataTransfer, {
+                      name: `${candName}.png`,
+                      category: 'frame',
+                      mime: 'image/png',
+                      origin: '视觉生图工坊',
+                      ...(isSafeLocalImageDataUrl(src) ? { previewDataUrl: src } : {}),
+                      excerpt: cand.badge,
+                    })
+                  }
                   style={{
                     display: 'grid',
                     gap: 5,
@@ -2930,7 +3082,7 @@ export default function ImageWorkshopStudio({
                     {/* eslint-disable-next-line @next/next/no-img-element -- candidate A4 frame data URL preview */}
                     <img
                       src={src}
-                      alt={cand.label}
+                      alt={candName}
                       style={{
                         width: '100%',
                         aspectRatio: '210 / 297',
@@ -2940,12 +3092,12 @@ export default function ImageWorkshopStudio({
                         background: 'repeating-conic-gradient(#f1f5f9 0% 25%, #ffffff 0% 50%) 50% / 10px 10px',
                         cursor: 'zoom-in',
                       }}
-                      onClick={() => openZoomDialog({ title: cand.label, badge: cand.badge, src, isFrame: true })}
+                      onClick={() => openZoomDialog({ title: candName, badge: cand.badge, src, isFrame: true })}
                     />
                     <button
                       type="button"
-                      aria-label={`放大预览${cand.label}`}
-                      onClick={() => openZoomDialog({ title: cand.label, badge: cand.badge, src, isFrame: true })}
+                      aria-label={`放大预览${candName}`}
+                      onClick={() => openZoomDialog({ title: candName, badge: cand.badge, src, isFrame: true })}
                       style={{
                         position: 'absolute',
                         right: 4,
@@ -2966,7 +3118,7 @@ export default function ImageWorkshopStudio({
                       <span>放大</span>
                     </button>
                   </div>
-                  <strong style={{ fontSize: 11, lineHeight: 1.25 }}>{cand.label}</strong>
+                  {renderRenamableTitle(candKey, cand.label)}
                   <span style={{ fontSize: 10, color: '#64748b', lineHeight: 1.2 }}>{cand.badge}</span>
                   <button
                     type="button"
@@ -3359,13 +3511,43 @@ export default function ImageWorkshopStudio({
           <img
             key={liveImageUrl.slice(0, 64)}
             className={styles.previewImg}
-            style={{ aspectRatio: '16 / 9', objectFit: 'contain', background: '#fcfaf5' }}
+            draggable
+            onDragStart={e =>
+              serializeEvixDragAsset(e.dataTransfer, {
+                name: `${getAssetName(`live-${task}`, activeTaskSpec.shortLabel)}.png`,
+                category: 'image',
+                mime: 'image/png',
+                origin: '视觉生图工坊',
+                ...(isSafeLocalImageDataUrl(liveImageUrl) ? { previewDataUrl: liveImageUrl } : {}),
+              })
+            }
+            style={{ aspectRatio: '16 / 9', objectFit: 'contain', background: '#fcfaf5', cursor: 'grab' }}
             src={liveImageUrl}
-            alt={activeTaskSpec.label}
+            alt={getAssetName(`live-${task}`, activeTaskSpec.label)}
           />
         ) : (
-          previewSvg && <div className={styles.previewSvg} dangerouslySetInnerHTML={{ __html: previewSvg }} />
+          previewSvg && (
+            <div
+              className={styles.previewSvg}
+              draggable
+              onDragStart={e =>
+                serializeEvixDragAsset(e.dataTransfer, {
+                  name: `${getAssetName(`live-${task}`, activeTaskSpec.shortLabel)}.svg`,
+                  category: 'diagram',
+                  mime: 'image/svg+xml',
+                  origin: '视觉生图工坊',
+                  previewDataUrl: svgToBase64DataUrl(previewSvg),
+                })
+              }
+              dangerouslySetInnerHTML={{ __html: previewSvg }}
+            />
+          )
         )}
+
+        <div className={styles.row} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: 11, color: '#64748b' }}>当前资产名称（点击可重命名 · 图片可拖入对话）：</span>
+          {renderRenamableTitle(`live-${task}`, `生图-${activeTaskSpec.shortLabel}`)}
+        </div>
 
         <div className={styles.row}>
           {isPageArtTask ? (
@@ -3394,8 +3576,9 @@ export default function ImageWorkshopStudio({
               type="button"
               className={styles.btn}
               onClick={() => {
-                if (previewSvg) onSaveArtifact?.(`生图-${activeTaskSpec.shortLabel}`, previewSvg);
-                setStatus('已存入右侧灵感素材架。');
+                const saveTitle = getAssetName(`live-${task}`, `生图-${activeTaskSpec.shortLabel}`);
+                if (previewSvg) onSaveArtifact?.(saveTitle, previewSvg);
+                setStatus(`已将“${saveTitle}”存入右侧灵感素材架。`);
               }}
             >
               存入素材架

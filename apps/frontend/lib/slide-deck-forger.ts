@@ -56,11 +56,20 @@ export const DEFENSE_NOTE_SECTIONS = [
   '截面推论边界',
 ] as const;
 
+export type RoadshowPresentationArchetype =
+  | 'cover-hero'
+  | 'kpi-metric-cards'
+  | 'full-width-roadmap'
+  | 'assertion-evidence-split'
+  | 'three-pillar-matrix'
+  | 'action-closure-timeline';
+
 export type RoadshowStageBlueprint = {
   readonly index: number;
   readonly stageId: RoadshowStageId;
   readonly stageLabel: string;
   readonly defaultLayout: Extract<SlideLayout, 'cover' | 'content' | 'two-column'>;
+  readonly presentationArchetype: RoadshowPresentationArchetype;
   readonly sectionKeywords: readonly string[];
   readonly judgeQuestion: string;
   readonly boundaryStatement: string;
@@ -72,6 +81,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'cover_proposition',
     stageLabel: '封面命题与核心价值主张',
     defaultLayout: 'cover',
+    presentationArchetype: 'cover-hero',
     sectionKeywords: ['摘要', '执行摘要'],
     judgeQuestion: '请用三十秒概括本研究服务哪一个具体决策主体，以及不可替代的一手实证增量是什么？',
     boundaryStatement: '全篇推论严格限定于受访目标总体抽样框之内，横截面观测关联不作跨期因果外推。',
@@ -81,6 +91,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'decision_tension',
     stageLabel: '现实决策张力与前哨映射',
     defaultLayout: 'two-column',
+    presentationArchetype: 'three-pillar-matrix',
     sectionKeywords: ['背景', '痛点', '问题', '文献', '舆情', '深访', '预研', '探索'],
     judgeQuestion: '前哨网络文本或深度访谈是如何转化为正式问卷构念的，是否存在两者脱节的“两张皮”现象？',
     boundaryStatement: '公开二手文献与前哨访谈仅提供探索性假设与题项措辞锚点，不替代正式大样本参数估计。',
@@ -90,6 +101,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'sampling_and_cleaning',
     stageLabel: '抽样设计与四阶清洗漏斗',
     defaultLayout: 'two-column',
+    presentationArchetype: 'kpi-metric-cards',
     sectionKeywords: ['抽样', '样本', '方案', '问卷', '清洗', '预调查', '回收', '游程'],
     judgeQuestion: '复杂抽样设计效应 Deff 是如何测算校准的？四阶清洗剔除无效卷后是否存在系统性幸存者偏差？',
     boundaryStatement: '有效样本仅代表抽样框覆盖时段与地域内的合格受访群体，未加权配额子样本不直接外推全量市场规模。',
@@ -99,6 +111,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'reliability_and_cmb',
     stageLabel: '构念信效度与同源偏差核验',
     defaultLayout: 'two-column',
+    presentationArchetype: 'kpi-metric-cards',
     sectionKeywords: ['信度', '效度', '量表', '测量', '因子', '同源', '偏差', '质量'],
     judgeQuestion: '单源自我报告问卷如何排除共同方法偏差干扰？各潜变量区分效度是否通过严格检验？',
     boundaryStatement: '信效度达标仅证明量表内部测量一致性与构念区分度，不构成潜变量间方向性因果证据。',
@@ -108,6 +121,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'attribution_and_model_pk',
     stageLabel: '核心归因机制与多模型对比',
     defaultLayout: 'two-column',
+    presentationArchetype: 'assertion-evidence-split',
     sectionKeywords: ['回归', '模型', '驱动', '中介', '机制', '路径', '归因', '影响'],
     judgeQuestion: '面对潜在遗漏变量与内生性挑战，为何同时报告解释性基线模型与非线性预测模型对比？',
     boundaryStatement: '回归系数、优势比 OR 与 Bootstrap 间接效应均反映条件统计关联强度，严禁表述为确定性因果决定关系。',
@@ -117,6 +131,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'heterogeneity_segments',
     stageLabel: '异质性分群画像与外生核验',
     defaultLayout: 'two-column',
+    presentationArchetype: 'assertion-evidence-split',
     sectionKeywords: ['聚类', '分群', '画像', '异质', '细分', '客群', '群体'],
     judgeQuestion: '聚类分群结果是否仅在建模原变量上自证显著，有无引入未入模外生行为指标做独立交叉核验？',
     boundaryStatement: '分群画像用于识别差异化服务优先级，群体边界随季节场景动态迁移，不作固化身份标签。',
@@ -126,6 +141,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'ipa_kano_priority',
     stageLabel: '重要度绩效与需求属性定级',
     defaultLayout: 'two-column',
+    presentationArchetype: 'full-width-roadmap',
     sectionKeywords: ['需求', '痛点', '满意度', '重要', '象限', '属性', '优先级', '比较'],
     judgeQuestion: '低绩效属性为何区分必备型痛点与无差异属性，资源受限时如何避免对不显著维度过度投入？',
     boundaryStatement: '需求定级基于当期受访者主观期望与感知差距测算，统计不显著（p >= 0.05）维度不纳入核心改造靶点。',
@@ -135,6 +151,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'four_element_action_matrix',
     stageLabel: '四要素量化行动闭环矩阵',
     defaultLayout: 'two-column',
+    presentationArchetype: 'action-closure-timeline',
     sectionKeywords: ['对策', '建议', '行动', '方案', '落地', '策略', '路径', '优化'],
     judgeQuestion: '每条对策是否均能一对一追溯至前文显著实证断点，执行科室与分期考核指标是否具备现实可操作性？',
     boundaryStatement: '预期改善幅度基于样本条件边际效应情景推演得出，实际转化收益须在试点期内按周复盘校准。',
@@ -144,6 +161,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'pilot_and_stop_loss',
     stageLabel: '平行对照试点与止损熔断红线',
     defaultLayout: 'two-column',
+    presentationArchetype: 'full-width-roadmap',
     sectionKeywords: ['试点', '实验', '对照', '预算', '止损', '风险', '保障', '评估'],
     judgeQuestion: '若业务落地后外部环境波动或转化不及预期，团队设定了怎样的量化止损熔断红线与回调预案？',
     boundaryStatement: '全面推广前须完成小范围平行对照试点核验净增量，严禁未经对照评估直接全量铺开预算。',
@@ -153,6 +171,7 @@ export const ROADSHOW_STAGE_BLUEPRINTS: ReadonlyArray<RoadshowStageBlueprint> = 
     stageId: 'inference_boundaries',
     stageLabel: '研究推论边界与纵向追踪展望',
     defaultLayout: 'two-column',
+    presentationArchetype: 'three-pillar-matrix',
     sectionKeywords: ['结论', '局限', '不足', '边界', '展望', '结语', '讨论'],
     judgeQuestion: '本研究最核心的抽样偏差与测量局限在哪里，下一阶段如何通过纵向追踪或行为台账补强证据链？',
     boundaryStatement: '坦诚披露横截面时点局限、拒访偏差与未观测混杂因素，所有政策与商业采纳均以小步试点复核为前提。',
@@ -186,6 +205,7 @@ export type SlideVisualMainVolumeInput =
 export type EnsureSlideVisualObjectsOptions = {
   empiricalStartIndex?: number;
   empiricalEndIndex?: number;
+  composeAllArchetypes?: boolean;
   figurePalette?: {
     readonly primary: string;
     readonly secondary?: string;
@@ -489,7 +509,7 @@ function fitSlideTextToBox(
 ): { text: string; fontSize: number } {
   const boxW = (widthPct / 100) * 13.333333;
   const boxH = (heightPct / 100) * 7.5;
-  const maxPts = boxH * 72 * 0.94;
+  const maxPts = boxH * 72 * 0.92;
   const sanitized = sanitizeRoadshowText(rawText, allowBoldAnchors) || '核心实证要点核验';
 
   for (let fs = preferredFs; fs >= minFs; fs -= 1) {
@@ -499,23 +519,30 @@ function fitSlideTextToBox(
     }
   }
 
-  // Progressively compact lines while keeping balanced `**...**` anchors:
+  // Progressively compact lines while keeping balanced `**...**` anchors and projector-legible font size:
   const rawLines = sanitized
     .split(/\r?\n+/u)
     .map(l => l.trim())
     .filter(Boolean);
-  for (const maxLineChars of [84, 68, 54, 42, 32, 24]) {
-    const candidate = rawLines
-      .slice(0, 6)
-      .map(line => clipSafe(line, maxLineChars))
-      .join('\n');
-    const vis = visibleTextForFit(candidate);
-    if (measurePptxTextLines(vis, boxW, minFs) * minFs * 1.22 <= maxPts) {
-      return { text: candidate, fontSize: minFs };
+  const maxAllowedLines = Math.max(1, Math.floor(maxPts / (minFs * 1.22)));
+  const lineCaps = Array.from(
+    new Set([Math.min(5, maxAllowedLines), Math.min(4, maxAllowedLines), Math.min(3, maxAllowedLines), 2, 1]),
+  );
+  for (const lineCap of lineCaps) {
+    for (const maxLineChars of [64, 52, 42, 34, 28, 22, 16, 12]) {
+      const candidate = rawLines
+        .slice(0, Math.max(1, lineCap))
+        .map(line => clipSafe(line, maxLineChars))
+        .join('\n');
+      const vis = visibleTextForFit(candidate);
+      if (measurePptxTextLines(vis, boxW, minFs) * minFs * 1.22 <= maxPts) {
+        return { text: candidate, fontSize: minFs };
+      }
     }
   }
 
-  const tight = clipSafe(rawLines[0] ?? sanitized, 28);
+  const singleLineBudget = Math.max(4, Math.floor((boxW * 72) / minFs) - 1);
+  const tight = clipSafe(stripInlineBold(rawLines[0] ?? sanitized), singleLineBudget);
   return { text: tight, fontSize: minFs };
 }
 
@@ -817,47 +844,103 @@ function scoreSlideExhibitMatch(
   return score;
 }
 
-function buildTwoColumnLeftNarrative(slide: Slide): string {
-  const cleanBody = sanitizeRoadshowText(slide.body, true);
-  const cleanAside = sanitizeRoadshowText(slide.aside, true);
-  const bodyAnchors = extractInlineBoldAnchors(cleanBody);
-  const asideLines = cleanAside
+function distillExecutivePoint(rawLine: string, maxChars: number): string {
+  const cleaned = sanitizeRoadshowText(rawLine, true)
+    .replace(/^(?:[0-9]{1,2}[.、]\s*|[•▸◆\-]\s*)/u, '')
+    .trim();
+  if (!cleaned) return '';
+  // Prefer keeping the crisp opening clause + bold anchor instead of dumping dense multi-clause prose.
+  const colonIdx = cleaned.search(/[：:]/u);
+  let concise = cleaned;
+  if (stripInlineBold(concise).length > maxChars) {
+    const firstClause = concise.split(/[；;。]/u)[0]?.trim() ?? concise;
+    concise =
+      stripInlineBold(firstClause).length >= 12 && extractInlineBoldAnchors(firstClause).length >= 1
+        ? firstClause
+        : clipSafe(concise, maxChars);
+  }
+  concise = clipSafe(concise, maxChars);
+  if (extractInlineBoldAnchors(concise).length === 0) {
+    if (colonIdx > 0 && colonIdx <= 12) {
+      const lead = stripInlineBold(concise.slice(0, colonIdx)).trim();
+      if (lead.length >= 2) {
+        return `**${lead}**${concise.slice(colonIdx)}`;
+      }
+    }
+    const leadSeg = clipSafe(stripInlineBold(concise), 10).replace(/…$/u, '');
+    if (leadSeg.length >= 2 && concise.startsWith(leadSeg)) {
+      return `**${leadSeg}**${concise.slice(leadSeg.length)}`;
+    }
+  }
+  return concise;
+}
+
+function buildExecutiveBulletList(slide: Slide, maxBullets = 3, maxCharsPerBullet = 46): string {
+  const bodyLines = sanitizeRoadshowText(slide.body, true)
     .split(/\r?\n+/u)
     .map(l => l.trim())
     .filter(Boolean);
+  const asideLines = sanitizeRoadshowText(slide.aside, true)
+    .split(/\r?\n+/u)
+    .map(l => l.trim())
+    .filter(l => l.length > 0 && (/^[•▸\-]/u.test(l) || extractInlineBoldAnchors(l).length > 0));
 
-  if (bodyAnchors.length >= 2 && cleanBody.length >= 120) {
-    // Append compact bold-bearing aside lines only if concise
-    const boldAside = asideLines.filter(l => extractInlineBoldAnchors(l).length > 0).slice(0, 2);
-    return boldAside.length ? `${cleanBody}\n${boldAside.join('\n')}` : cleanBody;
+  const distilled = bodyLines
+    .slice(0, maxBullets)
+    .map(l => distillExecutivePoint(l, maxCharsPerBullet))
+    .filter(Boolean);
+
+  if (distilled.length < maxBullets) {
+    for (const extra of asideLines) {
+      if (distilled.length >= maxBullets) break;
+      const point = distillExecutivePoint(extra, maxCharsPerBullet);
+      if (point) distilled.push(point);
+    }
   }
 
-  if (asideLines.length > 0) {
-    return [cleanBody, ...asideLines.slice(0, 4)].filter(Boolean).join('\n');
-  }
+  const prefixed = distilled.map((line, idx) => `${idx + 1}. ${line}`);
+  return prefixed.join('\n') || distillExecutivePoint(slide.title, maxCharsPerBullet) || '核心实证要点';
+}
 
-  if (bodyAnchors.length < 2) {
-    const plainLines = cleanBody
-      .split(/\r?\n+/u)
-      .map(l => l.trim())
-      .filter(Boolean);
-    const upgraded = plainLines.map((line, i) => {
-      if (i < 2 && extractInlineBoldAnchors(line).length === 0) {
-        const colonIdx = line.search(/[：:]/u);
-        if (colonIdx > 0 && colonIdx < 16) {
-          return `**${line.slice(0, colonIdx)}**${line.slice(colonIdx)}`;
-        }
-        const seg = clipSafe(stripInlineBold(line), 16).replace(/…$/u, '');
-        if (seg.length >= 2 && line.startsWith(seg)) {
-          return `**${seg}**${line.slice(seg.length)}`;
-        }
+function extractCardItemsFromSlide(
+  slide: Slide,
+  count: number,
+  fallbackHeadings: readonly string[],
+  maxDetailChars = 36,
+): Array<{ heading: string; detail: string }> {
+  const asideBullets = sanitizeRoadshowText(slide.aside, true)
+    .split(/\r?\n+/u)
+    .map(l => l.trim())
+    .filter(l => l.length > 0 && (/^[•▸\-]/u.test(l) || /[：:]/u.test(l) || extractInlineBoldAnchors(l).length > 0));
+  const bodyLines = sanitizeRoadshowText(slide.body, true)
+    .split(/\r?\n+/u)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const combined = [...bodyLines, ...asideBullets];
+  const cards: Array<{ heading: string; detail: string }> = [];
+
+  for (let i = 0; i < count; i++) {
+    const src = combined[i] ?? asideBullets[i % Math.max(1, asideBullets.length)] ?? '';
+    const strippedLead = src.replace(/^(?:[0-9]{1,2}[.、]\s*|[•▸◆\-]\s*)/u, '').trim();
+    const colonIdx = strippedLead.search(/[：:]/u);
+    let heading = fallbackHeadings[i] ?? `核心维度 ${i + 1}`;
+    let detail = '';
+    if (colonIdx > 0 && colonIdx <= 12) {
+      heading = stripInlineBold(strippedLead.slice(0, colonIdx)).trim() || heading;
+      detail = distillExecutivePoint(strippedLead.slice(colonIdx + 1).trim(), maxDetailChars);
+    } else if (strippedLead) {
+      const anchors = extractInlineBoldAnchors(strippedLead);
+      if (anchors[0] && anchors[0].length <= 14) {
+        heading = anchors[0];
       }
-      return line;
-    });
-    return upgraded.join('\n');
+      detail = distillExecutivePoint(strippedLead, maxDetailChars);
+    }
+    if (!detail) {
+      detail = `**${heading}** 关键实证核验指标`;
+    }
+    cards.push({ heading: clipSafe(heading, 14), detail });
   }
-
-  return cleanBody;
+  return cards;
 }
 
 type SlideVisualPaletteResolved = {
@@ -866,33 +949,357 @@ type SlideVisualPaletteResolved = {
   panelFillHex: string;
 };
 
-function composeTwoColumnVisualSlideObjects(
+function makeExhibitSlideObject(
+  id: string,
+  cand: CandidateExhibit,
+  box: { x: number; y: number; width: number; height: number },
+  accentHex: string,
+  version: 1 | 2 | 3,
+): SlideObject {
+  return makeSlideObject(cand.kind, {
+    id,
+    evidenceId: cand.evidenceId,
+    valueColumn: cand.valueColumn,
+    chartType: 'bar',
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    fontSize: 14,
+    color: accentHex,
+    rotation: 0,
+    opacity: 1,
+    ...(cand.sourceBlockId ? { sourceBlockId: cand.sourceBlockId } : {}),
+    ...(cand.sourceBlockId && cand.sectionId && version === 3
+      ? { sourceSectionId: cand.sectionId }
+      : {}),
+    ...(cand.figureId && version === 3 ? { figureId: cand.figureId } : {}),
+  });
+}
+
+/** Archetype 1: Asymmetric Editorial Cover Hero (`cover-hero`) with >=16pt projector-legible badges. */
+function composeCoverHeroSlideObjects(
   slide: Slide,
   slideIndex: number,
-  cand: CandidateExhibit,
   palette: SlideVisualPaletteResolved,
-  version: 1 | 2 | 3,
 ): SlideObject[] {
-  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 52) || `s${slideIndex + 1}`;
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
   const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
-
   const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkDark = asHexColor('0F172A');
   const inkBody = asHexColor('263340');
   const panelFill = palette.panelFillHex;
   const pageNumColor = asHexColor('64748B');
 
   const cleanTitle =
-    stripInlineBold(sanitizeRoadshowText(slide.title, false)) ||
-    `第 ${slideIndex + 1} 页核心实证发现`;
-  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 14.5, 22, 15, false);
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || '专题市场调查与统计建模研究';
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 61, 28, 28, 20, false);
 
-  const rawLeft = buildTwoColumnLeftNarrative(slide);
-  const fittedLeft = fitSlideTextToBox(rawLeft, 41.5, 70, 14, 11, true);
+  const bodyLines = sanitizeRoadshowText(slide.body, true)
+    .split(/\r?\n+/u)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const subText = stripInlineBold(bodyLines[0] || '基于多阶段分层抽样与实证建模的系统调研');
+  const fittedSub = fitSlideTextToBox(subText, 61, 13, 18, 16, false);
 
-  const rawCaption =
-    stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) ||
-    '核心实证统计图表';
-  const fittedCaption = fitSlideTextToBox(clipSafe(rawCaption, 48), 45.5, 7.5, 13, 11, false);
+  const badgeLine = bodyLines[1] || '核心实证底座：**多阶段抽样** · **量化建模** · **四要素闭环**';
+  const fittedBadges = fitSlideTextToBox(badgeLine, 60, 17, 18, 16, true);
+
+  const anchors = extractInlineBoldAnchors(badgeLine);
+  const rightPillars = [
+    { tag: '01 抽样底座', val: anchors[0] || '多阶段分层抽样' },
+    { tag: '02 稳健核验', val: anchors[1] || '复杂抽样方差校准' },
+    { tag: '03 落地闭环', val: anchors[2] || '四要素行动矩阵' },
+  ];
+
+  const pillarObjs: SlideObject[] = rightPillars.flatMap((item, idx) => {
+    const py = 20 + idx * 22;
+    const fittedTag = fitSlideTextToBox(item.tag, 20.5, 5.5, 16, 16, false);
+    const fittedVal = fitSlideTextToBox(`**${item.val}**`, 20.5, 10.5, 18, 16, true);
+    return [
+      makeSlideObject('shape', {
+        id: oid(`c-card-${idx}`),
+        shape: 'rect',
+        x: 74,
+        y: py,
+        width: 22.5,
+        height: 18,
+        color: asHexColor('FFFFFF'),
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid(`c-rule-${idx}`),
+        shape: 'rect',
+        x: 74,
+        y: py,
+        width: 22.5,
+        height: 0.7,
+        color: idx === 1 ? goldHex : accentHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid(`c-tag-${idx}`),
+        text: fittedTag.text,
+        x: 75,
+        y: py + 1.5,
+        width: 20.5,
+        height: 5.5,
+        fontSize: fittedTag.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeSlideObject('text', {
+        id: oid(`c-val-${idx}`),
+        text: fittedVal.text,
+        x: 75,
+        y: py + 7.2,
+        width: 20.5,
+        height: 10,
+        fontSize: fittedVal.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    ];
+  });
+
+  return [
+    makeSlideObject('shape', {
+      id: oid('hero-rail'),
+      shape: 'rect',
+      x: 0,
+      y: 0,
+      width: 2.8,
+      height: 100,
+      color: accentHex,
+      opacity: 1,
+    }),
+    makeSlideObject('shape', {
+      id: oid('hero-aside-bg'),
+      shape: 'rect',
+      x: 71.5,
+      y: 0,
+      width: 28.5,
+      height: 100,
+      color: panelFill,
+      opacity: 1,
+    }),
+    makeSlideObject('shape', {
+      id: oid('hero-divider'),
+      shape: 'rect',
+      x: 71.5,
+      y: 12,
+      width: 0.45,
+      height: 76,
+      color: goldHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('hero-eyebrow'),
+      text: '第十七届全国大学生市场调查与分析大赛 · 总决赛答辩',
+      x: 6.5,
+      y: 11,
+      width: 61,
+      height: 6.5,
+      fontSize: 16,
+      bold: true,
+      color: accentHex,
+      align: 'left',
+    }),
+    makeSlideObject('text', {
+      id: oid('hero-title'),
+      text: fittedTitle.text,
+      x: 6.5,
+      y: 20,
+      width: 61,
+      height: 29,
+      fontSize: fittedTitle.fontSize,
+      bold: true,
+      color: inkDark,
+      align: 'left',
+    }),
+    makeSlideObject('shape', {
+      id: oid('hero-accent-line'),
+      shape: 'rect',
+      x: 6.5,
+      y: 50.5,
+      width: 14,
+      height: 0.85,
+      color: goldHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('hero-sub'),
+      text: fittedSub.text,
+      x: 6.5,
+      y: 53.5,
+      width: 61,
+      height: 13.5,
+      fontSize: fittedSub.fontSize,
+      bold: false,
+      color: inkBody,
+      align: 'left',
+    }),
+    makeSlideObject('shape', {
+      id: oid('hero-badge-bg'),
+      shape: 'rect',
+      x: 6.5,
+      y: 69.5,
+      width: 61,
+      height: 19,
+      color: panelFill,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('hero-badges'),
+      text: fittedBadges.text,
+      x: 8,
+      y: 71.5,
+      width: 58,
+      height: 16,
+      fontSize: fittedBadges.fontSize,
+      bold: false,
+      color: inkDark,
+      align: 'left',
+    }),
+    ...pillarObjs,
+    makeSlideObject('text', {
+      id: oid('obj-pg'),
+      text: String(slideIndex + 1).padStart(2, '0'),
+      x: 90,
+      y: 93,
+      width: 6.5,
+      height: 4.5,
+      fontSize: 11,
+      bold: false,
+      color: pageNumColor,
+      align: 'right',
+    }),
+  ];
+}
+
+/** Archetype 2: Assertion-Evidence Split (`assertion-evidence-split`) with >=16pt distilled executive left rail + large right exhibit. */
+function composeAssertionEvidenceSplitObjects(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
+  const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
+
+  const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkBody = asHexColor('263340');
+  const panelFill = palette.panelFillHex;
+  const pageNumColor = asHexColor('64748B');
+
+  const cleanTitle =
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || `第 ${slideIndex + 1} 页核心实证发现`;
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 13.5, 22, 17, false);
+
+  const distilledLeft = buildExecutiveBulletList(slide, 3, 44);
+  const fittedLeft = fitSlideTextToBox(distilledLeft, 40.5, 68, 18, 16, true);
+
+  const rightPanelObjs: SlideObject[] = [];
+  if (cand) {
+    const rawCaption =
+      stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) || '核心实证统计图表';
+    const fittedCaption = fitSlideTextToBox(clipSafe(rawCaption, 38), 46.5, 7, 16, 16, false);
+    rightPanelObjs.push(
+      makeSlideObject('shape', {
+        id: oid('obj-panel'),
+        shape: 'rect',
+        x: 47,
+        y: 20,
+        width: 49.5,
+        height: 71,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid('obj-top-rule'),
+        shape: 'rect',
+        x: 47,
+        y: 20,
+        width: 49.5,
+        height: 0.7,
+        color: goldHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('obj-cap'),
+        text: fittedCaption.text,
+        x: 48.5,
+        y: 21.6,
+        width: 46.5,
+        height: 7,
+        fontSize: fittedCaption.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeExhibitSlideObject(oid('obj-vis'), cand, { x: 48, y: 29.5, width: 47.5, height: 60 }, accentHex, version),
+    );
+  } else {
+    const asideLines = sanitizeRoadshowText(slide.aside, true)
+      .split(/\r?\n+/u)
+      .map(l => l.trim())
+      .filter(Boolean);
+    const asideHead = stripInlineBold(asideLines[0] || '方法核验与稳健性守则');
+    const asideBody = asideLines.slice(1).map(l => distillExecutivePoint(l, 34)).join('\n') || distillExecutivePoint(slide.aside, 44);
+    const fittedHead = fitSlideTextToBox(asideHead, 45, 7.5, 18, 16, false);
+    const fittedAside = fitSlideTextToBox(asideBody, 45, 56, 18, 16, true);
+    rightPanelObjs.push(
+      makeSlideObject('shape', {
+        id: oid('obj-panel'),
+        shape: 'rect',
+        x: 47,
+        y: 20,
+        width: 49.5,
+        height: 71,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid('obj-top-rule'),
+        shape: 'rect',
+        x: 47,
+        y: 20,
+        width: 49.5,
+        height: 0.7,
+        color: goldHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('obj-aside-h'),
+        text: fittedHead.text,
+        x: 49,
+        y: 23,
+        width: 45,
+        height: 7.5,
+        fontSize: fittedHead.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeSlideObject('text', {
+        id: oid('obj-aside-b'),
+        text: fittedAside.text,
+        x: 49,
+        y: 32,
+        width: 45,
+        height: 56,
+        fontSize: fittedAside.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    );
+  }
 
   return [
     makeSlideObject('shape', {
@@ -909,81 +1316,37 @@ function composeTwoColumnVisualSlideObjects(
       id: oid('obj-title'),
       text: fittedTitle.text,
       x: 4.5,
-      y: 4.5,
+      y: 4,
       width: 91,
-      height: 14.5,
+      height: 13.5,
       fontSize: fittedTitle.fontSize,
       bold: true,
       color: accentHex,
       align: 'left',
+    }),
+    makeSlideObject('shape', {
+      id: oid('obj-hrule'),
+      shape: 'rect',
+      x: 4.5,
+      y: 18,
+      width: 92,
+      height: 0.35,
+      color: panelFill,
+      opacity: 1,
     }),
     makeSlideObject('text', {
       id: oid('obj-body'),
       text: fittedLeft.text,
       x: 4.5,
       y: 21,
-      width: 41.5,
-      height: 70,
+      width: 40.5,
+      height: 68,
       fontSize: fittedLeft.fontSize,
       bold: false,
       color: inkBody,
       align: 'left',
     }),
-    makeSlideObject('shape', {
-      id: oid('obj-panel'),
-      shape: 'rect',
-      x: 48,
-      y: 20.5,
-      width: 48.5,
-      height: 70.5,
-      color: panelFill,
-      opacity: 1,
-    }),
-    ...(palette.secondaryHex
-      ? [
-          makeSlideObject('shape', {
-            id: oid('obj-top-rule'),
-            shape: 'rect',
-            x: 48,
-            y: 20.5,
-            width: 48.5,
-            height: 0.55,
-            color: palette.secondaryHex,
-            opacity: 1,
-          }),
-        ]
-      : []),
-    makeSlideObject('text', {
-      id: oid('obj-cap'),
-      text: fittedCaption.text,
-      x: 49.5,
-      y: 22,
-      width: 45.5,
-      height: 7.5,
-      fontSize: fittedCaption.fontSize,
-      bold: true,
-      color: accentHex,
-      align: 'left',
-    }),
-    makeSlideObject(cand.kind, {
-      id: oid('obj-vis'),
-      evidenceId: cand.evidenceId,
-      valueColumn: cand.valueColumn,
-      chartType: 'bar',
-      x: 49,
-      y: 30,
-      width: 46.5,
-      height: 59.5,
-      fontSize: 14,
-      color: accentHex,
-      rotation: 0,
-      opacity: 1,
-      ...(cand.sourceBlockId ? { sourceBlockId: cand.sourceBlockId } : {}),
-      ...(cand.sourceBlockId && cand.sectionId && version === 3
-        ? { sourceSectionId: cand.sectionId }
-        : {}),
-      ...(cand.figureId && version === 3 ? { figureId: cand.figureId } : {}),
-    }),
+    ...rightPanelObjs,
     makeSlideObject('text', {
       id: oid('obj-pg'),
       text: String(slideIndex + 1).padStart(2, '0'),
@@ -991,12 +1354,996 @@ function composeTwoColumnVisualSlideObjects(
       y: 93,
       width: 6.5,
       height: 4.5,
-      fontSize: 10,
+      fontSize: 11,
       bold: false,
       color: pageNumColor,
       align: 'right',
     }),
   ];
+}
+
+/** Archetype 3: Top KPI Metric Cards (`kpi-metric-cards`) + lower exhibit or dual insight band, >=16pt body. */
+function composeKpiMetricCardsObjects(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
+  const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
+  const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkBody = asHexColor('263340');
+  const panelFill = palette.panelFillHex;
+  const pageNumColor = asHexColor('64748B');
+
+  const cleanTitle =
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || `第 ${slideIndex + 1} 页核心指标核验`;
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 12.5, 22, 17, false);
+
+  const cards = extractCardItemsFromSlide(
+    slide,
+    3,
+    ['样本代表性', '质控校准项', '测量稳健度'],
+    26,
+  );
+  const kpiObjs: SlideObject[] = cards.flatMap((card, idx) => {
+    const cx = 4.5 + idx * 31;
+    const fittedH = fitSlideTextToBox(card.heading, 27, 6.2, 18, 16, false);
+    const fittedD = fitSlideTextToBox(card.detail, 27, 12, 17, 16, true);
+    return [
+      makeSlideObject('shape', {
+        id: oid(`kpi-bg-${idx}`),
+        shape: 'rect',
+        x: cx,
+        y: 17.5,
+        width: 29,
+        height: 21.5,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid(`kpi-top-${idx}`),
+        shape: 'rect',
+        x: cx,
+        y: 17.5,
+        width: 29,
+        height: 0.85,
+        color: idx === 1 ? goldHex : accentHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid(`kpi-h-${idx}`),
+        text: fittedH.text,
+        x: cx + 1.2,
+        y: 19.2,
+        width: 26.6,
+        height: 6.2,
+        fontSize: fittedH.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeSlideObject('text', {
+        id: oid(`kpi-d-${idx}`),
+        text: fittedD.text,
+        x: cx + 1.2,
+        y: 25.8,
+        width: 26.6,
+        height: 12,
+        fontSize: fittedD.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    ];
+  });
+
+  const lowerObjs: SlideObject[] = [];
+  if (cand) {
+    const distilled = buildExecutiveBulletList(slide, 2, 38);
+    const fittedLeft = fitSlideTextToBox(distilled, 38.5, 47, 18, 16, true);
+    const rawCaption =
+      stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) || '核验统计图表';
+    const fittedCap = fitSlideTextToBox(clipSafe(rawCaption, 34), 48, 6.5, 16, 16, false);
+    lowerObjs.push(
+      makeSlideObject('text', {
+        id: oid('kpi-body'),
+        text: fittedLeft.text,
+        x: 4.5,
+        y: 42.5,
+        width: 38.5,
+        height: 47,
+        fontSize: fittedLeft.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+      makeSlideObject('shape', {
+        id: oid('kpi-vis-bg'),
+        shape: 'rect',
+        x: 45,
+        y: 41.5,
+        width: 50.5,
+        height: 49.5,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('kpi-cap'),
+        text: fittedCap.text,
+        x: 46.5,
+        y: 42.5,
+        width: 47.5,
+        height: 6.5,
+        fontSize: fittedCap.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeExhibitSlideObject(oid('obj-vis'), cand, { x: 46, y: 49.5, width: 48.5, height: 40.5 }, accentHex, version),
+    );
+  } else {
+    const leftDistilled = buildExecutiveBulletList(slide, 3, 40);
+    const fittedLeft = fitSlideTextToBox(leftDistilled, 53, 46, 18, 16, true);
+    const asideLines = sanitizeRoadshowText(slide.aside, true)
+      .split(/\r?\n+/u)
+      .map(l => l.trim())
+      .filter(Boolean);
+    const rightText =
+      asideLines
+        .slice(1, 4)
+        .map(l => distillExecutivePoint(l, 32))
+        .join('\n') || distillExecutivePoint(slide.aside, 36);
+    const fittedRight = fitSlideTextToBox(rightText, 33, 44, 17, 16, true);
+    lowerObjs.push(
+      makeSlideObject('text', {
+        id: oid('kpi-body'),
+        text: fittedLeft.text,
+        x: 4.5,
+        y: 43,
+        width: 53,
+        height: 46,
+        fontSize: fittedLeft.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+      makeSlideObject('shape', {
+        id: oid('kpi-side-bg'),
+        shape: 'rect',
+        x: 59.5,
+        y: 42,
+        width: 36,
+        height: 48,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('kpi-side-t'),
+        text: fittedRight.text,
+        x: 61,
+        y: 44,
+        width: 33,
+        height: 44,
+        fontSize: fittedRight.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    );
+  }
+
+  return [
+    makeSlideObject('shape', {
+      id: oid('obj-bar'),
+      shape: 'rect',
+      x: 0,
+      y: 0,
+      width: 1.15,
+      height: 100,
+      color: accentHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('obj-title'),
+      text: fittedTitle.text,
+      x: 4.5,
+      y: 3.5,
+      width: 91,
+      height: 12.5,
+      fontSize: fittedTitle.fontSize,
+      bold: true,
+      color: accentHex,
+      align: 'left',
+    }),
+    ...kpiObjs,
+    ...lowerObjs,
+    makeSlideObject('text', {
+      id: oid('obj-pg'),
+      text: String(slideIndex + 1).padStart(2, '0'),
+      x: 90,
+      y: 93,
+      width: 6.5,
+      height: 4.5,
+      fontSize: 11,
+      bold: false,
+      color: pageNumColor,
+      align: 'right',
+    }),
+  ];
+}
+
+/** Archetype 4: Full-Width Panoramic Roadmap / Visual Showcase (`full-width-roadmap`) with bottom 3-column takeaway strip. */
+function composeFullWidthRoadmapObjects(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
+  const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
+  const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkBody = asHexColor('263340');
+  const panelFill = palette.panelFillHex;
+  const pageNumColor = asHexColor('64748B');
+
+  const cleanTitle =
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || `第 ${slideIndex + 1} 页全景路径图`;
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 12, 22, 17, false);
+
+  const takeaways = extractCardItemsFromSlide(
+    slide,
+    3,
+    ['核心抓手', '优先级排序', '风控红线'],
+    28,
+  );
+
+  const centerObjs: SlideObject[] = [];
+  if (cand) {
+    const rawCap =
+      stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) || '全景实证视图';
+    const fittedCap = fitSlideTextToBox(clipSafe(rawCap, 56), 88, 6.2, 16, 16, false);
+    centerObjs.push(
+      makeSlideObject('shape', {
+        id: oid('fw-panel'),
+        shape: 'rect',
+        x: 4.5,
+        y: 17.5,
+        width: 91,
+        height: 48.5,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('fw-cap'),
+        text: fittedCap.text,
+        x: 6,
+        y: 18.6,
+        width: 88,
+        height: 6.2,
+        fontSize: fittedCap.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeExhibitSlideObject(oid('obj-vis'), cand, { x: 5.5, y: 25.5, width: 89, height: 39.5 }, accentHex, version),
+    );
+    takeaways.forEach((tk, idx) => {
+      const tx = 4.5 + idx * 31;
+      const fittedH = fitSlideTextToBox(tk.heading, 27, 6, 16, 16, false);
+      const fittedD = fitSlideTextToBox(tk.detail, 27, 13.5, 16, 16, true);
+      centerObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`fw-tk-bg-${idx}`),
+          shape: 'rect',
+          x: tx,
+          y: 68.5,
+          width: 29,
+          height: 22,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`fw-tk-bar-${idx}`),
+          shape: 'rect',
+          x: tx,
+          y: 68.5,
+          width: 0.9,
+          height: 22,
+          color: idx === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`fw-tk-h-${idx}`),
+          text: fittedH.text,
+          x: tx + 1.8,
+          y: 69.5,
+          width: 26.2,
+          height: 6,
+          fontSize: fittedH.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`fw-tk-d-${idx}`),
+          text: fittedD.text,
+          x: tx + 1.8,
+          y: 75.8,
+          width: 26.2,
+          height: 13.5,
+          fontSize: fittedD.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+  } else {
+    // 3-step horizontal progression roadmap across center + bottom governance bar
+    takeaways.forEach((step, idx) => {
+      const sx = 4.5 + idx * 31;
+      const fittedStep = fitSlideTextToBox(`0${idx + 1} · ${step.heading}`, 27, 7, 18, 16, false);
+      const fittedDetail = fitSlideTextToBox(step.detail, 27, 30, 18, 16, true);
+      centerObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`rm-card-${idx}`),
+          shape: 'rect',
+          x: sx,
+          y: 21,
+          width: 29,
+          height: 44,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`rm-top-${idx}`),
+          shape: 'rect',
+          x: sx,
+          y: 21,
+          width: 29,
+          height: 1.1,
+          color: idx === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`rm-h-${idx}`),
+          text: fittedStep.text,
+          x: sx + 1.3,
+          y: 23.5,
+          width: 26.4,
+          height: 7,
+          fontSize: fittedStep.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`rm-d-${idx}`),
+          text: fittedDetail.text,
+          x: sx + 1.3,
+          y: 32,
+          width: 26.4,
+          height: 30,
+          fontSize: fittedDetail.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+    const bottomText = sanitizeRoadshowText(slide.aside, true)
+      .split(/\r?\n+/u)
+      .slice(1)
+      .map(l => distillExecutivePoint(l, 26))
+      .filter(Boolean)
+      .join('  ｜  ') || '**分阶段对照验证**  ｜  **未达阈值即刻止损回调**';
+    const fittedBanner = fitSlideTextToBox(bottomText, 88, 16, 18, 16, true);
+    centerObjs.push(
+      makeSlideObject('shape', {
+        id: oid('rm-banner-bg'),
+        shape: 'rect',
+        x: 4.5,
+        y: 69,
+        width: 91,
+        height: 20,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid('rm-banner-bar'),
+        shape: 'rect',
+        x: 4.5,
+        y: 69,
+        width: 1.2,
+        height: 20,
+        color: goldHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('rm-banner-t'),
+        text: fittedBanner.text,
+        x: 7,
+        y: 71.5,
+        width: 87,
+        height: 15.5,
+        fontSize: fittedBanner.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    );
+  }
+
+  return [
+    makeSlideObject('shape', {
+      id: oid('fw-top-bar'),
+      shape: 'rect',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 1.4,
+      color: accentHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('obj-title'),
+      text: fittedTitle.text,
+      x: 4.5,
+      y: 3.5,
+      width: 91,
+      height: 12,
+      fontSize: fittedTitle.fontSize,
+      bold: true,
+      color: accentHex,
+      align: 'left',
+    }),
+    ...centerObjs,
+    makeSlideObject('text', {
+      id: oid('obj-pg'),
+      text: String(slideIndex + 1).padStart(2, '0'),
+      x: 90,
+      y: 93,
+      width: 6.5,
+      height: 4.5,
+      fontSize: 11,
+      bold: false,
+      color: pageNumColor,
+      align: 'right',
+    }),
+  ];
+}
+
+/** Archetype 5: Three-Pillar Matrix (`three-pillar-matrix`) for Tension/Pre-research and Inference Boundaries. */
+function composeThreePillarMatrixObjects(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
+  const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
+  const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkBody = asHexColor('263340');
+  const panelFill = palette.panelFillHex;
+  const pageNumColor = asHexColor('64748B');
+
+  const cleanTitle =
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || `第 ${slideIndex + 1} 页三维结构矩阵`;
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 13, 22, 17, false);
+
+  const pillars = extractCardItemsFromSlide(
+    slide,
+    3,
+    ['维度一', '维度二', '维度三'],
+    cand ? 26 : 44,
+  );
+  const asideChips = sanitizeRoadshowText(slide.aside, true)
+    .split(/\r?\n+/u)
+    .slice(1)
+    .map(l => distillExecutivePoint(l, 24))
+    .filter(Boolean);
+
+  const bodyObjs: SlideObject[] = [];
+  if (cand) {
+    // Upper 3 compact pillars + lower full-width exhibit card
+    pillars.forEach((p, idx) => {
+      const px = 4.5 + idx * 31;
+      const fittedH = fitSlideTextToBox(`0${idx + 1} ${p.heading}`, 27, 6.2, 17, 16, false);
+      const fittedD = fitSlideTextToBox(p.detail, 27, 14, 16, 16, true);
+      bodyObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`pm-bg-${idx}`),
+          shape: 'rect',
+          x: px,
+          y: 18,
+          width: 29,
+          height: 23.5,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`pm-bar-${idx}`),
+          shape: 'rect',
+          x: px,
+          y: 18,
+          width: 29,
+          height: 0.85,
+          color: idx === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`pm-h-${idx}`),
+          text: fittedH.text,
+          x: px + 1.2,
+          y: 19.8,
+          width: 26.6,
+          height: 6.2,
+          fontSize: fittedH.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`pm-d-${idx}`),
+          text: fittedD.text,
+          x: px + 1.2,
+          y: 26.4,
+          width: 26.6,
+          height: 14,
+          fontSize: fittedD.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+    const rawCap =
+      stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) || '支撑实证图表';
+    const fittedCap = fitSlideTextToBox(clipSafe(rawCap, 56), 88, 6.2, 16, 16, false);
+    bodyObjs.push(
+      makeSlideObject('shape', {
+        id: oid('pm-vis-bg'),
+        shape: 'rect',
+        x: 4.5,
+        y: 44,
+        width: 91,
+        height: 47,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('pm-cap'),
+        text: fittedCap.text,
+        x: 6,
+        y: 45.2,
+        width: 88,
+        height: 6.2,
+        fontSize: fittedCap.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeExhibitSlideObject(oid('obj-vis'), cand, { x: 5.5, y: 52, width: 89, height: 38 }, accentHex, version),
+    );
+  } else {
+    // 3 full-height executive pillar columns
+    pillars.forEach((p, idx) => {
+      const px = 4.5 + idx * 31;
+      const fittedNum = fitSlideTextToBox(`0${idx + 1} · ${p.heading}`, 26.6, 8, 18, 16, false);
+      const fittedD = fitSlideTextToBox(p.detail, 26.6, 36, 18, 16, true);
+      const chip = asideChips[idx] || `**${p.heading}** 核验底线`;
+      const fittedChip = fitSlideTextToBox(chip, 26.6, 13, 16, 16, true);
+      bodyObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`pm-col-${idx}`),
+          shape: 'rect',
+          x: px,
+          y: 20,
+          width: 29,
+          height: 69,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`pm-top-${idx}`),
+          shape: 'rect',
+          x: px,
+          y: 20,
+          width: 29,
+          height: 1.15,
+          color: idx === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`pm-h-${idx}`),
+          text: fittedNum.text,
+          x: px + 1.2,
+          y: 23,
+          width: 26.6,
+          height: 8,
+          fontSize: fittedNum.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`pm-d-${idx}`),
+          text: fittedD.text,
+          x: px + 1.2,
+          y: 33,
+          width: 26.6,
+          height: 36,
+          fontSize: fittedD.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+        makeSlideObject('shape', {
+          id: oid(`pm-foot-${idx}`),
+          shape: 'rect',
+          x: px + 1.2,
+          y: 72,
+          width: 26.6,
+          height: 14.5,
+          color: asHexColor('FFFFFF'),
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`pm-chip-${idx}`),
+          text: fittedChip.text,
+          x: px + 2,
+          y: 73.5,
+          width: 25,
+          height: 12,
+          fontSize: fittedChip.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+  }
+
+  return [
+    makeSlideObject('shape', {
+      id: oid('obj-bar'),
+      shape: 'rect',
+      x: 0,
+      y: 0,
+      width: 1.15,
+      height: 100,
+      color: accentHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('obj-title'),
+      text: fittedTitle.text,
+      x: 4.5,
+      y: 4,
+      width: 91,
+      height: 13,
+      fontSize: fittedTitle.fontSize,
+      bold: true,
+      color: accentHex,
+      align: 'left',
+    }),
+    ...bodyObjs,
+    makeSlideObject('text', {
+      id: oid('obj-pg'),
+      text: String(slideIndex + 1).padStart(2, '0'),
+      x: 90,
+      y: 93,
+      width: 6.5,
+      height: 4.5,
+      fontSize: 11,
+      bold: false,
+      color: pageNumColor,
+      align: 'right',
+    }),
+  ];
+}
+
+/** Archetype 6: 4-Element Action Closure Timeline (`action-closure-timeline`) for Stage 8 action matrix. */
+function composeActionClosureTimelineObjects(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const rawBaseId = slide.id.replace(/[^A-Za-z0-9_-]/gu, '').slice(0, 50) || `s${slideIndex + 1}`;
+  const oid = (suffix: string) => `${rawBaseId}-${suffix}`.slice(0, 80);
+  const accentHex = palette.primaryHex;
+  const goldHex = palette.secondaryHex ?? asHexColor('B88A44');
+  const inkBody = asHexColor('263340');
+  const panelFill = palette.panelFillHex;
+  const pageNumColor = asHexColor('64748B');
+
+  const cleanTitle =
+    stripInlineBold(sanitizeRoadshowText(slide.title, false)) || `第 ${slideIndex + 1} 页四要素行动闭环`;
+  const fittedTitle = fitSlideTextToBox(cleanTitle, 91, 13, 22, 17, false);
+
+  const stages = extractCardItemsFromSlide(
+    slide,
+    4,
+    ['01 实证断点', '02 责任主体', '03 实体方案', '04 分期考核'],
+    cand ? 26 : 32,
+  );
+  const stageLabels = ['01 实证断点', '02 责任主体', '03 实体方案', '04 分期考核'];
+
+  const bodyObjs: SlideObject[] = [];
+  if (cand) {
+    // Left 4 stacked closure cards + right exhibit panel
+    stages.forEach((st, idx) => {
+      const sy = 19.5 + idx * 18.2;
+      const fittedH = fitSlideTextToBox(stageLabels[idx], 40, 5.5, 16, 16, false);
+      const fittedD = fitSlideTextToBox(st.detail, 40, 9.5, 16, 16, true);
+      bodyObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`ac-row-${idx}`),
+          shape: 'rect',
+          x: 4.5,
+          y: sy,
+          width: 42.5,
+          height: 16.5,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`ac-bar-${idx}`),
+          shape: 'rect',
+          x: 4.5,
+          y: sy,
+          width: 1,
+          height: 16.5,
+          color: idx % 2 === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`ac-h-${idx}`),
+          text: fittedH.text,
+          x: 6.4,
+          y: sy + 0.9,
+          width: 39.5,
+          height: 5.5,
+          fontSize: fittedH.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`ac-d-${idx}`),
+          text: fittedD.text,
+          x: 6.4,
+          y: sy + 6.4,
+          width: 39.5,
+          height: 9.5,
+          fontSize: fittedD.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+    const rawCap =
+      stripInlineBold(sanitizeRoadshowText(cand.caption || cand.resultTitle, false)) || '行动落地方案图';
+    const fittedCap = fitSlideTextToBox(clipSafe(rawCap, 34), 45, 6.8, 16, 16, false);
+    bodyObjs.push(
+      makeSlideObject('shape', {
+        id: oid('ac-vis-bg'),
+        shape: 'rect',
+        x: 49,
+        y: 19.5,
+        width: 47.5,
+        height: 71.2,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid('ac-vis-rule'),
+        shape: 'rect',
+        x: 49,
+        y: 19.5,
+        width: 47.5,
+        height: 0.7,
+        color: goldHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('ac-cap'),
+        text: fittedCap.text,
+        x: 50.5,
+        y: 21,
+        width: 44.5,
+        height: 6.8,
+        fontSize: fittedCap.fontSize,
+        bold: true,
+        color: accentHex,
+        align: 'left',
+      }),
+      makeExhibitSlideObject(oid('obj-vis'), cand, { x: 50, y: 28.8, width: 45.5, height: 60.5 }, accentHex, version),
+    );
+  } else {
+    // 4-column horizontal stepped closure timeline + bottom anchor bar
+    stages.forEach((st, idx) => {
+      const sx = 4.5 + idx * 23.2;
+      const fittedH = fitSlideTextToBox(stageLabels[idx], 20, 7, 17, 16, false);
+      const fittedD = fitSlideTextToBox(st.detail, 20, 38, 17, 16, true);
+      bodyObjs.push(
+        makeSlideObject('shape', {
+          id: oid(`ac-col-${idx}`),
+          shape: 'rect',
+          x: sx,
+          y: 21,
+          width: 21.5,
+          height: 52,
+          color: panelFill,
+          opacity: 1,
+        }),
+        makeSlideObject('shape', {
+          id: oid(`ac-top-${idx}`),
+          shape: 'rect',
+          x: sx,
+          y: 21,
+          width: 21.5,
+          height: 1.15,
+          color: idx % 2 === 1 ? goldHex : accentHex,
+          opacity: 1,
+        }),
+        makeSlideObject('text', {
+          id: oid(`ac-h-${idx}`),
+          text: fittedH.text,
+          x: sx + 0.9,
+          y: 23.5,
+          width: 19.7,
+          height: 7,
+          fontSize: fittedH.fontSize,
+          bold: true,
+          color: accentHex,
+          align: 'left',
+        }),
+        makeSlideObject('text', {
+          id: oid(`ac-d-${idx}`),
+          text: fittedD.text,
+          x: sx + 0.9,
+          y: 32,
+          width: 19.7,
+          height: 38,
+          fontSize: fittedD.fontSize,
+          bold: false,
+          color: inkBody,
+          align: 'left',
+        }),
+      );
+    });
+    const footNote =
+      distillExecutivePoint(slide.body.split(/\r?\n/u)[0] ?? '', 68) ||
+      '**四要素刚性闭环**：每条举措一一绑定显著统计断点与可核验考核指标';
+    const fittedFoot = fitSlideTextToBox(footNote, 88, 11.5, 17, 16, true);
+    bodyObjs.push(
+      makeSlideObject('shape', {
+        id: oid('ac-foot-bg'),
+        shape: 'rect',
+        x: 4.5,
+        y: 76.5,
+        width: 91,
+        height: 13.5,
+        color: panelFill,
+        opacity: 1,
+      }),
+      makeSlideObject('shape', {
+        id: oid('ac-foot-bar'),
+        shape: 'rect',
+        x: 4.5,
+        y: 76.5,
+        width: 1.2,
+        height: 13.5,
+        color: goldHex,
+        opacity: 1,
+      }),
+      makeSlideObject('text', {
+        id: oid('ac-foot-t'),
+        text: fittedFoot.text,
+        x: 7,
+        y: 78,
+        width: 87,
+        height: 11,
+        fontSize: fittedFoot.fontSize,
+        bold: false,
+        color: inkBody,
+        align: 'left',
+      }),
+    );
+  }
+
+  return [
+    makeSlideObject('shape', {
+      id: oid('obj-bar'),
+      shape: 'rect',
+      x: 0,
+      y: 0,
+      width: 1.15,
+      height: 100,
+      color: accentHex,
+      opacity: 1,
+    }),
+    makeSlideObject('text', {
+      id: oid('obj-title'),
+      text: fittedTitle.text,
+      x: 4.5,
+      y: 4,
+      width: 91,
+      height: 13,
+      fontSize: fittedTitle.fontSize,
+      bold: true,
+      color: accentHex,
+      align: 'left',
+    }),
+    ...bodyObjs,
+    makeSlideObject('text', {
+      id: oid('obj-pg'),
+      text: String(slideIndex + 1).padStart(2, '0'),
+      x: 90,
+      y: 93,
+      width: 6.5,
+      height: 4.5,
+      fontSize: 11,
+      bold: false,
+      color: pageNumColor,
+      align: 'right',
+    }),
+  ];
+}
+
+function composeSlideObjectsForArchetype(
+  slide: Slide,
+  slideIndex: number,
+  cand: CandidateExhibit | null,
+  resultById: ReadonlyMap<string, ResultSnapshot>,
+  palette: SlideVisualPaletteResolved,
+  version: 1 | 2 | 3,
+): SlideObject[] {
+  const bp = inferBlueprintForSlide(slide, slideIndex);
+  let archetype: RoadshowPresentationArchetype = bp.presentationArchetype;
+
+  // Guard table exhibits against short panoramic/KPI visual boxes: promote tall tables to `assertion-evidence-split`.
+  if (cand && cand.kind === 'table') {
+    const snap = resultById.get(cand.evidenceId);
+    if (snap) {
+      if (archetype === 'kpi-metric-cards' && !tableFitsSlideBox(snap, 48.5, 40.5, 14)) {
+        archetype = 'assertion-evidence-split';
+      } else if (archetype === 'full-width-roadmap' && !tableFitsSlideBox(snap, 89, 39.5, 14)) {
+        archetype = 'assertion-evidence-split';
+      } else if (archetype === 'three-pillar-matrix' && !tableFitsSlideBox(snap, 89, 38, 14)) {
+        archetype = 'assertion-evidence-split';
+      } else if (archetype === 'action-closure-timeline' && !tableFitsSlideBox(snap, 45.5, 60.5, 14)) {
+        archetype = 'assertion-evidence-split';
+      }
+    }
+  }
+
+  switch (archetype) {
+    case 'cover-hero':
+      return composeCoverHeroSlideObjects(slide, slideIndex, palette);
+    case 'kpi-metric-cards':
+      return composeKpiMetricCardsObjects(slide, slideIndex, cand, palette, version);
+    case 'full-width-roadmap':
+      return composeFullWidthRoadmapObjects(slide, slideIndex, cand, palette, version);
+    case 'three-pillar-matrix':
+      return composeThreePillarMatrixObjects(slide, slideIndex, cand, palette, version);
+    case 'action-closure-timeline':
+      return composeActionClosureTimelineObjects(slide, slideIndex, cand, palette, version);
+    case 'assertion-evidence-split':
+    default:
+      return composeAssertionEvidenceSplitObjects(slide, slideIndex, cand, palette, version);
+  }
 }
 
 /**
@@ -1037,7 +2384,8 @@ export function ensureSlideVisualObjects(
     ? []
     : ((mainVolume as Partial<Pick<EditorContent, 'figures'>>).figures ?? []);
 
-  if (!sections.length || !results.length) return cloned;
+  if (!sections.length) return cloned;
+  if (!results.length && !options.composeAllArchetypes) return cloned;
 
   const volumePalette = !isSectionArray
     ? (mainVolume as Partial<Pick<EditorContent, 'figurePalette'>>).figurePalette
@@ -1061,6 +2409,7 @@ export function ensureSlideVisualObjects(
     secondaryHex,
     panelFillHex,
   };
+  const resultById = new Map(results.map(r => [r.id, r]));
 
   const defaultEnd =
     cloned.length >= ROADSHOW_SLIDE_COUNT
@@ -1089,98 +2438,105 @@ export function ensureSlideVisualObjects(
     }
   }
 
-  if (!targetSlideIndices.length) return cloned;
-
-  const allCandidates = collectMainVolumeExhibits(sections, results, figures, version);
+  const allCandidates = results.length ? collectMainVolumeExhibits(sections, results, figures, version) : [];
   const unusedCandidates = allCandidates.filter(c => !alreadyUsedEvidence.has(c.evidenceId));
   const candidates = unusedCandidates.length >= targetSlideIndices.length ? unusedCandidates : allCandidates;
-  if (!candidates.length) return cloned;
 
   const K = targetSlideIndices.length;
   const M = candidates.length;
   const assignments = new Map<number, CandidateExhibit>();
 
-  if (M >= K) {
-    // Exact monotonic dynamic programming: select K chapter-ordered exhibits maximizing stage affinity
-    const dp: number[][] = Array.from({ length: K }, () => Array(M).fill(-Infinity));
-    const parent: number[][] = Array.from({ length: K }, () => Array(M).fill(-1));
+  if (K > 0 && M > 0) {
+    if (M >= K) {
+      // Exact monotonic dynamic programming: select K chapter-ordered exhibits maximizing stage affinity
+      const dp: number[][] = Array.from({ length: K }, () => Array(M).fill(-Infinity));
+      const parent: number[][] = Array.from({ length: K }, () => Array(M).fill(-1));
 
-    for (let m = 0; m <= M - K; m++) {
-      const sIdx = targetSlideIndices[0];
-      dp[0][m] = scoreSlideExhibitMatch(cloned[sIdx], sIdx, 0, K, candidates[m], m, M);
-    }
-    for (let t = 1; t < K; t++) {
-      const sIdx = targetSlideIndices[t];
-      let bestPrevVal = -Infinity;
-      let bestPrevIdx = -1;
-      for (let m = t; m <= M - (K - t); m++) {
-        if (dp[t - 1][m - 1] > bestPrevVal) {
-          bestPrevVal = dp[t - 1][m - 1];
-          bestPrevIdx = m - 1;
-        }
-        if (bestPrevIdx >= 0) {
-          dp[t][m] =
-            bestPrevVal +
-            scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[m], m, M);
-          parent[t][m] = bestPrevIdx;
+      for (let m = 0; m <= M - K; m++) {
+        const sIdx = targetSlideIndices[0];
+        dp[0][m] = scoreSlideExhibitMatch(cloned[sIdx], sIdx, 0, K, candidates[m], m, M);
+      }
+      for (let t = 1; t < K; t++) {
+        const sIdx = targetSlideIndices[t];
+        let bestPrevVal = -Infinity;
+        let bestPrevIdx = -1;
+        for (let m = t; m <= M - (K - t); m++) {
+          if (dp[t - 1][m - 1] > bestPrevVal) {
+            bestPrevVal = dp[t - 1][m - 1];
+            bestPrevIdx = m - 1;
+          }
+          if (bestPrevIdx >= 0) {
+            dp[t][m] =
+              bestPrevVal +
+              scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[m], m, M);
+            parent[t][m] = bestPrevIdx;
+          }
         }
       }
-    }
 
-    let bestLastM = K - 1;
-    for (let m = K - 1; m < M; m++) {
-      if (dp[K - 1][m] > dp[K - 1][bestLastM]) bestLastM = m;
-    }
-    let curM = bestLastM;
-    for (let t = K - 1; t >= 0; t--) {
-      assignments.set(targetSlideIndices[t], candidates[curM]);
-      curM = parent[t][curM];
-    }
-  } else {
-    // Fewer unique exhibits than target slides (e.g. minimal 1-block unit fixture):
-    // assign each unique exhibit once to its highest-affinity target slide in monotonic order.
-    const dp: number[][] = Array.from({ length: M }, () => Array(K).fill(-Infinity));
-    const parent: number[][] = Array.from({ length: M }, () => Array(K).fill(-1));
+      let bestLastM = K - 1;
+      for (let m = K - 1; m < M; m++) {
+        if (dp[K - 1][m] > dp[K - 1][bestLastM]) bestLastM = m;
+      }
+      let curM = bestLastM;
+      for (let t = K - 1; t >= 0; t--) {
+        assignments.set(targetSlideIndices[t], candidates[curM]);
+        curM = parent[t][curM];
+      }
+    } else {
+      // Fewer unique exhibits than target slides (e.g. minimal 1-block unit fixture):
+      // assign each unique exhibit once to its highest-affinity target slide in monotonic order.
+      const dp: number[][] = Array.from({ length: M }, () => Array(K).fill(-Infinity));
+      const parent: number[][] = Array.from({ length: M }, () => Array(K).fill(-1));
 
-    for (let t = 0; t <= K - M; t++) {
-      const sIdx = targetSlideIndices[t];
-      dp[0][t] = scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[0], 0, M);
-    }
-    for (let m = 1; m < M; m++) {
-      let bestPrevVal = -Infinity;
-      let bestPrevT = -1;
-      for (let t = m; t <= K - (M - m); t++) {
-        if (dp[m - 1][t - 1] > bestPrevVal) {
-          bestPrevVal = dp[m - 1][t - 1];
-          bestPrevT = t - 1;
-        }
-        if (bestPrevT >= 0) {
-          const sIdx = targetSlideIndices[t];
-          dp[m][t] =
-            bestPrevVal +
-            scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[m], m, M);
-          parent[m][t] = bestPrevT;
+      for (let t = 0; t <= K - M; t++) {
+        const sIdx = targetSlideIndices[t];
+        dp[0][t] = scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[0], 0, M);
+      }
+      for (let m = 1; m < M; m++) {
+        let bestPrevVal = -Infinity;
+        let bestPrevT = -1;
+        for (let t = m; t <= K - (M - m); t++) {
+          if (dp[m - 1][t - 1] > bestPrevVal) {
+            bestPrevVal = dp[m - 1][t - 1];
+            bestPrevT = t - 1;
+          }
+          if (bestPrevT >= 0) {
+            const sIdx = targetSlideIndices[t];
+            dp[m][t] =
+              bestPrevVal +
+              scoreSlideExhibitMatch(cloned[sIdx], sIdx, t, K, candidates[m], m, M);
+            parent[m][t] = bestPrevT;
+          }
         }
       }
-    }
 
-    let bestLastT = M - 1;
-    for (let t = M - 1; t < K; t++) {
-      if (dp[M - 1][t] > dp[M - 1][bestLastT]) bestLastT = t;
-    }
-    let curT = bestLastT;
-    for (let m = M - 1; m >= 0; m--) {
-      assignments.set(targetSlideIndices[curT], candidates[m]);
-      curT = parent[m][curT];
+      let bestLastT = M - 1;
+      for (let t = M - 1; t < K; t++) {
+        if (dp[M - 1][t] > dp[M - 1][bestLastT]) bestLastT = t;
+      }
+      let curT = bestLastT;
+      for (let m = M - 1; m >= 0; m--) {
+        assignments.set(targetSlideIndices[curT], candidates[m]);
+        curT = parent[m][curT];
+      }
     }
   }
 
   return cloned.map((slide, idx) => {
-    const picked = assignments.get(idx);
-    if (!picked) return slide;
+    const picked = assignments.get(idx) ?? null;
+    if (!picked) {
+      if (!options.composeAllArchetypes || (slide.objects && slide.objects.length > 0)) {
+        return slide;
+      }
+      return {
+        ...slide,
+        objects: composeSlideObjectsForArchetype(slide, idx, null, resultById, resolvedPalette, version),
+      };
+    }
     return {
       ...slide,
-      objects: composeTwoColumnVisualSlideObjects(slide, idx, picked, resolvedPalette, version),
+      objects: composeSlideObjectsForArchetype(slide, idx, picked, resultById, resolvedPalette, version),
     };
   });
 }
@@ -1631,11 +2987,10 @@ export function forgeNationalAwardRoadshowSlides(
   const withVisuals =
     options.attachVisualObjects === false
       ? draftSlides
-      : ensureSlideVisualObjects(
-          draftSlides,
-          content,
-          options.figurePalette ? { figurePalette: options.figurePalette } : {},
-        );
+      : ensureSlideVisualObjects(draftSlides, content, {
+          composeAllArchetypes: true,
+          ...(options.figurePalette ? { figurePalette: options.figurePalette } : {}),
+        });
 
   return withVisuals.map((slide, idx) => ({
     ...slide,

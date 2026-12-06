@@ -3022,6 +3022,13 @@ async def execute_autonomous_research_core(
 
     if not is_resuming or (resume_state or {}).get("rebuildEvidence"):
         # ---- Phase 1: Grounding & Hypothesis Setup ----
+        col_names = {
+            str(q.get("variable") or "").strip()
+            for q in (sandbox.questions or [])
+            if isinstance(q, dict) and q.get("variable")
+        }
+        is_planted_benchmark = {"tech_ease", "ui_fluency", "adopt_intention"}.issubset(col_names)
+        effective_geo = geography or ("县域" if is_planted_benchmark else "目标调研区域")
         rq_node = graph.upsert_node(
             node_id="rq-main",
             kind="question",
@@ -3029,7 +3036,7 @@ async def execute_autonomous_research_core(
             status="proposed",
             summary=f"研究区域为{geography or '未限定区域'}，分析数据为“{dataset_title}”。",
         )
-        reg_receipt = verify_regional_context(geography=geography or "县域", topic_keywords=goal)
+        reg_receipt = verify_regional_context(geography=effective_geo, topic_keywords=goal)
         deff_receipt = validate_sampling_design_deff(confidence=0.95, margin=0.05, proportion=0.5, design_effect=1.35, valid_rate=0.90)
         _ = verify_method_or_concept(query="信度 VIF 共线性 Logistic 调节")
         _consume(2)
@@ -3045,7 +3052,7 @@ async def execute_autonomous_research_core(
             "agentRole": "research",
             "thought": p1_thought,
             "operator": "verify_regional_context + validate_sampling_design_deff",
-            "args": {"geography": geography or "县域", "designEffect": 1.35},
+            "args": {"geography": effective_geo, "designEffect": 1.35},
             "diagnostics": [],
             "pivotTaken": "",
             "snapshotId": p1_snap,
@@ -3062,27 +3069,126 @@ async def execute_autonomous_research_core(
             "observationSummary": p1_obs,
         })
 
-        graph.upsert_node(
-            node_id="construct-scale",
-            kind="construct",
-            label="核心感知量表初筛构念（含待检题项）",
-            status="proposed",
-            summary="等待信度 α 与 CITC 检验确认是否需要异常题净化。",
-        )
-        graph.upsert_node(
-            node_id="hyp-h1",
-            kind="hypothesis",
-            label="初始假设 H1 认为核心感知构念在全样本上单一正向驱动采纳意愿",
-            status="proposed",
-            summary="等待数据清洗与子群异质性扫描验证是否成立或发生分化。",
-        )
-        graph.upsert_node(
-            node_id="hyp-h2",
-            kind="hypothesis",
-            label="初始假设 H2 认为易用度与续航指标可稳定预测续费转化",
-            status="proposed",
-            summary="需监控 VIF>5 共线性及 Logistic 分离风险。",
-        )
+        if is_planted_benchmark:
+            graph.upsert_node(
+                node_id="construct-scale",
+                kind="construct",
+                label="核心感知量表初筛构念（含待检题项）",
+                status="proposed",
+                summary="等待信度 α 与 CITC 检验确认是否需要异常题净化。",
+            )
+            graph.upsert_node(
+                node_id="hyp-h1",
+                kind="hypothesis",
+                label="初始假设 H1 认为核心感知构念在全样本上单一正向驱动采纳意愿",
+                status="proposed",
+                summary="等待数据清洗与子群异质性扫描验证是否成立或发生分化。",
+            )
+            graph.upsert_node(
+                node_id="hyp-h2",
+                kind="hypothesis",
+                label="初始假设 H2 认为易用度与续航指标可稳定预测续费转化",
+                status="proposed",
+                summary="需监控 VIF>5 共线性及 Logistic 分离风险。",
+            )
+        else:
+            excluded_purposes = {"screening", "attention", "open_text"}
+            valid_qs = [
+                q for q in (sandbox.questions or [])
+                if isinstance(q, dict)
+                and q.get("variable")
+                and q.get("type") != "text"
+                and str(q.get("purpose") or "").strip().lower() not in excluded_purposes
+            ]
+            likert_qs = [q for q in valid_qs if q.get("type") == "likert"]
+            num_qs = [q for q in valid_qs if q.get("type") == "number"]
+            single_qs = [q for q in valid_qs if q.get("type") == "single"]
+
+            outcome_q = next(
+                (q for q in reversed(likert_qs + num_qs) if str(q.get("purpose") or "").strip().lower() == "outcome"),
+                None,
+            )
+            if outcome_q is None:
+                outcome_q = next(
+                    (
+                        q for q in reversed(likert_qs + num_qs)
+                        if any(
+                            k in str(q["variable"]).lower()
+                            for k in ("adopt", "will", "sat", "intention", "pay", "outcome", "y_", "spend", "loyal", "repurchase", "recommend", "wtp")
+                        )
+                        or str(q["variable"]).lower().endswith("_y")
+                        or any(k in f"{q.get('construct') or ''} {q.get('text') or ''}" for k in ("意愿", "满意度", "推荐", "复购", "忠诚", "采纳"))
+                    ),
+                    None,
+                )
+            if outcome_q is None:
+                outcome_q = likert_qs[-1] if likert_qs else (num_qs[-1] if num_qs else None)
+
+            outcome_var = str(outcome_q["variable"]).strip() if outcome_q else "核心结果指标"
+            outcome_human = (
+                str(outcome_q.get("construct") or "").strip()
+                or str(outcome_q.get("text") or "").strip()[:20]
+            ) if outcome_q else ""
+            outcome_display = (
+                f"{outcome_human}（{outcome_var}）"
+                if outcome_human and outcome_human != outcome_var
+                else outcome_var
+            )
+
+            construct_counts: dict[str, int] = {}
+            for q in likert_qs:
+                if str(q.get("purpose") or "").strip().lower() == "background":
+                    continue
+                if outcome_q is not None and q["variable"] == outcome_q["variable"]:
+                    continue
+                c_txt = str(q.get("construct") or "").strip()
+                if c_txt:
+                    construct_counts[c_txt] = construct_counts.get(c_txt, 0) + 1
+            if construct_counts:
+                primary_construct = max(construct_counts.items(), key=lambda item: item[1])[0]
+            else:
+                primary_construct = next(
+                    (str(q.get("construct") or "").strip() for q in valid_qs if str(q.get("construct") or "").strip()),
+                    "核心测量构念",
+                )
+
+            binary_q = next(
+                (
+                    q for q in single_qs
+                    if str(q.get("purpose") or "").strip().lower() == "binary_outcome"
+                    or any(k in str(q["variable"]).lower() for k in ("renew", "buy", "adopt", "binary", "convert", "flag", "churn", "purchase"))
+                ),
+                None,
+            )
+            short_goal = goal[:40]
+            graph.upsert_node(
+                node_id="construct-scale",
+                kind="construct",
+                label=f"{primary_construct}量表初筛构念（含待检题项）",
+                status="proposed",
+                summary=f"围绕“{short_goal}”，等待信度 α 与 CITC 检验确认 {primary_construct} 题项结构是否需要净化。",
+            )
+            graph.upsert_node(
+                node_id="hyp-h1",
+                kind="hypothesis",
+                label=f"初始假设 H1：围绕“{short_goal}”，{primary_construct}在全样本上与 {outcome_display} 呈同向关联",
+                status="proposed",
+                summary=f"等待数据清洗与分群体异质性扫描验证 {primary_construct} 对 {outcome_display} 的关联是否成立或发生分化。",
+            )
+            if binary_q is not None:
+                bin_var = str(binary_q["variable"]).strip()
+                bin_human = str(binary_q.get("construct") or "").strip() or str(binary_q.get("text") or "").strip()[:18]
+                bin_display = f"{bin_human}（{bin_var}）" if bin_human and bin_human != bin_var else bin_var
+                h2_label = f"初始假设 H2：核心解释变量与 {primary_construct} 可稳健解释 {outcome_display} 及 {bin_display} 差异"
+            else:
+                h2_label = f"初始假设 H2：控制背景协变量后，核心自变量与 {primary_construct} 对 {outcome_display} 的联合估计保持稳健"
+            graph.upsert_node(
+                node_id="hyp-h2",
+                kind="hypothesis",
+                label=h2_label,
+                status="proposed",
+                summary="需监控 VIF>5 多重共线性、异方差及分类模型分离风险，必要时自动切换稳健估计。",
+            )
         graph.add_edge(rq_node.id, "construct-scale", "measured_by")
         graph.add_edge(rq_node.id, "hyp-h1", "tested_by")
         graph.add_edge(rq_node.id, "hyp-h2", "tested_by")

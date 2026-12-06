@@ -1,6 +1,7 @@
 'use client';
 
 import type { AgentTurn } from '@/lib/agent/router';
+import type { ThreadAttachment } from '@/lib/agent/chat-attachments';
 
 export type ToolExecution = {
   id: string;
@@ -15,7 +16,7 @@ export type ToolExecution = {
 };
 
 export type Message = (
-  | { id: string; at: number; role: 'user'; text: string }
+  | { id: string; at: number; role: 'user'; text: string; attachments?: ThreadAttachment[] }
   | {
       id: string;
       at: number;
@@ -73,6 +74,40 @@ let removed: string[] = [];
 let listening = false;
 const listeners = new Set<() => void>();
 
+const SAFE_ATTACHMENT_IMG_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/u;
+const CLEAN_ATTACHMENT_NAME_RE = /[<>:"/\\|?*\u0000-\u001f\u3010\u3011\u300c\u300d\u300e\u300f]/gu;
+
+function cleanAttachments(raw: unknown, allowPreview: boolean): ThreadAttachment[] | undefined {
+  if (!Array.isArray(raw) || !raw.length) return undefined;
+  const out: ThreadAttachment[] = [];
+  for (const item of raw.slice(0, 12)) {
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Partial<ThreadAttachment>;
+    if (typeof a.id !== 'string' || !a.id || typeof a.name !== 'string' || !a.name.trim()) continue;
+    const preview =
+      allowPreview &&
+      typeof a.previewDataUrl === 'string' &&
+      a.previewDataUrl.length <= MAX_KEPT_PREVIEW_URI_CHARS &&
+      SAFE_ATTACHMENT_IMG_RE.test(a.previewDataUrl)
+        ? a.previewDataUrl
+        : undefined;
+    out.push({
+      id: a.id.slice(0, 100),
+      name: a.name.replace(CLEAN_ATTACHMENT_NAME_RE, '').trim().slice(0, 140) || '未命名文件',
+      category: typeof a.category === 'string' ? (a.category as ThreadAttachment['category']) : 'file',
+      mime: typeof a.mime === 'string' && a.mime ? a.mime.slice(0, 80) : 'application/octet-stream',
+      ...(typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes) ? { sizeBytes: a.sizeBytes } : {}),
+      origin: typeof a.origin === 'string' && a.origin ? a.origin.slice(0, 60) : '本地文件',
+      ...(typeof a.artifactId === 'string' ? { artifactId: a.artifactId } : {}),
+      ...(typeof a.artifactVersion === 'number' ? { artifactVersion: a.artifactVersion } : {}),
+      ...(typeof a.artifactHash === 'string' ? { artifactHash: a.artifactHash } : {}),
+      ...(preview ? { previewDataUrl: preview } : {}),
+      ...(typeof a.excerpt === 'string' && a.excerpt.trim() ? { excerpt: a.excerpt.slice(0, 160) } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 const validMessage = (m: unknown): m is Message =>
   !!m
   && typeof m === 'object'
@@ -80,6 +115,17 @@ const validMessage = (m: unknown): m is Message =>
   && typeof (m as Message).at === 'number'
   && (((m as Message).role === 'user' && typeof (m as { text?: unknown }).text === 'string')
     || ((m as Message).role === 'agent' && Array.isArray((m as { turn?: { lines?: unknown } }).turn?.lines)));
+
+function sanitizeMessage(m: Message): Message {
+  if (m.role !== 'user' || !m.attachments) return m;
+  const cleaned = cleanAttachments(m.attachments, true);
+  if (!cleaned) {
+    const rest = { ...m };
+    delete rest.attachments;
+    return rest;
+  }
+  return { ...m, attachments: cleaned };
+}
 
 function validThread(t: unknown): Thread | null {
   const v = t as Partial<Thread> | null;
@@ -92,7 +138,7 @@ function validThread(t: unknown): Thread | null {
     ...(typeof v.filedAt === 'number' ? { filedAt: v.filedAt } : {}),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
-    messages: v.messages.filter(validMessage).slice(-MESSAGE_LIMIT),
+    messages: v.messages.filter(validMessage).slice(-MESSAGE_LIMIT).map(sanitizeMessage),
   };
 }
 
@@ -117,8 +163,16 @@ function kept(thread: Thread): Thread {
     .filter(m => m.role !== 'pending')
     .map(m => (m.role === 'agent' && m.model?.reportRunId && m.model.status === 'running' ? { ...m, model: { ...m.model, status: 'unknown' as const } } : m));
   let keptPreviews = 0;
+  let keptUserAttachmentPreviews = 0;
   for (let i = pruned.length - 1; i >= 0; i--) {
     const msg = pruned[i];
+    if (msg.role === 'user' && msg.attachments?.length) {
+      const allowUserPreview = keptUserAttachmentPreviews < MAX_KEPT_PREVIEW_MESSAGES;
+      const cleaned = cleanAttachments(msg.attachments, allowUserPreview);
+      if (cleaned?.some(a => a.previewDataUrl)) keptUserAttachmentPreviews += 1;
+      pruned[i] = cleaned ? { ...msg, attachments: cleaned } : { ...msg, attachments: undefined };
+      continue;
+    }
     if (msg.role !== 'agent' || !msg.turn.cards?.some(c => c.kind === 'tool' && typeof c.previewSvgDataUri === 'string')) continue;
     const allow = keptPreviews < MAX_KEPT_PREVIEW_MESSAGES;
     let keptHere = false;
@@ -227,9 +281,73 @@ function adopt(event: StorageEvent) {
   notify();
 }
 
+const SLASH_TITLE_LABELS: Readonly<Record<string, string>> = {
+  硅基推演: '硅基预演会话',
+  silicon: '硅基预演会话',
+  theater: '硅基预演会话',
+  全报告: '整稿起草会话',
+  fullreport: '整稿起草会话',
+  铸造: '教学模拟研究',
+  demo: '教学模拟研究',
+  绘图: '图表创作会话',
+  chart: '图表创作会话',
+  编程: '统计脚本会话',
+  code: '统计脚本会话',
+  撰稿: '章节撰稿会话',
+  compose: '章节撰稿会话',
+  自主探索: '深度数据探索',
+  autonomous: '深度数据探索',
+  照度: '证据完备度核查',
+  status: '证据完备度核查',
+  盲区: '实证盲区排查',
+  blind: '实证盲区排查',
+  来处: '图表证据溯源',
+  trace: '图表证据溯源',
+  印鉴: '循证核验印鉴',
+  备赛: '备赛进度规划',
+  结果: '分析结果核对',
+  写入: '结果写入报告',
+  写报告: '报告进度规划',
+  起草: '章节起草会话',
+  生成: '问卷生成会话',
+  查: '方法词条检索',
+  帮助: '工作台使用指南',
+};
+const TITLE_MAX = 24;
+const TITLE_MIN_CUT = 10;
+const TITLE_SENTENCE_END_RE = /[。！？!?]/u;
+const TITLE_BOUNDARY_RE = /[。！？!?；;，,、：:\s]/u;
+
+function formatSmartTitle(rawText: string): string {
+  let text = rawText.replace(/\s+/gu, ' ').trim();
+  if (!text) return '新对话';
+  const slashMatch = /^[/／]([^\s]+)(?:\s+(.*))?$/u.exec(text);
+  if (slashMatch) {
+    const cmd = slashMatch[1];
+    const arg = (slashMatch[2] ?? '').trim();
+    const mapped = SLASH_TITLE_LABELS[cmd] ?? SLASH_TITLE_LABELS[cmd.toLowerCase()];
+    if (!arg) text = mapped ?? cmd;
+    else if (arg.length >= 4) text = arg;
+    else text = `${mapped ? mapped.replace(/会话$/u, '') : cmd} · ${arg}`;
+  }
+  if (text.length <= TITLE_MAX) return text;
+  const head = text.slice(0, TITLE_MAX);
+  for (let i = head.length - 1; i >= TITLE_MIN_CUT; i--) {
+    const ch = head[i];
+    if (!TITLE_BOUNDARY_RE.test(ch)) continue;
+    const trimmed = head.slice(0, i).replace(/[，,、：:；;\s]+$/u, '').trim();
+    if (!trimmed) continue;
+    return TITLE_SENTENCE_END_RE.test(ch) ? `${trimmed}${ch}` : `${trimmed}…`;
+  }
+  return `${text.slice(0, TITLE_MAX - 1).trimEnd()}…`;
+}
+
 const titleOf = (messages: Message[]) => {
   const first = messages.find(m => m.role === 'user');
-  return first && first.role === 'user' ? first.text.replace(/\s+/gu, ' ').trim().slice(0, 30) || '新对话' : '新对话';
+  if (!first || first.role !== 'user') return '新对话';
+  if (first.text.trim()) return formatSmartTitle(first.text);
+  const attName = first.attachments?.[0]?.name;
+  return attName ? formatSmartTitle(attName) : '新对话';
 };
 
 function carriedOver(id: string): Thread | null {
@@ -317,6 +435,23 @@ export const threads = {
   patch(messageId: string, change: (message: Message) => Message) {
     const thread = inThread(messageId);
     if (thread) commit(withThread(thread, thread.messages.map(m => (m.id === messageId ? { ...change(m), rev: Date.now() } : m))));
+  },
+  renameAttachment(messageId: string, attachmentId: string, nextName: string) {
+    const clean = nextName.replace(CLEAN_ATTACHMENT_NAME_RE, '').replace(/\s+/gu, ' ').trim().slice(0, 140);
+    if (!clean) return;
+    const thread = inThread(messageId);
+    if (!thread) return;
+    let changed = false;
+    const updatedMessages = thread.messages.map(m => {
+      if (m.id !== messageId || m.role !== 'user' || !m.attachments?.length) return m;
+      const nextAtts = m.attachments.map(att => {
+        if (att.id !== attachmentId || att.name === clean) return att;
+        changed = true;
+        return { ...att, name: clean };
+      });
+      return changed ? { ...m, attachments: nextAtts, rev: Date.now() } : m;
+    });
+    if (changed) commit(withThread(thread, updatedMessages));
   },
   find: (messageId: string): Message | undefined => inThread(messageId)?.messages.find(m => m.id === messageId),
   threadOf: (messageId: string): Thread | undefined => inThread(messageId),

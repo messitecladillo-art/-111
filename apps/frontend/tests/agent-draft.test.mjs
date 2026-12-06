@@ -211,3 +211,178 @@ test('abstract draftSection enforces 900-1020 single-page gold range and draftFa
   assert.ok(facts.some(f => f.text.includes('客群聚类画像')), 'cluster stage must appear');
   assert.ok(facts.some(f => f.text.includes('多元回归分表12')), 'latest regression stage must appear');
 });
+
+test('draft-lite extracts full 7 statistical columns (including p and 95% CI), up to 16 model rows, and stage-balanced abstract facts', async () => {
+  const draftLite = await import('../lib/agent/draft-lite.ts');
+  assert.equal(draftLite.MAX_FACTS, 140);
+
+  const olsRows = Array.from({ length: 18 }, (_, i) => [
+    `预测变量${i + 1}`,
+    Number((0.12 + i * 0.03).toFixed(3)),
+    0.045,
+    Number((0.08 + i * 0.02).toFixed(3)),
+    Number((2.4 + i * 0.35).toFixed(2)),
+    i < 10 ? '<0.001' : '0.018',
+    Number((1.15 + i * 0.08).toFixed(2)),
+  ]);
+  const ols = result('多元线性回归', 'regression', {
+    headers: ['变量', 'B', 'SE', 'β', 't', 'p', 'VIF'],
+    rows: olsRows,
+    metrics: [
+      { label: 'R²', value: 0.684 },
+      { label: '调整 R²', value: 0.662 },
+      { label: 'F', value: 31.42 },
+      { label: 'p 值', value: 0.00001 },
+      { label: '最大 VIF', value: 2.41 },
+    ],
+  });
+  const olsFacts = draftLite.draftFacts({ ...held, results: [ols] }, 'drivers.model');
+  assert.ok(olsFacts.some(f => f.text.includes('「预测变量1」的β为 0.08') && f.value === '0.08'));
+  assert.ok(olsFacts.some(f => f.text.includes('「预测变量1」的t为 2.4') && f.value === '2.4'));
+  assert.ok(olsFacts.some(f => f.text.includes('「预测变量1」的p为 <0.001') && f.value === '<0.001'));
+  assert.ok(olsFacts.some(f => f.text.includes('「预测变量1」的VIF为 1.15') && f.value === '1.15'));
+  assert.ok(olsFacts.some(f => f.text.includes('「预测变量16」的VIF为 2.35') && f.value === '2.35'), 'up to 16 model rows must be extracted');
+  assert.ok(!olsFacts.some(f => f.text.includes('「预测变量17」')), 'rows beyond 16 are capped');
+
+  const logit = result('二元 Logistic 回归', 'logistic', {
+    headers: ['自变量', 'B', 'SE', 'Wald z', 'p', 'OR', '95% CI', 'AME'],
+    rows: [
+      ['核销便利度', 0.482, 0.125, 3.856, '<0.001', 1.619, '[1.120, 2.340]', 0.084],
+      ['价格敏感度', '−0.315', 0.098, '−3.214', '0.001', 0.73, '[0.602, 0.885]', '−0.055'],
+    ],
+    metrics: [
+      { label: 'McFadden 伪 R²', value: 0.246 },
+      { label: '95% CI 下限', value: 1.12 },
+    ],
+  });
+  const logitFacts = draftLite.draftFacts({ ...held, results: [logit] }, 'drivers.model');
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的B为 0.482') && f.value === '0.482'));
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的SE为 0.125') && f.value === '0.125'));
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的Wald z为 3.86') && f.value === '3.86'));
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的p为 <0.001') && f.value === '<0.001'));
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的OR为 1.62') && f.value === '1.62'));
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的95% CI为 [1.120, 2.340]') && f.value === '[1.120, 2.340]'), '95% CI formatted interval must be preserved verbatim');
+  assert.ok(logitFacts.some(f => f.text.includes('「核销便利度」的AME为 0.084') && f.value === '0.084'), '7th statistical column (AME) must be preserved');
+  assert.ok(logitFacts.some(f => f.text.includes('的95% CI 下限为 1.12') && f.value === '1.12'), '95% CI numeric label must not receive a spurious percent sign');
+
+  const manyRows = Array.from({ length: 8 }, (_, i) => [`行${i + 1}`, 10 + i, 20 + i]);
+  const multiStage = {
+    ...held,
+    results: [
+      frame,
+      result('信度检验', 'alpha', { rows: manyRows, metrics: [{ label: 'Cronbach α', value: 0.892 }] }),
+      result('样本特征分布', 'frequency', { rows: manyRows, metrics: [{ label: '样本量', value: 668 }] }),
+      result('客群聚类画像', 'cluster', { rows: manyRows, metrics: [{ label: '轮廓系数', value: 0.612 }] }),
+      result('IPA 象限诊断', 'ipa', { rows: manyRows, metrics: [{ label: '高重要低表现项数', value: 4 }] }),
+      ...Array.from({ length: 12 }, (_, i) => result(`多元回归分表${i + 1}`, 'regression', { rows: olsRows, headers: ols.headers, metrics: [{ label: 'R²', value: 0.681 }] })),
+    ],
+  };
+  const abstractFacts = draftLite.draftFacts(multiStage, 'abstract');
+  assert.equal(abstractFacts.length, 140);
+  assert.ok(abstractFacts.some(f => f.text.includes('城区居民抽样框')), 'sampling stage must appear in abstract facts');
+  assert.ok(abstractFacts.some(f => f.text.includes('信度检验')), 'reliability stage must appear in abstract facts');
+  assert.ok(abstractFacts.some(f => f.text.includes('多元回归分表12')), 'regression stage must appear in abstract facts');
+  assert.ok(abstractFacts.some(f => f.text.includes('客群聚类画像')), 'cluster stage must appear in abstract facts');
+  assert.ok(abstractFacts.some(f => f.text.includes('IPA 象限诊断')), 'IPA stage must appear in abstract facts');
+
+  const heavyLong = {
+    ...held,
+    results: Array.from({ length: 20 }, (_, i) =>
+      result(`超长标题实证稳健性检验分析模型结果${i + 1}`.repeat(2), 'regression', {
+        headers: ['自变量名称与指标说明', '非标准化回归系数估计值', '标准误估计值', '标准化系数估计值', '检验统计量值', '显著性水平p', '方差膨胀因子VIF'],
+        rows: Array.from({ length: 10 }, (__, j) => [`超长自变量业务构念指标名称条目${j + 1}`, 0.412, 0.058, 0.351, 7.103, '<0.001', 1.42]),
+      }),
+    ),
+  };
+  const built = draftLite.draftRequest({
+    nodeId: 'drivers.model',
+    held: heavyLong,
+    content: createEditorContent(),
+    design: null,
+    service: { id: 's', revision: 1 },
+    existingText: '已有正文内容。'.repeat(400),
+  });
+  assert.equal(built.facts.length, built.request.facts.length, 'facts and request.facts must stay 1:1 aligned');
+  assert.ok(new TextEncoder().encode(JSON.stringify(built.request)).length <= 34000, 'request must stay within 34000-byte prompt budget');
+});
+
+test('draft-lite parseDraftReceipt matches backend structural-number allowance and placeholder-smuggling protection, and draft-client imports draft-lite', async () => {
+  const fs = await import('node:fs');
+  const draftClientSrc = fs.readFileSync(new URL('../components/agent/draft-client.ts', import.meta.url), 'utf8');
+  assert.match(draftClientSrc, /from\s+['"]@\/lib\/agent\/draft-lite['"]/u, 'draft-client.ts must import parseDraftReceipt from draft-lite');
+  assert.doesNotMatch(draftClientSrc, /from\s+['"]@\/lib\/agent\/draft['"]/u, 'draft-client.ts must not import parseDraftReceipt from frozen draft.ts');
+
+  const { parseDraftReceipt: parseDraftReceiptLite } = await import('../lib/agent/draft-lite.ts');
+  const factIds = new Set(['F1', 'F2']);
+
+  const allowedParagraphs = [
+    { text: '量表部分由Q1至Q24构成，其中题项Q12与q3采用5点李克特量表测度，均值为{F1}。' },
+    { text: '问卷同时包含3级量表与7级量表维度，覆盖核心构念并保持5级量表单调口径。' },
+    { text: '第1章界定研究背景，第3章第2节完成抽样设计，第1类与第2组差异见第4步及第2维度第3阶段分析，效应量为{F2}。' },
+    { text: '回归优势比的95%置信区间为{F1}，稳健性检验同步核对95% CI、99% CI与90%置信区间边界。' },
+  ];
+  const accepted = parseDraftReceiptLite(
+    {
+      id: 'draft-parity-ok',
+      status: 'ready',
+      node: 'drivers.model',
+      droppedParagraphs: 0,
+      errorCode: null,
+      usage: { inputTokens: 120, outputTokens: 80 },
+      paragraphs: allowedParagraphs,
+    },
+    factIds,
+  );
+  assert.equal(accepted.droppedParagraphs, 0);
+  assert.equal(accepted.paragraphs.length, allowedParagraphs.length);
+  assert.deepEqual(accepted.usage, { inputTokens: 120, outputTokens: 80 });
+  assert.ok(accepted.paragraphs[0].text.includes('Q12') && accepted.paragraphs[0].text.includes('5点李克特量表'));
+  assert.ok(accepted.paragraphs[2].text.includes('第1类') && accepted.paragraphs[2].text.includes('第3章'));
+  assert.ok(accepted.paragraphs[3].text.includes('95% CI') && accepted.paragraphs[3].text.includes('95%置信区间'));
+
+  const rejectedCases = [
+    '采用5级量表测度后，满意度得分为3.85分。',
+    '第1类客群占比为68.4%，为全样本最大细分群体。',
+    '本次调研共回收有效问卷120人。',
+    '题项Q12的样本均值达到4.23，显著高于中位数。',
+    '核心自变量回归系数显著（p = 0.002），关联方向稳健。',
+    '有95%的受访者对社区服务表示满意。',
+    '优势比的95% CI为[1.12, 2.34]，不包含基准值。',
+    '样本量Q500份进入最终模型。',
+    '采用4级量表或15级量表进行评分。',
+    '使用全角数字６８.５％伪装统计占比。',
+    '尝试通过占位符拆字偷渡Q{F1}5与9{F1}5% CI。',
+    '尝试通过占位符拆字偷渡第{F1}1类客群占比。',
+    '尝试通过占位符拆字偷渡第1{F1}类客群占比。',
+    '尝试通过占位符拆字偷渡5{F1}级量表得分。',
+    '尝试通过前置占位符拼接{F1}5级量表得分。',
+    '尝试通过占位符拆字偷渡95{F1}% CI边界。',
+    '尝试通过占位符拆字偷渡95%{F1}CI边界。',
+    '尝试通过前置占位符拼接{F1}95% CI边界。',
+    '尝试通过后置占位符拼接Q1{F1}得分。',
+    '尝试通过前置占位符拼接{F1}Q12得分。',
+    '引用不存在的占位符{F9}。',
+    '包含控制字符\u0007的异常段落{F1}。',
+  ];
+
+  for (const badText of rejectedCases) {
+    const receipt = parseDraftReceiptLite(
+      {
+        id: 'draft-parity-bad',
+        status: 'ready',
+        node: 'drivers.model',
+        droppedParagraphs: 0,
+        errorCode: null,
+        usage: null,
+        paragraphs: [{ text: badText }, { text: '严格通过占位符引用事实：{F1}。' }],
+      },
+      factIds,
+    );
+    assert.equal(receipt.droppedParagraphs, 1, `Expected rejected case to be dropped: ${badText}`);
+    assert.equal(receipt.paragraphs.length, 1);
+    assert.deepEqual(receipt.paragraphs[0].facts, ['F1']);
+  }
+
+  assert.throws(() => parseDraftReceiptLite({ id: 'd', status: 'done' }), /拟稿回执格式无效/);
+});
+

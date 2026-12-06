@@ -222,7 +222,7 @@ export default function Sidebar({ book, projectId, projects, account, email, fai
         </details>
         {outputs.length > 0 && <details className={styles.sideGroup}>
           <summary>分析产出 <small>{outputs.length}</small><Icon name="down" /></summary>
-          {(allOutputs ? outputs : outputs.slice(0, 5)).map(output => <button key={output.id} type="button" className={styles.output} aria-current={openOutput === output.id ? 'true' : undefined} onClick={() => onOutput(output.id)} title={output.title}>
+          {(allOutputs ? outputs : outputs.slice(0, 5)).map(output => <button key={output.id} type="button" className={styles.output} draggable aria-current={openOutput === output.id ? 'true' : undefined} onClick={() => onOutput(output.id)} onDragStart={event => { try { event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/x-evix-asset', JSON.stringify({ name: output.title, category: 'table', mime: 'application/json', origin: '分析产出', excerpt: output.detail })); event.dataTransfer.setData('text/plain', output.title); } catch {} }} title={`${output.title}（可拖入对话框引用）`}>
             <EvixIcon name="modeling" size={16} /><span>{output.title}<small>{output.detail}</small></span>
           </button>)}
           {outputs.length > 5 && <button type="button" className={styles.sideMore} onClick={() => setAllOutputs(!allOutputs)}>{allOutputs ? '收起' : `全部 ${outputs.length} 项`}</button>}

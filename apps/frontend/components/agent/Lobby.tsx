@@ -33,11 +33,11 @@ export default function Lobby({ light, view, traces, onOpen, onSay, headingRef }
     <header className={styles.lobbyHead}>
       <b>证据完整度</b>
       <h1 ref={headingRef} tabIndex={-1}>每一个数字，都有来处。</h1>
-      <p>证据是光，盲区是光到不了的地方。这里的每一格光，都来自项目里真实的问卷、数据与报告。</p>
+      <p>每条结论锚定实证快照，未核验盲区逐项标出。这里的每一项进度，都来自项目里真实的问卷、数据与报告。</p>
     </header>
 
     <section className={styles.section} aria-labelledby="lobby-map">
-      <div className={styles.sectionHead}><h2 id="lobby-map">照度图</h2><span>整体照度 <b>{percent(light.overall)}</b> · 盲区 <b>{light.blind.length}</b></span></div>
+      <div className={styles.sectionHead}><h2 id="lobby-map">证据完备度</h2><span>整体完备度 <b>{percent(light.overall)}</b> · 盲区 <b>{light.blind.length}</b></span></div>
       <div className={styles.plan}>
         {PLAN.map((row, r) => row.map((id, c) => {
           const lit = roomLight(light, id), room = roomById(id);
@@ -46,9 +46,9 @@ export default function Lobby({ light, view, traces, onOpen, onSay, headingRef }
             // The wire to this node's right carries light from whichever end is upstream on the corridor.
             data-wire={c < row.length - 1 && (r === 0 ? score(id) > 0 : upstreamLit(id)) ? 'lit' : undefined}
             style={{ '--glow': lit ? (lit.score * 0.16).toFixed(3) : 0, '--order': ORDER.indexOf(id) } as CSSProperties}
-            aria-label={`${room.name}${lit ? `，照度 ${percent(lit.score)}，${lit.summary}` : '，照度尚未接入'}`}>
+            aria-label={`${room.name}${lit ? `，证据完备度 ${percent(lit.score)}，${lit.summary}` : '，完备度尚未接入'}`}>
             <strong>{room.name}</strong>
-            {lit ? <><LightBar score={lit.score} /><small>{percent(lit.score)} · {lit.summary}</small></> : <small>照度待接入</small>}
+            {lit ? <><LightBar score={lit.score} /><small>{percent(lit.score)} · {lit.summary}</small></> : <small>完备度待接入</small>}
             {r === 0 && c === row.length - 1 && <span className={styles.turn} aria-hidden="true" />}
           </button>;
         }))}
@@ -56,7 +56,7 @@ export default function Lobby({ light, view, traces, onOpen, onSay, headingRef }
       <p className={styles.legend} aria-label="图例">
         <span><i>·</i> 无证据</span><span><b>░</b> 微弱</span><span><b>▒</b> 部分</span><span><b>▓</b> 充分</span><span><b>█</b> 全部通过</span>
       </p>
-      <p className={styles.note}>照度来自问卷设计、抽样设计、数据分析与报告的检查；虚线框的模块接入后再计算。</p>
+      <p className={styles.note}>证据完备度来自问卷设计、抽样设计、数据分析与报告的核查；虚线框的模块接入后再计算。</p>
       <div className={styles.gallery}><span>参考</span>
         <a href="#cases">获奖案例</a><a href="#silicon">硅基样本</a><span className={styles.note}>只作参照，不替你下结论。</span>
       </div>
@@ -69,14 +69,14 @@ export default function Lobby({ light, view, traces, onOpen, onSay, headingRef }
     </section>
 
     <section className={styles.section} aria-labelledby="lobby-blind">
-      <div className={styles.sectionHead}><h2 id="lobby-blind">盲区</h2><span>光到不了的角落，按研究动线排列</span></div>
+      <div className={styles.sectionHead}><h2 id="lobby-blind">盲区</h2><span>尚待补齐的证据盲区，按研究动线排列</span></div>
       {light.blind.length ? <ul className={styles.spots}>
         {spots.map(spot => <li key={spot.id}>
           <b aria-hidden="true">✕</b><span>{roomById(spot.room).name}</span>
           <div><strong>{spot.label}</strong><small>{spot.detail}</small></div>
           <button type="button" className={styles.go} onClick={() => onOpen(spot.go)}>去{roomById(spot.go).name} →</button>
         </li>)}
-      </ul> : <p className={styles.clear}>没有盲区：有照度的模块，检查全部通过。</p>}
+      </ul> : <p className={styles.clear}>没有盲区：已接入核查的模块全部通过。</p>}
       {light.blind.length > 6 && <button type="button" className={styles.go} style={{ marginTop: 12 }} onClick={() => setAllSpots(!allSpots)}>{allSpots ? '收起' : `展开全部 ${light.blind.length} 处`}</button>}
     </section>
 
@@ -112,8 +112,8 @@ export default function Lobby({ light, view, traces, onOpen, onSay, headingRef }
         </div>
       </div>
       <p className={styles.traceRow}>
-        {traces ? <><button type="button" className={`${styles.go} ${styles.goGold}`} onClick={() => onSay('沿光路回溯图表来处')}>◀── 沿光路回溯 {traces} 个图表</button><span>每个来自登记结果的图表，都能沿光路回到数据文件与题目。</span></>
-          : <span>报告里还没有来自登记结果的图表；有了之后，这里可以沿光路回溯它们的来处。</span>}
+        {traces ? <><button type="button" className={`${styles.go} ${styles.goGold}`} onClick={() => onSay('溯源图表证据链')}>◀── 溯源证据链（{traces} 个图表）</button><span>每个来自登记结果的图表，都能溯源证据链回到数据文件与题目。</span></>
+          : <span>报告里还没有来自登记结果的图表；有了之后，这里可以溯源证据链回查它们的来处。</span>}
       </p>
     </section>
   </div>;

@@ -105,7 +105,7 @@ class ProposalService:
                 raw = await self.generator(config, key, brief)
                 if not isinstance(raw, str) or key in raw:
                     raise ProviderFailure('invalid_response')
-                design = parse_proposal(raw)
+                design = parse_proposal(raw, brief=brief)
         except ProviderFailure as error:
             failure = error
         except (TimeoutError, asyncio.CancelledError):

@@ -12,6 +12,7 @@ import {defaultChartStyle,CHART_THEMES} from '../lib/chart-theme.ts';
 import {addQualityObjects,assertTrueVector} from '../lib/quality-export.ts';
 import {buildDocx} from '../lib/editor-export.ts';
 import {REPORT_FIGURE_KINDS,figureFromSnapshot,figureFromResult,figuresFromRegistration,figureFor,parseReportFigure,projectPalette,reportFigureChoices,reportFigureSVG,percentSeries,niceScale} from '../lib/report-figure.ts';
+import {figurePlan,figureSVG} from '../lib/report-figures.ts';
 
 const visual={schema:'ProjectVisualStyle/v1',paletteId:'forest',version:1};
 const source={title:'公开测试摘要',sourceName:'合成回归用例',sourceUrl:'',sourceHash:'a'.repeat(64),classification:'simulated'};
@@ -170,4 +171,151 @@ test('a bar figure labels its axis at whole steps, whatever its decimals',()=>{
  assert.deepEqual(ticks,['0','20','40','60']);
  assert.ok(!/14\.58|29\.17/.test(svg));
  assert.match(svg,/>58</,'data labels still follow the figure decimals');
+});
+
+test('reportFigureSVG uses academic serif font stack, omitTitle option, ellipsis truncation, and vertical axis anti-collision (wrap + -28° rotation)', async () => {
+ const base = {
+  schema:'ReportFigure/v1',id:'f-dense',resultId:'r',resultHash:'b'.repeat(64),kind:'bar',
+  title:'各服务场景满意度得分比较',xLabel:'服务评价维度（这是一段刻意超过六十个字符阈值的横轴完整说明文字用于验证自动省略截断功能是否以中文省略号优雅收尾而不是生硬腰斩文字）',
+  yLabel:'满意度均值',note:'样本来源与质量控制补充说明：全量有效样本均经四重规则核验并通过逻辑一致性复查与重复填答剔除，所有统计量均严格按已登记结果原值直接输出不作任何插补或二次估算处理。',n:320,
+  labels:Array.from({length:12},(_,i)=>`服务体验维度${i+1}综合质量详细评价`),
+  series:[{name:'综合均值',values:Array.from({length:12},(_,i)=>3.2+i*0.12)}],
+  bins:[],boxes:[],table:{headers:['维度','均值'],rows:[['甲',4.1]]},
+  style:{decimals:2,showLabels:true,showGrid:true,showBorder:false},
+ };
+ const denseFig = parseReportFigure(base);
+ const standaloneSvg = assertTrueVector(reportFigureSVG(denseFig, visual));
+ assert.doesNotMatch(standaloneSvg, /font-family="sans-serif"/u);
+ assert.match(standaloneSvg, /font-family="'Times New Roman', 'SimSun', 'Songti SC', serif"/u);
+ assert.match(standaloneSvg, /font-size="28"[^>]*>各服务场景满意度得分比较</u);
+ assert.match(standaloneSvg, />n = 320</u);
+ assert.match(standaloneSvg, /transform="rotate\(-28 /u, '12 categories rotate -28° so labels never collide');
+ assert.match(standaloneSvg, /…/u, 'overlong note/axis/category uses clean ellipsis truncation');
+ assert.match(standaloneSvg, /服务体验维度1综合质量…/u, 'overlong rotated category label truncates cleanly with ellipsis');
+ assert.match(standaloneSvg, /y="685"[^>]*>[^<]+不作任何插补或二…</u, 'overlong rendered note is truncated cleanly with ellipsis while <desc> keeps full text');
+ const png = await render(standaloneSvg);
+ assert.equal((await sharp(png).metadata()).width, 1000);
+
+ const embeddedSvg = assertTrueVector(reportFigureSVG(denseFig, visual, null, { omitTitle: true }));
+ assert.doesNotMatch(embeddedSvg, /font-size="28"/u, 'omitTitle suppresses redundant top-left title');
+ assert.match(embeddedSvg, /aria-label="各服务场景满意度得分比较"/u, 'accessible label stays intact');
+ assert.match(embeddedSvg, />n = 320</u, 'sample size badge stays visible when omitTitle is true');
+
+ const longFourFig = parseReportFigure({
+  ...base, id:'f-wrap', labels:['智能健康监测终端','社区助餐送餐服务','家庭医生签约协同','适老化无障碍改造'],
+  series:[{name:'综合均值',values:[4.1,3.9,4.3,3.7]}],
+ });
+ const wrapSvg = assertTrueVector(reportFigureSVG(longFourFig, visual));
+ assert.match(wrapSvg, /<tspan\b[^>]*>智能健康<\/tspan><tspan\b[^>]*>监测终端<\/tspan>/u, 'long labels with <7 categories wrap into 2 crisp <tspan> lines');
+});
+
+test('Van Westendorp plot requires genuine curve crossing or contact before labeling OPP/IDP/PMC/PME thresholds', async () => {
+ const baseSnap = {
+  id: 'vw-non-cross',
+  title: '定价敏感度未相交边界核验',
+  sourceName: 'unit-test',
+  sourceUrl: '',
+  sourceHash: 'a'.repeat(64),
+  resultHash: 'b'.repeat(64),
+  classification: 'simulated',
+  method: 'van_westendorp_psm',
+  n: 260,
+  total: 260,
+  headers: ['价格（元）', '太便宜（%）', '便宜（%）', '偏贵（%）', '太贵（%）'],
+  // All pairs stay strictly separated across observed prices (minimum gap = 4 <= 12) without touching or crossing
+  rows: [
+   [10, 96, 98, 2, 1],
+   [15, 84, 88, 12, 6],
+   [20, 72, 78, 24, 16],
+   [25, 58, 66, 36, 28],
+   [30, 52, 56, 44, 48],
+  ],
+  metrics: [],
+  warnings: [],
+ };
+ assert.equal(figurePlan(baseSnap, 1, '#0F766E').kind, 'vanWestendorp');
+ const nonCrossSvg = assertTrueVector(await figureSVG(baseSnap, 1, '#0F766E'));
+ assert.doesNotMatch(nonCrossSvg, /OPP\s*=/u, 'non-crossing curves must not render fake OPP threshold');
+ assert.doesNotMatch(nonCrossSvg, /IDP\s*=/u, 'non-crossing curves must not render fake IDP threshold');
+ assert.doesNotMatch(nonCrossSvg, /可接受价格带/u, 'non-crossing curves must not render fake acceptable price band');
+
+ // Curves that genuinely cross render accurate OPP/IDP labels
+ const crossSnap = {
+  ...baseSnap,
+  id: 'vw-cross',
+  rows: [
+   [10, 92, 96, 4, 1],
+   [15, 68, 82, 18, 6],
+   [20, 32, 54, 46, 24],
+   [25, 10, 22, 78, 56],
+   [30, 2, 6, 94, 88],
+  ],
+ };
+ const crossSvg = assertTrueVector(await figureSVG(crossSnap, 1, '#0F766E'));
+ assert.match(crossSvg, /OPP\s*=/u, 'crossing curves must label OPP');
+ assert.match(crossSvg, /IDP\s*=/u, 'crossing curves must label IDP');
+});
+
+test('Survival curve plot selects exact Log-Rank p-value rather than chi-square test statistic', async () => {
+ const makeKmSnap = (id, metrics) => ({
+  id,
+  title: '用户十二个月持续留存曲线',
+  sourceName: 'unit-test',
+  sourceUrl: '',
+  sourceHash: 'a'.repeat(64),
+  resultHash: 'b'.repeat(64),
+  classification: 'simulated',
+  method: 'survival',
+  n: 240,
+  total: 240,
+  headers: ['随访月份', '优化服务组生存概率', '常规对照组生存概率'],
+  rows: [
+   [0, 1.0, 1.0],
+   [3, 0.93, 0.84],
+   [6, 0.83, 0.66],
+   [9, 0.74, 0.49],
+   [12, 0.65, 0.37],
+  ],
+  metrics,
+  warnings: [],
+ });
+
+ // Case 1: chi-square < 1 (0.42) precedes two-sided p-value (0.003) -> must render p = 0.003, NOT p = 0.420
+ const svgSmallChi = assertTrueVector(
+  await figureSVG(
+   makeKmSnap('km-small-chi', [
+    { label: 'Log-Rank χ²', value: 0.42 },
+    { label: '双侧 p 值', value: 0.003 },
+   ]),
+   1,
+   '#0F766E',
+  ),
+ );
+ assert.match(svgSmallChi, /Log-Rank p = 0\.003/u, 'must select two-sided p-value instead of small chi-square statistic');
+ assert.doesNotMatch(svgSmallChi, /0\.420/u, 'must never render chi-square statistic as p-value');
+
+ // Case 2: chi-square > 1 (8.75) precedes two-sided p-value (0.003) -> must NOT suppress badge, must render p = 0.003
+ const svgLargeChi = assertTrueVector(
+  await figureSVG(
+   makeKmSnap('km-large-chi', [
+    { label: 'Log-Rank χ²', value: 8.75 },
+    { label: '双侧 p 值', value: 0.003 },
+   ]),
+   1,
+   '#0F766E',
+  ),
+ );
+ assert.match(svgLargeChi, /Log-Rank p = 0\.003/u, 'large chi-square statistic must not shadow valid p-value');
+
+ // Case 3: ONLY chi-square statistic present (no p-value) -> omit p-value badge cleanly
+ const svgChiOnly = assertTrueVector(
+  await figureSVG(
+   makeKmSnap('km-chi-only', [
+    { label: 'Log-Rank χ²', value: 0.42 },
+   ]),
+   1,
+   '#0F766E',
+  ),
+ );
+ assert.doesNotMatch(svgChiOnly, /Log-Rank p/u, 'must not fabricate p-value badge from chi-square statistic');
 });

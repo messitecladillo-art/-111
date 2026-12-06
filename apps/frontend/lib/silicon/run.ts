@@ -108,8 +108,9 @@ export function demoRun(design: Questionnaire, attributes: PersonaAttribute[], p
       const flagged = staticIssues.some(i => i.questionId === question.id && i.level === 'blocker');
       const unclear = flagged && rng() < 0.45 ? '此题存在结构阻断项，模拟受访者无法确定如何作答。' : '';
       const refused = !question.required && rng() < 0.03;
-      const traitMatched = !refused ? matchTraitChoice(question, persona) : null;
-      const value = refused ? null : (traitMatched ?? demoValue(question, stance, rng));
+      const attentionMatched = !refused ? matchAttentionTarget(question, persona) : null;
+      const traitMatched = !refused && attentionMatched === null ? matchTraitChoice(question, persona) : null;
+      const value = refused ? null : (attentionMatched ?? traitMatched ?? demoValue(question, stance, rng, persona, attributes, scenario));
       answers.set(question.id, { questionId: question.id, value, shown: true, refused, unclear });
       carried = stance;
     }
@@ -172,11 +173,78 @@ function matchTraitChoice(question: DesignQuestion, persona: Persona): AnswerVal
   return null;
 }
 
-function demoValue(question: DesignQuestion, stance: number, rng: () => number): AnswerValue {
+const ATTENTION_TARGET_RE = /(?:请直接选择|请直接选|请选择|请勾选|勾选)\s*(?:数字|选项|分值)?\s*[“"「'（(]?\s*([1-9])\s*[”"」'）)]?(?![项个种条类次])/u;
+
+function matchAttentionTarget(question: DesignQuestion, persona: Persona): AnswerValue | null {
+  const match = ATTENTION_TARGET_RE.exec(question.text);
+  if (!match) return null;
+  const attentive = hash32(`${persona.id}|attentive`) % 20 !== 0;
+  if (!attentive) return null;
+  const target = Number(match[1]);
+  if (question.type === 'likert' || question.type === 'number') {
+    const min = question.min ?? (question.type === 'likert' ? 1 : 0);
+    const max = question.max ?? (question.type === 'likert' ? 5 : Math.max(min + 10, 100));
+    return target >= min && target <= max ? target : null;
+  }
+  if (question.type === 'single') {
+    const hit = question.choices.find(c => c.code === String(target));
+    return hit ? hit.code : null;
+  }
+  return null;
+}
+
+function isNominalSingle(question: DesignQuestion): boolean {
+  if (question.type !== 'single' || question.choices.length < 3) return false;
+  const labels = question.choices.map(c => c.label.trim());
+  if (labels.filter(l => /\d/u.test(l)).length >= 2) return false;
+  const ordinalCue = /(?:非常|比较|一般|中立|偶尔|经常|总是|从不|从未|很少|喜欢|理应如此|无所谓|忍受|满意|同意|支持|愿意|高频|中频|低频|深度|轻度|重度|尚未使用|未用过|暂停)/u;
+  if (labels.filter(l => ordinalCue.test(l)).length >= 2) return false;
+  return true;
+}
+
+function pickNominalChoice(
+  question: DesignQuestion,
+  persona: Persona,
+  attributes: PersonaAttribute[],
+  scenario: Scenario,
+  rng: () => number,
+): string | null {
+  const codes = question.choices.map(c => c.code).filter(Boolean);
+  if (!codes.length) return null;
+  let bestCode = codes[0];
+  let bestScore = -Infinity;
+  for (const code of codes) {
+    let score = hash32(`${persona.id}|${question.id}|${code}`) / 4294967296;
+    for (const a of attributes) {
+      score += (hash32(`${question.id}|${a.key}|${persona.traits[a.key] ?? ''}|${code}`) / 4294967296) * 0.45;
+    }
+    if (scenario.id !== NO_SCENARIO.id) {
+      score += (hash32(`${question.id}|${scenario.id}|${code}`) / 4294967296) * 0.35;
+    }
+    score += rng() * 0.2;
+    if (score > bestScore) {
+      bestScore = score;
+      bestCode = code;
+    }
+  }
+  return bestCode;
+}
+
+function demoValue(
+  question: DesignQuestion,
+  stance: number,
+  rng: () => number,
+  persona?: Persona,
+  attributes: PersonaAttribute[] = [],
+  scenario: Scenario = NO_SCENARIO,
+): AnswerValue {
   const unit = (stance + 1) / 2;
   if (question.type === 'single' || question.type === 'multi') {
     const codes = question.choices.map(c => c.code).filter(Boolean);
     if (!codes.length) return null;
+    if (question.type === 'single' && persona && isNominalSingle(question)) {
+      return pickNominalChoice(question, persona, attributes, scenario, rng);
+    }
     const pick = () => codes[Math.min(codes.length - 1, Math.max(0, Math.floor((unit * 0.7 + rng() * 0.3) * codes.length)))];
     if (question.type === 'single') return pick();
     const chosen = new Set<string>([pick()]);
@@ -186,7 +254,8 @@ function demoValue(question: DesignQuestion, stance: number, rng: () => number):
   }
   if (question.type === 'likert') {
     const min = question.min ?? 1, max = question.max ?? 5;
-    return Math.max(min, Math.min(max, Math.round(min + (unit * 0.8 + rng() * 0.2) * (max - min))));
+    const val = Math.max(min, Math.min(max, Math.round(min + (unit * 0.8 + rng() * 0.2) * (max - min))));
+    return question.reverse ? max + min - val : val;
   }
   if (question.type === 'number') {
     const min = question.min ?? 0, max = question.max ?? Math.max(min + 10, 100);

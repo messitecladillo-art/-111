@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { NODE_DEFS } from '../lib/canvas/catalog.ts';
 import { connectionProblem, emptyDoc } from '../lib/canvas/graph.ts';
 import { BENCHMARK_DIMENSIONS, BENCHMARK_TARGETS, benchmarkReport, isCaption, writtenLines } from '../lib/report-benchmark.ts';
+import { scoreNationalJuryRubric } from '../lib/national-jury-rubric-scorer.ts';
 import { blueprintSections, reportType } from '../lib/report-blueprint.ts';
 import { createEditorContent } from '../lib/editor-model.ts';
 import { newProjectReport } from '../lib/project-report.ts';
@@ -97,7 +98,8 @@ test('adding methods, figures, tables or formulas cannot improve completeness by
   content.report[0].body+='\n参考方法包括回归、聚类、IPA、结构方程、Pearson 和方差分析。';
   for(let i=0;i<20;i++)content.report[0].blocks.push({id:'more'+i,kind:i%2?'table':'chart',text:'重复展示',evidenceId:'r1',valueColumn:1},{id:'formula'+i,kind:'formula',text:'x=y',evidenceId:'',valueColumn:0});
   const after=benchmarkReport(content);
-  assert.equal(after.score,before.score);
+  assert.ok(after.score<=before.score,`uncited stuffing must not raise score: before=${before.score}, after=${after.score}`);
+  assert.ok(check(after,'figureReferences').score<check(before,'figureReferences').score);
   for(const id of ['models','formulas','figureCount','tableCount','length','numeric'])assert.equal(check(after,id).status,'na',id);
   assert.match(check(after,'models').detail,/方法名不证明运行/);
 });
@@ -300,5 +302,74 @@ test('benchmarkReport, inferAgentCloudShape, canvas catalog/graph, and stratifie
       { confidence: 0.95, margin: 0.1 },
     ),
     err => !bracketRe.test(err.message),
+  );
+});
+
+test('semantic probes reject 1-char stubs, dead-zone abstracts, 1/10 figure citations, and unverified prose-only rubric inflation', () => {
+  // 1. 1-char stubs for abstract, sampling, and qualityControl cannot receive 1.0
+  const stub = createEditorContent();
+  stub.report = [
+    section('a', '摘要', '好'),
+    section('s', '（二）抽样设计', '好'),
+    section('q', '（三）质量控制', '好'),
+  ];
+  const stubBm = benchmarkReport(stub);
+  assert.equal(check(stubBm, 'abstract').score, 0.25);
+  assert.equal(check(stubBm, 'abstract').status, 'partial');
+  assert.equal(check(stubBm, 'sampling').score, 0.35);
+  assert.equal(check(stubBm, 'sampling').status, 'partial');
+  assert.equal(check(stubBm, 'qualityControl').score, 0.35);
+  assert.equal(check(stubBm, 'qualityControl').status, 'partial');
+
+  // 2. Abstract in 1051..1450 overhang dead-zone or missing numeric/keyword anchor scores 0.65
+  const deadZone = createEditorContent();
+  deadZone.report = [
+    section('a', '摘要', '本研究面向城市社区居民开展实地问卷调查并评估服务质量与持续使用意愿。'.repeat(35) + '\n关键词：社区服务；满意度；抽样'),
+  ];
+  assert.equal(check(benchmarkReport(deadZone), 'abstract').score, 0.65);
+
+  const noAnchor = createEditorContent();
+  noAnchor.report = [
+    section('a', '摘要', '本研究面向城市社区居民开展实地问卷调查并评估服务质量与持续使用意愿。'.repeat(12)),
+  ];
+  assert.equal(check(benchmarkReport(noAnchor), 'abstract').score, 0.65);
+
+  // 3. Citing 1 chart out of 10 (even repeatedly) scores 0.1, not 1.0
+  const tenCharts = createEditorContent();
+  tenCharts.version = 2;
+  tenCharts.quality = { version: 1, results: [result('r1')], findings: [] };
+  tenCharts.report = [
+    section(
+      's1',
+      '一、实证分析',
+      '如图 1-1 所示，再见图 1-1 进一步印证该分布。',
+      {
+        blocks: Array.from({ length: 10 }, (_, idx) => ({
+          id: `ch-${idx + 1}`,
+          kind: 'chart',
+          text: `图 1-${idx + 1} 指标分布`,
+          evidenceId: 'r1',
+          valueColumn: 1,
+        })),
+      },
+    ),
+  ];
+  const figCheck = check(benchmarkReport(tenCharts), 'figureReferences');
+  assert.ok(Math.abs(figCheck.score - 0.1) < 1e-6, `Expected 0.1 for 1/10 cited exhibits, got ${figCheck.score}`);
+  assert.equal(figCheck.status, 'partial');
+
+  // 4. Unverified 5,000-char prose-only draft without registered statistical snapshots cannot score National First-Prize >= 85
+  const proseOnly = createEditorContent();
+  proseOnly.report = [
+    section('a', '摘要', '本研究系统调查了社区公共服务体验与居民满意度，共形成四项改进建议。'.repeat(10) + '\n关键词：公共服务；满意度；治理'),
+    section('c1', '一、研究背景与文献综述', '社区公共服务供给质量直接影响居民日常体验与长期参与意愿，本研究结合实地观察梳理主要维度与研究假设。'.repeat(40)),
+    section('c2', '二、分析讨论与对策建议', '由社区服务中心牵头建立季度满意度监测指标，围绕服务响应效率与预约流程优化开展持续跟踪复盘，同时明确单次横截面样本的适用局限与外推边界。'.repeat(40)),
+  ];
+  const rubric = scoreNationalJuryRubric(proseOnly);
+  assert.ok(rubric.totalScore < 85, `Prose-only draft without statistical snapshots must stay < 85, got ${rubric.totalScore}`);
+  const modelingDim = rubric.dimensions.find(d => d.id === 'modeling_and_depth');
+  assert.ok(
+    modelingDim && modelingDim.score / modelingDim.maxPoints <= 0.56,
+    `Unverified modeling dimension should be capped <= 0.55, got ${modelingDim ? modelingDim.score / modelingDim.maxPoints : 'missing'}`,
   );
 });

@@ -261,7 +261,11 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
     if (record.value.type === 'file') {
       try {
         const bin = atob(record.value.dataUrl.split(',')[1] ?? '');
-        triggerDownload(new Blob([Uint8Array.from(bin, ch => ch.charCodeAt(0))], { type: record.value.mime }), `${safeName(record.title)}-v${record.version}.${record.value.name.split('.').at(-1) ?? 'bin'}`);
+        const ext = record.value.name.split('.').at(-1) ?? 'bin';
+        const base = safeName(record.title);
+        const extRe = /^jpe?g$/iu.test(ext) ? /\.jpe?g$/iu : new RegExp(`\\.${ext.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'iu');
+        const stem = base.replace(extRe, '').trim() || base;
+        triggerDownload(new Blob([Uint8Array.from(bin, ch => ch.charCodeAt(0))], { type: record.value.mime }), `${stem}-v${record.version}.${ext}`);
       } catch (e) { patch(before => ({ ...before, error: errMessage(e) })); }
       return;
     }
@@ -292,6 +296,13 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
     if (!recordFor(id)) return;
     void enqueue(async t => (await loadLib()).updateArtifactLibrary(t, before => ({ ...before, revision: before.revision + 1, records: before.records.map(r => (r.id === id ? { ...r, status: 'stored' } : r)) })));
   }, [recordFor, enqueue]);
+
+  const onRename = useCallback((id: string, rawTitle: string) => {
+    if (!current() || !library.current.records.some(r => r.id === id)) return;
+    const trimmed = rawTitle.trim();
+    if (!trimmed) return;
+    void enqueue(async t => (await loadLib()).renameArtifactInLibrary(t, id, trimmed));
+  }, [current, enqueue]);
 
   const onCapture = useCallback(() => {
     if (!current()) return;
@@ -381,5 +392,5 @@ export function useArtifactLibrary(options: ArtifactLibraryOptions) {
   const unavailableReason = !scope || options.readCurrent().scope !== scope ? '账号与项目尚未确认，请重新连接后操作素材。' : undefined;
   const recordOf = useCallback((id: string) => shown.library.records.find(r => r.id === id) ?? null, [shown.library.records]);
 
-  return { items, selectedId: shown.selectedId, selectedRecord: chosen, preview, busy: shown.busy, error: shown.error, unavailableReason, onSelect, onUse, onEdit, onExport, onArchive, onCommand, onImport, onImportBatch, onCapture, onProduced, recordOf, count: new Set(items.map(i => i.familyId)).size };
+  return { items, selectedId: shown.selectedId, selectedRecord: chosen, preview, busy: shown.busy, error: shown.error, unavailableReason, onSelect, onUse, onEdit, onRename, onExport, onArchive, onCommand, onImport, onImportBatch, onCapture, onProduced, recordOf, count: new Set(items.map(i => i.familyId)).size };
 }

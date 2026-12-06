@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Icon } from './icons';
 import styles from './ArtifactShelf.module.css';
 
@@ -35,6 +35,8 @@ export type ArtifactShelfProps = {
   onClose: () => void;
   onUse: (id: string) => void;
   onEdit: (id: string) => void;
+  onRename?: (id: string, nextTitle: string) => void;
+  onSendToChat?: (item: ArtifactShelfItem) => void;
   onExport: (id: string) => void;
   onArchive: (id: string) => void;
   onCommand: (id: string, text: string) => void;
@@ -110,8 +112,56 @@ function cleanShelfText(raw: string | undefined | null): string {
     .replace(/\u3010([^\u3011]*)\u3011/gu, '（$1）');
 }
 
+const SAFE_THUMB_RE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,/u;
+const SHELF_EXT_RE = /\.(png|jpe?g|webp|svg|csv|tsv|xlsx|sav|pdf|docx|pptx|txt|md|json)$/iu;
+
+function shelfStemLength(name: string): number {
+  const m = SHELF_EXT_RE.exec(name.trim());
+  return m && m.index > 0 ? m.index : name.length;
+}
+
+function shelfItemDragPayload(item: ArtifactShelfItem) {
+  const thumb = item.thumbnailUrl && SAFE_THUMB_RE.test(item.thumbnailUrl) && item.thumbnailUrl.length <= 120_000
+    ? item.thumbnailUrl
+    : undefined;
+  const category = item.kind === 'file' && thumb ? 'image' : item.kind === 'formula' ? 'text' : item.kind;
+  const mime = thumb?.startsWith('data:image/svg+xml')
+    ? 'image/svg+xml'
+    : thumb?.startsWith('data:image/jpeg')
+      ? 'image/jpeg'
+      : thumb?.startsWith('data:image/webp')
+        ? 'image/webp'
+        : thumb
+          ? 'image/png'
+          : 'application/octet-stream';
+  return {
+    name: cleanShelfText(item.title),
+    category,
+    mime,
+    origin: '素材架',
+    artifactId: item.id,
+    artifactVersion: item.version,
+    ...(item.fingerprint ? { artifactHash: item.fingerprint } : {}),
+    ...(thumb ? { previewDataUrl: thumb } : {}),
+    ...(item.detail ? { excerpt: cleanShelfText(item.detail) } : {}),
+  };
+}
+
+function handleShelfDragStart(event: DragEvent<HTMLElement>, item: ArtifactShelfItem) {
+  const dt = event.dataTransfer;
+  if (!dt) return;
+  const payload = shelfItemDragPayload(item);
+  try {
+    dt.effectAllowed = 'copy';
+    dt.setData('application/x-evix-asset', JSON.stringify(payload));
+    dt.setData('text/plain', payload.name);
+  } catch {
+    /* DataTransfer restricted */
+  }
+}
+
 /** Presentation only: supplied objects and callbacks remain owned by the active workspace. */
-export default function ArtifactShelf({ items, selectedId, preview, busy, error, unavailableReason, onSelect, onClose, onUse, onEdit, onExport, onArchive, onCommand, onImport, onCapture, onExample, onLocate }: ArtifactShelfProps) {
+export default function ArtifactShelf({ items, selectedId, preview, busy, error, unavailableReason, onSelect, onClose, onUse, onEdit, onRename, onSendToChat, onExport, onArchive, onCommand, onImport, onCapture, onExample, onLocate }: ArtifactShelfProps) {
   const headingId = useId();
   const searchId = useId();
   const versionId = useId();
@@ -126,6 +176,8 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
   const [showHistory, setShowHistory] = useState(false);
   const [importKind, setImportKind] = useState<ImportKind>('cover');
   const [commands, setCommands] = useState<Record<string, string>>({});
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const selected = items.find(item => item.id === selectedId) ?? null;
   const families = useMemo(() => {
     const grouped = new Map<string, ArtifactShelfItem[]>();
@@ -151,6 +203,33 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
     event.preventDefault();
     if (!selected || blocked || !command.trim()) return;
     onCommand(selected.id, command.trim());
+  }
+
+  function beginRename(item: ArtifactShelfItem) {
+    if (!onRename || blocked) return;
+    setRenamingId(item.id);
+    setRenameDraft(item.title);
+  }
+
+  function commitRename(item: ArtifactShelfItem, raw: string) {
+    setRenamingId(null);
+    const next = raw.trim();
+    if (!onRename || blocked || !next || next === item.title) return;
+    onRename(item.id, next);
+  }
+
+  function dispatchItemToChat(item: ArtifactShelfItem) {
+    if (blocked) return;
+    if (onSendToChat) {
+      onSendToChat(item);
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      const payload = shelfItemDragPayload(item);
+      window.dispatchEvent(new CustomEvent('evix:attach-to-chat', {
+        detail: [{ id: `artifact-${item.id}`, ...payload }],
+      }));
+    }
   }
 
   return <aside className={styles.shelf} aria-labelledby={headingId}>
@@ -184,9 +263,17 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
             {showHistory && family.length > 1 && <div className={styles.familyLabel}><span>{cleanShelfText(family[0].title)}</span><span>{family.length} 个版本</span></div>}
             <ul className={styles.items}>
               {(showHistory ? family : family.slice(0, 1)).map(item => <li key={item.id}>
-                <button type="button" className={styles.item} aria-pressed={selectedId === item.id} onClick={() => onSelect(item.id)}>
+                <button
+                  type="button"
+                  className={styles.item}
+                  aria-pressed={selectedId === item.id}
+                  draggable
+                  onDragStart={event => handleShelfDragStart(event, item)}
+                  onClick={() => onSelect(item.id)}
+                  onDoubleClick={() => { onSelect(item.id); beginRename(item); }}
+                >
                   <ArtifactThumbnail item={item} />
-                  <span className={styles.itemContent}><strong title={cleanShelfText(item.title)}>{cleanShelfText(item.title)}</strong><span className={styles.itemMeta}><span>{KIND_LABELS[item.kind]}</span><span>第 {item.version} 版{!showHistory && latestByFamily.get(item.familyId) !== item.id ? ' · 历史匹配' : !showHistory && family.length > 1 ? ` · 共 ${family.length} 版` : ''}</span></span></span>
+                  <span className={styles.itemContent}><strong title={`${cleanShelfText(item.title)}（可拖入对话框${onRename ? ' · 双击重命名' : ''}）`}>{cleanShelfText(item.title)}</strong><span className={styles.itemMeta}><span>{KIND_LABELS[item.kind]}</span><span>第 {item.version} 版{!showHistory && latestByFamily.get(item.familyId) !== item.id ? ' · 历史匹配' : !showHistory && family.length > 1 ? ` · 共 ${family.length} 版` : ''}</span></span></span>
                   <span className={styles.status} data-status={item.status}>{STATUS_LABELS[item.status]}</span>
                 </button>
               </li>)}
@@ -201,9 +288,50 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
       </section>
 
       {selected ? <section className={styles.selection} aria-label={`当前选中素材 ${cleanShelfText(selected.title)}`}>
-        <div className={styles.selectionHeader}><h3>{cleanShelfText(selected.title)}</h3><label className={styles.versionPicker} htmlFor={versionId}><span className={styles.srOnly}>选择素材版本</span><select id={versionId} value={selected.id} onChange={event => onSelect(event.target.value)}>{selectedVersions.map(item => <option key={item.id} value={item.id}>第 {item.version} 版{item.id === selectedVersions[0]?.id ? ' · 最新' : ''} · {STATUS_LABELS[item.status]}</option>)}</select></label></div>
+        <div className={styles.selectionHeader}>
+          {renamingId === selected.id && onRename && !blocked ? (
+            <input
+              type="text"
+              className={styles.titleRenameInput}
+              autoFocus
+              value={renameDraft}
+              maxLength={150}
+              aria-label={`重命名素材 ${cleanShelfText(selected.title)}（回车保存，退出键取消）`}
+              onFocus={event => {
+                const len = shelfStemLength(event.currentTarget.value);
+                event.currentTarget.setSelectionRange(0, len);
+              }}
+              onChange={event => setRenameDraft(event.target.value)}
+              onBlur={event => commitRename(selected, event.currentTarget.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  commitRename(selected, event.currentTarget.value);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setRenamingId(null);
+                }
+              }}
+            />
+          ) : onRename && !blocked ? (
+            <h3 className={styles.renamableTitle}>
+              <button
+                type="button"
+                className={styles.titleRenameButton}
+                title="点击直接重命名（图片自动保留扩展名）"
+                onClick={() => beginRename(selected)}
+              >
+                <span>{cleanShelfText(selected.title)}</span>
+                <Icon name="edit" />
+              </button>
+            </h3>
+          ) : (
+            <h3>{cleanShelfText(selected.title)}</h3>
+          )}
+          <label className={styles.versionPicker} htmlFor={versionId}><span className={styles.srOnly}>选择素材版本</span><select id={versionId} value={selected.id} onChange={event => onSelect(event.target.value)}>{selectedVersions.map(item => <option key={item.id} value={item.id}>第 {item.version} 版{item.id === selectedVersions[0]?.id ? ' · 最新' : ''} · {STATUS_LABELS[item.status]}</option>)}</select></label>
+        </div>
         {!selectedVisible && <p className={styles.filteredSelection} role="status">所选素材不在当前列表中。<button type="button" onClick={() => { setQuery(''); setKind('all'); setShowHistory(true); }}>显示所选版本</button></p>}
-        <div className={styles.previewShell}>
+        <div className={styles.previewShell} draggable onDragStart={event => handleShelfDragStart(event, selected)}>
           <div className={styles.preview} aria-label={`${cleanShelfText(selected.title)}预览`} aria-busy={busy}>{preview == null ? <div className={styles.previewEmpty}><KindIcon kind={selected.kind} /><span>此素材暂无可用预览</span></div> : preview}</div>
           {selectedImage && <button ref={enlargeBtn} type="button" className={styles.enlarge} onClick={() => { if (!imageViewer.current?.open) imageViewer.current?.showModal(); }}><Icon name="expand" />放大查看</button>}
         </div>
@@ -214,6 +342,7 @@ export default function ArtifactShelf({ items, selectedId, preview, busy, error,
         </dialog>}
         <div className={styles.actions} aria-label="选中素材操作" data-download={selected.useAction === 'download' && selected.canUse}>
           <button type="button" className={styles.primaryButton} disabled={blocked || !selected.canUse} onClick={() => onUse(selected.id)}><Icon name={selected.useAction === 'download' ? 'download' : 'check'} />{selected.useLabel??(selected.kind==='frame'?'预览并应用':'用于报告')}</button>
+          <button type="button" disabled={blocked} onClick={() => dispatchItemToChat(selected)} title="将当前素材附带至对话框，或直接拖拽到对话框">拖入/发往对话</button>
           {onLocate && <button type="button" disabled={blocked} onClick={() => onLocate(selected.id)}>定位正文</button>}
           <button type="button" disabled={blocked || !selected.canEdit} onClick={() => onEdit(selected.id)}><Icon name="edit" />编辑</button>
           {(selected.useAction !== 'download' || !selected.canUse) && <button type="button" disabled={blocked || !selected.canExport} onClick={() => onExport(selected.id)}><Icon name="download" />导出</button>}

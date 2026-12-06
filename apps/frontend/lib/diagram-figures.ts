@@ -10,11 +10,10 @@ import {renderCooccurrenceNetwork} from './cooccurrence-figure.ts';
 export {buildCooccurrenceResultSnapshot, type CooccurrenceEntry, type CooccurrenceLink} from './cooccurrence-figure.ts';
 import { digestText, parseResultSnapshot, resultPayload, type ResultSnapshot } from './research-quality.ts';
 type DataClassification = ResultSnapshot['classification'];
-import { layoutCloud, type CloudItem } from './topic-lab/wordcloud.ts';
-import { reportCloudObject, reportObjectMask, reportObjectPaths } from './report-cloud-objects.ts';
+import { fontScale, type CloudItem } from './topic-lab/wordcloud.ts';
+import { reportCloudObject, reportObjectMask } from './report-cloud-objects.ts';
 import {
-  cloudShapePath,
-  cloudShapeFrame,
+  cloudShapeConstraint,
   inferAgentCloudShape,
   type CloudAppearance,
   type CloudShape,
@@ -116,6 +115,9 @@ export interface DiagramRoadmapMeta {
   policyTags?: string[];
   theories?: string[];
   methodNames?: string[];
+  registeredMethods?: string[];
+  sectionTitles?: string[];
+  stageLabels?: string[];
 }
 
 export interface QuestionnaireModuleSpec {
@@ -444,29 +446,54 @@ function condensePolicyTag(raw: string): string {
   return [...(stripped || s)].slice(0, 7).join('');
 }
 
-/** Customize a chapter-coupled roadmap graph using topic, researchSubject, constructs & policy carriers. */
+/** Customize a chapter-coupled roadmap graph using topic, researchSubject, constructs, methods & policy carriers. */
 export function buildTopicFrameworkSpec(params: {
   topic: string;
   researchSubject?: string;
   domainLabel?: string;
   dimensions?: readonly string[];
   methodNames?: readonly string[];
+  registeredMethods?: readonly string[];
+  sectionTitles?: readonly string[];
+  stageLabels?: readonly string[];
   policyTags?: readonly string[];
   theories?: readonly string[];
 }): DiagramGraphSpec {
   const cleanDims = (params.dimensions ?? []).map(d => d.trim()).filter(Boolean).slice(0, 4);
-  const cleanMethods = (params.methodNames ?? []).map(m => m.trim()).filter(Boolean).slice(0, 4);
+  const cleanMethods = (params.methodNames ?? []).map(m => m.trim()).filter(Boolean).slice(0, 6);
+  const cleanRegistered = (params.registeredMethods ?? []).map(m => m.trim()).filter(Boolean).slice(0, 12);
+  const cleanSections = (params.sectionTitles ?? []).map(s => s.trim()).filter(Boolean).slice(0, 5);
+  const cleanStages = (params.stageLabels ?? []).map(s => s.trim()).filter(Boolean).slice(0, 5);
   const cleanPolicies = (params.policyTags ?? []).map(condensePolicyTag).filter(Boolean).slice(0, 4);
   const cleanTheories = (params.theories ?? []).map(t => t.trim()).filter(Boolean).slice(0, 3);
+  const allMethods = [...new Set([...cleanRegistered, ...cleanMethods])];
+  const methodCorpus = allMethods.join(' ');
+  const hasExplicitMethods = allMethods.length > 0;
+  const hasKmeans = /k-?means|聚类/iu.test(methodCorpus);
+  const hasIpaKano = /ipa|kano/iu.test(methodCorpus);
+  const hasPilot = /30\s*天|对照试[点行]|试行方案/u.test(`${params.topic} ${params.researchSubject ?? ''} ${cleanPolicies.join(' ')} ${methodCorpus}`);
 
   const dims = joinFittingParts(cleanDims.slice(0, 4), ' · ', 42, '多维体验量表与感知评价');
-  const methods = joinFittingParts(cleanMethods.slice(0, 3), ' · ', 42, '稳健 OLS · 二元 Logit · 聚类与修正 IPA');
-  const policyLine = joinFittingParts(cleanPolicies.slice(0, 3), ' · ', 42, '分类支持路径 · 属地制度衔接 · 对照试点');
+  const methods = joinFittingParts(allMethods.slice(0, 3), ' · ', 42, '信效度检验 · 组间差异比较 · 核心计量模型');
+  const diagMethods = joinFittingParts(allMethods.slice(2, 5), ' · ', 42, hasKmeans || hasIpaKano ? '多维分群 · 衍生重要性 × 需求诊断' : '核心指标交叉诊断 · 异质特征识别 · 证据核验');
+  const policyLine = joinFittingParts(cleanPolicies.slice(0, 3), ' · ', 42, '分类支持路径 · 属地制度衔接 · 落地评估');
   const rawSubject = (params.researchSubject || params.topic || params.domainLabel || '实证调查课题')
     .trim()
     .replace(/(?:调查研究|实证研究|调查报告|研究报告|技术路线图)$/u, '')
     .trim();
   const subject = cjkSpan(rawSubject) <= 22 ? rawSubject : fitCleanPhrase(rawSubject, 21);
+
+  const stage3Label = hasExplicitMethods
+    ? fitCleanPhrase(`${allMethods.slice(0, 2).join('与')}实证分析`, 20)
+    : '样本画像、组间比较与核心统计建模';
+  const stage4Label = hasKmeans && hasIpaKano
+    ? '人群异质性聚类与修正 IPA—KANO 痛点诊断'
+    : hasExplicitMethods
+      ? fitCleanPhrase(`${allMethods.slice(-2).join('与')}结构诊断`, 20)
+      : '核心维度特征识别与多维问题诊断';
+  const stage5Label = hasPilot
+    ? '分类支持路径与 30 天对照试点结论'
+    : '分群对策建议与多主体协同落地路径';
 
   return {
     direction: 'TB',
@@ -476,13 +503,16 @@ export function buildTopicFrameworkSpec(params: {
       ...(cleanPolicies.length ? { policyTags: cleanPolicies } : {}),
       ...(cleanTheories.length ? { theories: cleanTheories } : {}),
       ...(cleanMethods.length ? { methodNames: cleanMethods } : {}),
+      ...(cleanRegistered.length ? { registeredMethods: cleanRegistered } : {}),
+      ...(cleanSections.length ? { sectionTitles: cleanSections } : {}),
+      ...(cleanStages.length ? { stageLabels: cleanStages } : {}),
     },
     nodes: [
-      { id: 't1', label: subject, sublabel: '宏观演进趋势 · 文献关键词共现聚类 · 研究创新架构', stage: '第一章 绪论', role: 'stage' },
-      { id: 't2', label: '多群组路由问卷、分层抽样与质量检验', sublabel: dims, stage: '第二—三章 方案与质控', role: 'process' },
-      { id: 't3', label: '样本双维画像、组间比较与双重回归建模', sublabel: methods, stage: '第四—六章 画像与归因', role: 'method' },
-      { id: 't4', label: '人群异质性聚类与修正 IPA—KANO 痛点诊断', sublabel: '六维 K-means 分群 · 衍生重要性 × KANO 分层 · 深访编码印证', stage: '第七—八章 分群与诊断', role: 'decision' },
-      { id: 't5', label: '四类人群分类支持路径与 30 天对照试点结论', sublabel: policyLine, stage: '第九—十章 对策与结论', role: 'output' },
+      { id: 't1', label: subject, sublabel: '宏观演进趋势 · 文献关键词共现聚类 · 研究创新架构', stage: cleanStages[0] || cleanSections[0] || '第一章 绪论', role: 'stage' },
+      { id: 't2', label: '多群组路由问卷、分层抽样与质量检验', sublabel: dims, stage: cleanStages[1] || cleanSections[1] || '第二—三章 方案与质控', role: 'process' },
+      { id: 't3', label: stage3Label, sublabel: methods, stage: cleanStages[2] || cleanSections[2] || '第四—六章 画像与归因', role: 'method' },
+      { id: 't4', label: stage4Label, sublabel: diagMethods, stage: cleanStages[3] || cleanSections[3] || '第七—八章 分群与诊断', role: 'decision' },
+      { id: 't5', label: stage5Label, sublabel: policyLine, stage: cleanStages[4] || cleanSections[4] || '第九—十章 对策与结论', role: 'output' },
     ],
     edges: [
       { id: 'e1', source: 't1', target: 't2', label: '潜变量操作化' },
@@ -732,6 +762,7 @@ type DomainRoadmapCopy = {
   dims: [string, string, string, string];
   policies: [string, string, string];
   theories: [string, string];
+  stageHeaders: [string, string, string, string, string];
   stage1Short: string;
   stage2Short: string;
   stage3Short: string;
@@ -747,24 +778,90 @@ type DomainRoadmapCopy = {
   b2RightSub1: string;
   b2RightSub2: string;
   b3TopLine: string;
-  b3OlsTitle: string;
-  b3LogitTitle: string;
+  b3LeftTitle: string;
+  b3LeftSub: string;
+  b3RightTitle: string;
+  b3RightSub: string;
   b4LeftTitle: string;
+  b4LeftSub1: string;
   b4LeftSub2: string;
+  b4MidTitle: string;
+  b4MidSub1: string;
+  b4MidSub2: string;
+  b4RightTitle: string;
+  b4RightSub1: string;
+  b4RightSub2: string;
   b5LeftTitle: string;
+  b5LeftSub2: string;
   b5RightTitle: string;
+  b5RightSub1: string;
+  b5RightSub2: string;
   r1Line1: string;
   r1Line2: string;
+  r2Line1: string;
+  r2Line2: string;
+  r3Line1: string;
   r3Line2: string;
 };
 
-function resolveTopicRoadmapCopy(subject: string): DomainRoadmapCopy {
-  if (/老年|长者|养老|银发|银龄|健康监测|代际/u.test(subject)) {
-    return {
+function splitRoadmapTokens(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/\s*[·×/、；,，+]\s*/u)
+    .map(s => s.trim())
+    .filter(s => s.length >= 2);
+}
+
+function resolveTopicRoadmapCopy(
+  subject: string,
+  meta?: DiagramRoadmapMeta,
+  nodes?: readonly DiagramNodeSpec[],
+): DomainRoadmapCopy {
+  const n0 = nodes?.[0];
+  const n1 = nodes?.[1];
+  const n2 = nodes?.[2];
+  const n3 = nodes?.[3];
+  const n4 = nodes?.[4];
+
+  const metaMethods = [
+    ...(meta?.registeredMethods ?? []),
+    ...(meta?.methodNames ?? []),
+  ].map(s => s.trim()).filter(Boolean);
+  const node2Tokens = splitRoadmapTokens(n2?.sublabel);
+  const node3Tokens = splitRoadmapTokens(n3?.sublabel);
+  const allMethods = [...new Set([...metaMethods, ...node2Tokens, ...node3Tokens])];
+  const methodCorpus = `${allMethods.join(' ')} ${n2?.label ?? ''} ${n3?.label ?? ''} ${n4?.label ?? ''}`;
+  const hasExplicitCustomMethods = (meta?.registeredMethods?.length ?? 0) > 0
+    || ((meta?.methodNames?.length ?? 0) > 0 && !/控制满意度OLS与Logit|隐性IPA·KANO与六维聚类/u.test(meta!.methodNames!.join(' ')))
+    || (node2Tokens.length > 0 && !/稳健\s*OLS|二元\s*Logit/iu.test(n2?.sublabel ?? ''))
+    || (node3Tokens.length > 0 && !/六维\s*K-?means|IPA.*KANO/iu.test(n3?.sublabel ?? ''));
+  const hasOls = /OLS|线性回归|多元回归|回归/iu.test(methodCorpus);
+  const hasLogit = /Logit|Logistic|逻辑回归/iu.test(methodCorpus);
+  const hasKmeans = /K-?means|聚类|分群/iu.test(methodCorpus);
+  const hasIpa = /IPA|重要.*表现/iu.test(methodCorpus);
+  const hasKano = /KANO/iu.test(methodCorpus);
+  const hasPilot = /30\s*天|对照试[行点]|试行方案/u.test(`${n4?.label ?? ''} ${n4?.sublabel ?? ''} ${(meta?.policyTags ?? []).join(' ')}`);
+
+  const defaultStageHeaders: [string, string, string, string, string] = [
+    meta?.stageLabels?.[0] || meta?.sectionTitles?.[0] || (n0?.stage && !/^第一章\s*绪论$/u.test(n0.stage) ? n0.stage : '第一章 · 绪论'),
+    meta?.stageLabels?.[1] || meta?.sectionTitles?.[1] || (n1?.stage && !/^第二—三章\s*方案与质控$/u.test(n1.stage) ? n1.stage : '第二—三章 · 设计'),
+    meta?.stageLabels?.[2] || meta?.sectionTitles?.[2] || (n2?.stage && !/^第四—六章\s*画像与归因$/u.test(n2.stage) ? n2.stage : '第四—六章 · 实证'),
+    meta?.stageLabels?.[3] || meta?.sectionTitles?.[3] || (n3?.stage && !/^第七—八章\s*分群与诊断$/u.test(n3.stage) ? n3.stage : '第七—八章 · 诊断'),
+    meta?.stageLabels?.[4] || meta?.sectionTitles?.[4] || (n4?.stage && !/^第九—十章\s*对策与结论$/u.test(n4.stage) ? n4.stage : '第九—十章 · 对策'),
+  ];
+
+  const isElder = /老年|长者|养老|银发|银龄|健康监测|代际/u.test(subject);
+  const isRetail = !isElder && /即时零售|前置仓|配送|骑手|县域|消费|电商/u.test(subject);
+  const isDining = !isElder && !isRetail && /助餐|食堂|餐饮/u.test(subject);
+
+  let base: DomainRoadmapCopy;
+  if (isElder) {
+    base = {
       actor: '长者',
       dims: ['操作指引清晰度', '记录调阅便利性', '隐私权责安心感', '启发式协同支持'],
       policies: ['社区长者数字驿站', '家庭医生双确认签约', '适老化改造补贴目录'],
       theories: ['技术接受模型（TAM）', '代际数字反哺与隐私边界'],
+      stageHeaders: defaultStageHeaders,
       stage1Short: '老龄趋势与文献共现',
       stage2Short: '双轨问卷与抽样设计',
       stage3Short: '双词云画像与回归归因',
@@ -780,23 +877,38 @@ function resolveTopicRoadmapCopy(subject: string): DomainRoadmapCopy {
       b2RightSub1: '预调查纯化 · 四重筛查与分母对账',
       b2RightSub2: '四因子 EFA · α 信度与 Harman 检验',
       b3TopLine: '长者触点预算双维画像 · 照护诉求×设备建言双轴词云 · K-W H 与 χ²（Holm 校正）',
-      b3OlsTitle: '已用长者子库 HC3 稳健 OLS',
-      b3LogitTitle: '全样本受访长者二元 Logit',
+      b3LeftTitle: '已用长者子库 HC3 稳健 OLS',
+      b3LeftSub: '',
+      b3RightTitle: '全样本受访长者二元 Logit',
+      b3RightSub: '',
       b4LeftTitle: '六维 K-means 聚类',
-      b4LeftSub2: '锁定四类异质长者群体',
-      b5LeftTitle: '四类长者人群分类支持路径',
+      b4LeftSub1: '轮廓系数寻优分群',
+      b4LeftSub2: '锁定异质长者特征群体',
+      b4MidTitle: '修正 IPA 四象限诊断',
+      b4MidSub1: '回归衍生重要性权重',
+      b4MidSub2: '锁定高重要低表现短板',
+      b4RightTitle: 'KANO × 深访三级编码',
+      b4RightSub1: '必备/期望需求敏感度',
+      b4RightSub2: '质性访谈原话交叉印证',
+      b5LeftTitle: '长者群体分类支持路径',
+      b5LeftSub2: '按群体特征精准匹配干预措施',
       b5RightTitle: '基层载体嵌入与对照试行结论',
+      b5RightSub1: '30天对照试行',
+      b5RightSub2: '主终点量化核验与人工回退机制',
       r1Line1: '全样本/已用长者/开放建言对账',
       r1Line2: '隔离未接触群消除幸存者偏差',
+      r2Line1: 'VIF 共线性与 HC3 稳健标准误',
+      r2Line2: '横截面关联严禁因果越界',
+      r3Line1: '回归效应量耦合 IPA 敏感度',
       r3Line2: '联动附录四长者深访原话印证',
     };
-  }
-  if (/即时零售|前置仓|配送|骑手|县域|消费|电商/u.test(subject)) {
-    return {
+  } else if (isRetail) {
+    base = {
       actor: '消费者',
       dims: ['末端履约准时感知', '冷链品控鲜度信任', '缺货赔付规则透明', '全渠道性价比感知'],
       policies: ['县域商业建设行动', '骑手微停靠接驳位', '阳光仓配食安溯源码'],
       theories: ['服务质量差距（SERVQUAL）', '期望确认与履约信任机制'],
+      stageHeaders: defaultStageHeaders,
       stage1Short: '下沉渗透与文献共现',
       stage2Short: '路由问卷与抽样设计',
       stage3Short: '履约画像与回归归因',
@@ -812,23 +924,38 @@ function resolveTopicRoadmapCopy(subject: string): DomainRoadmapCopy {
       b2RightSub1: '预调查纯化 · 四重筛查与分母对账',
       b2RightSub2: '四因子 EFA · α 信度与 Harman 检验',
       b3TopLine: '客群频次预算双维画像 · 消费诉求×履约建言双轴词云 · K-W H 与 χ²（Holm 校正）',
-      b3OlsTitle: '已购客群 HC3 稳健 OLS',
-      b3LogitTitle: '全样本潜在客群二元 Logit',
+      b3LeftTitle: '已购客群 HC3 稳健 OLS',
+      b3LeftSub: '',
+      b3RightTitle: '全样本潜在客群二元 Logit',
+      b3RightSub: '',
       b4LeftTitle: '六维 K-means 聚类',
-      b4LeftSub2: '锁定四类县域消费群体',
-      b5LeftTitle: '四类消费客群分类支持路径',
-      b5RightTitle: '县域仓配载体与对照试行结论',
+      b4LeftSub1: '轮廓系数寻优分群',
+      b4LeftSub2: '锁定县域细分消费群体',
+      b4MidTitle: '修正 IPA 四象限诊断',
+      b4MidSub1: '回归衍生重要性权重',
+      b4MidSub2: '锁定高重要低表现短板',
+      b4RightTitle: 'KANO × 深访三级编码',
+      b4RightSub1: '必备/期望需求敏感度',
+      b4RightSub2: '质性访谈原话交叉印证',
+      b5LeftTitle: '消费客群分类支持路径',
+      b5LeftSub2: '按群体特征精准匹配服务举措',
+      b5RightTitle: '县域仓配载体与落地评估',
+      b5RightSub1: hasPilot ? '30天对照试行' : '阶段量化指标核验',
+      b5RightSub2: '多主体协同推进与回退核查机制',
       r1Line1: '全样本/已购客群/建言三库对账',
       r1Line2: '隔离未购群体消除幸存者偏差',
+      r2Line1: 'VIF 共线性与 HC3 稳健标准误',
+      r2Line2: '横截面关联严禁因果越界',
+      r3Line1: '回归效应量耦合 IPA 敏感度',
       r3Line2: '联动附录四商户骑手深访印证',
     };
-  }
-  if (/助餐|食堂|餐饮/u.test(subject)) {
-    return {
+  } else if (isDining) {
+    base = {
       actor: '就餐长者',
       dims: ['膳食营养适口感知', '收费补贴透明公平', '就餐步行可达便利', '送餐衔接服务可靠'],
       policies: ['社区长者食堂分级补贴', '失能高龄送餐入户专线', '明厨亮灶食安公示牌'],
       theories: ['公共服务可及性理论', '服务感知价值与协同供给'],
+      stageHeaders: defaultStageHeaders,
       stage1Short: '助餐扩容与文献共现',
       stage2Short: '双轨问卷与抽样设计',
       stage3Short: '就餐画像与回归归因',
@@ -844,48 +971,123 @@ function resolveTopicRoadmapCopy(subject: string): DomainRoadmapCopy {
       b2RightSub1: '预调查纯化 · 四重筛查与分母对账',
       b2RightSub2: '四因子 EFA · α 信度与 Harman 检验',
       b3TopLine: '就餐频次预算双维画像 · 膳食诉求×运营建言双轴词云 · K-W H 与 χ²（Holm 校正）',
-      b3OlsTitle: '已就餐长者 HC3 稳健 OLS',
-      b3LogitTitle: '全样本受访长者二元 Logit',
+      b3LeftTitle: '已就餐长者 HC3 稳健 OLS',
+      b3LeftSub: '',
+      b3RightTitle: '全样本受访长者二元 Logit',
+      b3RightSub: '',
       b4LeftTitle: '六维 K-means 聚类',
-      b4LeftSub2: '锁定四类社区助餐群体',
-      b5LeftTitle: '四类长者群体分类助餐路径',
-      b5RightTitle: '食堂补贴载体与对照试行结论',
+      b4LeftSub1: '轮廓系数寻优分群',
+      b4LeftSub2: '锁定社区助餐特征群体',
+      b4MidTitle: '修正 IPA 四象限诊断',
+      b4MidSub1: '回归衍生重要性权重',
+      b4MidSub2: '锁定高重要低表现短板',
+      b4RightTitle: 'KANO × 深访三级编码',
+      b4RightSub1: '必备/期望需求敏感度',
+      b4RightSub2: '质性访谈原话交叉印证',
+      b5LeftTitle: '长者群体分类助餐路径',
+      b5LeftSub2: '按群体特征精准匹配助餐服务',
+      b5RightTitle: '食堂补贴载体与试点结论',
+      b5RightSub1: hasPilot ? '30天对照试行' : '运营效率与满意度核验',
+      b5RightSub2: '主终点量化核验与持续跟踪机制',
       r1Line1: '全样本/就餐者/建言三库对账',
       r1Line2: '隔离未就餐群消除幸存者偏差',
+      r2Line1: 'VIF 共线性与 HC3 稳健标准误',
+      r2Line2: '横截面关联严禁因果越界',
+      r3Line1: '回归效应量耦合 IPA 敏感度',
       r3Line2: '联动附录四社区助餐深访印证',
     };
+  } else {
+    const shortSub = fitCleanPhrase(subject, 8);
+    base = {
+      actor: '受访者',
+      dims: ['核心功能易用感知', '服务响应可靠程度', '规则权责透明信任', '协同支持保障感知'],
+      policies: ['基层服务驿站触点', '分级权责核验清单', '属地专项支持目录'],
+      theories: ['技术接受与计划行为理论', '感知价值与协同治理框架'],
+      stageHeaders: defaultStageHeaders,
+      stage1Short: '背景趋势与文献共现',
+      stage2Short: '路由问卷与抽样设计',
+      stage3Short: '特征画像与统计建模',
+      stage4Short: '多维诊断与结构识别',
+      stage5Short: '分类建议与落地评估',
+      b1LeftTitle: `${shortSub}演进趋势`,
+      b1LeftSub1: '宏观规模与渗透轨迹梳理',
+      b1LeftSub2: '识别供给扩张与体验落差',
+      b1MidSub1: '核心场景 · 作用机制 · 治理工具',
+      b1RightTitle: '多维感知与行为决策框架',
+      b2LeftTitle: '核心体验与认知路由量表',
+      b2RightTitle: '多阶段分层抽样与质量核验',
+      b2RightSub1: '预调查纯化 · 四重筛查与分母对账',
+      b2RightSub2: '量表信度 α 与结构效度检验',
+      b3TopLine: allMethods.length
+        ? `${n2?.label ? fitCleanPhrase(n2.label, 18) : '样本分布与组间比较'} · ${allMethods.slice(0, 3).join(' · ')}`
+        : '样本结构画像 · 开放文本主题提炼 · 组间差异检验（多重比较校正）',
+      b3LeftTitle: allMethods[0] || (hasOls ? '核心变量稳健回归分析' : '核心指标组间差异比较'),
+      b3LeftSub: '主效应方向与统计显著性核验',
+      b3RightTitle: allMethods[1] || (hasLogit ? '二元选择概率归因模型' : '关键构念相关性与关联检验'),
+      b3RightSub: '协变量控制与稳健性复核',
+      b4LeftTitle: allMethods[2] || (hasKmeans ? '多维特征分群识别' : '核心维度结构诊断'),
+      b4LeftSub1: '按关键感知维度刻画差异',
+      b4LeftSub2: '识别重点薄弱环节与异质特征',
+      b4MidTitle: allMethods[3] || (hasIpa ? '重要性—表现象限诊断' : '核心痛点优先级排序'),
+      b4MidSub1: '定量指标耦合主观体验短板',
+      b4MidSub2: '锁定高优先改进发力靶点',
+      b4RightTitle: allMethods[4] || (hasKano ? 'KANO 需求层次分级' : '多源证据交叉印证'),
+      b4RightSub1: '定量模型与文本反馈互核',
+      b4RightSub2: '明确稳健边界与改进抓手',
+      b5LeftTitle: n4?.label ? fitCleanPhrase(n4.label, 18) : '分群体差异化优化路径',
+      b5LeftSub2: '依据实证短板精准匹配改进举措',
+      b5RightTitle: '制度衔接与分阶段落地评估',
+      b5RightSub1: hasPilot ? '阶段对照试点核验' : '量化目标与多主体协同',
+      b5RightSub2: '核心指标跟踪核验与动态优化机制',
+      r1Line1: '有效样本分母与路由口径对账',
+      r1Line2: '严格隔离未接触群防口径混用',
+      r2Line1: hasOls ? '共线性核查与稳健标准误估计' : '多重检验校正与统计口径复核',
+      r2Line2: '横截面数据严禁越界推断因果',
+      r3Line1: '模型指标与文本反馈交叉核验',
+      r3Line2: '确保图表数值与正文结论一致',
+    };
   }
-  const shortSub = fitCleanPhrase(subject, 8);
-  return {
-    actor: '受访者',
-    dims: ['核心功能易用感知', '服务响应可靠程度', '规则权责透明信任', '协同支持保障感知'],
-    policies: ['基层服务驿站触点', '分级权责核验清单', '属地专项支持目录'],
-    theories: ['技术接受与计划行为理论', '感知价值与协同治理框架'],
-    stage1Short: '背景趋势与文献共现',
-    stage2Short: '路由问卷与抽样设计',
-    stage3Short: '双维画像与回归归因',
-    stage4Short: '异质分群与痛点耦合',
-    stage5Short: '分类支持与对照试行',
-    b1LeftTitle: `${shortSub}演进趋势`,
-    b1LeftSub1: '2019—2025 双轴指标轨迹',
-    b1LeftSub2: '识别规模扩张与体验落差',
-    b1MidSub1: '核心场景 · 作用机制 · 治理工具',
-    b1RightTitle: '多维感知与行为决策框架',
-    b2LeftTitle: '体验者与未接触群双轨量表',
-    b2RightTitle: '多阶段分层抽样与质量核验',
-    b2RightSub1: '预调查纯化 · 四重筛查与分母对账',
-    b2RightSub2: '四因子 EFA · α 信度与 Harman 检验',
-    b3TopLine: '人口行为双维画像 · 诉求×建言双轴主题词云 · K-W H 与 χ²（Holm 校正）',
-    b3OlsTitle: '体验者子库 HC3 稳健 OLS',
-    b3LogitTitle: '全样本受访者二元 Logit',
-    b4LeftTitle: '六维 K-means 聚类',
-    b4LeftSub2: '轮廓系数锁定四类特征群体',
-    b5LeftTitle: '四类受访群体分类支持路径',
-    b5RightTitle: '属地制度衔接与对照试行结论',
-    r1Line1: '全样本/体验者/建言三库对账',
-    r1Line2: '隔离未接触群消除幸存者偏差',
-    r3Line2: '联动附录四深度访谈编码印证',
-  };
+
+  // Override methodology nodes dynamically whenever the report supplies explicit custom methods or custom stage rows.
+  if (hasExplicitCustomMethods) {
+    const modeling = node2Tokens.length ? node2Tokens : allMethods.slice(0, 2);
+    const diag = node3Tokens.length ? node3Tokens : allMethods.slice(2, 5);
+    const leftMethod = modeling[0] || allMethods[0] || base.b3LeftTitle;
+    const rightMethod = modeling[1] || allMethods[1] || '关键维度关联与稳健性复核';
+    const d0 = diag[0] || allMethods[2] || (n3?.label ? fitCleanPhrase(n3.label, 12) : '多维特征结构诊断');
+    const d1 = diag[1] || allMethods[3] || '核心短板优先级排序';
+    const d2 = diag[2] || allMethods[4] || '多源证据交叉印证';
+
+    base = {
+      ...base,
+      stageHeaders: defaultStageHeaders,
+      ...(n2?.label && !/样本双维画像、组间比较与双重回归建模/u.test(n2.label) ? { stage3Short: fitCleanPhrase(n2.label, 11) } : {}),
+      ...(n3?.label && !/人群异质性聚类与修正 IPA—KANO 痛点诊断/u.test(n3.label) ? { stage4Short: fitCleanPhrase(n3.label, 11) } : {}),
+      ...(n4?.label && !/四类人群分类支持路径与 30 天对照试点结论/u.test(n4.label) ? { stage5Short: fitCleanPhrase(n4.label, 11) } : {}),
+      b3TopLine: `${n2?.label ? fitCleanPhrase(n2.label, 18) : '核心实证检验'} · ${allMethods.slice(0, 4).join(' · ')}`,
+      b3LeftTitle: fitCleanPhrase(leftMethod, 16),
+      b3LeftSub: '基于已登记实证结果提取主效应',
+      b3RightTitle: fitCleanPhrase(rightMethod, 16),
+      b3RightSub: '控制协变量并复核统计稳健性',
+      b4LeftTitle: fitCleanPhrase(d0, 12),
+      b4LeftSub1: '依托实测数据识别特征差异',
+      b4LeftSub2: '刻画核心维度结构分布',
+      b4MidTitle: fitCleanPhrase(d1, 12),
+      b4MidSub1: '对照研究目标定位薄弱环节',
+      b4MidSub2: '排定分维度改进优先序',
+      b4RightTitle: fitCleanPhrase(d2, 12),
+      b4RightSub1: '结合定量检验与文本反馈',
+      b4RightSub2: '形成可核验的综合诊断结论',
+      b5LeftTitle: n4?.label ? fitCleanPhrase(n4.label, 18) : base.b5LeftTitle,
+      b5RightTitle: hasPilot ? '属地制度衔接与对照试点核验' : '属地制度衔接与落地评估机制',
+      b5RightSub1: hasPilot ? '阶段对照试点核验' : '多主体协同与量化跟踪',
+      b5RightSub2: '以核心实证指标持续评估改进成效',
+      r2Line1: hasOls ? '共线性核查与稳健标准误估计' : '多重检验校正与口径一致性核查',
+      r3Line1: '已登记定量模型与分维证据互证',
+    };
+  }
+
+  return base;
 }
 
 /**
@@ -897,11 +1099,27 @@ function threeColumnRoadmapSVG(
   spec: DiagramGraphSpec,
   ink?: DiagramInkInput,
   visualTheme?: Partial<CoverFrameVisualTheme>,
+  roadmapContext?: DiagramRoadmapMeta,
 ): string {
   const theme = resolveInk(ink, visualTheme, spec.visualTheme, r.title);
   const { primary, secondary, opposite, tintBg, ruleLine } = theme;
   const width = 996;
   const totalHeight = 592;
+  const mergedMeta: DiagramRoadmapMeta | undefined = roadmapContext || spec.roadmapMeta
+    ? {
+        ...spec.roadmapMeta,
+        ...roadmapContext,
+        ...(spec.roadmapMeta?.dimensions || roadmapContext?.dimensions
+          ? { dimensions: roadmapContext?.dimensions ?? spec.roadmapMeta?.dimensions }
+          : {}),
+        ...(spec.roadmapMeta?.methodNames || roadmapContext?.methodNames
+          ? { methodNames: roadmapContext?.methodNames ?? spec.roadmapMeta?.methodNames }
+          : {}),
+        ...(spec.roadmapMeta?.registeredMethods || roadmapContext?.registeredMethods
+          ? { registeredMethods: roadmapContext?.registeredMethods ?? spec.roadmapMeta?.registeredMethods }
+          : {}),
+      }
+    : undefined;
 
   // Low-saturation editorial monograph palette harmonized with Cover × Page-Frame system
   const deepInk = mixHex(primary, 'rgb(15, 23, 42)', 0.35);
@@ -917,17 +1135,17 @@ function threeColumnRoadmapSVG(
 
   const n0 = spec.nodes[0] ?? { id: 't1', label: '研究问题界定与文献脉络', sublabel: '' };
   const n1 = spec.nodes[1] ?? { id: 't2', label: '测量体系与抽样设计', sublabel: '' };
-  const n4 = spec.nodes[4] ?? { id: 't5', label: '分类支持路径与试点结论', sublabel: '' };
+  const n4 = spec.nodes[4] ?? { id: 't5', label: '分类支持路径与落地评估', sublabel: '' };
 
   const rawTitleClean = (r.title || '')
     .replace(/(?:调查研究|实证研究|研究)?技术路线图$/u, '')
     .trim();
   const node0Subject = n0.label.replace(/^(?:第一阶段|问题锚定|问题建构)[：:·\s]*/u, '').trim();
-  const subject = (spec.roadmapMeta?.researchSubject || rawTitleClean || node0Subject || '实证调查课题').trim();
-  const copy = resolveTopicRoadmapCopy(subject);
+  const subject = (mergedMeta?.researchSubject || rawTitleClean || node0Subject || '实证调查课题').trim();
+  const copy = resolveTopicRoadmapCopy(subject, mergedMeta, spec.nodes);
 
-  const parsedDims = (spec.roadmapMeta?.dimensions?.length
-    ? spec.roadmapMeta.dimensions
+  const parsedDims = (mergedMeta?.dimensions?.length
+    ? mergedMeta.dimensions
     : (n1.sublabel ?? '').split(/\s*[·×/、；]\s*/u)
   )
     .map(s => s.trim())
@@ -939,8 +1157,8 @@ function threeColumnRoadmapSVG(
     parsedDims[3] || copy.dims[3],
   ];
 
-  const parsedPolicies = (spec.roadmapMeta?.policyTags?.length
-    ? spec.roadmapMeta.policyTags.map(condensePolicyTag)
+  const parsedPolicies = (mergedMeta?.policyTags?.length
+    ? mergedMeta.policyTags.map(condensePolicyTag)
     : (n4.sublabel ?? '').split(/\s*[·×/、；]\s*/u).map(condensePolicyTag)
   ).filter(s => s.length >= 2 && !/差异化分群|可视化汇报|可落地决策/u.test(s));
   const policies = [
@@ -949,8 +1167,8 @@ function threeColumnRoadmapSVG(
     parsedPolicies[2] || copy.policies[2],
   ];
 
-  const theoryA = spec.roadmapMeta?.theories?.[0] || copy.theories[0];
-  const theoryB = spec.roadmapMeta?.theories?.[1] || copy.theories[1];
+  const theoryA = mergedMeta?.theories?.[0] || copy.theories[0];
+  const theoryB = mergedMeta?.theories?.[1] || copy.theories[1];
 
   const dimLineA = fitCleanPhrase(`${dims[0]} · ${dims[1]}`, 20);
   const dimLineB = fitCleanPhrase(`${dims[2]} · ${dims[3]}`, 20);
@@ -965,7 +1183,7 @@ function threeColumnRoadmapSVG(
     return `<g>
       <rect x="18" y="${y}" width="146" height="${h}" rx="8" fill="${bg}" stroke="${mixHex(accent, '#CBD5E1', 0.52)}" stroke-width="1"/>
       <rect x="18" y="${y + 8}" width="3.4" height="${h - 16}" rx="1.7" fill="${accent}"/>
-      <text x="30" y="${(cy - 5).toFixed(1)}" fill="${accent}" style="font-size:11px;font-family:${FONT_SANS};font-weight:700">${esc(chap)}</text>
+      <text x="30" y="${(cy - 5).toFixed(1)}" fill="${accent}" style="font-size:11px;font-family:${FONT_SANS};font-weight:700">${esc(fitCleanPhrase(chap, 11))}</text>
       <text x="30" y="${(cy + 13).toFixed(1)}" fill="${INK_DARK}" style="font-size:11.2px;font-family:${FONT_SANS};font-weight:600">${esc(fitCleanPhrase(sub, 11))}</text>
       <line x1="164" y1="${cy.toFixed(1)}" x2="178" y2="${cy.toFixed(1)}" stroke="${accent}" stroke-opacity="0.65" stroke-width="1.2"/>
       <polygon points="183,${cy.toFixed(1)} 177,${(cy - 3).toFixed(1)} 177,${(cy + 3).toFixed(1)}" fill="${accent}" fill-opacity="0.75"/>
@@ -1028,16 +1246,19 @@ function threeColumnRoadmapSVG(
 
   // Left clean 5-stage vertical spine
   const leftSpine = `
-    ${stageNode(54, 84, '第一章 · 绪论', copy.stage1Short, primary, celadonBand)}
+    ${stageNode(54, 84, copy.stageHeaders[0], copy.stage1Short, primary, celadonBand)}
     ${stageLinkDown(138, 156)}
-    ${stageNode(156, 90, '第二—三章 · 设计', copy.stage2Short, primary, sageBand)}
+    ${stageNode(156, 90, copy.stageHeaders[1], copy.stage2Short, primary, sageBand)}
     ${stageLinkDown(246, 264)}
-    ${stageNode(264, 106, '第四—六章 · 实证', copy.stage3Short, opposite, warmSandBand)}
+    ${stageNode(264, 106, copy.stageHeaders[2], copy.stage3Short, opposite, warmSandBand)}
     ${stageLinkDown(370, 388)}
-    ${stageNode(388, 86, '第七—八章 · 诊断', copy.stage4Short, secondary, blushBand)}
+    ${stageNode(388, 86, copy.stageHeaders[3], copy.stage4Short, secondary, blushBand)}
     ${stageLinkDown(474, 492)}
-    ${stageNode(492, 86, '第九—十章 · 对策', copy.stage5Short, deepInk, slateBand)}
+    ${stageNode(492, 86, copy.stageHeaders[4], copy.stage5Short, deepInk, slateBand)}
   `;
+
+  const b3LeftSubLine = copy.b3LeftSub || `${fitCleanPhrase(dims[0], 7)}/${fitCleanPhrase(dims[1], 7)} → 持续使用倾向`;
+  const b3RightSubLine = copy.b3RightSub || `${fitCleanPhrase(dims[2], 7)}/${fitCleanPhrase(dims[3], 7)} → 采纳转化意向`;
 
   // Center 5 soft low-saturation horizontal bands (x = 184..756, w = 572)
   const centerBands = `
@@ -1065,29 +1286,29 @@ function threeColumnRoadmapSVG(
       <rect x="184" y="264" width="572" height="106" rx="9" fill="${warmSandBand}" stroke="${softStrokeS}" stroke-width="1"/>
       <rect x="196" y="274" width="548" height="28" rx="6" fill="#FFFFFF" stroke="${mixHex(secondary, '#E2E8F0', 0.42)}" stroke-width="0.9"/>
       <text x="470" y="292" text-anchor="middle" fill="${INK_DARK}" style="font-size:10.3px;font-family:${FONT_SANS};font-weight:600">${esc(fitCleanPhrase(copy.b3TopLine, 51))}</text>
-      ${innerChip(196, 310, 264, 49, copy.b3OlsTitle, `${fitCleanPhrase(dims[0], 7)}/${fitCleanPhrase(dims[1], 7)} → 持续复用倾向`, '', primary)}
+      ${innerChip(196, 310, 264, 49, copy.b3LeftTitle, b3LeftSubLine, '', primary)}
       <text x="470" y="339" text-anchor="middle" fill="${secondary}" fill-opacity="0.8" style="font-size:12px;font-family:${FONT_SANS};font-weight:700">∥</text>
-      ${innerChip(480, 310, 264, 49, copy.b3LogitTitle, `${fitCleanPhrase(dims[2], 7)}/${fitCleanPhrase(dims[3], 7)} → 试行意愿 OR`, '', opposite)}
+      ${innerChip(480, 310, 264, 49, copy.b3RightTitle, b3RightSubLine, '', opposite)}
     </g>
 
     ${bandFlowDown(370, 388, '异质分群耦合')}
 
     <g>
       <rect x="184" y="388" width="572" height="86" rx="9" fill="${blushBand}" stroke="${softStrokeO}" stroke-width="1" stroke-dasharray="5 3"/>
-      ${innerChip(196, 399, 170, 64, copy.b4LeftTitle, '轮廓系数寻优分群', copy.b4LeftSub2, opposite)}
+      ${innerChip(196, 399, 170, 64, copy.b4LeftTitle, copy.b4LeftSub1, copy.b4LeftSub2, opposite)}
       <text x="376" y="435" text-anchor="middle" fill="${opposite}" fill-opacity="0.75" style="font-size:12px;font-family:${FONT_SANS};font-weight:700">→</text>
-      ${innerChip(386, 399, 170, 64, '修正 IPA 四象限诊断', '回归衍生重要性权重', '锁定高重要低表现短板', secondary)}
+      ${innerChip(386, 399, 170, 64, copy.b4MidTitle, copy.b4MidSub1, copy.b4MidSub2, secondary)}
       <text x="566" y="435" text-anchor="middle" fill="${opposite}" fill-opacity="0.75" style="font-size:12px;font-family:${FONT_SANS};font-weight:700">→</text>
-      ${innerChip(576, 399, 168, 64, 'KANO × 深访三级编码', '必备/期望需求敏感度', '质性访谈原话交叉印证', primary)}
+      ${innerChip(576, 399, 168, 64, copy.b4RightTitle, copy.b4RightSub1, copy.b4RightSub2, primary)}
     </g>
 
     ${bandFlowDown(474, 492, '分类施策转译')}
 
     <g>
       <rect x="184" y="492" width="572" height="86" rx="9" fill="${slateBand}" stroke="${softStrokeP}" stroke-width="1.1"/>
-      ${innerChip(196, 503, 262, 64, copy.b5LeftTitle, `${policies[0]} · ${policies[1]}`, '按四类群体特征精准匹配干预措施', primary)}
+      ${innerChip(196, 503, 262, 64, copy.b5LeftTitle, `${policies[0]} · ${policies[1]}`, copy.b5LeftSub2, primary)}
       <text x="470" y="539" text-anchor="middle" fill="${deepInk}" style="font-size:12px;font-family:${FONT_SANS};font-weight:700">⇒</text>
-      ${innerChip(482, 503, 262, 64, copy.b5RightTitle, `${policies[2]} · 30天对照试行`, '主终点量化核验与人工回退机制', deepInk)}
+      ${innerChip(482, 503, 262, 64, copy.b5RightTitle, `${policies[2]} · ${copy.b5RightSub1}`, copy.b5RightSub2, deepInk)}
     </g>
   `;
 
@@ -1097,8 +1318,8 @@ function threeColumnRoadmapSVG(
     <text x="880" y="76" text-anchor="middle" fill="${mixHex(secondary, INK_DARK, 0.3)}" style="font-size:11.2px;font-family:${FONT_SANS};font-weight:700">严谨性准则与属地载体</text>
     <line x1="798" y1="84" x2="962" y2="84" stroke="${softStrokeS}" stroke-width="0.9"/>
     ${railNote(96, 64, '样本分母边界', copy.r1Line1, copy.r1Line2, primary)}
-    ${railNote(204, 64, '稳健推断准则', 'VIF 共线性与 HC3 稳健标准误', '横截面关联严禁因果越界', opposite)}
-    ${railNote(344, 64, '混合证据互证', '回归效应量耦合 IPA 敏感度', copy.r3Line2, secondary)}
+    ${railNote(204, 64, '稳健推断准则', copy.r2Line1, copy.r2Line2, opposite)}
+    ${railNote(344, 64, '混合证据互证', copy.r3Line1, copy.r3Line2, secondary)}
     ${railNote(482, 64, '属地制度衔接', `${policies[0]} · ${policies[2]}`, policies[1], primary)}
 
     <line x1="782" y1="201" x2="758" y2="201" stroke="${softStrokeP}" stroke-width="1.1" stroke-dasharray="3 3"/>
@@ -1131,11 +1352,12 @@ export function frameworkDiagramSVG(
   r: ResultSnapshot,
   ink?: DiagramInkInput,
   visualTheme?: Partial<CoverFrameVisualTheme>,
+  roadmapContext?: DiagramRoadmapMeta,
 ): string {
   if (hasRamSemSpec(r)) return renderRamSemSnapshotSvg(r, ink, visualTheme);
   const rawSpec = parseDiagramSpec(r);
   if (isStandardFiveStageRoadmap(r, rawSpec)) {
-    return threeColumnRoadmapSVG(r, rawSpec, ink, visualTheme);
+    return threeColumnRoadmapSVG(r, rawSpec, ink, visualTheme, roadmapContext);
   }
   const theme = resolveInk(ink, visualTheme, rawSpec.visualTheme, r.title);
   const { primary, secondary, opposite, tintBg, ruleLine } = theme;
@@ -1324,7 +1546,162 @@ export function frameworkDiagramSVG(
   </svg>`;
 }
 
-/** Deterministic borderless high-density keyword word cloud SVG renderer (SVG width=996, pure white canvas). */
+type MixedCloudWord = CloudItem & { x: number; y: number; w: number; h: number; size: number; rotated: boolean };
+
+/**
+ * Deterministic high-density 0° / 90° mixed-orientation word-cloud packer constrained to `cloudShapeConstraint`.
+ * Preserves strict frequency-to-size monotonicity (`fontScale`) while letting short 2–4 char non-headline terms
+ * rotate 90° to densely populate vertical silhouette cavities without any background tint polygon crutch.
+ */
+function layoutMixedOrientationCloud(
+  items: readonly CloudItem[],
+  opts: {
+    width: number;
+    height: number;
+    minFont: number;
+    maxFont: number;
+    padding: number;
+    appearance: CloudAppearance;
+    measure: (text: string, size: number) => { w: number; h: number };
+  },
+): { placed: MixedCloudWord[]; dropped: CloudItem[] } {
+  const { width, height, minFont, maxFont, padding: pad, appearance, measure } = opts;
+  if (!items.length) return { placed: [], dropped: [] };
+  const sorted = [...items].sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key));
+  const scale = fontScale(sorted.map(i => i.weight), minFont, maxFont);
+  const contains = cloudShapeConstraint(appearance, width, height);
+
+  const cellSize = 48;
+  const columns = Math.ceil(width / cellSize) + 2;
+  const bins = new Map<number, MixedCloudWord[]>();
+  const placed: MixedCloudWord[] = [];
+  const dropped: CloudItem[] = [];
+
+  const bounds = (x: number, y: number, w: number, h: number) => ({
+    x0: Math.floor((x - (w + pad) / 2) / cellSize),
+    x1: Math.floor((x + (w + pad) / 2) / cellSize),
+    y0: Math.floor((y - (h + pad) / 2) / cellSize),
+    y1: Math.floor((y + (h + pad) / 2) / cellSize),
+  });
+  const hits = (x: number, y: number, w: number, h: number) => {
+    const b = bounds(x, y, w, h);
+    for (let r = b.y0; r <= b.y1; r++) {
+      for (let c = b.x0; c <= b.x1; c++) {
+        const near = bins.get(r * columns + c);
+        if (near?.some(p => Math.abs(p.x - x) * 2 < p.w + w + pad * 2 && Math.abs(p.y - y) * 2 < p.h + h + pad * 2)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  const register = (word: MixedCloudWord) => {
+    placed.push(word);
+    const b = bounds(word.x, word.y, word.w, word.h);
+    for (let r = b.y0; r <= b.y1; r++) {
+      for (let c = b.x0; c <= b.x1; c++) {
+        const key = r * columns + c;
+        const bucket = bins.get(key);
+        if (bucket) bucket.push(word);
+        else bins.set(key, [word]);
+      }
+    }
+  };
+
+  const isFree = appearance.shape === 'free';
+  const heroCount = Math.max(3, Math.min(8, Math.floor(sorted.length * 0.14)));
+
+  if (isFree) {
+    const aspect = width / height;
+    const sx = Math.sqrt(aspect);
+    const sy = 1 / sx;
+    const a = sorted.length > 60 ? 1.35 : 1.9;
+    const rMax = (Math.SQRT2 * Math.sqrt(width * height)) / 2;
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i];
+      const size = scale(item.weight);
+      const baseBox = measure(item.label, size);
+      const charLen = Array.from(item.label).length;
+      const canRotate = i >= heroCount && charLen >= 2 && charLen <= 4;
+      const orientations = canRotate ? (i % 3 === 0 ? [true, false] : [false, true]) : [false];
+      const startPhase = (i * 2.399963) % (Math.PI * 2);
+      let found: MixedCloudWord | undefined;
+      for (const rotated of orientations) {
+        if (found) break;
+        const bw = rotated ? baseBox.h : baseBox.w;
+        const bh = rotated ? baseBox.w : baseBox.h;
+        if (bw > width || bh > height) continue;
+        for (let theta = 0, r = 0; r <= rMax; theta += Math.min(0.4, Math.max(0.018, 5.2 / (r + 1))), r = a * theta) {
+          const ang = theta + startPhase;
+          const x = width / 2 + Math.cos(ang) * r * sx;
+          const y = height / 2 + Math.sin(ang) * r * sy;
+          if (contains(x, y, bw + pad, bh + pad) && !hits(x, y, bw, bh)) {
+            found = { ...item, x, y, w: bw, h: bh, size, rotated };
+            break;
+          }
+        }
+      }
+      if (found) register(found);
+      else dropped.push(item);
+    }
+    return { placed, dropped };
+  }
+
+  // Shaped silhouette packing: collect valid interior grid points
+  const step = sorted.length > 80 ? 5 : 4;
+  const candidates: { x: number; y: number; distance: number }[] = [];
+  for (let y = step / 2; y < height; y += step) {
+    for (let x = step / 2; x < width; x += step) {
+      if (contains(x, y, 1, 1)) {
+        candidates.push({
+          x,
+          y,
+          distance: ((x - width / 2) / width) ** 2 + ((y - height / 2) / height) ** 2,
+        });
+      }
+    }
+  }
+  const center = [...candidates].sort((a, b) => a.distance - b.distance);
+  let seed = 0x9e3779b9;
+  for (let i = candidates.length - 1; i > 0; i--) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    const j = (seed >>> 0) % (i + 1);
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+
+  const centralCount = Math.max(1, Math.min(6, Math.floor(sorted.length * 0.12)));
+  for (let i = 0; i < sorted.length; i++) {
+    const item = sorted[i];
+    const size = scale(item.weight);
+    const baseBox = measure(item.label, size);
+    const charLen = Array.from(item.label).length;
+    const canRotate = i >= heroCount && charLen >= 2 && charLen <= 4;
+    const orientations = canRotate ? (i % 3 === 0 ? [true, false] : [false, true]) : [false];
+    const useCenter = i < centralCount;
+    const order = useCenter ? center : candidates;
+    const offset = useCenter || !order.length ? 0 : (Math.imul(i + 1, 0x9e3779b1) >>> 0) % order.length;
+    let found: MixedCloudWord | undefined;
+    for (const rotated of orientations) {
+      if (found) break;
+      const bw = rotated ? baseBox.h : baseBox.w;
+      const bh = rotated ? baseBox.w : baseBox.h;
+      if (bw > width || bh > height) continue;
+      for (let n = 0; n < order.length; n++) {
+        const { x, y } = order[(n + offset) % order.length];
+        if (!contains(x, y, bw + pad, bh + pad) || hits(x, y, bw, bh)) continue;
+        found = { ...item, x, y, w: bw, h: bh, size, rotated };
+        break;
+      }
+    }
+    if (found) register(found);
+    else dropped.push(item);
+  }
+  return { placed, dropped };
+}
+
+/** Deterministic borderless high-density keyword word cloud SVG renderer (SVG width=996, pure white canvas, up to 150 terms with 0°/90° mixed packing). */
 export function wordcloudSVG(
   r: ResultSnapshot,
   ink?: DiagramInkInput,
@@ -1346,7 +1723,7 @@ export function wordcloudSVG(
   }
   const items: CloudItem[] = [...dedupedMap.values()]
     .sort((a, b) => b.weight - a.weight)
-    .slice(0, 80)
+    .slice(0, 150)
     .map((entry, idx) => ({ key: `${idx}-${entry.label}`, label: entry.label, weight: entry.weight }));
 
   if (!items.length) {
@@ -1362,15 +1739,16 @@ export function wordcloudSVG(
   const padX = paired ? 12 : (width - cloudW) / 2;
   const padY = (totalHeight - cloudH) / 2;
   const savedCode = r.metrics.find(m => m.label === '词云轮廓编号')?.value ?? undefined;
-  const savedShape = (Object.keys(CLOUD_SHAPE_CODES) as CloudShape[]).find(s=>CLOUD_SHAPE_CODES[s]===savedCode);
-  const design = savedShape ? undefined : reportCloudObject(r.title, items.map(w=>w.label), savedCode);
+  const savedShape = (Object.keys(CLOUD_SHAPE_CODES) as CloudShape[]).find(s => CLOUD_SHAPE_CODES[s] === savedCode);
+  const design = savedShape ? undefined : reportCloudObject(r.title, items.map(w => w.label), savedCode);
   const shape = design ? 'custom' : savedShape && savedShape !== 'custom' ? savedShape : 'free';
   const longestTopWord = Math.max(...items.slice(0, 4).map(item => Array.from(item.label).length));
-  const maxFont = Math.max(22, Math.min(items.length <= 28 ? 50 : 42, 240 / longestTopWord));
+  const maxFont = Math.max(20, Math.min(items.length <= 28 ? 50 : items.length <= 80 ? 40 : 34, 240 / longestTopWord));
+  const minFont = Math.min(items.length > 80 ? 10 : items.length > 40 ? 11 : 13, maxFont);
 
   const appearance: CloudAppearance = {
     shape,
-    ...(design ? {customMask: reportObjectMask(design)} : {}),
+    ...(design ? { customMask: reportObjectMask(design) } : {}),
     orientation: 'horizontal',
     spacing: 'compact',
     outline: false,
@@ -1378,9 +1756,9 @@ export function wordcloudSVG(
   const options = {
     width: cloudW,
     height: cloudH,
-    minFont: Math.min(13, maxFont),
+    minFont,
     maxFont,
-    padding: 1.5,
+    padding: items.length > 60 ? 1.0 : 1.5,
     appearance,
     measure: (text: string, size: number) => {
       let w = 0;
@@ -1390,34 +1768,37 @@ export function wordcloudSVG(
   };
   // Fit the entire frequency scale together so a lower-frequency term never becomes larger
   // simply because it was easier to fit. All terms remain available in the source table.
-  let layout = layoutCloud(items, options);
-  if (layout.dropped.length > items.length * .12) {
-    const compact = layoutCloud(items, { ...options, maxFont: maxFont * .78, minFont: 12 });
+  let layout = layoutMixedOrientationCloud(items, options);
+  if (layout.dropped.length > items.length * 0.12) {
+    const compact = layoutMixedOrientationCloud(items, { ...options, maxFont: maxFont * 0.78, minFont: Math.min(10.5, minFont) });
     if (compact.placed.length > layout.placed.length) layout = compact;
+  }
+  if (layout.dropped.length > items.length * 0.22) {
+    const denser = layoutMixedOrientationCloud(items, { ...options, maxFont: maxFont * 0.64, minFont: 9.5, padding: 0.8 });
+    if (denser.placed.length > layout.placed.length) layout = denser;
   }
   const { placed } = layout;
 
-  const palette = [primary, mixHex(primary, '#121212', .23), mixHex(primary,secondary,.42), secondary].map(color => {
-    const [red,green,blue] = parseColorToRgbTuple(color,[0,0,0]).map(v => (v/255) ** 2.2);
-    return red*.2126+green*.7152+blue*.0722>.18 ? mixHex(color,'#000000',.48) : color;
+  const palette = [primary, mixHex(primary, '#121212', 0.23), mixHex(primary, secondary, 0.42), secondary].map(color => {
+    const [red, green, blue] = parseColorToRgbTuple(color, [0, 0, 0]).map(v => (v / 255) ** 2.2);
+    return red * 0.2126 + green * 0.7152 + blue * 0.0722 > 0.18 ? mixHex(color, '#000000', 0.48) : color;
   });
-  const tint = mixHex(primary, '#FFFFFF', .90);
-  const frame = cloudShapeFrame(appearance, cloudW, cloudH);
-  const silhouette = design
-    ? `<g transform="translate(${padX + frame.x} ${padY + frame.y}) scale(${frame.w / 100} ${frame.h / 100})">${reportObjectPaths(design, tint)}</g>`
-    : `<path d="${cloudShapePath(appearance, cloudW, cloudH)}" transform="translate(${padX} ${padY})" fill="${tint}" fill-rule="evenodd"/>`;
+  const tint = mixHex(primary, '#FFFFFF', 0.90);
 
   const topThreshold = (items[0]?.weight ?? 1) * 0.70;
   const midThreshold = (items[0]?.weight ?? 1) * 0.42;
 
   const wordsMarkup = placed.map((item, idx) => {
     const color = palette[idx % palette.length];
-    const x = padX + item.x;
-    const y = padY + item.y + item.size * 0.35;
+    const cx = padX + item.x;
+    const cy = padY + item.y;
     const weight = item.weight >= midThreshold ? 'bold' : 'normal';
     const stroke = item.weight >= topThreshold ? ` stroke="${color}" stroke-width="0.55" stroke-linejoin="round"` : '';
     const family = "'Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang SC', Arial, sans-serif";
-    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" fill="${color}"${stroke} font-family="Microsoft YaHei" font-weight="${weight}" style="font-size:${item.size.toFixed(1)}px;font-family:${family};font-weight:${weight}">${escXmlAttr(item.label)}</text>`;
+    if (item.rotated) {
+      return `<text x="0" y="${(item.size * 0.35).toFixed(1)}" transform="translate(${cx.toFixed(1)} ${cy.toFixed(1)}) rotate(-90)" text-anchor="middle" fill="${color}"${stroke} font-family="Microsoft YaHei" font-weight="${weight}" style="font-size:${item.size.toFixed(1)}px;font-family:${family};font-weight:${weight}">${escXmlAttr(item.label)}</text>`;
+    }
+    return `<text x="${cx.toFixed(1)}" y="${(cy + item.size * 0.35).toFixed(1)}" text-anchor="middle" fill="${color}"${stroke} font-family="Microsoft YaHei" font-weight="${weight}" style="font-size:${item.size.toFixed(1)}px;font-family:${family};font-weight:${weight}">${escXmlAttr(item.label)}</text>`;
   }).join('');
 
   let ranking = '';
@@ -1431,19 +1812,18 @@ export function wordcloudSVG(
       const chars = Array.from(item.label);
       const label = chars.length > 8 ? chars.slice(0, 7).join('') + '…' : item.label;
       return `<g><title>${escXmlAttr(item.label)} · ${item.weight}</title>
-        <text x="735" y="${y+6}" text-anchor="end">${escXmlAttr(label)}</text>
-        <rect x="749" y="${y-6}" width="157" height="12" rx="4" fill="${tint}"/>
-        <rect x="749" y="${y-6}" width="${barWidth.toFixed(3)}" height="12" rx="4" fill="${palette[index===0?0:2]}"/>
-        <text x="920" y="${y+6}">${item.weight}</text></g>`;
+        <text x="735" y="${y + 6}" text-anchor="end">${escXmlAttr(label)}</text>
+        <rect x="749" y="${y - 6}" width="157" height="12" rx="4" fill="${tint}"/>
+        <rect x="749" y="${y - 6}" width="${barWidth.toFixed(3)}" height="12" rx="4" fill="${palette[index === 0 ? 0 : 2]}"/>
+        <text x="920" y="${y + 6}">${item.weight}</text></g>`;
     }).join('');
     ranking = `<g fill="${palette[0]}" font-family="Microsoft YaHei" font-size="17">
       <path d="M563 20 V448" stroke="${tint}" stroke-width="2"/>
-      <text x="582" y="${firstY-23}" font-weight="bold">高频词项与权重（前 ${top.length} 项）</text>${bars}</g>`;
+      <text x="582" y="${firstY - 23}" font-weight="bold">高频词项与权重（前 ${top.length} 项）</text>${bars}</g>`;
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${totalHeight}" viewBox="0 0 ${width} ${totalHeight}">
     <title>${escXmlAttr(r.title)}${design ? ' · ' + design.label : ''}</title>
     <rect x="0" y="0" width="${width}" height="${totalHeight}" fill="#FFFFFF"/>
-    ${silhouette}
     ${wordsMarkup}
     ${ranking}
   </svg>`;
@@ -2692,7 +3072,7 @@ export async function buildWordCloudResultSnapshot(params: {
       deduped.set(norm, { ...w, word: prev?.word ?? trimmed });
     }
   }
-  const sorted = [...deduped.values()].sort((a, b) => b.weight - a.weight).slice(0,80);
+  const sorted = [...deduped.values()].sort((a, b) => b.weight - a.weight).slice(0, 150);
   const totalWeight = sorted.reduce((sum, w) => sum + w.weight, 0);
   const headers = ['高频关键词', '权重频次', '所列词权重占比（%）', '主题归属'];
   const rows = sorted.map(item => [

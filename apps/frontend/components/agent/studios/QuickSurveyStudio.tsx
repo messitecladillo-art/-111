@@ -37,9 +37,11 @@ let cachedQuickCodebookBuilder: ((value: Questionnaire) => QuestionnaireCodebook
 type BuildTriangulationFn = typeof import('@/lib/fdr-and-triangulation-weaver')['buildStudyTriangulationMatrix'];
 type UpsertTriangulationFn = typeof import('@/lib/fdr-and-triangulation-weaver')['upsertMixedTriangulationAppendix'];
 type QuickConjointFromDesignFn = typeof import('@/lib/uplift-qini-and-conjoint-wtp-weaver')['computeQuickConjointWtpFromDesign'];
+type MatchBlueprintNodeFn = typeof import('@/lib/report-blueprint')['matchBlueprintNode'];
 let cachedBuildTriangulation: BuildTriangulationFn | null = null;
 let cachedUpsertTriangulation: UpsertTriangulationFn | null = null;
 let cachedQuickConjointFromDesign: QuickConjointFromDesignFn | null = null;
+let cachedMatchBlueprintNode: MatchBlueprintNodeFn | null = null;
 
 const CONJOINT_PRICE_SCHEMES: Record<'standard' | 'economy' | 'premium', readonly number[]> = {
   standard: [15, 25, 35, 45],
@@ -177,9 +179,11 @@ export default function QuickSurveyStudio({
   const [roundtableBusy, setRoundtableBusy] = useState(false);
   const [liveRoundtable, setLiveRoundtable] = useState<RoundtableTurn[] | null>(null);
   const [liveTheaterModalOpen, setLiveTheaterModalOpen] = useState(false);
+  const [theaterNotice, setTheaterNotice] = useState('');
   const theaterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const closeLiveTheaterModal = useCallback(() => {
     setLiveTheaterModalOpen(false);
+    setTheaterNotice('');
     const prev = theaterTriggerRef.current;
     theaterTriggerRef.current = null;
     if (prev) requestAnimationFrame(() => prev.focus());
@@ -224,12 +228,13 @@ export default function QuickSurveyStudio({
     () =>
       buildQuickQuestionnaire({
         title,
-        objective: `定量测度“${title}”核心影响维度对总体满意度的驱动效应`,
+        objective: `定量测度“${title}”核心影响维度与总体满意度的条件关联强度`,
         population,
         groupQuestion,
         groupChoices,
         dimensions: dims,
         includeAttentionCheck: includeAttention,
+        includeReverseItem: dims.length >= 4,
       }),
     [title, population, groupQuestion, groupChoices, dims, includeAttention],
   );
@@ -345,9 +350,9 @@ export default function QuickSurveyStudio({
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(conjointSimulation.booktabsMarkdown);
         setCopiedConjoint(true);
-        setStatus('已复制正交联合分析分值效用与边际支付意愿三线表。');
+        setStatus('已复制设计阶段偏好权重预估（待实测联合选择卡标定）三线表。');
       } else {
-        setStatus('当前环境未开启剪贴板权限，请使用一键写入报告按钮保存联合分析表。');
+        setStatus('当前环境未开启剪贴板权限，请使用一键写入报告按钮保存设计阶段偏好权重预估表。');
       }
     } catch {}
   };
@@ -365,12 +370,12 @@ export default function QuickSurveyStudio({
       }
       const appendixId = 'appendix-conjoint-wtp-simulation';
       const appendixTitle = '附录 正交联合分析属性相对重要度与边际支付意愿模拟测算表';
-      const appendixBody = `${sim.summaryText}\n\n${sim.booktabsMarkdown}\n\n注：本附录表基于问卷维度正交轮廓轮换生成教学预演模拟评分，用于方案设计阶段的价格梯度与属性权衡预演，正式实证结论须以真实受访者评测样本为准。`;
+      const appendixBody = `设计阶段偏好权重预估（待实测联合选择卡标定）\n\n${sim.summaryText}\n\n${sim.booktabsMarkdown}\n\n注：本附录表属于设计阶段偏好权重预估（待实测联合选择卡标定），基于问卷维度正交轮廓轮换生成教学预演模拟评分，仅用于方案设计阶段的价格梯度与属性权衡预演，不得替代实测离散选择实验结论。`;
       const exists = content.report.some(sec => sec.id === appendixId);
       const nextReport = exists
         ? content.report.map(sec =>
             sec.id === appendixId
-              ? { ...sec, title: appendixTitle, body: appendixBody, source: '问卷工坊 · 联合分析预演' }
+              ? { ...sec, title: appendixTitle, body: appendixBody, source: '问卷工坊 · 设计阶段偏好权重预估' }
               : sec,
           )
         : [
@@ -379,14 +384,14 @@ export default function QuickSurveyStudio({
               id: appendixId,
               title: appendixTitle,
               body: appendixBody,
-              source: '问卷工坊 · 联合分析预演',
+              source: '问卷工坊 · 设计阶段偏好权重预估',
             },
           ];
       onUpdateReport(
         { ...content, report: nextReport },
-        '已更新附录正交联合分析属性相对重要度与边际支付意愿模拟测算表。',
+        '已更新附录设计阶段偏好权重预估（待实测联合选择卡标定）模拟测算表。',
       );
-      setStatus('已将正交联合分析属性重要度与边际支付意愿三线表写入报告独立附录。');
+      setStatus('已将设计阶段偏好权重预估（待实测联合选择卡标定）三线表写入报告独立附录。');
     } catch {}
   };
   const copyQuickCodebook = async (kind: 'markdown' | 'appendix') => {
@@ -516,14 +521,33 @@ export default function QuickSurveyStudio({
     }
   };
 
+  const resolveBlueprintMatcher = async (): Promise<MatchBlueprintNodeFn | null> => {
+    if (cachedMatchBlueprintNode) return cachedMatchBlueprintNode;
+    try {
+      const mod = await import('@/lib/report-blueprint');
+      cachedMatchBlueprintNode = mod.matchBlueprintNode;
+      return mod.matchBlueprintNode;
+    } catch {
+      return null;
+    }
+  };
+
   const applyAndSyncSurvey = async () => {
     const summaryText = [
       `问卷设计方案已确认（共 ${quickDesign.questions.length} 题），围绕“${title}”对${population}开展调研。`,
-      `量表结构涵盖 1 道分组控制题（${groupChoicesText}）、${dims.length} 个 5 级李克特维度${includeAttention ? '及 1 道注意力甄别题' : ''}。`,
+      `量表结构涵盖${quickDesign.questions[0]?.id === 'quick-screen' ? ' 1 道前置经历甄别路由题、' : ''} 1 道分组控制题（${groupChoicesText}）、${dims.length} 个 5 级李克特维度${includeAttention ? '及 1 道注意力质控题' : ''}。`,
     ].join('');
 
+    const hasExactSection = content.report.some(sec => sec.id === 'design.questionnaire');
+    const matcher = hasExactSection ? null : await resolveBlueprintMatcher();
+    const isTargetSection = (sec: EditorContent['report'][number]) => {
+      if (hasExactSection) return sec.id === 'design.questionnaire';
+      const nodeId = matcher?.(sec.title)?.id;
+      return nodeId === 'design.questionnaire' || nodeId === 'design.content';
+    };
+
     const nextReport = content.report.map(sec =>
-      sec.id === 'design.questionnaire'
+      isTargetSection(sec)
         ? { ...sec, body: sec.body.trim() ? `${sec.body.trim()}\n\n${summaryText}` : summaryText }
         : sec,
     );
@@ -1152,10 +1176,10 @@ export default function QuickSurveyStudio({
       <details
         className={styles.panel}
         data-testid="conjoint-wtp-simulator-strip"
-        aria-label="正交联合分析属性重要度与边际支付意愿模拟"
+        aria-label="设计阶段偏好权重预估（待实测联合选择卡标定）"
       >
         <summary>
-          正交联合分析属性重要度与边际支付意愿模拟（
+          正交联合分析属性重要度与边际支付意愿模拟 · 设计阶段偏好权重预估（待实测联合选择卡标定）（
           {conjointSimulation
             ? `RI 闭合 ${conjointSimulation.attributes.reduce((acc, a) => acc + a.relativeImportancePct, 0).toFixed(1)}% · 优选份额 ${conjointSimulation.marketShares.improved.toFixed(1)}%（较基准 ${conjointSimulation.marketShares.netGainPct >= 0 ? '+' : ''}${conjointSimulation.marketShares.netGainPct.toFixed(1)}%）`
             : '正在按需加载联合分析模拟引擎'}
@@ -1163,10 +1187,14 @@ export default function QuickSurveyStudio({
         </summary>
         {!conjointSimulation ? (
           <p className={styles.muted}>
-            正在按需加载正交联合分析零和效应编码、属性相对重要度、边际支付意愿与多项 Logit 市场份额模拟引擎。
+            正在按需加载设计阶段偏好权重预估（待实测联合选择卡标定）与正交联合分析模拟引擎。
           </p>
         ) : (
           <>
+            <p className={styles.muted}>
+              <strong>设计阶段偏好权重预估（待实测联合选择卡标定）</strong>
+              ：当前结果为方案设计阶段的先验预演参考，并非实测联合选择实验输出，正式支付意愿须以真实受访者选择卡数据重新估计。
+            </p>
             <div className={styles.heroHead}>
               <span className={styles.badge}>
                 相对重要度闭合{' '}
@@ -1257,10 +1285,41 @@ export default function QuickSurveyStudio({
           attributes={activeTemplate.attributes}
           seed={personaSeed}
           population={population}
+          importNotice={theaterNotice}
+          onDismissNotice={() => setTheaterNotice('')}
           onClose={closeLiveTheaterModal}
-          onImportFindings={summaryLines => {
-            const nextReport = content.report.map(sec =>
-              sec.id === 'design.questionnaire'
+          onImportFindings={async summaryLines => {
+            const matcher = await resolveBlueprintMatcher();
+            const findTargetIndex = (): number => {
+              const exactIdx = content.report.findIndex(sec => sec.id === 'design.questionnaire');
+              if (exactIdx >= 0) return exactIdx;
+              const designContentIdx = content.report.findIndex(sec => {
+                if (sec.id === 'design.content' || sec.id === 'bp-design.content' || sec.id === 's-design-content') {
+                  return true;
+                }
+                const nodeId = matcher?.(sec.title)?.id;
+                return nodeId === 'design.questionnaire' || nodeId === 'design.content';
+              });
+              if (designContentIdx >= 0) return designContentIdx;
+              return content.report.findIndex(sec => {
+                if (sec.id === 'data.pilot' || sec.id === 'bp-data.pilot' || sec.id === 's-data-pilot') {
+                  return true;
+                }
+                return matcher?.(sec.title)?.id === 'data.pilot';
+              });
+            };
+
+            const targetIndex = findTargetIndex();
+            if (targetIndex < 0) {
+              const notice = '当前报告中未找到对应的问卷设计或预调查章节，暂未写入预测试结论；请先在报告大纲中添加相关章节后再导入。';
+              setTheaterNotice(notice);
+              setStatus(notice);
+              return;
+            }
+
+            const targetSection = content.report[targetIndex];
+            const nextReport = content.report.map((sec, idx) =>
+              idx === targetIndex
                 ? {
                     ...sec,
                     body: sec.body.trim()
@@ -1269,9 +1328,17 @@ export default function QuickSurveyStudio({
                   }
                 : sec,
             );
-            onUpdateReport({ ...content, report: nextReport }, '已将模拟预测试演练结论写入“问卷设计”章节。');
-            setStatus('✓ 已将预测试演练结论写入报告“问卷设计”节。');
-            closeLiveTheaterModal();
+            try {
+              const updated = parseEditorContent({ ...content, report: nextReport });
+              onUpdateReport(updated, `已将模拟预测试演练结论写入“${targetSection.title}”章节。`);
+              setTheaterNotice('');
+              setStatus(`✓ 已将预测试演练结论写入报告“${targetSection.title}”节。`);
+              closeLiveTheaterModal();
+            } catch (err) {
+              const errNotice = `写入预测试演练结论失败：${err instanceof Error ? err.message : '报告章节校验未通过'}。`;
+              setTheaterNotice(errNotice);
+              setStatus(errNotice);
+            }
           }}
         />
       )}
@@ -1284,6 +1351,8 @@ function QuickSurveyTheaterModal({
   attributes,
   seed,
   population,
+  importNotice,
+  onDismissNotice,
   onClose,
   onImportFindings,
 }: {
@@ -1291,8 +1360,10 @@ function QuickSurveyTheaterModal({
   attributes: (typeof PANEL_TEMPLATES)['residents']['attributes'];
   seed: number;
   population: string;
+  importNotice?: string;
+  onDismissNotice?: () => void;
   onClose: () => void;
-  onImportFindings: (lines: string[]) => void;
+  onImportFindings: (lines: string[]) => Promise<void> | void;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
@@ -1358,24 +1429,57 @@ function QuickSurveyTheaterModal({
           border: '1px solid var(--wb-line-strong, rgba(10, 31, 51, 0.2))',
           background: 'var(--wb-bg, Canvas)',
           outline: 'none',
+          display: 'flex',
+          flexDirection: 'column',
         }}
       >
-        <AtypicaLiveTheater
-          design={payload.design}
-          attributes={attributes}
-          personas={payload.panel}
-          settings={payload.settings}
-          run={payload.run}
-          autoPlay
-          modalMode
-          onClose={onClose}
-          onOpenReportAction={bp =>
-            onImportFindings([
-              `本研究组织 ${bp.enrichedPersonas.length} 位分层模拟受访者开展问卷预测试演练，共识别出 ${bp.report.metrics.blockers} 项阻塞问题与 ${bp.report.metrics.warnings} 项优化提示（模拟作答仅用于题干质控），具体修订建议如下。`,
-              ...bp.report.actionChecklist,
-            ])
-          }
-        />
+        {importNotice && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              padding: '10px 16px',
+              background: 'var(--wb-warn-bg, oklch(96% 0.04 85))',
+              color: 'var(--wb-warn-ink, oklch(40% 0.12 55))',
+              borderBottom: '1px solid var(--wb-warn-line, oklch(76% 0.14 75))',
+              fontSize: '13px',
+              lineHeight: 1.5,
+            }}
+          >
+            <span>{importNotice}</span>
+            {onDismissNotice && (
+              <button
+                type="button"
+                className={styles.btn}
+                aria-label="关闭导入提示"
+                onClick={onDismissNotice}
+              >
+                知道了
+              </button>
+            )}
+          </div>
+        )}
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <AtypicaLiveTheater
+            design={payload.design}
+            attributes={attributes}
+            personas={payload.panel}
+            settings={payload.settings}
+            run={payload.run}
+            autoPlay
+            modalMode
+            onClose={onClose}
+            onOpenReportAction={bp => {
+              void onImportFindings([
+                `本研究组织 ${bp.enrichedPersonas.length} 位分层模拟受访者开展问卷预测试演练，共识别出 ${bp.report.metrics.blockers} 项阻塞问题与 ${bp.report.metrics.warnings} 项优化提示（模拟作答仅用于题干质控），具体修订建议如下。`,
+                ...bp.report.actionChecklist,
+              ]);
+            }}
+          />
+        </div>
       </div>
     </div>
   );

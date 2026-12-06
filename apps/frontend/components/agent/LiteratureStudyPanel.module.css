@@ -96,7 +96,13 @@
 .handoff > div, .import > div { flex: 1 1 260px; min-width: 0; }
 .handoff strong { font-size: 13px; font-weight: 600; }
 .handoff p { margin: 4px 0; font-size: 13px; }
-.import { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding: 20px; border: 1px solid var(--ls-border); border-radius: 11px; background: var(--ls-bg); }
+.import { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding: 20px; border: 1px solid var(--ls-border); border-radius: 11px; background: var(--ls-bg); transition: border-color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive); }
+.import[data-dragover="true"] { border-color: var(--ls-accent); background: color-mix(in srgb, var(--ls-accent) 7%, var(--ls-bg)); }
+.paperChip { display: inline-flex; align-items: center; max-width: 100%; }
+.workbench .paperRenameBtn { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 28px; max-width: 100%; padding: 3px 8px; border: 1px dashed var(--ls-border); border-radius: 6px; background: var(--ls-bg); color: var(--ls-text); font-size: 12px; font-weight: 600; cursor: grab; }
+.workbench .paperRenameBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workbench .paperRenameBtn small { flex: none; font-size: 10.5px; font-weight: 500; color: var(--ls-muted); }
+.workbench .paperRenameInput { width: min(260px, 72vw); height: 30px; min-height: 30px; padding: 2px 8px; border: 1px solid var(--ls-accent); border-radius: 6px; background: var(--ls-surface); color: var(--ls-text); font: inherit; font-size: 12px; }
 .materialStats { display: flex; align-items: baseline; flex-wrap: wrap; gap: 9px 25px; color: var(--ls-muted); font-size: 12px; }
 .materialStats strong { margin-right: 4px; color: var(--ls-text); font-size: 25px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .runControls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 16px 0 8px; }
@@ -203,6 +209,7 @@
 
   :where(.workbench) button,
   :where(.workbench) :is(select, textarea, input[type=number]),
+  .workbench .paperRenameInput,
   .zeroState li span {
     background: Canvas;
     color: CanvasText;

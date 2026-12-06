@@ -516,6 +516,41 @@ function decomposeConstructFacets(rawDim: string, targetCount: number): string[]
   return templates.slice(0, targetCount);
 }
 
+const QUICK_WILLINGNESS_FACET_RE = /意愿|意向|倾向|留存|推荐|复购|重游|支持度|忠诚度/u;
+
+function buildQuickLikertStem(facet: string, dimIdx: number, facetIdx: number, reverse: boolean): string {
+  if (reverse) {
+    if (QUICK_WILLINGNESS_FACET_RE.test(facet)) {
+      return `在实际权衡后，我目前在“${facet}”方面仍存在明显顾虑。`;
+    }
+    return `在实际体验过程中，“${facet}”方面的表现常常令我感到不便。`;
+  }
+  if (/推荐/u.test(facet)) {
+    const recTemplates = [
+      `结合近期的实际接触体验，我愿意主动向身边熟人分享推荐，具有较强的“${facet}”。`,
+      `综合过往实际使用感受，我更倾向于向亲友优先推荐该对象，体现出较高的“${facet}”。`,
+      `在同类生活场景中，我乐于向身边同伴传递正向口碑，保持稳定的“${facet}”。`,
+    ];
+    return recTemplates[facetIdx % recTemplates.length];
+  }
+  if (QUICK_WILLINGNESS_FACET_RE.test(facet)) {
+    const intentTemplates = [
+      `在未来类似生活场景中，我对该对象保持着持续稳定的“${facet}”。`,
+      `相比同类备选方案，我在后续使用上对本次调研对象具有更高的“${facet}”。`,
+      `即便短期优惠有所调整，我依然维持较强的“${facet}”。`,
+    ];
+    return intentTemplates[facetIdx % intentTemplates.length];
+  }
+  const agreeTemplates = [
+    `回想近期实际接触经历，该对象在“${facet}”方面的具体表现符合我的日常预期。`,
+    `在实际使用场景中，我能够切身感受到该对象在“${facet}”上的规范保障。`,
+    `相比同类日常选择，本次调研对象在“${facet}”方面的实际水准令我认可。`,
+    `在最近几次接触过程中，该对象在“${facet}”环节的运行保持稳定顺畅。`,
+    `从个人真实使用感受出发，我认为该对象在“${facet}”方面做到了清晰可靠。`,
+  ];
+  return agreeTemplates[(dimIdx + facetIdx) % agreeTemplates.length];
+}
+
 export const NATIONAL_AWARD_ANONYMOUS_PREAMBLE =
   '您好！我们是开展本次专题调研的市场调查课题组，旨在客观了解受访群体的真实体验感受与改进建议。本问卷面向符合目标范围的受访者开展，预计占用您约 3 至 5 分钟时间。依据《中华人民共和国统计法》相关规定，本次调查严格实行匿名制，无需填写姓名、学号、手机号或具体住址等个人身份信息；全部题目无对错之分，数据仅用于总体聚合统计分析，请您依据真实情况自愿作答。感谢您的支持！';
 
@@ -528,6 +563,7 @@ export function buildQuickQuestionnaire(params: {
   dimensions: string[];
   includeAttentionCheck?: boolean;
   includeScreening?: boolean;
+  includeReverseItem?: boolean;
   itemsPerDimension?: 1 | 2 | 3;
 }): Questionnaire {
   const base = newQuestionnaire();
@@ -536,6 +572,7 @@ export function buildQuickQuestionnaire(params: {
   const perDim = params.itemsPerDimension && params.itemsPerDimension >= 2 ? Math.min(3, Math.floor(params.itemsPerDimension)) : 1;
   const insertDedicatedScreening =
     params.includeScreening === true || (params.includeScreening !== false && (dims.length * perDim >= 4));
+  const screenCondition = insertDedicatedScreening ? { questionId: 'quick-screen', codes: ['1', '2'] } : null;
 
   if (insertDedicatedScreening) {
     questions.push({
@@ -576,7 +613,20 @@ export function buildQuickQuestionnaire(params: {
     researchQuestion: '不同特征受访群体在核心感知评价与持续意向上是否存在显著差异？',
     construct: '受访者分组特征',
     decisionUse: '用于分层配额结构核对与多组异质性差异比较分析',
+    condition: screenCondition ? { ...screenCondition, codes: [...screenCondition.codes] } : null,
   });
+
+  const enableReverse = params.includeReverseItem === true && dims.length >= 4;
+  let reverseDimIdx = -1;
+  if (enableReverse) {
+    for (let idx = dims.length - 1; idx >= 0; idx -= 1) {
+      if (!QUICK_WILLINGNESS_FACET_RE.test(dims[idx])) {
+        reverseDimIdx = idx;
+        break;
+      }
+    }
+    if (reverseDimIdx < 0) reverseDimIdx = dims.length - 2;
+  }
 
   dims.forEach((dim, i) => {
     const cleanDim = stripForbiddenBrackets(dim.trim()) || `核心评价维度${i + 1}`;
@@ -584,22 +634,25 @@ export function buildQuickQuestionnaire(params: {
     facets.forEach((facet, fIdx) => {
       const qNum = questions.length + 1;
       const itemId = perDim === 1 ? `quick-q${i + 2}` : `quick-q${i + 2}-${fIdx + 1}`;
+      const isReverse = enableReverse && i === reverseDimIdx && fIdx === facets.length - 1;
       questions.push({
         ...newQuestion(itemId, `Q${qNum}`),
-        text: `请评价您在实际接触过程中对“${facet}”的满意程度：`,
+        text: buildQuickLikertStem(facet, i, fIdx, isReverse),
         type: 'likert',
         required: true,
         source: '极简问卷工坊生成',
         choices: [],
         min: 1,
         max: 5,
-        minLabel: '非常不满意',
-        maxLabel: '非常满意',
+        minLabel: '非常不同意',
+        maxLabel: '非常同意',
+        reverse: isReverse,
         purpose: 'research',
         analysis: 'measurement',
         researchQuestion: `${cleanDim}与整体满意度及持续意愿的边际净关联强度如何？`,
         construct: cleanDim,
         decisionUse: '进入潜变量信效度检验、多元回归与重要性表现象限优先序分析',
+        condition: screenCondition ? { ...screenCondition, codes: [...screenCondition.codes] } : null,
       });
     });
   });
@@ -607,20 +660,21 @@ export function buildQuickQuestionnaire(params: {
   if (params.includeAttentionCheck !== false) {
     questions.push({
       ...newQuestion('quick-attn', `Q${questions.length + 1}`),
-      text: '为确认页面显示完整，本题请直接选择“比较满意”（4 分）。',
+      text: '为确认页面显示完整，本题请直接选择“比较同意”（4 分）。',
       type: 'likert',
       required: true,
       source: '极简问卷工坊生成',
       choices: [],
       min: 1,
       max: 5,
-      minLabel: '非常不满意',
-      maxLabel: '非常满意',
+      minLabel: '非常不同意',
+      maxLabel: '非常同意',
       purpose: 'background',
       analysis: 'description',
       researchQuestion: '识别未认真阅读题干的规律作答或直线勾选低质量答卷',
       construct: '作答注意力质控',
       decisionUse: '数据清洗阶段剔除未按指定分值作答的无效问卷',
+      condition: screenCondition ? { ...screenCondition, codes: [...screenCondition.codes] } : null,
     });
   }
 
@@ -641,6 +695,7 @@ export function buildQuickQuestionnaire(params: {
     researchQuestion: '受访者整体满意度分布与关键感知维度的条件关联程度如何？',
     construct: '总体满意度',
     decisionUse: '作为回归分析与路径关联检验的核心结果变量',
+    condition: screenCondition ? { ...screenCondition, codes: [...screenCondition.codes] } : null,
   });
 
   const cleanTitle = stripForbiddenBrackets(params.title.trim()) || '专题实证调查问卷';
@@ -722,6 +777,34 @@ function sanitizeSvgDisplayLabel(raw: string, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function wrapStudioSvgLines(text: string, maxCharsPerLine: number, maxLines: number): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  const chars = Array.from(clean);
+  if (chars.length <= maxCharsPerLine) return [clean];
+  const lines: string[] = [];
+  let cursor = 0;
+  while (cursor < chars.length && lines.length < maxLines) {
+    const remaining = chars.length - cursor;
+    if (lines.length === maxLines - 1) {
+      const slice = chars.slice(cursor, cursor + maxCharsPerLine);
+      lines.push(remaining > maxCharsPerLine ? `${slice.slice(0, -1).join('')}…` : slice.join(''));
+      break;
+    }
+    const targetEnd = Math.min(chars.length, cursor + maxCharsPerLine);
+    let breakAt = targetEnd;
+    for (let i = targetEnd; i > cursor + Math.floor(maxCharsPerLine * 0.55); i--) {
+      if (/[：:，,、；;—–\-\s与及和的]/u.test(chars[i - 1])) {
+        breakAt = i;
+        break;
+      }
+    }
+    lines.push(chars.slice(cursor, breakAt).join('').trim());
+    cursor = breakAt;
+  }
+  return lines.filter(Boolean);
+}
+
 export function generateProceduralStudioSvg(params: {
   preset: StudioImagePreset;
   prompt: string;
@@ -729,48 +812,162 @@ export function generateProceduralStudioSvg(params: {
   seedLabel?: string;
 }): string {
   const accent = /^#[0-9A-Fa-f]{6}$/.test(params.accentHex ?? '') ? params.accentHex!.toUpperCase() : '#0F766E';
-  const title = sanitizeSvgDisplayLabel(params.prompt.trim() || '证见科研视觉矢量资产', 26) || '证见科研视觉矢量资产';
-  const sub = sanitizeSvgDisplayLabel(params.seedLabel || '证见科研视觉矢量底稿', 32) || '证见科研视觉矢量底稿';
+  const maxTitleLen = params.preset === 'cover' || params.preset === 'illustration' ? 42 : 26;
+  const title = sanitizeSvgDisplayLabel(params.prompt.trim() || '证见科研视觉矢量资产', maxTitleLen) || '证见科研视觉矢量资产';
+  const sub = sanitizeSvgDisplayLabel(params.seedLabel || '证见科研视觉矢量底稿', 36) || '证见科研视觉矢量底稿';
+  const gold = '#C59B57';
+  const slateInk = '#162433';
+  const mutedInk = '#475569';
 
   if (params.preset === 'avatar') {
     const hash = [...title].reduce((a, c) => (a * 33 + c.charCodeAt(0)) % 360, 17);
-    const bg1 = `hsl(${hash}, 62%, 92%)`;
-    const fg = accent;
+    const monogram = Array.from(title).find(ch => /[\u4e00-\u9fffA-Za-z0-9]/u.test(ch)) ?? '证';
+    const rot = (hash % 4) * 15;
     return `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
-      <rect width="240" height="240" rx="120" fill="${bg1}" stroke="${fg}" stroke-width="6"/>
-      <circle cx="120" cy="96" r="42" fill="${fg}" fill-opacity="0.16" stroke="${fg}" stroke-width="3.5"/>
-      <circle cx="105" cy="92" r="5" fill="#1E293B"/>
-      <circle cx="135" cy="92" r="5" fill="#1E293B"/>
-      <path d="M107 108 Q120 118 133 108" fill="none" stroke="${fg}" stroke-width="3.2" stroke-linecap="round"/>
-      <path d="M58 205 C64 156, 176 156, 182 205" fill="${fg}" fill-opacity="0.22" stroke="${fg}" stroke-width="3.5"/>
-      <text x="120" y="223" text-anchor="middle" fill="#0F172A" style="font-size:13px;font-family:'Microsoft YaHei',sans-serif;font-weight:700">${title.slice(0, 8)}</text>
+      <title>${title}</title>
+      <rect x="4" y="4" width="232" height="232" rx="116" fill="#FCFAF5" stroke="${accent}" stroke-width="4.5"/>
+      <circle cx="120" cy="120" r="106" fill="${accent}" fill-opacity="0.06" stroke="${gold}" stroke-opacity="0.55" stroke-width="1.2"/>
+      <circle cx="120" cy="108" r="64" fill="none" stroke="${accent}" stroke-opacity="0.24" stroke-width="1.4"/>
+      <g transform="rotate(${rot} 120 108)">
+        <polygon points="120,46 164,64 182,108 164,152 120,170 76,152 58,108 76,64" fill="#FFFFFF" fill-opacity="0.92" stroke="${accent}" stroke-width="2.4"/>
+        <polygon points="120,58 156,108 120,158 84,108" fill="${accent}" fill-opacity="0.14" stroke="${gold}" stroke-width="1.4"/>
+      </g>
+      <circle cx="120" cy="108" r="34" fill="${accent}" fill-opacity="0.92"/>
+      <circle cx="120" cy="108" r="29" fill="none" stroke="${gold}" stroke-opacity="0.72" stroke-width="1.1"/>
+      <text x="120" y="121" text-anchor="middle" fill="#FCFAF5" style="font-size:34px;font-family:'Noto Serif SC','Songti SC','SimSun',serif;font-weight:700">${monogram}</text>
+      <rect x="44" y="184" width="152" height="28" rx="14" fill="${slateInk}"/>
+      <text x="120" y="203" text-anchor="middle" fill="#FCFAF5" style="font-size:12.5px;font-family:'Microsoft YaHei',sans-serif;font-weight:700">${title.slice(0, 8)}</text>
     </svg>`;
   }
 
   if (params.preset === 'mascot') {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="320" viewBox="0 0 420 320">
-      <rect width="420" height="320" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
-      <circle cx="210" cy="145" r="96" fill="${accent}" fill-opacity="0.08" stroke="${accent}" stroke-width="1.5" stroke-dasharray="6 4"/>
-      <polygon points="210,56 266,145 210,234 154,145" fill="#FFFFFF" stroke="${accent}" stroke-width="4"/>
-      <polygon points="210,78 248,145 210,212 172,145" fill="${accent}" fill-opacity="0.18"/>
-      <circle cx="210" cy="145" r="14" fill="${accent}"/>
-      <rect x="76" y="256" width="268" height="34" rx="17" fill="#0F172A"/>
-      <text x="210" y="278" text-anchor="middle" fill="#FFFFFF" style="font-size:13px;font-family:'Microsoft YaHei',sans-serif;font-weight:700">${title}</text>
+      <title>${title}</title>
+      <rect x="2" y="2" width="416" height="316" rx="18" fill="#FCFAF5" stroke="${accent}" stroke-opacity="0.35" stroke-width="1.6"/>
+      <rect x="14" y="14" width="392" height="292" rx="12" fill="none" stroke="${gold}" stroke-opacity="0.48" stroke-width="1"/>
+      <path d="M26 42 V26 H42 M378 26 H394 V42 M26 278 V294 H42 M378 294 H394 V278" fill="none" stroke="${accent}" stroke-width="2.2" stroke-linecap="square"/>
+      <circle cx="210" cy="136" r="88" fill="${accent}" fill-opacity="0.06" stroke="${accent}" stroke-opacity="0.28" stroke-width="1.4"/>
+      <circle cx="210" cy="136" r="72" fill="none" stroke="${gold}" stroke-opacity="0.62" stroke-width="1.1"/>
+      <line x1="210" y1="36" x2="210" y2="54" stroke="${accent}" stroke-width="2.2"/>
+      <line x1="210" y1="218" x2="210" y2="236" stroke="${accent}" stroke-width="2.2"/>
+      <line x1="110" y1="136" x2="128" y2="136" stroke="${accent}" stroke-width="2.2"/>
+      <line x1="292" y1="136" x2="310" y2="136" stroke="${accent}" stroke-width="2.2"/>
+      <polygon points="210,56 268,94 268,178 210,216 152,178 152,94" fill="#FFFFFF" stroke="${accent}" stroke-width="2.6"/>
+      <polygon points="210,66 254,136 210,206 166,136" fill="${accent}" fill-opacity="0.16" stroke="${accent}" stroke-width="1.8"/>
+      <polygon points="210,66 254,136 210,136" fill="${accent}" fill-opacity="0.34"/>
+      <polygon points="210,206 166,136 210,136" fill="${gold}" fill-opacity="0.32"/>
+      <rect x="196" y="122" width="28" height="28" rx="4" transform="rotate(45 210 136)" fill="${accent}" stroke="#FCFAF5" stroke-width="2.4"/>
+      <circle cx="210" cy="136" r="5" fill="${gold}"/>
+      <rect x="66" y="250" width="288" height="36" rx="18" fill="${slateInk}"/>
+      <rect x="70" y="254" width="280" height="28" rx="14" fill="none" stroke="${gold}" stroke-opacity="0.5" stroke-width="0.9"/>
+      <text x="210" y="273" text-anchor="middle" fill="#FCFAF5" style="font-size:13px;font-family:'Microsoft YaHei',sans-serif;font-weight:700">${title.slice(0, 18)}</text>
     </svg>`;
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
-    <rect width="600" height="400" rx="16" fill="#FCFAF5" stroke="${accent}" stroke-width="2"/>
-    <rect x="18" y="18" width="564" height="364" rx="10" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="5 5"/>
-    <circle cx="480" cy="105" r="78" fill="${accent}" fill-opacity="0.08"/>
-    <rect x="44" y="54" width="84" height="6" rx="3" fill="${accent}"/>
-    <text x="44" y="112" fill="#0F172A" style="font-size:24px;font-family:'Microsoft YaHei',sans-serif;font-weight:700">${title}</text>
-    <text x="44" y="146" fill="#475569" style="font-size:13px;font-family:'Microsoft YaHei',sans-serif">${sub}</text>
-    <path d="M44 290 C150 220, 260 330, 390 245 S520 275, 556 210" fill="none" stroke="${accent}" stroke-width="3"/>
-    <circle cx="150" cy="255" r="6" fill="${accent}"/>
-    <circle cx="325" cy="285" r="6" fill="#B88A44"/>
-    <circle cx="495" cy="240" r="6" fill="${accent}"/>
-    <text x="44" y="346" fill="#64748B" style="font-size:11.5px;font-family:'Microsoft YaHei',sans-serif">证见生图工坊 · 支持一键转存素材库或接入高清生图服务</text>
+  if (params.preset === 'frame') {
+    // True A4 portrait (1240x1754) transparent-center editorial page frame respecting FRAME_CLEAR_ZONES_MM
+    // Clear body core: x in [170..1070], y in [132..1622]; clear page-number zone: x in [472..768], y in [1630..1730].
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1754" viewBox="0 0 1240 1754">
+      <title>${title}</title>
+      <desc>${sub}</desc>
+      <g fill="none">
+        <line x1="68" y1="68" x2="1172" y2="68" stroke="${accent}" stroke-width="3.2" stroke-opacity="0.88"/>
+        <line x1="82" y1="80" x2="1158" y2="80" stroke="${gold}" stroke-width="1.5" stroke-opacity="0.8"/>
+        <line x1="68" y1="68" x2="68" y2="1686" stroke="${accent}" stroke-width="1.4" stroke-opacity="0.38"/>
+        <line x1="1172" y1="68" x2="1172" y2="1686" stroke="${accent}" stroke-width="1.4" stroke-opacity="0.38"/>
+        <line x1="68" y1="1686" x2="452" y2="1686" stroke="${accent}" stroke-width="2.4" stroke-opacity="0.72"/>
+        <line x1="788" y1="1686" x2="1172" y2="1686" stroke="${accent}" stroke-width="2.4" stroke-opacity="0.72"/>
+        <line x1="82" y1="1674" x2="442" y2="1674" stroke="${gold}" stroke-width="1.2" stroke-opacity="0.65"/>
+        <line x1="798" y1="1674" x2="1158" y2="1674" stroke="${gold}" stroke-width="1.2" stroke-opacity="0.65"/>
+        <path d="M68 128 V68 H138 M84 114 V84 H122" stroke="${accent}" stroke-width="3.2" stroke-linecap="square"/>
+        <path d="M1172 128 V68 H1102 M1156 114 V84 H1118" stroke="${accent}" stroke-width="3.2" stroke-linecap="square"/>
+        <path d="M68 1626 V1686 H138 M84 1640 V1670 H122" stroke="${accent}" stroke-width="3.2" stroke-linecap="square"/>
+        <path d="M1172 1626 V1686 H1102 M1156 1640 V1670 H1118" stroke="${accent}" stroke-width="3.2" stroke-linecap="square"/>
+        <polygon points="104,96 112,104 104,112 96,104" fill="${gold}" fill-opacity="0.88"/>
+        <polygon points="1136,96 1144,104 1136,112 1128,104" fill="${gold}" fill-opacity="0.88"/>
+        <polygon points="104,1642 112,1650 104,1658 96,1650" fill="${gold}" fill-opacity="0.88"/>
+        <polygon points="1136,1642 1144,1650 1136,1658 1128,1650" fill="${gold}" fill-opacity="0.88"/>
+      </g>
+    </svg>`;
+  }
+
+  if (params.preset === 'cover') {
+    // True A4 portrait (1240x1754) editorial cover with wrapped typography & lower-half architectural contour geometry
+    const titleLines = wrapStudioSvgLines(title, 12, 3);
+    const titleSize = titleLines.length >= 3 ? 52 : titleLines.some(l => Array.from(l).length > 10) ? 58 : 66;
+    const titleLineHeight = Math.round(titleSize * 1.42);
+    const titleStartY = 390;
+    const titleMarkup = titleLines
+      .map(
+        (line, idx) =>
+          `<text x="128" y="${titleStartY + idx * titleLineHeight}" fill="${slateInk}" style="font-size:${titleSize}px;font-family:'Noto Serif SC','Source Han Serif SC','Songti SC','SimSun',serif;font-weight:700">${line}</text>`,
+      )
+      .join('\n      ');
+    const subY = titleStartY + titleLines.length * titleLineHeight + 48;
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1754" viewBox="0 0 1240 1754">
+      <title>${title}</title>
+      <rect width="1240" height="1754" fill="#FCFAF5"/>
+      <rect x="0" y="960" width="1240" height="794" fill="${accent}" fill-opacity="0.045"/>
+      <rect x="0" y="1180" width="1240" height="574" fill="${accent}" fill-opacity="0.04"/>
+      <g stroke="${accent}" stroke-opacity="0.11" stroke-width="1">
+        <line x1="128" y1="88" x2="128" y2="1666"/>
+        <line x1="620" y1="88" x2="620" y2="1666"/>
+        <line x1="1112" y1="88" x2="1112" y2="1666"/>
+        <line x1="76" y1="920" x2="1164" y2="920"/>
+      </g>
+      <line x1="76" y1="88" x2="1164" y2="88" stroke="${accent}" stroke-width="4.5"/>
+      <line x1="76" y1="100" x2="1164" y2="100" stroke="${gold}" stroke-width="1.6"/>
+      <path d="M76 146 V88 H144 M1164 146 V88 H1096 M76 1608 V1666 H144 M1164 1608 V1666 H1096" fill="none" stroke="${accent}" stroke-width="3"/>
+      <rect x="128" y="264" width="108" height="8" rx="4" fill="${accent}"/>
+      <rect x="248" y="264" width="32" height="8" rx="4" fill="${gold}"/>
+      ${titleMarkup}
+      <line x1="128" y1="${subY - 28}" x2="368" y2="${subY - 28}" stroke="${gold}" stroke-width="2.2"/>
+      <text x="128" y="${subY + 14}" fill="${mutedInk}" style="font-size:26px;font-family:'Microsoft YaHei','Noto Sans SC',sans-serif;font-weight:500">${sub}</text>
+      <g>
+        <path d="M76 1320 C290 1165, 520 1425, 780 1235 C940 1118, 1065 1170, 1164 1110 L1164 1620 L76 1620 Z" fill="${accent}" fill-opacity="0.12"/>
+        <path d="M76 1425 C340 1285, 595 1495, 860 1320 C1000 1228, 1095 1270, 1164 1228 L1164 1620 L76 1620 Z" fill="${accent}" fill-opacity="0.22"/>
+        <path d="M76 1515 C360 1410, 665 1560, 930 1418 C1030 1364, 1105 1388, 1164 1358 L1164 1620 L76 1620 Z" fill="${accent}" fill-opacity="0.82"/>
+        <path d="M76 1265 C300 1110, 525 1360, 785 1175 C945 1062, 1065 1112, 1164 1052" fill="none" stroke="${gold}" stroke-width="3"/>
+        <path d="M76 1215 C310 1075, 535 1315, 795 1130 C950 1020, 1068 1068, 1164 1012" fill="none" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.6"/>
+        <rect x="850" y="998" width="224" height="476" rx="4" fill="${slateInk}" fill-opacity="0.06" stroke="${accent}" stroke-opacity="0.28" stroke-width="1.4"/>
+        <circle cx="785" cy="1175" r="9" fill="${gold}" stroke="#FCFAF5" stroke-width="3"/>
+        <circle cx="385" cy="1238" r="7" fill="${accent}" stroke="#FCFAF5" stroke-width="2.5"/>
+      </g>
+      <line x1="76" y1="1666" x2="1164" y2="1666" stroke="${slateInk}" stroke-opacity="0.55" stroke-width="2"/>
+    </svg>`;
+  }
+
+  // 'illustration' preset: refined landscape editorial diagram/concept sheet (no dashed box, zero promotional slogan)
+  const illLines = wrapStudioSvgLines(title, 18, 2);
+  const illTitleMarkup = illLines
+    .map(
+      (line, idx) =>
+        `<text x="64" y="${122 + idx * 42}" fill="${slateInk}" style="font-size:30px;font-family:'Noto Serif SC','Microsoft YaHei',sans-serif;font-weight:700">${line}</text>`,
+    )
+    .join('\n    ');
+  const illSubY = 122 + illLines.length * 42 + 12;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600">
+    <title>${title}</title>
+    <rect width="900" height="600" rx="14" fill="#FCFAF5" stroke="${accent}" stroke-opacity="0.45" stroke-width="2"/>
+    <rect x="20" y="20" width="860" height="560" rx="8" fill="none" stroke="${gold}" stroke-opacity="0.42" stroke-width="1.2"/>
+    <g stroke="${accent}" stroke-opacity="0.09" stroke-width="1">
+      <line x1="64" y1="250" x2="836" y2="250"/>
+      <line x1="64" y1="340" x2="836" y2="340"/>
+      <line x1="64" y1="430" x2="836" y2="430"/>
+      <line x1="64" y1="520" x2="836" y2="520"/>
+    </g>
+    <rect x="64" y="58" width="92" height="6" rx="3" fill="${accent}"/>
+    <rect x="166" y="58" width="24" height="6" rx="3" fill="${gold}"/>
+    ${illTitleMarkup}
+    <text x="64" y="${illSubY}" fill="${mutedInk}" style="font-size:16px;font-family:'Microsoft YaHei',sans-serif">${sub}</text>
+    <path d="M64 475 C210 355, 360 485, 520 355 C650 250, 755 315, 836 250 L836 520 L64 520 Z" fill="${accent}" fill-opacity="0.11"/>
+    <path d="M64 475 C210 355, 360 485, 520 355 C650 250, 755 315, 836 250" fill="none" stroke="${accent}" stroke-width="3.6"/>
+    <path d="M64 495 C230 430, 390 505, 555 412 C670 348, 760 390, 836 335" fill="none" stroke="${gold}" stroke-width="2.2"/>
+    <circle cx="242" cy="408" r="8" fill="${accent}" stroke="#FCFAF5" stroke-width="3"/>
+    <circle cx="520" cy="355" r="9" fill="${gold}" stroke="#FCFAF5" stroke-width="3"/>
+    <circle cx="748" cy="296" r="8" fill="${accent}" stroke="#FCFAF5" stroke-width="3"/>
   </svg>`;
 }
 

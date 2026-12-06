@@ -221,20 +221,22 @@ export type FigureProps = {
   visualStyle?: ProjectVisualStyle;
   illustration?: SectionIllustration;
   alt?: string;
+  /** Suppress duplicate SVG header title when an external caption/figcaption is shown (default: true). */
+  omitTitle?: boolean;
 };
 
 /** The same server-style SVG figure (or bound Track-2 SectionIllustration) the Word export embeds. */
-export const Figure = memo(function Figure({ result, column, accent, figure, visualStyle, illustration, alt }: FigureProps) {
+export const Figure = memo(function Figure({ result, column, accent, figure, visualStyle, illustration, alt, omitTitle = true }: FigureProps) {
   const [state, setState] = useState<{ key: string; svg?: string; error?: string }>({ key: '' });
-  const key = `${result.resultHash}:${column}:${JSON.stringify(accent)}:${JSON.stringify(figure)}:${JSON.stringify(visualStyle)}:${illustration?.id ?? ''}`;
+  const key = `${result.resultHash}:${column}:${JSON.stringify(accent)}:${JSON.stringify(figure)}:${JSON.stringify(visualStyle)}:${illustration?.id ?? ''}:${omitTitle ? '1' : '0'}`;
   useEffect(() => {
     if (illustration && !figure) return;
     let alive = true;
     import('@/lib/report-figures')
-      .then(({ figureSVG }) => figure ? reportFigureSVG(figure, visualStyle ?? defaultProjectVisualStyle(), accent) : figureSVG(result, column, accent))
+      .then(({ figureSVG }) => figure ? reportFigureSVG(figure, visualStyle ?? defaultProjectVisualStyle(), accent, omitTitle ? { omitTitle: true } : undefined) : figureSVG(result, column, accent))
       .then(svg => { if (alive) setState({ key, svg }); }, (error: Error) => { if (alive) setState({ key, error: error.message }); });
     return () => { alive = false; };
-  }, [key, result, column, accent, figure, visualStyle, illustration]);
+  }, [key, result, column, accent, figure, visualStyle, illustration, omitTitle]);
   if (illustration && !figure) {
     return (
       <div className={styles.figure}>
@@ -255,6 +257,9 @@ export const Figure = memo(function Figure({ result, column, accent, figure, vis
   return state.error ? <p className={styles.error}>{state.error}</p> : <div className={styles.figure} role="img" aria-label={result.title} dangerouslySetInnerHTML={{ __html: state.svg! }}/>;
 });
 
+const EMPTY_LABELS: Labels = new Map();
+const hasRichTableToken = (text: string): boolean => text.includes('$') || text.includes('**');
+
 export type ResultTableProps = {
   result: ResultSnapshot;
   figure?: ReportFigure;
@@ -262,9 +267,16 @@ export type ResultTableProps = {
   wordColumns?: boolean;
   /** The caller sets the table's note as a paragraph of its own, as the Word export does. */
   noteApart?: boolean;
+  labels?: Labels;
 };
 
-export const ResultTable = memo(function ResultTable({ result, figure, wordColumns = false, noteApart = false }: ResultTableProps) {
+export const ResultTable = memo(function ResultTable({
+  result,
+  figure,
+  wordColumns = false,
+  noteApart = false,
+  labels = EMPTY_LABELS,
+}: ResultTableProps) {
   const table = figure ? {headers:figure.table.headers,rows:figure.table.rows.map(row=>row.map(cell=>typeof cell==='number'?String(Number(cell.toFixed(figure.style.decimals))):cell??'—')),note:figure.note} : presentResult(result), spans = figure ? null : tableSpans(result, table);
   // Merged cells (a sampling frame's parent units) span their children's rows, as in Word.
   const span = (r: number, c: number) => spans ? spans[r][c] : 1;
@@ -272,6 +284,10 @@ export const ResultTable = memo(function ResultTable({ result, figure, wordColum
   const numericCol = table.headers.map((_, c) => isShortNumericColumn(table, c));
   const proseCol = table.headers.map((_, c) => isLongProseColumn(table, c));
   const weights = wordColumns ? columnWeights(table) : null, total = weights?.reduce((a, w) => a + w, 0) ?? 1;
+  const renderCell = (raw: string): ReactNode =>
+    hasRichTableToken(raw)
+      ? <PaperText text={raw} labels={labels} />
+      : autospace(normalizeAcademicPunctuation(raw));
   return <>
     {/* Cells keep one line; a table wider than the preview scrolls sideways instead of breaking every cell. */}
     <div className={styles.tableScroll} tabIndex={0} role="region" aria-label={result.title}>
@@ -282,11 +298,11 @@ export const ResultTable = memo(function ResultTable({ result, figure, wordColum
         style={weights ? { tableLayout: 'fixed' } : undefined}
       >
         {weights && <colgroup>{weights.map((w, i) => <col key={i} style={{ width: `${(100 * w / total).toFixed(3)}%` }} />)}</colgroup>}
-        <thead><tr>{table.headers.map((h, i) => <th key={i} scope="col">{autospace(normalizeAcademicPunctuation(h))}</th>)}</tr></thead>
-        <tbody>{table.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => !span(r, c) ? null : c === 0 ? <th key={c} scope="row" rowSpan={span(r, c)} data-prose={proseCol[c] ? 'true' : undefined}>{autospace(normalizeAcademicPunctuation(String(cell)))}</th> : <td key={c} rowSpan={span(r, c)} data-num={numericCol[c] ? 'true' : undefined} data-prose={proseCol[c] ? 'true' : undefined}>{autospace(normalizeAcademicPunctuation(String(cell)))}</td>)}</tr>)}</tbody>
+        <thead><tr>{table.headers.map((h, i) => <th key={i} scope="col">{renderCell(h)}</th>)}</tr></thead>
+        <tbody>{table.rows.map((row, r) => <tr key={r}>{row.map((cell, c) => !span(r, c) ? null : c === 0 ? <th key={c} scope="row" rowSpan={span(r, c)} data-prose={proseCol[c] ? 'true' : undefined}>{renderCell(String(cell))}</th> : <td key={c} rowSpan={span(r, c)} data-num={numericCol[c] ? 'true' : undefined} data-prose={proseCol[c] ? 'true' : undefined}>{renderCell(String(cell))}</td>)}</tr>)}</tbody>
       </table>
     </div>
-    {table.note && !noteApart && <p className={styles.small}>{autospace(normalizeAcademicPunctuation(table.note))}</p>}
+    {table.note && !noteApart && <p className={styles.small}>{renderCell(table.note)}</p>}
   </>;
 });
 
@@ -332,7 +348,7 @@ const PaperBlocks = memo(function PaperBlocks({ section, content, labels, citati
     const illustration = !figure ? currentSectionIllustration(content.illustrations, result) : undefined;
     return <figure key={block.id} className={styles.block} data-xref-target={block.id} data-xref-label={bLabel?.reference ?? ''} data-xref-caption={caption}>
       {block.kind === 'table' && <figcaption className={styles.caption}><PaperText text={caption} labels={labels}/></figcaption>}
-      {block.kind === 'chart' ? <Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title}/> : <ResultTable result={result} figure={figure}/>}
+      {block.kind === 'chart' ? <Figure result={result} column={block.valueColumn} accent={figureInk(content)} figure={figure} visualStyle={content.visualStyle} illustration={illustration} alt={block.text || result.title}/> : <ResultTable result={result} figure={figure} labels={labels}/>}
       {block.kind === 'chart' && <figcaption className={styles.caption}><PaperText text={caption} labels={labels}/></figcaption>}
       {block.kind === 'chart' && !figure && result.method === 'diagram' && result.rows[0]?.[5]?.toString().includes('RamSemModel/v1') && <AmosDiagramDownload result={result} ink={figureInk(content)}/>}
       {block.kind==='chart'&&figure?.note&&<p className={styles.small}><PaperText text={figure.note} labels={labels} citations={citations}/></p>}

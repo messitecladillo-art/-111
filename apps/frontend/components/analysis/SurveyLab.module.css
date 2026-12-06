@@ -128,6 +128,11 @@
 .lab .steps button[aria-pressed=true] { color:var(--wb-accent); background:var(--wb-accent-soft); border-radius:8px 8px 0 0; }
 .steps i { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-accent); }
 .datasetIdentity { flex: 1; overflow-wrap: anywhere; }
+.datasetFilePill { display: inline-flex; align-items: center; max-width: 100%; }
+.lab .datasetNameBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 8px; border-radius: 6px; border: 1px dashed var(--wb-line); background: var(--wb-well); color: var(--wb-text); cursor: grab; transition: border-color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive); }
+.lab .datasetNameBtn:hover { border-color: var(--wb-accent); background: var(--wb-accent-soft); color: var(--wb-accent); }
+.datasetRenameCue { font-size: 11px; font-weight: 500; color: var(--wb-muted); }
+.lab .datasetRenameInput { width: min(260px, 70vw); min-height: 32px; padding: 3px 8px; border: 1px solid var(--wb-accent); border-radius: 6px; background: var(--wb-solid); color: var(--wb-text); font-weight: 600; }
 .datasetMenu { position: relative; }
 .datasetMenu > summary { cursor: pointer; padding: 8px 0 8px 12px; font-size: 13px; color: var(--wb-accent); }
 .datasetMenu > div { display: grid; gap: 8px; position: absolute; right: 0; top: calc(100% + 8px); z-index: 5; width: 290px; max-width: 75vw; padding: 16px; border: 1px solid var(--wb-line); border-radius: 9px; background: var(--wb-solid); box-shadow: 0 12px 36px #00000012; transform-origin: top right; animation: surveyPopoverIn var(--motion-fast) var(--ease-apple-spring) both; }
@@ -200,7 +205,7 @@
   .reading > div { flex: 1 1 180px; }
 }
 @media(prefers-reduced-motion:reduce) {
-  .tabs > button,.steps > button,.barTrack i { transition: none; }
+  .tabs > button,.steps > button,.barTrack i,.lab .datasetNameBtn { transition: none; }
   .activityDot { animation: none; }
 }
 

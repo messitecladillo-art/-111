@@ -229,10 +229,10 @@ test('(b) all app/**/page.tsx metadata exports enforce unified brand title suffi
     assert.equal(typeof metadata.title, 'string', `${rel} metadata.title must be a string`);
     assertCleanMetadataStrings(metadata, rel);
 
-    if (rel === 'app/page.tsx') {
+    if (rel === 'app/page.tsx' || rel === 'app/agent/page.tsx') {
       assert.ok(
         metadata.title.startsWith('证见 EVI-X｜'),
-        `Root landing ${rel} title ("${metadata.title}") must start with "证见 EVI-X｜"`,
+        `Flagship route ${rel} title ("${metadata.title}") must start with "证见 EVI-X｜"`,
       );
     } else if (rel === 'app/s/[token]/page.tsx') {
       // Respondent-facing public survey route keeps neutral title and strict noindex/no-referrer privacy.
@@ -594,7 +594,7 @@ test('(g) all 14 static/SSR UI routes + 2 dynamic routes remain Server Component
     ['app/preflight/page.tsx', '提交前体检｜证见 EVI-X'],
     ['app/not-found.tsx', '页面未找到｜证见 EVI-X'],
     ['app/workspace/page.tsx', '研究工具｜证见 EVI-X'],
-    ['app/agent/page.tsx', '镜室｜证见 EVI-X'],
+    ['app/agent/page.tsx', '证见 EVI-X｜智能实证调研工作台'],
     ['app/chronicle/page.tsx', '寻证之旅｜证见 EVI-X'],
     ['app/examples/bank-marketing/page.tsx', '公开数据成果样板｜证见 EVI-X'],
     ['app/agent/workspace/page.tsx', '对话工作区｜证见 EVI-X'],

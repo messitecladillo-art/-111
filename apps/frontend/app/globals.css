@@ -52,6 +52,13 @@
   --evix-ease-ray: var(--ease-fluid);
   --evix-ease-exit: var(--ease-exit);
   --evix-stagger-step: 28ms;
+
+  /* Caliper-Seal kinetic geometry & archival paper-ink tokens */
+  --font-editorial-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --evix-caliper-gap: 6px;
+  --evix-caliper-step: 28ms;
+  --evix-caliper-ink: color-mix(in srgb, var(--ink, #122332) 72%, var(--accent, #0f766e));
+  --evix-mat-dot: radial-gradient(color-mix(in srgb, currentColor 12%, transparent) 0.7px, transparent 0.9px);
 }
 
 @view-transition {
@@ -122,6 +129,62 @@ button:not(:disabled) {
 
 time, kbd, progress, table td, table th, [data-tabular="true"] {
   font-variant-numeric: tabular-nums;
+}
+
+.evix-archival-mat {
+  background-image: var(--evix-mat-dot);
+  background-size: 9px 9px;
+  border: 1px solid var(--line);
+}
+
+.evix-caliper-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--evix-caliper-gap);
+  padding: 4px 11px;
+  border: 1px solid color-mix(in srgb, var(--evix-caliper-ink) 26%, transparent);
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--evix-caliper-ink);
+  background: color-mix(in srgb, var(--paper) 84%, transparent);
+  transition: border-color var(--motion-fast) var(--ease-apple-spring), color var(--motion-fast) var(--ease-arrive), background-color var(--motion-fast) var(--ease-arrive);
+}
+
+.evix-caliper-chip::before,
+.evix-caliper-chip::after {
+  content: "";
+  width: 5px;
+  height: 12px;
+  flex: none;
+  border-block: 1.25px solid currentColor;
+  opacity: 0.78;
+  transition: transform var(--motion-base) var(--ease-apple-spring), opacity var(--motion-fast) var(--ease-arrive);
+}
+
+.evix-caliper-chip::before {
+  border-left: 1.25px solid currentColor;
+  border-radius: 2px 0 0 2px;
+}
+
+.evix-caliper-chip::after {
+  border-right: 1.25px solid currentColor;
+  border-radius: 0 2px 2px 0;
+}
+
+.evix-caliper-chip:hover::before,
+.evix-caliper-chip:focus-visible::before {
+  transform: translateX(-2px);
+  opacity: 1;
+}
+
+.evix-caliper-chip:hover::after,
+.evix-caliper-chip:focus-visible::after {
+  transform: translateX(2px);
+  opacity: 1;
 }
 
 * { box-sizing: border-box; }
@@ -641,6 +704,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
     --evix-dur-ink: 0.01ms;
     --evix-dur-stage: 0.01ms;
     --evix-dur-sweep: 0.01ms;
+    --evix-caliper-step: 0.01ms;
   }
   html { scroll-behavior: auto; }
   .evix-route-stage { animation: none !important; will-change: auto; }
@@ -648,6 +712,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .evix-caliper-chip::before,
+  .evix-caliper-chip::after {
+    transform: none !important;
   }
   button:not(:disabled):active { transform: none; }
 }
@@ -786,5 +854,24 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   thead th,
   tbody td {
     border-color: CanvasText !important;
+  }
+
+  .evix-archival-mat {
+    background: Canvas !important;
+    background-image: none !important;
+    border: 1px solid CanvasText !important;
+  }
+
+  .evix-caliper-chip {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border: 1px solid ButtonText !important;
+    box-shadow: none !important;
+  }
+
+  .evix-caliper-chip::before,
+  .evix-caliper-chip::after {
+    border-color: CanvasText !important;
+    opacity: 1 !important;
   }
 }

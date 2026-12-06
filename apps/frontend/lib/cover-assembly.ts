@@ -384,7 +384,13 @@ export function splitHeroAndTopicLines(
       : Math.min(Math.floor(heroChars.length / 2), Math.max(0, heroChars.length - 1));
 
   const cleanedSubtitle = scrubCoverBrackets((rawSubtitle ?? '').trim());
-  const topicLines = wrapChineseLines(tailFromTitle || cleanedSubtitle, 18, Infinity);
+  const rawTopicText = tailFromTitle || cleanedSubtitle;
+  const rawTopicChars = Array.from(rawTopicText);
+  const adaptivePerLine =
+    rawTopicChars.length <= 54
+      ? 18
+      : Math.min(30, Math.ceil(rawTopicChars.length / 3));
+  const topicLines = wrapChineseLines(rawTopicText, adaptivePerLine, 3);
   const empiricalLine = tailFromTitle && cleanedSubtitle && cleanedSubtitle !== tailFromTitle ? cleanedSubtitle : '';
 
   return {
@@ -492,10 +498,45 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     normalized.mainTitle,
     normalized.subtitle,
   );
-  const topicLines = [...titleLines, ...wrapChineseLines(empiricalLine, 18, Infinity)];
+  // Clamp combined topic + empirical subtitle strictly to <= 3 lines so long subtitles never spill into y > 620 focal artwork
+  const MAX_SUBTITLE_LINES = 3;
+  const buildClampedTopicLines = (): string[] => {
+    if (!empiricalLine) return titleLines.slice(0, MAX_SUBTITLE_LINES);
+    const empChars = Array.from(empiricalLine);
+    const empPerLine = empChars.length <= 20 ? 20 : Math.min(30, empChars.length);
+    const empWrapped = wrapChineseLines(empiricalLine, empPerLine, 1);
+    const empLine =
+      empChars.length > 30
+        ? `${empChars.slice(0, 29).join('')}…`
+        : empWrapped[0] ?? '';
+    const titleBudget = Math.max(1, MAX_SUBTITLE_LINES - (empLine ? 1 : 0));
+    let headLines = titleLines;
+    if (headLines.length > titleBudget) {
+      const joinedHead = titleLines.join('');
+      const headChars = Array.from(joinedHead);
+      const widePerLine = Math.min(30, Math.max(18, Math.ceil(headChars.length / titleBudget)));
+      headLines = wrapChineseLines(joinedHead, widePerLine, titleBudget);
+      if (headChars.length > widePerLine * titleBudget && headLines.length > 0) {
+        const last = Array.from(headLines[headLines.length - 1]);
+        headLines[headLines.length - 1] = `${last.slice(0, Math.max(1, last.length - 1)).join('')}…`;
+      }
+    }
+    return [...headLines, ...(empLine ? [empLine] : [])].slice(0, MAX_SUBTITLE_LINES);
+  };
+  const topicLines = buildClampedTopicLines();
 
   const isDarkBg = inkMode === 'light_on_dark';
-  const subFit = (line: string, size: number) => Math.min(size, (anchors.subtitleZone.width - 14) / Math.max(1, Array.from(line).length) - 1.6).toFixed(2);
+  const maxSubBottomY = 616;
+  const availSubH = Math.max(76, maxSubBottomY - anchors.subtitleZone.y);
+  const subLineStep = Math.min(
+    44,
+    Math.max(26, Math.floor((availSubH - 22) / Math.max(1, topicLines.length))),
+  );
+  const subFit = (line: string, size: number, zoneWidth = anchors.subtitleZone.width) => {
+    const heightCapped = Math.min(size, Math.max(18, Math.floor(subLineStep * 0.78)));
+    const widthCapped = (zoneWidth - 14) / Math.max(1, Array.from(line).length) - 1.4;
+    return Math.max(16, Math.min(heightCapped, widthCapped)).toFixed(2);
+  };
   const primaryInk = isDarkBg ? 'url(#ivoryLuminousGrad)' : '#182433';
   const headerInk = isDarkBg ? '#FCECC9' : '#182433';
   const secondaryInk = isDarkBg ? '#1E293B' : '#243447';
@@ -520,35 +561,44 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
   const QUOTE_PUNCT_GLOBAL_RX = /[“”‘’"\u300c\u300d\u300e\u300f]/gu;
 
   if (style === 'cinnabar_vertical') {
-    // Vertical calligraphy column on right + cinnabar seal stamp + vertical/clean left topic lines
+    // Vertical calligraphy column on right + cinnabar seal stamp with guaranteed clearance + clean left topic lines
     const cleanVerticalChars = Array.from(heroLead.replace(QUOTE_PUNCT_GLOBAL_RX, ''));
     const cleanVerticalHi = splitHeroAndTopicLines(heroLead.replace(QUOTE_PUNCT_GLOBAL_RX, '')).heroHighlightIndex;
     const colX = Math.round(anchors.titleZone.x + anchors.titleZone.width * 0.56);
     const startY = anchors.titleZone.y + 82;
     const stepY = Math.min(132, Math.floor((anchors.titleZone.height - 80) / Math.max(1, cleanVerticalChars.length)));
 
-    const charNodes = cleanVerticalChars
-      .map((ch, idx) => {
-        const dx = idx % 2 === 0 ? -8 : 10;
-        const size = Math.min(idx === 0 ? 124 : idx === cleanVerticalHi ? 118 : 108, stepY * .96);
+    const verticalLayouts = cleanVerticalChars.map((ch, idx) => {
+      const dx = idx % 2 === 0 ? -8 : 10;
+      const size = Math.min(idx === 0 ? 124 : idx === cleanVerticalHi ? 118 : 108, stepY * 0.96);
+      return { ch, idx, x: colX + dx, y: startY + idx * stepY, size };
+    });
+
+    const charNodes = verticalLayouts
+      .map(({ ch, idx, x, y, size }) => {
         const fill =
           idx === cleanVerticalHi
             ? isDarkBg
               ? 'url(#amberGlowGrad)'
               : 'url(#cinnabarAccentGrad)'
             : primaryInk;
-        return `<text x="${colX + dx}" y="${startY + idx * stepY}" text-anchor="middle" font-family="${CALLIGRAPHY_FONT_STACK}" font-size="${size}" font-weight="700" fill="${fill}" filter="url(#inkCrispShadow)">${escapeXml(ch)}</text>`;
+        return `<text x="${x}" y="${y}" text-anchor="middle" font-family="${CALLIGRAPHY_FONT_STACK}" font-size="${size}" font-weight="700" fill="${fill}" filter="url(#inkCrispShadow)">${escapeXml(ch)}</text>`;
       })
       .join('\n    ');
 
-    const sealX = colX - 118;
+    // Dynamic clearance: seal right edge stays strictly >= 24px left of leftmost vertical title stroke
+    const sealWidth = 58;
+    const minColX = Math.min(...verticalLayouts.map(v => v.x));
+    const maxTitleFontSize = Math.max(108, ...verticalLayouts.map(v => v.size));
+    const sealX = Math.max(40, Math.round(minColX - maxTitleFontSize / 2 - sealWidth - 24));
     const sealY = startY + Math.max(1, cleanVerticalChars.length - 1) * stepY - 52;
-    const subX = anchors.subtitleZone.x + anchors.subtitleZone.width;
-    const subY = anchors.subtitleZone.y + 42;
+    const subX = Math.min(anchors.subtitleZone.x + anchors.subtitleZone.width, sealX - 30);
+    const subAvailableW = Math.max(180, subX - anchors.subtitleZone.x);
+    const subY = anchors.subtitleZone.y + Math.min(42, subLineStep);
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subX}" y="${subY + idx * 46}" text-anchor="end" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31)}" font-weight="600" letter-spacing="1.5" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subX}" y="${subY + idx * subLineStep}" text-anchor="end" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31, subAvailableW)}" font-weight="600" letter-spacing="1.4" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -556,12 +606,12 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
     <!-- Vertical Brush Calligraphy & Cinnabar Seal -->
     ${charNodes}
     <g transform="translate(${sealX}, ${sealY})">
-      <rect x="0" y="0" width="58" height="68" rx="5" fill="none" stroke="${cinnabarInk}" stroke-width="3.2"/>
+      <rect x="0" y="0" width="${sealWidth}" height="68" rx="5" fill="none" stroke="${cinnabarInk}" stroke-width="3.2"/>
       <rect x="4" y="4" width="50" height="60" rx="3" fill="#A62C2B" fill-opacity="0.92"/>
       <text x="29" y="30" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="20" font-weight="700" fill="#FFFDF9">实证</text>
       <text x="29" y="54" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="20" font-weight="700" fill="#FFFDF9">调研</text>
     </g>
-    <line x1="${subX + 18}" y1="${subY - 30}" x2="${subX + 18}" y2="${subY + topicLines.length * 46 - 24}" stroke="${cinnabarInk}" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="${subX + 16}" y1="${subY - 28}" x2="${subX + 16}" y2="${Math.min(maxSubBottomY, subY + topicLines.length * subLineStep - 20)}" stroke="${cinnabarInk}" stroke-width="3.5" stroke-linecap="round"/>
     ${subNodes}`;
   } else if (style === 'xuan_calligraphy') {
     // Expressive horizontal Xingkai brush with warm cinnabar-gold halo behind highlight character + celadon/warm-cream ribbon subtitle
@@ -593,14 +643,15 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
       .join('\n    ');
 
     const subY = anchors.subtitleZone.y;
-    const subH = Math.max(88, topicLines.length * 42 + 26);
+    const subH = Math.min(availSubH, Math.max(72, topicLines.length * subLineStep + 22));
+    const subFirstBaseline = subY + Math.round((subH - (topicLines.length - 1) * subLineStep) / 2 + 10);
     const subBandFill = isDarkBg ? '#FCEBC8' : 'url(#celadonBandGrad)';
     const subBandOpacity = isDarkBg ? '0.92' : '1';
     const subTextFill = isDarkBg ? '#182433' : '#133332';
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="500" y="${subY + 40 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 30)}" font-weight="600" letter-spacing="1.5" fill="${subTextFill}">${escapeXml(line)}</text>`,
+          `<text x="500" y="${subFirstBaseline + idx * subLineStep}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 30)}" font-weight="600" letter-spacing="1.4" fill="${subTextFill}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -633,14 +684,15 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
       .join('\n    ');
 
     const subY = anchors.subtitleZone.y;
-    const subH = Math.max(92, topicLines.length * 42 + 28);
+    const subH = Math.min(availSubH, Math.max(74, topicLines.length * subLineStep + 24));
+    const subFirstBaseline = subY + Math.round((subH - (topicLines.length - 1) * subLineStep) / 2 + 10);
     const capsuleFill = isDarkBg ? '#FCEBC8' : '#FFFFFF';
     const capsuleFillOpacity = isDarkBg ? '0.94' : '0.82';
     const capsuleStroke = isDarkBg ? '#D99B43' : '#0F766E';
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="500" y="${subY + 42 + idx * 40}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 29)}" font-weight="600" letter-spacing="1.2" fill="${secondaryInk}">${escapeXml(line)}</text>`,
+          `<text x="500" y="${subFirstBaseline + idx * subLineStep}" text-anchor="middle" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 29)}" font-weight="600" letter-spacing="1.2" fill="${secondaryInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -676,11 +728,11 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
       .join('\n    ');
 
     const ruleY = anchors.titleZone.y + 22;
-    const subTopY = anchors.subtitleZone.y + 14;
+    const subTopY = anchors.subtitleZone.y + 10;
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${cx}" y="${subTopY + 34 + idx * 42}" text-anchor="middle" font-family="${EDITORIAL_SERIF_STACK}" font-size="${subFit(line, 29)}" font-weight="500" letter-spacing="1.6" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${cx}" y="${subTopY + 30 + idx * subLineStep}" text-anchor="middle" font-family="${EDITORIAL_SERIF_STACK}" font-size="${subFit(line, 29)}" font-weight="500" letter-spacing="1.5" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
@@ -719,33 +771,38 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
 
     const pillY = anchors.titleZone.y + 10;
     const subX = Math.max(112, anchors.subtitleZone.x + 18);
-    const subTopY = anchors.subtitleZone.y + 38;
+    const subTopY = anchors.subtitleZone.y + Math.min(36, subLineStep);
+    const barH = Math.min(availSubH - 12, Math.max(44, topicLines.length * subLineStep + 4));
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subX}" y="${subTopY + idx * 42}" text-anchor="start" font-family="${MODERN_GEOMETRIC_STACK}" font-size="${subFit(line, 28)}" font-weight="500" letter-spacing="1.0" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subX}" y="${subTopY + idx * subLineStep}" text-anchor="start" font-family="${MODERN_GEOMETRIC_STACK}" font-size="${subFit(line, 28)}" font-weight="500" letter-spacing="1.0" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
     bodyNodes = `
     <rect x="${cx - 110}" y="${pillY}" width="220" height="6" rx="3" fill="${isDarkBg ? '#F6BD60' : '#0F766E'}"/>
     ${charNodes}
-    <rect x="${subX - 18}" y="${anchors.subtitleZone.y + 12}" width="6" height="${Math.max(46, topicLines.length * 42 + 4)}" rx="2" fill="${isDarkBg ? '#F6BD60' : '#0F766E'}"/>
+    <rect x="${subX - 18}" y="${anchors.subtitleZone.y + 8}" width="6" height="${barH}" rx="2" fill="${isDarkBg ? '#F6BD60' : '#0F766E'}"/>
     ${subNodes}`;
   } else {
-    // Default preferred `sculpted_orbit`: sculpted navy-gold (or luminous ivory-gold on dark) calligraphy + golden orbital arc + left vertical gold rule subtitle
+    // Default preferred `sculpted_orbit`: sculpted navy-gold (or luminous ivory-gold on dark) calligraphy + dynamically scaled orbital arc + left vertical gold rule subtitle
     const cx = Math.round(anchors.titleZone.x + anchors.titleZone.width / 2);
     const baseY = anchors.titleZone.y + 152;
     const chars = Array.from(heroLead);
     const spacing = Math.min(chars.length <= 6 ? 116 : 90, anchors.titleZone.width / Math.max(1, chars.length));
     const startX = cx - ((chars.length - 1) * spacing) / 2;
 
-    const charNodes = chars
-      .map((ch, idx) => {
-        const x = Math.round(startX + idx * spacing);
-        const isBracket = QUOTE_PUNCT_RX.test(ch);
-        const isHero = idx === heroHighlightIndex && !isBracket;
-        const size = Math.min(isBracket ? 88 : isHero ? 132 : 120, spacing * .96);
+    const charLayouts = chars.map((ch, idx) => {
+      const x = Math.round(startX + idx * spacing);
+      const isBracket = QUOTE_PUNCT_RX.test(ch);
+      const isHero = idx === heroHighlightIndex && !isBracket;
+      const size = Math.min(isBracket ? 88 : isHero ? 132 : 120, spacing * 0.96);
+      return { ch, idx, x, isBracket, isHero, size };
+    });
+
+    const charNodes = charLayouts
+      .map(({ ch, x, isBracket, isHero, size }) => {
         const fill = isHero
           ? isDarkBg
             ? 'url(#amberGlowGrad)'
@@ -759,20 +816,30 @@ export function buildTransparentCoverTypographySvg(spec: CoverLayeredSpec): stri
       })
       .join('\n    ');
 
+    // Scale orbital ellipse dynamically from rendered title width & glyph size so it frames titles without slicing glyphs
+    const maxCharSize = Math.max(64, ...charLayouts.map(c => c.size));
+    const titleSpanW = chars.length <= 1 ? maxCharSize : (chars.length - 1) * spacing + maxCharSize;
+    const orbitCx = cx;
+    const orbitCy = Math.round(baseY - maxCharSize * 0.36);
+    const orbitRx = Math.round(Math.min(468, Math.max(248, titleSpanW * 0.56 + 44)));
+    const orbitRy = Math.round(Math.min(138, Math.max(92, maxCharSize * 0.74 + (chars.length > 6 ? 18 : 10))));
+    const orbitAngle = chars.length <= 5 ? -16 : chars.length <= 8 ? -11 : -7;
+
     const subLeftX = anchors.subtitleZone.x + 26;
-    const subStartY = anchors.subtitleZone.y + 38;
+    const subStartY = anchors.subtitleZone.y + Math.min(36, subLineStep);
+    const ruleH = Math.min(availSubH - 8, Math.max(54, topicLines.length * subLineStep + 4));
     const subNodes = topicLines
       .map(
         (line, idx) =>
-          `<text x="${subLeftX}" y="${subStartY + idx * 44}" text-anchor="start" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31)}" font-weight="600" letter-spacing="1.4" fill="${directSubInk}">${escapeXml(line)}</text>`,
+          `<text x="${subLeftX}" y="${subStartY + idx * subLineStep}" text-anchor="start" font-family="${KAITI_FONT_STACK}" font-size="${subFit(line, 31)}" font-weight="600" letter-spacing="1.4" fill="${directSubInk}">${escapeXml(line)}</text>`,
       )
       .join('\n    ');
 
     bodyNodes = `
     <!-- Golden Orbital Arc & Sculpted Artistic Title -->
-    <ellipse cx="${cx + 22}" cy="${baseY - 46}" rx="242" ry="96" transform="rotate(-19 ${cx + 22} ${baseY - 46})" fill="none" stroke="url(#orbitArcGrad)" stroke-width="2.6"/>
+    <ellipse cx="${orbitCx}" cy="${orbitCy}" rx="${orbitRx}" ry="${orbitRy}" transform="rotate(${orbitAngle} ${orbitCx} ${orbitCy})" fill="none" stroke="url(#orbitArcGrad)" stroke-width="2.6"/>
     ${charNodes}
-    <rect x="${anchors.subtitleZone.x}" y="${anchors.subtitleZone.y + 8}" width="7" height="${Math.max(58, topicLines.length * 44 + 4)}" rx="2" fill="${isDarkBg ? 'url(#amberGlowGrad)' : 'url(#sculptedGoldGrad)'}"/>
+    <rect x="${anchors.subtitleZone.x}" y="${anchors.subtitleZone.y + 6}" width="7" height="${ruleH}" rx="2" fill="${isDarkBg ? 'url(#amberGlowGrad)' : 'url(#sculptedGoldGrad)'}"/>
     ${subNodes}`;
   }
 

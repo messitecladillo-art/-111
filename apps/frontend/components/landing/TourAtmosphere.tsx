@@ -1,7 +1,90 @@
 "use client";
 
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import styles from './TourAtmosphere.module.css';
+
+const TAU = Math.PI * 2;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function caliperWaveSpring(openProgress: number): number {
+  const p = Math.max(0, Math.min(1, openProgress));
+  const ramp = Math.min(1, p / 0.62);
+  const base = 1 - Math.pow(1 - ramp, 3);
+  const tail = p > 0.55 ? (p - 0.55) / 0.45 : 0;
+  const spring = tail > 0
+    ? 0.085 * Math.sin(TAU * 1.4 * tail) * Math.exp(-3.5 * tail) * (1 - tail) * (1 - tail)
+    : 0;
+  return base + spring;
+}
+
+/** Shared canvas-2D caliper-seal helper (⬡ → 〔 · 〕) matching EVI-X damped spring geometry. */
+export function drawCaliperSeal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  halfH: number,
+  span: number,
+  openProgress: number,
+  strokeStyle: string,
+  alpha: number,
+): void {
+  if (alpha < 0.008) return;
+  const s = caliperWaveSpring(openProgress);
+  const halfGap = span * 0.5 * s;
+  const bevel = halfH * (0.866 - 0.42 * s);
+  const kneeY = halfH * 0.5;
+
+  ctx.save();
+  ctx.strokeStyle = strokeStyle;
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = 0.95;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'miter';
+
+  ctx.beginPath();
+  ctx.moveTo(x - halfGap, y - halfH);
+  ctx.lineTo(x - halfGap - bevel, y - kneeY);
+  ctx.lineTo(x - halfGap - bevel, y + kneeY);
+  ctx.lineTo(x - halfGap, y + halfH);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(x + halfGap, y - halfH);
+  ctx.lineTo(x + halfGap + bevel, y - kneeY);
+  ctx.lineTo(x + halfGap + bevel, y + kneeY);
+  ctx.lineTo(x + halfGap, y + halfH);
+  ctx.stroke();
+
+  if (s > 0.35 && halfGap > 2.5) {
+    ctx.globalAlpha = alpha * Math.min(1, (s - 0.35) / 0.4) * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x - halfGap * 0.34, y);
+    ctx.lineTo(x + halfGap * 0.34, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function caliperSealSvgPaths(x: number, y: number, halfH: number, span: number, openProgress: number) {
+  const s = caliperWaveSpring(openProgress);
+  const halfGap = span * 0.5 * s;
+  const bevel = halfH * (0.866 - 0.42 * s);
+  const kneeY = halfH * 0.5;
+  const y0 = round2(y - halfH);
+  const y1 = round2(y - kneeY);
+  const y2 = round2(y + kneeY);
+  const y3 = round2(y + halfH);
+  const lxTip = round2(x - halfGap);
+  const lxOut = round2(x - halfGap - bevel);
+  const rxTip = round2(x + halfGap);
+  const rxOut = round2(x + halfGap + bevel);
+  const tickHalf = round2(halfGap * 0.36);
+  return {
+    left: `M${lxTip} ${y0}L${lxOut} ${y1}L${lxOut} ${y2}L${lxTip} ${y3}`,
+    right: `M${rxTip} ${y0}L${rxOut} ${y1}L${rxOut} ${y2}L${rxTip} ${y3}`,
+    tick: s > 0.32 && tickHalf > 2 ? `M${round2(x - tickHalf)} ${round2(y)}H${round2(x + tickHalf)}` : '',
+  };
+}
 
 // These woven surfaces are a conceptual light field, never a chart or a result.
 const GOLD_RIBBON = 'M-190 828C25 900 151 744 247 523C337 315 497 236 661 303C831 373 854 523 1045 417C1221 319 1271 109 1454 33L1477 120C1320 176 1274 393 1085 495C864 615 805 462 648 398C504 339 390 408 307 587C207 805 65 982-191 921Z';
@@ -37,13 +120,120 @@ const GLINTS = [
   { x: 957, y: 890, scale: .7, tone: 'blue' },
 ] as const;
 
+const TOUR_CALIPERS = [
+  { x: 468, y: 214, halfH: 9.5, span: 28, phase: 0.2, tone: 'gold', alpha: 0.54 },
+  { x: 294, y: 548, halfH: 8.5, span: 24, phase: 1.1, tone: 'teal', alpha: 0.46 },
+  { x: 696, y: 208, halfH: 9, span: 26, phase: 2.0, tone: 'teal', alpha: 0.5 },
+  { x: 1126, y: 174, halfH: 10.5, span: 32, phase: 2.9, tone: 'gold', alpha: 0.58 },
+  { x: 1138, y: 590, halfH: 9, span: 26, phase: 3.8, tone: 'blue', alpha: 0.48 },
+  { x: 612, y: 786, halfH: 8.5, span: 24, phase: 4.7, tone: 'gold', alpha: 0.44 },
+] as const;
+
 /** Continuous, decorative silk-and-light terrain behind the product tour. */
 export default function TourAtmosphere({ className }: { className: string }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const svgRef = useRef<SVGSVGElement>(null);
   const ref = (name: string) => `tour-${name}-${id}`;
   const url = (name: string) => `url(#${ref(name)})`;
 
-  return <svg className={`${className} ${styles.atmosphere}`} viewBox="0 0 1200 1000" fill="none" aria-hidden="true" focusable="false" data-visual="woven-light">
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || typeof window === 'undefined') return;
+    const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (reduceQuery.matches) return;
+
+    const groups = Array.from(svg.querySelectorAll<SVGGElement>('[data-tour-caliper]'));
+    if (!groups.length) return;
+
+    let rafId = 0;
+    let lastTime = 0;
+    let elapsed = 0;
+    let visible = true;
+    let disposed = false;
+
+    const isPaused = () =>
+      disposed ||
+      !visible ||
+      document.hidden ||
+      reduceQuery.matches ||
+      Boolean(svg.closest('[data-motion="off"], [data-paused="true"], [data-motion-visible="false"], [hidden]'));
+
+    const step = (now: number) => {
+      rafId = 0;
+      if (isPaused()) {
+        lastTime = 0;
+        return;
+      }
+      const delta = lastTime ? Math.min(0.05, Math.max(0, (now - lastTime) / 1000)) : 0;
+      lastTime = now;
+      elapsed += delta;
+
+      for (let i = 0; i < TOUR_CALIPERS.length; i++) {
+        const spec = TOUR_CALIPERS[i];
+        const g = groups[i];
+        if (!g) continue;
+        const open = 0.5 + 0.5 * Math.sin(elapsed * 0.54 - spec.phase);
+        const paths = caliperSealSvgPaths(spec.x, spec.y, spec.halfH, spec.span, open);
+        g.querySelector<SVGPathElement>('[data-half="left"]')?.setAttribute('d', paths.left);
+        g.querySelector<SVGPathElement>('[data-half="right"]')?.setAttribute('d', paths.right);
+        const tickEl = g.querySelector<SVGPathElement>('[data-half="tick"]');
+        if (tickEl) tickEl.setAttribute('d', paths.tick);
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    const start = () => {
+      if (!rafId && !isPaused()) rafId = window.requestAnimationFrame(step);
+    };
+    const stop = () => {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+      lastTime = 0;
+    };
+
+    const observer = typeof IntersectionObserver === 'undefined'
+      ? null
+      : new IntersectionObserver(([entry]) => {
+          visible = entry.isIntersecting;
+          if (visible) start();
+          else stop();
+        });
+    observer?.observe(svg);
+
+    const landingHost = svg.closest('[data-motion]');
+    const mut = typeof MutationObserver === 'undefined' || !landingHost
+      ? null
+      : new MutationObserver(() => {
+          if (isPaused()) stop();
+          else start();
+        });
+    if (landingHost) {
+      mut?.observe(landingHost, { attributes: true, attributeFilter: ['data-motion', 'data-paused'] });
+    }
+
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    const onReduceChange = () => {
+      if (reduceQuery.matches) stop();
+      else start();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    reduceQuery.addEventListener?.('change', onReduceChange);
+    start();
+
+    return () => {
+      disposed = true;
+      stop();
+      observer?.disconnect();
+      mut?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
+      reduceQuery.removeEventListener?.('change', onReduceChange);
+    };
+  }, []);
+
+  return <svg ref={svgRef} className={`${className} ${styles.atmosphere}`} viewBox="0 0 1200 1000" fill="none" aria-hidden="true" focusable="false" data-visual="woven-light">
     <defs>
       <linearGradient id={ref('gold-silk')} x1="113" y1="850" x2="1244" y2="142" gradientUnits="userSpaceOnUse">
         <stop stopColor="#F4B942" stopOpacity="0" />
@@ -205,6 +395,18 @@ export default function TourAtmosphere({ className }: { className: string }) {
             <circle r="7" stroke={color} strokeWidth=".6" opacity=".25" />
           </g>;
         })}
+        <g data-layer="caliper-seals">
+          {TOUR_CALIPERS.map((spec, idx) => {
+            const color = spec.tone === 'gold' ? '#F4B942' : spec.tone === 'teal' ? '#00B3A4' : '#7FB6FF';
+            const initialOpen = 0.5 + 0.5 * Math.sin(-spec.phase);
+            const init = caliperSealSvgPaths(spec.x, spec.y, spec.halfH, spec.span, initialOpen);
+            return <g key={`caliper-${idx}`} data-tour-caliper="" stroke={color} strokeWidth="1.05" strokeLinecap="round" strokeLinejoin="miter" opacity={spec.alpha}>
+              <path data-half="left" d={init.left} />
+              <path data-half="right" d={init.right} />
+              <path data-half="tick" d={init.tick} opacity=".55" />
+            </g>;
+          })}
+        </g>
       </g>
     </g>
   </svg>;

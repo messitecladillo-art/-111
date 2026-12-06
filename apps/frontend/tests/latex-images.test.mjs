@@ -52,3 +52,50 @@ test('every chart is embedded as the product rendering; inline formulas are type
   assert.deepEqual(latexSourceFiles(input, images).map(f => f.name), images.map((_, k) => `exhibit-${k}.png`));
   assert.throws(() => latexCompilePayload(input, images.slice(1)));
 });
+
+test('latexImages respects block.figureId customizations via reportFigureSVG(..., { omitTitle: true })', async () => {
+  const { createEditorContent } = await import('../lib/editor-model.ts');
+  const { parseSurveyCsv } = await import('../lib/survey-analysis.ts');
+  const { createPlanNode, runPlanNode } = await import('../lib/analysis-plan.ts');
+  const { snapshotRecipe } = await import('../lib/research-quality.ts');
+  const { figureFromResult } = await import('../lib/report-figure.ts');
+
+  const table = parseSurveyCsv('渠道\n校园\n校园\n社区\n线上');
+  const node = { ...createPlanNode('frequency', 'f1'), x: 0 };
+  const result = await snapshotRecipe(runPlanNode(table, node, []), {
+    title: '渠道分布', sourceName: '合成测试', sourceUrl: '', sourceHash: 'a'.repeat(64), classification: 'simulated',
+  });
+  const customFig = figureFromResult(result, 'horizontal_bar', 1, 'fig-custom-1');
+  customFig.title = '自定义渠道条形图';
+  customFig.style = { decimals: 1, showLabels: true, showGrid: false, showBorder: true };
+  const content = {
+    ...createEditorContent(),
+    version: 3,
+    visualStyle: { schema: 'ProjectVisualStyle/v1', paletteId: 'forest', version: 1 },
+    figures: [customFig],
+    quality: { version: 1, results: [result], findings: [] },
+    report: [{
+      id: 's1', title: '一、结果', body: '', source: '',
+      blocks: [{ id: 'b1', kind: 'chart', text: '渠道分布图', evidenceId: result.id, valueColumn: 1, figureId: customFig.id }],
+    }],
+  };
+
+  const capturedSvgs = [];
+  const capturePng = async (svg, width) => {
+    capturedSvgs.push(svg);
+    return fakePng(svg, width);
+  };
+  const images = await latexImages(content, { figureImages: [`${result.id}#1`] }, capturePng);
+  assert.equal(images.length, 1);
+  assert.equal(capturedSvgs.length, 1);
+  assert.match(capturedSvgs[0], /viewBox="0 0 1000 700"/u, 'rendered via reportFigureSVG instead of raw figureSVG');
+  assert.match(capturedSvgs[0], /#38604A/u, 'keeps project forest palette');
+  assert.match(capturedSvgs[0], /width="996"/u, 'preserves custom showBorder setting');
+  assert.doesNotMatch(capturedSvgs[0], /font-size="28"/u, 'omitTitle: true prevents duplicate title above LaTeX caption');
+  assert.match(capturedSvgs[0], />n = 4</u);
+
+  // Tampered figure resultHash is rejected before rendering
+  const stale = structuredClone(content);
+  stale.figures[0].resultHash = 'f'.repeat(64);
+  await assert.rejects(() => latexImages(stale, { figureImages: [`${result.id}#1`] }, capturePng), /版本已变化/);
+});

@@ -2,6 +2,11 @@
 'use client';
 
 import { useMemo, useState, type CSSProperties } from 'react';
+import {
+  isSafeLocalImageDataUrl,
+  serializeEvixDragAsset,
+  svgToBase64DataUrl,
+} from '@/lib/agent/chat-attachments';
 import { applyCoverImage, applyFrameImage, parseEditorContent, type EditorContent } from '@/lib/editor-model';
 import { useKeyedListMotion } from '../useEvixMotion';
 import { figureInk } from '@/lib/figure-palette';
@@ -1000,11 +1005,23 @@ export default function ResourceLibraryStudio({
                   ? smartRecs.charts
                   : filteredCharts.map(item => ({ item, reasonBadge: '' }))
                 ).map(({ item, reasonBadge }, idx) => {
-                  const previewUrl = toSvgDataUrl(renderChartPreviewSvg(item, effectiveInk));
+                  const chartSvg = renderChartPreviewSvg(item, effectiveInk);
+                  const previewUrl = toSvgDataUrl(chartSvg);
                   return (
                     <button
                       key={item.id}
                       type="button"
+                      draggable
+                      onDragStart={e =>
+                        serializeEvixDragAsset(e.dataTransfer, {
+                          name: `${item.title}.svg`,
+                          category: 'chart',
+                          mime: 'image/svg+xml',
+                          origin: '学术图表库',
+                          previewDataUrl: svgToBase64DataUrl(chartSvg),
+                          excerpt: item.methodFit,
+                        })
+                      }
                       className={`${styles.card} ${activeChart?.id === item.id ? styles.cardSelected : ''}`}
                       style={{ '--stagger-i': Math.min(idx, 10) } as CSSProperties}
                       onClick={() => setSelectedChartId(item.id)}
@@ -1036,10 +1053,23 @@ export default function ResourceLibraryStudio({
                 {(branch === 'recommended'
                   ? smartRecs.tables
                   : filteredTables.map(item => ({ item, reasonBadge: '' }))
-                ).map(({ item: tpl, reasonBadge }, idx) => (
+                ).map(({ item: tpl, reasonBadge }, idx) => {
+                  const tableSvg = renderTablePreviewSvg(tpl, effectiveInk);
+                  return (
                   <button
                     key={tpl.id}
                     type="button"
+                    draggable
+                    onDragStart={e =>
+                      serializeEvixDragAsset(e.dataTransfer, {
+                        name: `${tpl.title}.svg`,
+                        category: 'table',
+                        mime: 'image/svg+xml',
+                        origin: '三线表模板库',
+                        previewDataUrl: svgToBase64DataUrl(tableSvg),
+                        excerpt: `${tpl.chapterHint} · ${tpl.headers.length} 栏`,
+                      })
+                    }
                     className={`${styles.card} ${activeTable?.id === tpl.id ? styles.cardSelected : ''}`}
                     style={{ '--stagger-i': Math.min(idx, 10) } as CSSProperties}
                     onClick={() => {
@@ -1048,13 +1078,14 @@ export default function ResourceLibraryStudio({
                     }}
                   >
                     <div className={styles.previewFrame}>
-                      <img src={toSvgDataUrl(renderTablePreviewSvg(tpl, effectiveInk))} alt={tpl.title} className={styles.previewImg} />
+                      <img src={toSvgDataUrl(tableSvg)} alt={tpl.title} className={styles.previewImg} />
                     </div>
                     {reasonBadge && <span className={styles.reasonBadge}>{reasonBadge}</span>}
                     <div className={styles.cardTitle}>{tpl.title}</div>
                     <div className={styles.cardMeta}>{tpl.chapterHint} · {tpl.headers.length} 栏</div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -1071,10 +1102,23 @@ export default function ResourceLibraryStudio({
                 {(branch === 'recommended'
                   ? smartRecs.diagrams
                   : filteredDiagrams.map(item => ({ item, reasonBadge: '' }))
-                ).map(({ item, reasonBadge }, idx) => (
+                ).map(({ item, reasonBadge }, idx) => {
+                  const diagramSvg = renderDiagramPreviewSvg(item, effectiveInk);
+                  return (
                   <button
                     key={item.id}
                     type="button"
+                    draggable
+                    onDragStart={e =>
+                      serializeEvixDragAsset(e.dataTransfer, {
+                        name: `${item.title}.svg`,
+                        category: 'diagram',
+                        mime: 'image/svg+xml',
+                        origin: '科研框架图库',
+                        previewDataUrl: svgToBase64DataUrl(diagramSvg),
+                        excerpt: `${item.nodes.length} 节点`,
+                      })
+                    }
                     className={`${styles.card} ${activeDiagram?.id === item.id ? styles.cardSelected : ''}`}
                     style={{ '--stagger-i': Math.min(idx, 10) } as CSSProperties}
                     onClick={() => {
@@ -1083,7 +1127,7 @@ export default function ResourceLibraryStudio({
                     }}
                   >
                     <div className={styles.previewFrame}>
-                      <img src={toSvgDataUrl(renderDiagramPreviewSvg(item, effectiveInk))} alt={item.title} className={styles.previewImg} />
+                      <img src={toSvgDataUrl(diagramSvg)} alt={item.title} className={styles.previewImg} />
                     </div>
                     {reasonBadge && <span className={styles.reasonBadge}>{reasonBadge}</span>}
                     <div className={styles.cardTitle}>{item.title}</div>
@@ -1092,7 +1136,8 @@ export default function ResourceLibraryStudio({
                       {item.direction === 'LR' ? '横向流向布局' : '纵向分层构架'} · {item.nodes.length} 节点
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -1198,15 +1243,37 @@ export default function ResourceLibraryStudio({
               <div key={branch} className={styles.cardGrid}>
                 {filteredVisuals.map((v, idx) => {
                   const isPortrait = v.aspect === '3:4';
-                  const visualSrc = v.kind === 'palette_board'
-                    ? toSvgDataUrl(renderPaletteBoardSvg(v))
-                    : v.bentoArchetype
-                      ? toSvgDataUrl(renderVisualSpecSvg(v, effectiveInk))
-                      : v.assetUrl ?? toSvgDataUrl(renderVisualSpecSvg(v, effectiveInk));
+                  const visualSvg = v.kind === 'palette_board'
+                    ? renderPaletteBoardSvg(v)
+                    : v.bentoArchetype || !v.assetUrl
+                      ? renderVisualSpecSvg(v, effectiveInk)
+                      : null;
+                  const visualSrc = visualSvg ? toSvgDataUrl(visualSvg) : v.assetUrl!;
+                  const dragPreview = visualSvg
+                    ? svgToBase64DataUrl(visualSvg)
+                    : isSafeLocalImageDataUrl(visualSrc)
+                      ? visualSrc
+                      : undefined;
                   return (
                     <button
                       key={v.id}
                       type="button"
+                      draggable
+                      onDragStart={e =>
+                        serializeEvixDragAsset(e.dataTransfer, {
+                          name: `${v.label}${visualSvg ? '.svg' : '.png'}`,
+                          category:
+                            v.kind === 'frame'
+                              ? 'frame'
+                              : v.kind === 'v3_cover' || v.kind === 'mode1_cover' || v.kind === 'backdrop'
+                                ? 'cover'
+                                : 'image',
+                          mime: visualSvg ? 'image/svg+xml' : 'image/png',
+                          origin: '装帧与视觉库',
+                          ...(dragPreview ? { previewDataUrl: dragPreview } : {}),
+                          excerpt: scrubDisplayHexColors(v.badge),
+                        })
+                      }
                       className={`${styles.card} ${activeVisual?.id === v.id ? styles.cardSelected : ''}`}
                       style={{ '--stagger-i': Math.min(idx, 10) } as CSSProperties}
                       onClick={() => setSelectedVisualId(v.id)}

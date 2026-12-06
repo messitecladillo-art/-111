@@ -159,3 +159,57 @@ def test_wave53_abstract_contract_budget_and_keyword_retention():
     parsed = draft.parse_draft(raw, {"F1"})
     assert parsed["droppedParagraphs"] == 0 and len(parsed["paragraphs"]) == 2
     assert parsed["paragraphs"][1]["text"].startswith("关键词：")
+
+
+def test_parse_draft_allows_structural_digit_labels_while_rejecting_fabricated_empirical_numbers():
+    allowed_paragraphs = [
+        {"text": "量表部分由Q1至Q24构成，其中题项Q12与q3采用5点李克特量表测度，均值为{F1}。"},
+        {"text": "问卷同时包含3级量表与7级量表维度，覆盖核心构念并保持5级量表单调口径。"},
+        {"text": "第1章界定研究背景，第3章第2节完成抽样设计，第1类与第2组差异见第4步及第2维度第3阶段分析，效应量为{F2}。"},
+        {"text": "回归优势比的95%置信区间为{F1}，稳健性检验同步核对95% CI、99% CI与90%置信区间边界。"},
+    ]
+    parsed = draft.parse_draft(json.dumps({"paragraphs": allowed_paragraphs}, ensure_ascii=False), {"F1", "F2"})
+    assert parsed["droppedParagraphs"] == 0
+    assert len(parsed["paragraphs"]) == len(allowed_paragraphs)
+    assert "Q12" in parsed["paragraphs"][0]["text"] and "5点李克特量表" in parsed["paragraphs"][0]["text"]
+    assert "第1类" in parsed["paragraphs"][2]["text"] and "第3章" in parsed["paragraphs"][2]["text"]
+    assert "95%置信区间" in parsed["paragraphs"][3]["text"] and "95% CI" in parsed["paragraphs"][3]["text"]
+
+    fabricated_cases = [
+        "题项Q12的样本均值达到4.23，显著高于中位数。",
+        "第1类客群占比为68.5%，为全样本最大细分群体。",
+        "本次调查回收有效问卷n = 500份，满足建模要求。",
+        "核心自变量回归系数显著（p = 0.002），关联方向稳健。",
+        "有95%的受访者对社区服务表示满意。",
+        "优势比的95% CI为[1.12, 2.34]，不包含基准值。",
+        "采用5级量表测度后，满意度得分为3.85分。",
+        "样本量Q500份进入最终模型。",
+        "采用4级量表或15级量表进行评分。",
+        "使用全角数字６８.５％伪装统计占比。",
+        "尝试通过占位符拆字偷渡Q{F1}5与9{F1}5% CI。",
+        "尝试通过占位符拆字偷渡第{F1}1类客群占比。",
+        "尝试通过占位符拆字偷渡第1{F1}类客群占比。",
+        "尝试通过占位符拆字偷渡5{F1}级量表得分。",
+        "尝试通过前置占位符拼接{F1}5级量表得分。",
+        "尝试通过占位符拆字偷渡95{F1}% CI边界。",
+        "尝试通过占位符拆字偷渡95%{F1}CI边界。",
+        "尝试通过前置占位符拼接{F1}95% CI边界。",
+        "尝试通过后置占位符拼接Q1{F1}得分。",
+        "尝试通过前置占位符拼接{F1}Q12得分。",
+    ]
+    for bad_text in fabricated_cases:
+        mixed_raw = json.dumps(
+            {"paragraphs": [{"text": bad_text}, {"text": "严格通过占位符引用事实：{F1}。"}]},
+            ensure_ascii=False,
+        )
+        res = draft.parse_draft(mixed_raw, {"F1"})
+        assert res["droppedParagraphs"] == 1, f"Fabricated empirical number was NOT rejected: {bad_text}"
+        assert len(res["paragraphs"]) == 1 and res["paragraphs"][0]["facts"] == ["F1"]
+
+
+def test_section_draft_accepts_up_to_140_compact_facts_and_rejects_141():
+    assert draft.MAX_FACTS == 140
+    ok_data = request(facts=[{"id": f"F{i + 1}", "text": f"回归项{i + 1}的p为<0.001"} for i in range(140)])
+    assert draft.request_input(ok_data) == ok_data
+    with pytest.raises(ApiError):
+        draft.request_input(request(facts=[{"id": f"F{i + 1}", "text": "x"} for i in range(141)]))

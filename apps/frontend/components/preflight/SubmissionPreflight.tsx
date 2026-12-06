@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { AiBlindComplianceLedger } from '@/lib/blind-and-ai-compliance-ledger';
 import type { CitationProvenanceLedger } from '@/lib/citation-provenance-ledger';
+import type { EvixOpenChatFileDetail } from '@/lib/agent/chat-attachments';
 import type { CrossChapterConsistencyLedger } from '@/lib/cross-chapter-consistency-ledger';
 import type { EditorContent } from '@/lib/editor-model';
 import type { FdrAndTriangulationPreflightAudit } from '@/lib/fdr-and-triangulation-weaver';
@@ -1102,6 +1103,52 @@ export default function SubmissionPreflight({
     setRows(current => [...current, ...added]); if (added.length) { setSelected(added[0].id); setFilter('all'); }
     setNotice([...new Set(problems)].join(' '));
   };
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  const authLoadingRef = useRef(auth.loading);
+  authLoadingRef.current = auth.loading;
+  const queuedChatFilesRef = useRef<File[]>([]);
+  useEffect(() => {
+    if (!auth.loading && queuedChatFilesRef.current.length > 0) {
+      const queued = queuedChatFilesRef.current.splice(0);
+      addFilesRef.current(queued);
+    }
+  }, [auth.loading]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    let alive = true;
+    const stageIncomingFile = (file: File) => {
+      if (authLoadingRef.current) {
+        queuedChatFilesRef.current.push(file);
+        return;
+      }
+      addFilesRef.current([file]);
+    };
+    const onOpenChatFile = (event: Event) => {
+      const detail = (event as CustomEvent<EvixOpenChatFileDetail | undefined>).detail;
+      if (!detail || detail.room !== 'preflight' || !detail.file) return;
+      stageIncomingFile(detail.file);
+      void import('@/lib/agent/chat-attachments')
+        .then(mod => {
+          mod.consumePendingChatFileForRoom('preflight');
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('evix:open-chat-file', onOpenChatFile);
+    if (typeof document !== 'undefined') {
+      void import('@/lib/agent/chat-attachments')
+        .then(mod => {
+          if (!alive) return;
+          const pending = mod.consumePendingChatFileForRoom('preflight');
+          if (pending?.file) stageIncomingFile(pending.file);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+      window.removeEventListener('evix:open-chat-file', onOpenChatFile);
+    };
+  }, []);
   const run = async (target: FileRow, scope: 'local' | 'server') => {
     if (termsTooLong) { setNotice('最多 128 个身份词，每词 64 字符，配置总计 4 KB。'); return; }
     if (controllers.current.size >= 2 && !controllers.current.has(target.id)) { setNotice('已有两个文件正在检查，请完成或取消后继续。'); return; }

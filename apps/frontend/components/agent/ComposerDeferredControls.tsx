@@ -6,10 +6,14 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type Dispatch,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from 'react';
+import type { ThreadAttachment } from '@/lib/agent/chat-attachments';
 import type { Project, Service } from '@evix/shared';
 import type { AgentQuestionnaireProposal } from '@/lib/agent-questionnaire-proposal';
 import type { ArtifactRecord, ArtifactSeed } from '@/lib/agent/artifact-library';
@@ -41,6 +45,30 @@ const ArtifactLibraryDrawer = dynamic(() => import('./ArtifactLibraryDrawer'), {
   ssr: false,
   loading: () => <p role="status">正在载入素材架…</p>,
 });
+
+const LazyComposerAttachmentBar = dynamic(() => import('./ComposerAttachmentBar'), {
+  ssr: false,
+});
+
+const EVIX_ASSET_DRAG_MIME_LOCAL = 'application/x-evix-asset';
+const EVIX_ATTACH_TO_CHAT_EVENT_LOCAL = 'evix:attach-to-chat';
+
+type ChatAttachmentsModule = typeof import('@/lib/agent/chat-attachments');
+let chatAttachmentsPromise: Promise<ChatAttachmentsModule> | null = null;
+function loadChatAttachments(): Promise<ChatAttachmentsModule> {
+  chatAttachmentsPromise ??= import('@/lib/agent/chat-attachments').catch(err => {
+    chatAttachmentsPromise = null;
+    throw err;
+  });
+  return chatAttachmentsPromise;
+}
+
+function hasEvixOrFileDragQuick(dt: DataTransfer | null | undefined): boolean {
+  if (!dt) return false;
+  if (dt.files && dt.files.length > 0) return true;
+  const types = dt.types ? Array.from(dt.types) : [];
+  return types.includes('Files') || types.includes(EVIX_ASSET_DRAG_MIME_LOCAL);
+}
 
 type ComposerMenusModule = typeof import('./ComposerMenus');
 
@@ -170,6 +198,26 @@ export function handleComposerDeferredKeyDown(params: {
   return false;
 }
 
+export type ComposerProps = {
+  onSend: (t: string) => void;
+  onSendWithAttachments?: (t: string, attachments: ThreadAttachment[]) => void;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  account: 'loading' | 'guest' | 'ready';
+  onNeedLists: () => void;
+  projects: ComposerChoice[];
+  projectId: string | null;
+  onProject: (id: string | null) => void;
+  services: ComposerChoice[];
+  serviceId: string;
+  onService: (id: string) => void;
+  mode: 'command' | 'model';
+  onMode: (m: 'command' | 'model') => void;
+  chatLabel: string;
+  onOpen: (r: RoomId) => void;
+  onDraftWriter?: (w: (t: string) => boolean) => () => void;
+  brainInfo?: BrainComposerMenuInfo;
+};
+
 export type ComposerTopOverlaysProps = {
   menusMod: ComposerMenusModule | null;
   menu: ComposerMenuName;
@@ -246,15 +294,127 @@ export function ComposerTopOverlays({
 export function ComposerAttachMenuMount({
   menusMod,
   onOpen,
+  onPickFiles,
   onClose,
 }: {
   menusMod: ComposerMenusModule | null;
   onOpen: (room: RoomId) => void;
+  onPickFiles?: () => void;
   onClose: () => void;
 }) {
   const activeMenus = menusMod ?? cachedMenus;
   if (!activeMenus) return null;
-  return <activeMenus.AttachPopupMenu onOpen={onOpen} onClose={onClose} />;
+  return <activeMenus.AttachPopupMenu onOpen={onOpen} onPickFiles={onPickFiles} onClose={onClose} />;
+}
+
+const COMPOSER_FILE_ACCEPT =
+  'image/png,image/jpeg,image/webp,image/svg+xml,.csv,.tsv,.xlsx,.sav,.pdf,.docx,.pptx,.txt,.md,.json';
+
+function mergeAttachments(
+  prev: ThreadAttachment[],
+  incoming: readonly ThreadAttachment[],
+): ThreadAttachment[] {
+  if (!incoming.length) return prev;
+  const seen = new Set(prev.map(item => item.id));
+  const next = [...prev];
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    next.push(item);
+  }
+  return next.slice(-12);
+}
+
+export function onComposerDragOver(
+  event: DragEvent<HTMLElement>,
+  setDragging: (next: boolean) => void,
+): boolean {
+  if (!hasEvixOrFileDragQuick(event.dataTransfer)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  setDragging(true);
+  return true;
+}
+
+export function onComposerDragLeave(
+  event: DragEvent<HTMLElement>,
+  setDragging: (next: boolean) => void,
+): void {
+  const related = event.relatedTarget as Node | null;
+  if (related && event.currentTarget.contains(related)) return;
+  setDragging(false);
+}
+
+export async function onComposerDrop(
+  dt: DataTransfer | null,
+  setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
+): Promise<void> {
+  const mod = await loadChatAttachments();
+  const items = await mod.extractDroppedChatAttachments(dt);
+  if (!items.length) return;
+  setAttachments(prev => mergeAttachments(prev, items));
+}
+
+export async function onComposerDropPayload(
+  rawAssetJson: string,
+  files: readonly File[],
+  setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
+): Promise<void> {
+  const mod = await loadChatAttachments();
+  if (rawAssetJson) {
+    const fakeDt = {
+      getData: (type: string) => (type === EVIX_ASSET_DRAG_MIME_LOCAL ? rawAssetJson : ''),
+      files: [] as unknown as FileList,
+    } as DataTransfer;
+    const items = await mod.extractDroppedChatAttachments(fakeDt);
+    if (items.length) {
+      setAttachments(prev => mergeAttachments(prev, items));
+      return;
+    }
+  }
+  if (files.length) {
+    const items = await mod.attachmentsFromFiles(files, '拖入文件');
+    if (items.length) setAttachments(prev => mergeAttachments(prev, items));
+  }
+}
+
+export async function onComposerPasteFiles(
+  files: Iterable<File>,
+  setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
+  origin = '粘贴文件',
+): Promise<void> {
+  const mod = await loadChatAttachments();
+  const items = await mod.attachmentsFromFiles(files, origin);
+  if (!items.length) return;
+  setAttachments(prev => mergeAttachments(prev, items));
+}
+
+export function triggerComposerFilePicker(
+  setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>,
+): void {
+  if (typeof document === 'undefined') return;
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.multiple = true;
+  picker.accept = COMPOSER_FILE_ACCEPT;
+  picker.onchange = () => {
+    const picked = Array.from(picker.files ?? []);
+    picker.value = '';
+    if (picked.length) {
+      void onComposerPasteFiles(picked, setAttachments, '本地选取');
+    }
+  };
+  picker.click();
+}
+
+export function ComposerAttachmentBar(props: {
+  attachments: readonly ThreadAttachment[];
+  dragging: boolean;
+  setAttachments: Dispatch<SetStateAction<ThreadAttachment[]>>;
+  onPickFiles: () => void;
+}) {
+  return <LazyComposerAttachmentBar {...props} />;
 }
 
 export function ComposerModelMenuMount({
@@ -623,6 +783,7 @@ export function LazyShellMotionBridge({
   currentPanel,
   readHotkeyTarget,
   onDismissRailMenu,
+  onExpandCopilot,
 }: {
   stageSwitchRef: RefObject<HTMLElement | null>;
   ids: readonly string[];
@@ -639,6 +800,7 @@ export function LazyShellMotionBridge({
     stepSection: (by: number) => void;
   };
   onDismissRailMenu?: () => void;
+  onExpandCopilot?: () => void;
 }) {
   const motionRef = useRef<{
     node: HTMLElement;
@@ -646,10 +808,10 @@ export function LazyShellMotionBridge({
   } | null>(null);
   const pulsing = useIlluminationPulse(lightScore);
   const lastPulseRef = useRef<boolean>(false);
-  const handlersRef = useRef({ focusInput, currentPanel, readHotkeyTarget, onDismissRailMenu });
+  const handlersRef = useRef({ focusInput, currentPanel, readHotkeyTarget, onDismissRailMenu, onExpandCopilot });
 
   useLayoutEffect(() => {
-    handlersRef.current = { focusInput, currentPanel, readHotkeyTarget, onDismissRailMenu };
+    handlersRef.current = { focusInput, currentPanel, readHotkeyTarget, onDismissRailMenu, onExpandCopilot };
     const node = stageSwitchRef.current;
     if (motionRef.current?.node !== node) {
       motionRef.current?.motion.dispose();
@@ -687,6 +849,83 @@ export function LazyShellMotionBridge({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [focusInput]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let activeZone: HTMLElement | null = null;
+    const clearZone = () => {
+      if (activeZone) {
+        activeZone.removeAttribute('data-drop-active');
+        activeZone = null;
+      }
+    };
+    const resolveZone = (target: EventTarget | null): HTMLElement | null => {
+      if (!(target instanceof HTMLElement)) return null;
+      if (target.closest('[data-composer-dropzone="true"]')) return null;
+      return target.closest<HTMLElement>('[data-chat-dropzone="true"]');
+    };
+    const onDragOver = (event: globalThis.DragEvent) => {
+      const zone = resolveZone(event.target);
+      if (!zone || !hasEvixOrFileDragQuick(event.dataTransfer)) {
+        clearZone();
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      if (activeZone !== zone) {
+        clearZone();
+        activeZone = zone;
+        zone.setAttribute('data-drop-active', 'true');
+      }
+    };
+    const onDragLeave = (event: globalThis.DragEvent) => {
+      if (!activeZone) return;
+      const related = event.relatedTarget as Node | null;
+      if (!related || !activeZone.contains(related)) clearZone();
+    };
+    const onDrop = (event: globalThis.DragEvent) => {
+      const zone = resolveZone(event.target);
+      clearZone();
+      if (!zone || !hasEvixOrFileDragQuick(event.dataTransfer)) return;
+      event.preventDefault();
+      const rawAssetJson = (() => {
+        try {
+          return event.dataTransfer?.getData(EVIX_ASSET_DRAG_MIME_LOCAL) || '';
+        } catch {
+          return '';
+        }
+      })();
+      const droppedFiles = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+      handlersRef.current.onExpandCopilot?.();
+      void loadChatAttachments().then(async mod => {
+        const items = rawAssetJson
+          ? await mod.extractDroppedChatAttachments({
+              getData: (type: string) => (type === EVIX_ASSET_DRAG_MIME_LOCAL ? rawAssetJson : ''),
+              files: [] as unknown as FileList,
+            } as DataTransfer)
+          : droppedFiles.length
+            ? await mod.attachmentsFromFiles(droppedFiles, '拖入文件')
+            : [];
+        if (items.length) mod.dispatchAttachToChat(items);
+      });
+    };
+    const onAttachIncoming = () => {
+      handlersRef.current.onExpandCopilot?.();
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', clearZone);
+    window.addEventListener(EVIX_ATTACH_TO_CHAT_EVENT_LOCAL, onAttachIncoming);
+    return () => {
+      clearZone();
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', clearZone);
+      window.removeEventListener(EVIX_ATTACH_TO_CHAT_EVENT_LOCAL, onAttachIncoming);
+    };
+  }, []);
 
   useEffect(() => {
     if (!artifactOpen || !artifactPanelRef || typeof document === 'undefined') return;

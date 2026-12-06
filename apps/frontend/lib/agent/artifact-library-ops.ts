@@ -151,9 +151,14 @@ export function serializeArtifactDownload(record: ArtifactRecord): { blob: Blob;
       blob = new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' });
     }
   }
+  const safeBase = artifactSafeFilename(record.title);
+  const extRe = /^jpe?g$/iu.test(extension)
+    ? /\.jpe?g$/iu
+    : new RegExp(`\\.${extension.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'iu');
+  const stem = safeBase.replace(extRe, '').trim() || safeBase;
   return {
     blob,
-    filename: `${artifactSafeFilename(record.title)}-v${record.version}.${extension}`,
+    filename: `${stem}-v${record.version}.${extension}`,
   };
 }
 

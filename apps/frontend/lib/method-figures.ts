@@ -5,7 +5,7 @@
  * it as report SVG.
  */
 import type { CustomSeriesOption, SeriesOption } from 'echarts';
-import { AXIS, FONT, GRID, INK, base, categoryAxis, categoryColors, grid, inkOpposite, inkPrimary, legend, lowerTitle, minus, small, tickLabel, valueAxis, wrapLabel, type FigurePlan } from './report-figures.ts';
+import { AXIS, FIGURE_WIDTH, FONT, GRID, INK, base, categoryAxis, categoryColors, grid, inkOpposite, inkPrimary, inkSecondary, legend, lowerTitle, minus, sampleSizeGraphic, small, tickLabel, valueAxis, wrapLabel, type FigurePlan } from './report-figures.ts';
 import { isResourceLibrarySnapshot } from './resource-library/snapshot-vector-bridge.ts';
 import type { FigureInk } from './figure-palette.ts';
 
@@ -81,7 +81,7 @@ function logTickMarks(min: number, max: number): number[] {
  * Estimates with their 95 % intervals, one row each, against the line of no effect: 0 for coefficients, 1 for odds
  * ratios (on a logarithmic axis with 1–2–5 intermediate ticks, where an interval is symmetric about the estimate).
  */
-export function forestPlot(rows: readonly { name: string; estimate: number; low: number; high: number }[], options: { axis: string; reference: 0 | 1 }, accent: string): FigurePlan {
+export function forestPlot(rows: readonly { name: string; estimate: number; low: number; high: number }[], options: { axis: string; reference: 0 | 1 }, accent: string, sampleN?: number): FigurePlan {
   const log = options.reference === 1;
   if (!rows.length || rows.some(r => ![r.estimate, r.low, r.high].every(Number.isFinite) || (log && Math.min(r.estimate, r.low) <= 0))) throw Error('估计值或置信区间不完整，无法作图。');
   const labels = rows.map(r => sanitizeSvgLabel(r.name)), lo = Math.min(options.reference, ...rows.map(r => r.low)), hi = Math.max(options.reference, ...rows.map(r => r.high));
@@ -122,8 +122,9 @@ export function forestPlot(rows: readonly { name: string; estimate: number; low:
     },
   };
   const pad = (hi - lo) * 0.05 || 0.1;
+  const badge = sampleSizeGraphic(sampleN, 10, FIGURE_WIDTH - 24);
   return { kind: 'forest', height: clamp((log ? 140 : 120) + 64 * rows.length, 280, 760), option: {
-    ...base(), grid: grid({ left: 24, right: 48, top: 24, bottom: log ? 52 : 24 }),
+    ...base(), ...(badge.length ? { graphic: badge } : {}), grid: grid({ left: 24, right: 48, top: badge.length ? 42 : 24, bottom: log ? 52 : 24 }),
     xAxis: log
       ? valueAxis(options.axis, {
           ...lowerTitle, nameGap: 42,
@@ -138,10 +139,11 @@ export function forestPlot(rows: readonly { name: string; estimate: number; low:
 }
 
 /** Eigenvalues of the items' correlation matrix in order, with the eigenvalue-one line of Kaiser's rule. */
-export function screePlot(eigenvalues: readonly number[], accent: string): FigurePlan {
+export function screePlot(eigenvalues: readonly number[], accent: string, sampleN?: number): FigurePlan {
   if (eigenvalues.length < 2 || !eigenvalues.every(Number.isFinite)) throw Error('特征值不完整，无法作图。');
+  const badge = sampleSizeGraphic(sampleN, 12, FIGURE_WIDTH - 24);
   return { kind: 'scree', height: 420, option: {
-    ...base(), grid: grid({ top: 48, bottom: 40 }),
+    ...base(), ...(badge.length ? { graphic: badge } : {}), grid: grid({ top: 48, bottom: 40 }),
     xAxis: { ...categoryAxis(eigenvalues.map((_, i) => String(i + 1)), false), name: '因子序号', nameLocation: 'middle', nameGap: 40, nameTextStyle: small },
     yAxis: valueAxis('特征值', { min: 0, max: Math.ceil(Math.max(...eigenvalues) + 0.5) }),
     // Drawn as one custom series: a line series clips itself to the grid with a url() reference, which report SVG
@@ -212,7 +214,7 @@ function segHitsBox(x1: number, y1: number, x2: number, y2: number, b: Box2D): b
  * Left panel: attributes ranked by performance mean with overall mean reference line;
  * Right panel: non-circular regression-derived implicit (or stated) IPA 4-quadrant scatter matrix.
  */
-export function ipaPlot(points: readonly { name: string; importance: number; performance: number }[], lines: { importance: number; performance: number }, ink: FigureInk, importanceAxis = '重要性'): FigurePlan {
+export function ipaPlot(points: readonly { name: string; importance: number; performance: number }[], lines: { importance: number; performance: number }, ink: FigureInk, importanceAxis = '重要性', sampleN?: number): FigurePlan {
   if (points.length < 2) throw Error('IPA 至少需要两个属性。');
   const cleanPoints = points.map(p => ({ ...p, name: cleanChineseChartLabel(p.name) }));
   const accent = inkPrimary(ink), act = inkOpposite(ink);
@@ -539,6 +541,7 @@ export function ipaPlot(points: readonly { name: string; importance: number; per
 
   const height = clamp(Math.max(540, 150 + cleanPoints.length * 46), 540, 720);
   const rightSubtitle = isImplicit ? '非循环回归衍生隐性 IPA 四象限' : '重要性—表现四象限分析';
+  const badge = sampleSizeGraphic(sampleN, 14, FIGURE_WIDTH - 16);
 
   return {
     kind: 'quadrant',
@@ -547,7 +550,8 @@ export function ipaPlot(points: readonly { name: string; importance: number; per
       ...base(),
       graphic: [
         { type: 'text', x: 240, y: 14, style: { text: '表现均值排序与基准线对比', fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
-        { type: 'text', x: 744, y: 14, style: { text: rightSubtitle, fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
+        { type: 'text', x: badge.length ? 706 : 744, y: 14, style: { text: rightSubtitle, fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
+        ...badge,
       ],
       grid: [
         { left: 170, width: 218, top: 68, bottom: 56, containLabel: false },
@@ -631,6 +635,7 @@ const SHAPES = ['circle', 'rect', 'diamond', 'triangle', 'pin', 'roundRect'] as 
 export function kanoQuadrantPlot(
   points: readonly { name: string; better: number; worseAbs: number; dominant?: string }[],
   ink: FigureInk,
+  sampleN?: number,
 ): FigurePlan {
   if (points.length < 2) throw Error('Kano 四象限至少需要两个需求特性。');
   const cleanPoints = points.map(p => ({
@@ -860,6 +865,7 @@ export function kanoQuadrantPlot(
       ...base(),
       graphic: [
         { type: 'text', x: 480, y: 14, style: { text: 'Kano 需求属性 Better—Worse 四象限矩阵', fill: INK, fontSize: 19, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
+        ...sampleSizeGraphic(sampleN, 14, FIGURE_WIDTH - 24),
       ],
       grid: { left: 96, right: 44, top: 64, bottom: 64, containLabel: false },
       xAxis: {
@@ -902,6 +908,7 @@ export function kanoQuadrantPlot(
 export function psmLovePlot(
   rows: readonly { name: string; before: number; after: number }[],
   ink: FigureInk,
+  sampleN?: number,
 ): FigurePlan {
   if (!rows.length) throw Error('PSM 协变量平衡图至少需要一个协变量。');
   const cleanRows = rows.map(r => ({
@@ -950,6 +957,7 @@ export function psmLovePlot(
       ...base(),
       graphic: [
         { type: 'text', x: 480, y: 14, style: { text: '倾向得分匹配 (PSM) 协变量标准差 |SMD| 平衡对比', fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
+        ...sampleSizeGraphic(sampleN, 14, FIGURE_WIDTH - 24),
         { type: 'circle', shape: { cx: 345, cy: 48, r: 6 }, style: { fill: '#FFFFFF', stroke: act, lineWidth: 2.2 } },
         { type: 'text', x: 358, y: 48, style: { text: '匹配前 |SMD|', fill: INK, fontSize: 15, fontFamily: FONT, align: 'left', verticalAlign: 'middle' } },
         { type: 'circle', shape: { cx: 515, cy: 48, r: 6 }, style: { fill: accent, stroke: '#FFFFFF', lineWidth: 1.5 } },
@@ -964,42 +972,205 @@ export function psmLovePlot(
 }
 
 /**
- * Horizontal metric benchmark bar chart (960px publication standard) for Split Conformal calibration metrics:
- * plots numerical uncertainty & coverage diagnostics directly so mixed table strings never block export.
+ * Split-panel unit-separated horizontal bar chart (960px publication standard) for Split Conformal calibration metrics:
+ * separates raw-scale uncertainty metrics (half-width q̂, RMSE) from [0, 1] coverage rates and dimensionless ratios
+ * onto independent X-axes so a 0.95 coverage rate is never crushed next to a 15.8 half-width bar.
  */
 export function conformalCalibrationPlot(
   metrics: readonly { label: string; value: number }[],
   ink: FigureInk,
+  sampleN?: number,
 ): FigurePlan {
   if (!metrics.length) throw Error('Split Conformal 图需要有效校准数值指标。');
   const cleanMetrics = metrics.map(m => ({ label: cleanChineseChartLabel(m.label), value: m.value }));
   const accent = inkPrimary(ink);
-  const maxVal = Math.max(1.0, ...cleanMetrics.map(m => Math.abs(m.value)));
-  const bounds = niceBounds(0, maxVal * 1.18, 5);
+  const secondary = inkSecondary(ink);
+  const opposite = inkOpposite(ink);
+
+  type PanelItem = { label: string; value: number };
+  type PanelDef = {
+    key: 'scale' | 'rate' | 'ratio';
+    title: string;
+    axisName: string;
+    color: string;
+    items: PanelItem[];
+    min: number;
+    max: number;
+    interval: number;
+    formatValue: (v: number) => string;
+    refLine?: { value: number; label: string };
+  };
+
+  const rateItems: PanelItem[] = [];
+  const ratioItems: PanelItem[] = [];
+  const scaleItems: PanelItem[] = [];
+  for (const m of cleanMetrics) {
+    if (/覆盖率|coverage|概率|比例|占比/iu.test(m.label) && m.value >= 0 && m.value <= 100.01) {
+      rateItems.push({ label: m.label, value: m.value > 1.001 ? m.value / 100 : m.value });
+    } else if (/倍率|比值|比率|ratio|σ_y|倍数/iu.test(m.label)) {
+      ratioItems.push(m);
+    } else {
+      scaleItems.push(m);
+    }
+  }
+
+  const panels: PanelDef[] = [];
+  if (scaleItems.length) {
+    const b = niceBounds(0, Math.max(0.1, ...scaleItems.map(m => Math.abs(m.value))) * 1.18, 4);
+    panels.push({
+      key: 'scale',
+      title: '预测区间半宽与校准误差（原量纲）',
+      axisName: '原量纲数值',
+      color: accent,
+      items: scaleItems,
+      min: 0,
+      max: b.max,
+      interval: b.interval,
+      formatValue: v => minus(v.toFixed(3)),
+    });
+  }
+  if (rateItems.length) {
+    panels.push({
+      key: 'rate',
+      title: '有限样本校准覆盖率（0–1 比例刻度）',
+      axisName: '覆盖率（0–1）',
+      color: secondary,
+      items: rateItems,
+      min: 0,
+      max: 1.05,
+      interval: 0.2,
+      formatValue: v => `${(v * 100).toFixed(1)}% (${v.toFixed(3)})`,
+      refLine: { value: 0.9, label: '目标 0.90' },
+    });
+  }
+  if (ratioItems.length) {
+    const b = niceBounds(0, Math.max(1.0, ...ratioItems.map(m => Math.abs(m.value))) * 1.24, 4);
+    panels.push({
+      key: 'ratio',
+      title: '区间带宽相对离散倍率（×）',
+      axisName: '相对倍率（×）',
+      color: opposite,
+      items: ratioItems,
+      min: 0,
+      max: b.max,
+      interval: b.interval,
+      formatValue: v => `${minus(v.toFixed(2))}×`,
+    });
+  }
+
+  const graphic: Record<string, unknown>[] = [
+    { type: 'text', x: 480, y: 14, style: { text: 'Split Conformal 有限样本校准与区间不确定性指标', fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
+    ...sampleSizeGraphic(sampleN, 14, FIGURE_WIDTH - 24),
+  ];
+
+  const grids: Record<string, unknown>[] = [];
+  const xAxes: Record<string, unknown>[] = [];
+  const yAxes: Record<string, unknown>[] = [];
+  const series: SeriesOption[] = [];
+
+  let cursorY = panels.length > 1 ? 74 : 56;
+  const labelLeft = 248;
+  const rightPad = 128;
+
+  panels.forEach((panel, idx) => {
+    const panelH = Math.max(66, panel.items.length * 46);
+    if (panels.length > 1) {
+      graphic.push({
+        type: 'text',
+        x: labelLeft,
+        y: cursorY - 22,
+        style: { text: panel.title, fill: panel.color, fontSize: 15.5, fontWeight: 'bold', fontFamily: FONT, align: 'left', verticalAlign: 'top' },
+      });
+    }
+    grids.push({
+      left: labelLeft,
+      right: rightPad,
+      top: cursorY,
+      height: panelH,
+      containLabel: false,
+    });
+    xAxes.push({
+      ...valueAxis(panel.axisName, {
+        ...lowerTitle,
+        nameGap: 32,
+        min: panel.min,
+        max: panel.max,
+        interval: panel.interval,
+      }),
+      gridIndex: idx,
+      axisLabel: {
+        ...small,
+        fontSize: 16,
+        formatter: (v: number) => (panel.key === 'rate' && v > 1.001 ? '' : tickLabel(v)),
+      },
+      nameTextStyle: { ...small, fontSize: 16 },
+    });
+    yAxes.push({
+      ...categoryAxis(panel.items.map(m => wrapLabel(m.label, 14)), true, 210),
+      gridIndex: idx,
+      axisLabel: {
+        ...small,
+        fontSize: 16,
+        lineHeight: 20,
+        margin: 12,
+        interval: 0,
+      },
+    });
+    series.push({
+      type: 'bar',
+      xAxisIndex: idx,
+      yAxisIndex: idx,
+      data: panel.items.map(m => Number(m.value.toFixed(4))),
+      barMaxWidth: 24,
+      showBackground: true,
+      backgroundStyle: { color: '#F1F5F9', borderRadius: [0, 5, 5, 0] },
+      itemStyle: { color: panel.color, borderRadius: [0, 5, 5, 0] },
+      label: {
+        show: true,
+        position: 'right',
+        distance: 8,
+        ...small,
+        fontSize: 16,
+        formatter: (p: { value: unknown }) => panel.formatValue(Number(p.value)),
+      },
+    });
+    if (panel.refLine) {
+      const refVal = panel.refLine.value;
+      const refLabel = panel.refLine.label;
+      series.push({
+        type: 'custom',
+        xAxisIndex: idx,
+        yAxisIndex: idx,
+        clip: false,
+        silent: true,
+        z: 4,
+        data: [[refVal, 0]],
+        renderItem: (params, api) => {
+          const area = (params as unknown as { coordSys: { y: number; height: number } }).coordSys;
+          const rx = api.coord([refVal, 0])[0];
+          return {
+            type: 'group',
+            children: [
+              { type: 'line', shape: { x1: rx, y1: area.y, x2: rx, y2: area.y + area.height }, style: { stroke: AXIS, lineWidth: 1.4, lineDash: [5, 4] } },
+              { type: 'text', x: rx, y: area.y - 4, style: { text: refLabel, fill: AXIS, fontSize: 13.5, fontFamily: FONT, align: 'center', verticalAlign: 'bottom' } },
+            ],
+          } as unknown as Group;
+        },
+      });
+    }
+    cursorY += panelH + (panels.length > 1 ? 82 : 64);
+  });
+
   return {
     kind: 'barsHorizontal',
-    height: clamp(160 + 58 * cleanMetrics.length, 300, 620),
+    height: clamp(cursorY - 8, 300, 760),
     option: {
       ...base(),
-      graphic: [
-        { type: 'text', x: 480, y: 14, style: { text: 'Split Conformal 有限样本校准与区间不确定性指标', fill: INK, fontSize: 18, fontWeight: 'bold', fontFamily: FONT, align: 'center' } },
-      ],
-      grid: grid({ top: 56, right: 64, bottom: 32 }),
-      xAxis: valueAxis('校准测度数值（半宽 / 覆盖率 / 倍率）', { ...lowerTitle, min: 0, max: bounds.max, interval: bounds.interval }),
-      yAxis: categoryAxis(cleanMetrics.map(m => wrapLabel(m.label, 16)), true),
-      series: [{
-        type: 'bar',
-        data: cleanMetrics.map(m => Number(m.value.toFixed(4))),
-        barMaxWidth: 26,
-        itemStyle: { color: accent, borderRadius: [0, 5, 5, 0] },
-        label: {
-          show: true,
-          position: 'right',
-          distance: 8,
-          ...small,
-          formatter: (p: { value: unknown }) => minus(Number(p.value).toFixed(3)),
-        },
-      }],
+      graphic,
+      grid: panels.length === 1 ? grids[0] : grids,
+      xAxis: panels.length === 1 ? xAxes[0] : xAxes,
+      yAxis: panels.length === 1 ? yAxes[0] : yAxes,
+      series,
     },
   };
 }
@@ -1339,15 +1510,58 @@ export function dotPlot(
   const legendUnits = groups.reduce((s, g) => s + textUnits(`${g.label}（n = ${g.n}）`) + 5, 0);
   const legendRows = Math.max(1, Math.ceil(legendUnits / 72));
   const topPad = legendRows === 1 ? 64 : 60 + (legendRows - 1) * 32;
+  const oppCol = inkOpposite(ink);
+  const sigBadge = (p: number | null | undefined): string => {
+    if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) return '';
+    if (p < 0.001) return '***';
+    if (p < 0.01) return '**';
+    if (p < 0.05) return '*';
+    return 'ns';
+  };
+  const badges = dimensions.map((_, i) => sigBadge(pValues?.[i]));
+  const hasBadges = badges.some(Boolean);
   const spans: CustomSeriesOption = {
     type: 'custom', clip: false, silent: true, z: 1, data: means.map((row, i) => [i, Math.min(...row), Math.max(...row)]),
-    renderItem: (_params, api) => {
+    renderItem: (params, api) => {
       const i = Number(api.value(0)), a = api.coord([Number(api.value(1)), i]), b = api.coord([Number(api.value(2)), i]);
-      return { type: 'line', shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: '#D5D9DE', lineWidth: 8, lineCap: 'round' } } as unknown as Group;
+      const children: object[] = [
+        { type: 'line', shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: { stroke: '#D5D9DE', lineWidth: 8, lineCap: 'round' } },
+      ];
+      if (hasBadges) {
+        const area = (params as unknown as { coordSys: { x: number; y: number; width: number } }).coordSys;
+        const badgeX = area.x + area.width + 14;
+        if (i === 0) {
+          children.push({
+            type: 'text',
+            x: badgeX,
+            y: area.y - 10,
+            style: { text: 'p(Holm)', fill: AXIS, fontSize: 14, fontFamily: FONT, align: 'left', verticalAlign: 'bottom' },
+          });
+        }
+        const badge = badges[i];
+        if (badge) {
+          const isSig = badge !== 'ns';
+          children.push({
+            type: 'text',
+            x: badgeX,
+            y: a[1],
+            style: {
+              text: badge,
+              fill: isSig ? oppCol : AXIS,
+              fontSize: 16,
+              fontWeight: isSig ? 'bold' : 'normal',
+              fontFamily: FONT,
+              align: 'left',
+              verticalAlign: 'middle',
+            },
+          });
+        }
+      }
+      return { type: 'group', children } as unknown as Group;
     },
   };
   return { kind: 'dots', height: clamp(150 + (topPad - 64) + 62 * cleanDims.length, 320, 760), option: {
-    ...base(), legend: { ...legend, itemWidth: 16, itemHeight: 16 }, grid: grid({ top: topPad, bottom: 24, right: 48 }),
+    ...base(), legend: { ...legend, itemWidth: 16, itemHeight: 16 }, grid: grid({ top: topPad, bottom: 24, right: hasBadges ? 94 : 48 }),
     xAxis: valueAxis('组均值', { ...lowerTitle, ...bounds }),
     yAxis: categoryAxis(cleanDims, true),
     series: [spans, ...groups.map((g, j) => ({
@@ -1362,7 +1576,7 @@ export function dotPlot(
  * Rating items as diverging stacked bars: agreement to the right of the neutral answer, disagreement to the left, the
  * neutral share split across the centre line on ONE shared stack so negative and positive segments align horizontally.
  */
-export function likertPlot(items: readonly string[], levels: readonly number[], shares: readonly (readonly number[])[], ink: FigureInk): FigurePlan {
+export function likertPlot(items: readonly string[], levels: readonly number[], shares: readonly (readonly number[])[], ink: FigureInk, sampleN?: number): FigurePlan {
   const accent = inkPrimary(ink), OPPOSITE = inkOpposite(ink);
   if (items.length < 2 || levels.length < 2 || shares.some(row => row.length !== levels.length)) throw Error('作答比例与等级不对应，无法作图。');
   const mid = (levels[0] + levels.at(-1)!) / 2, below = levels.filter(l => l < mid), above = levels.filter(l => l > mid), neutral = levels.indexOf(mid);
@@ -1419,8 +1633,9 @@ export function likertPlot(items: readonly string[], levels: readonly number[], 
   ];
   const extent = Math.max(...order.map(i => half(i) + below.reduce((s, l) => s + pct(shares[i][levels.indexOf(l)]), 0)), ...order.map(i => half(i) + above.reduce((s, l) => s + pct(shares[i][levels.indexOf(l)]), 0)));
   const reach = Math.min(100, Math.ceil(Math.max(20, extent) / 20) * 20);
+  const badge = sampleSizeGraphic(sampleN, 12, FIGURE_WIDTH - 24);
   return { kind: 'likert', height: clamp(160 + 58 * items.length, 320, 760), option: {
-    ...base(), legend: { ...legend, data: levels.map(l => `${l} 分`) }, grid: grid({ top: 64, bottom: 24, right: 40 }),
+    ...base(), ...(badge.length ? { graphic: badge } : {}), legend: { ...legend, data: levels.map(l => `${l} 分`) }, grid: grid({ top: 64, bottom: 24, right: 40 }),
     xAxis: valueAxis('作答占比（%，中性回答居中）', { ...lowerTitle, min: -reach, max: reach, interval: 20, axisLabel: { ...small, formatter: (v: number) => `${Math.abs(v)}` } }),
     yAxis: categoryAxis(order.map(i => sanitizeSvgLabel(items[i])), true),
     series,
@@ -1436,7 +1651,7 @@ const onFillInk = (fill: string) => {
  * negative in the opposite hue, each cell labelled with its coefficient, Variable (1) named explicitly, and a
  * url()-free stepped −1…+1 colour bar in the upper-right triangle.
  */
-export function correlationPlot(variables: readonly string[], rho: (a: number, b: number) => number, ink: FigureInk): FigurePlan {
+export function correlationPlot(variables: readonly string[], rho: (a: number, b: number) => number, ink: FigureInk, sampleN?: number): FigurePlan {
   const m = variables.length, accent = inkPrimary(ink), OPPOSITE = inkOpposite(ink);
   if (m < 3) throw Error('至少需要 3 个变量。');
   const deep = mixHex(accent, '#000000', 0.15), cells: [number, number, number][] = [];
@@ -1471,8 +1686,9 @@ export function correlationPlot(variables: readonly string[], rho: (a: number, b
     },
   };
   const cleanVariables = variables.map(sanitizeSvgLabel);
+  const badge = sampleSizeGraphic(sampleN, 10, FIGURE_WIDTH - 24);
   return { kind: 'correlation', height: clamp(160 + 62 * (m - 1), 360, 760), option: {
-    ...base(), grid: grid({ top: 58, right: 24, bottom: 16 }),
+    ...base(), ...(badge.length ? { graphic: badge } : {}), grid: grid({ top: 58, right: 24, bottom: 16 }),
     xAxis: {
       type: 'category',
       data: cleanVariables.slice(0, -1).map((v, j) => (j === 0 ? `（1）\n${wrapLabel(v, 14)}` : `（${j + 1}）`)),
@@ -1711,6 +1927,7 @@ export function clusterRadarPlot(
 export function paretoPlot(
   items: readonly { name: string; count: number; sharePct: number; cumPct: number }[],
   ink: FigureInk,
+  sampleN?: number,
 ): FigurePlan {
   if (items.length < 2 || items.some(it => !Number.isFinite(it.count) || !Number.isFinite(it.sharePct) || !Number.isFinite(it.cumPct))) {
     throw Error('帕累托图需要至少 2 项完整频数与累计比例数据。');
@@ -1749,12 +1966,12 @@ export function paretoPlot(
 
       // Legend bar at top
       const legendItems = [
-        { kind: 'bar' as const, label: '单选提及占总提及比（左轴 %）', color: primary },
-        { kind: 'tail' as const, label: '次要长尾项（>80%区间）', color: tailFill },
+        { kind: 'bar' as const, label: '单选占比（左轴 %）', color: primary },
+        { kind: 'tail' as const, label: '次要长尾（>80%）', color: tailFill },
         { kind: 'line' as const, label: '累计占比曲线（右轴 %）', color: opp },
         { kind: 'dash' as const, label: '80% 关键少数分界线', color: opp },
       ];
-      let lx = left;
+      let lx = 40;
       legendItems.forEach(item => {
         if (item.kind === 'bar' || item.kind === 'tail') {
           children.push({ type: 'rect', shape: { x: lx, y: 18, width: 16, height: 12, r: 2 }, style: { fill: item.color } });
@@ -1768,12 +1985,20 @@ export function paretoPlot(
         }
         children.push({
           type: 'text',
-          x: lx + 23,
+          x: lx + 22,
           y: 24,
-          style: { text: item.label, fill: INK, fontSize: 14.5, fontFamily: FONT, align: 'left', verticalAlign: 'middle' },
+          style: { text: item.label, fill: INK, fontSize: 14, fontFamily: FONT, align: 'left', verticalAlign: 'middle' },
         });
-        lx += 23 + textPx(item.label, 14.5) + 22;
+        lx += 22 + textPx(item.label, 14) + 16;
       });
+      if (typeof sampleN === 'number' && Number.isFinite(sampleN) && sampleN > 0) {
+        children.push({
+          type: 'text',
+          x: width - 20,
+          y: 24,
+          style: { text: `n = ${Math.round(sampleN)}`, fill: AXIS, fontSize: 15.5, fontFamily: FONT, align: 'right', verticalAlign: 'middle' },
+        });
+      }
 
       // Axis headers above spines (horizontal for crisp Chinese rendering)
       children.push(
@@ -2036,8 +2261,12 @@ export const canChart = (r: { id?: string; method: string; metrics: readonly { l
 function extractProfilePValues(
   rows: readonly (readonly (string | number | null)[])[] | undefined,
   dimensions: readonly string[],
+  headers?: readonly string[],
 ): (number | null)[] | undefined {
   if (!rows?.length) return undefined;
+  const pColIdx = headers?.findIndex(
+    (h, i) => i >= 1 && /(?:^|[\s（(])p(?:[\s值（(）)]|$)/iu.test(h.trim()),
+  ) ?? -1;
   return dimensions.map(dim => {
     const cleanDim = cleanChineseChartLabel(dim);
     const matched = rows.find(r => {
@@ -2045,7 +2274,7 @@ function extractProfilePValues(
       return c0 === cleanDim || String(r[0] ?? '').trim() === dim;
     });
     if (!matched) return null;
-    const rawP = matched[matched.length - 1];
+    const rawP = pColIdx >= 1 && pColIdx < matched.length ? matched[pColIdx] : matched[matched.length - 1];
     if (typeof rawP === 'number' && Number.isFinite(rawP) && rawP >= 0 && rawP <= 1) return rawP;
     if (typeof rawP === 'string') {
       const s = rawP.trim();
@@ -2063,6 +2292,7 @@ function extractProfilePValues(
 export function methodFigure(
   r: {
     method: string;
+    n?: number;
     headers: readonly string[];
     metrics: readonly { label: string; value: number | null }[];
     rows?: readonly (readonly (string | number | null)[])[];
@@ -2077,15 +2307,15 @@ export function methodFigure(
     case 'forest': {
       const rows = heads.map(name => ({ name, estimate: pick(name, '估计值'), low: pick(name, '下限'), high: pick(name, '上限') }));
       return r.method === 'logistic'
-        ? forestPlot(rows, { axis: '优势比 OR（95% 置信区间，对数刻度）', reference: 1 }, accent)
-        : forestPlot(rows, { axis: '回归系数 B（95% 置信区间）', reference: 0 }, accent);
+        ? forestPlot(rows, { axis: '优势比 OR（95% 置信区间，对数刻度）', reference: 1 }, accent, r.n)
+        : forestPlot(rows, { axis: '回归系数 B（95% 置信区间）', reference: 0 }, accent, r.n);
     }
-    case 'scree': return screePlot(parts.map(p => p.value as number), accent);
+    case 'scree': return screePlot(parts.map(p => p.value as number), accent, r.n);
     case 'quadrant': {
       const names = heads.filter(h => h !== '分界线');
       const isImplicit = r.method === 'revised-ipa' || r.headers[1]?.startsWith('隐性') || r.headers[1]?.includes('衍生');
       return ipaPlot(names.map(name => ({ name, importance: pick(name, '重要性'), performance: pick(name, '表现') })), { importance: pick('分界线', '重要性'), performance: pick('分界线', '表现') },
-        ink, isImplicit ? '隐性重要性（标准化系数）' : '重要性');
+        ink, isImplicit ? '隐性重要性（标准化系数）' : '重要性', r.n);
     }
     case 'profile': {
       // A cluster's label is "第 j 类｜变量"; the variable is everything after the first separator.
@@ -2107,21 +2337,21 @@ export function methodFigure(
         sharePct: pick(name, '占比'),
         cumPct: pick(name, '累计'),
       }));
-      return paretoPlot(items, ink);
+      return paretoPlot(items, ink, r.n);
     }
     case 'dots': {
       const groups = parts.filter(p => p.head === '人数').map(p => ({ label: p.field, n: p.value as number })), dimensions = heads.filter(h => h !== '人数');
-      const pVals = extractProfilePValues(r.rows, dimensions);
+      const pVals = extractProfilePValues(r.rows, dimensions, r.headers);
       return dotPlot(dimensions, groups, dimensions.map(d => groups.map(g => pick(d, g.label))), ink, pVals);
     }
     case 'likert': {
       const levels = [...new Set(parts.map(p => Number.parseInt(p.field, 10)))];
-      return likertPlot(heads, levels, heads.map(h => levels.map(l => pick(h, `${l} 分`))), ink);
+      return likertPlot(heads, levels, heads.map(h => levels.map(l => pick(h, `${l} 分`))), ink, r.n);
     }
     case 'correlation': {
       const pairs = heads.map(h => h.split(PAIR)), variables = [...new Set(pairs.flat())];
       if (pairs.some(p => p.length !== 2)) return null;
-      return correlationPlot(variables, (a, b) => pick(`${variables[Math.min(a, b)]}${PAIR}${variables[Math.max(a, b)]}`, 'ρ'), ink);
+      return correlationPlot(variables, (a, b) => pick(`${variables[Math.min(a, b)]}${PAIR}${variables[Math.max(a, b)]}`, 'ρ'), ink, r.n);
     }
   }
 }
