@@ -5,9 +5,13 @@ from sqlalchemy import select, func, text as sql_text, update
 from sqlalchemy.orm import Session as DBSession
 from shared.errors import ApiError
 from shared.contracts import uuid_string, integer, canonical, object_fields
-from infrastructure.database.models import SiliconRun, now, new_id
+from infrastructure.database.models import Service, SiliconRun, now, new_id
 from infrastructure.security import keyed
 from application.services.managed_compute import (
+    is_managed_service_row,
+    needs_vllm_probe,
+    record_managed_execution_failure,
+    refresh_vllm_gateway_health,
     reserve_managed_credits,
     resolve_service_execution_target,
 )
@@ -51,7 +55,11 @@ class SurveyRunService:
 
     async def silicon_unit(self, *, plan, persona, scenario, service, dead):
         """Run one persona × scenario × model; returns (response, provider calls). Never raises."""
-        meta, config, key = service
+        if len(service) == 4:
+            meta, config, key, is_managed = service
+        else:
+            meta, config, key = service
+            is_managed = False
         design, calls = (plan['design'], 0)
         response = {'personaId': persona['id'], 'scenarioId': scenario['id'] if scenario else 'base', 'model': meta['name'], 'status': 'ok', 'answers': [],
                     'provenanceWarning': silicon.SYNTHETIC_NOTICE}
@@ -89,10 +97,12 @@ class SurveyRunService:
                     answers[question['id']] = silicon.make_answer(question, shown, value, unclear)
                 response['answers'] = [answers[q['id']] for q in design['questions']]
         except ProviderFailure as error:
+            record_managed_execution_failure(config, is_managed, error.code)
             response.update(status='outcome_unknown' if error.unknown else 'failed', answers=[], error=error.code)
         except ApiError:
             response.update(status='failed', answers=[], error='invalid_response')
         except Exception:
+            record_managed_execution_failure(config, is_managed, 'provider_failure')
             response.update(status='outcome_unknown', answers=[], error='provider_failure')
         return (response, calls)
 
@@ -148,7 +158,11 @@ class SurveyRunService:
 
 
     async def pretest_worker(self, *, run_id, user_id, project_id, plan, service, credit_res=None):
-        meta, config, key = service
+        if len(service) == 4:
+            meta, config, key, is_managed = service
+        else:
+            meta, config, key = service
+            is_managed = False
         calls = 0
         actor = SimpleNamespace(id=user_id)
 
@@ -214,10 +228,12 @@ class SurveyRunService:
         except PretestStopped:
             return
         except ProviderFailure as error:
+            record_managed_execution_failure(config, is_managed, error.code)
             await asyncio.to_thread(update_run, 'finish', status='outcome_unknown' if error.unknown else 'failed', code=error.code)
         except ApiError:
             await asyncio.to_thread(update_run, 'finish', status='failed', code='invalid_response')
         except Exception:
+            record_managed_execution_failure(config, is_managed, 'provider_failure')
             await asyncio.to_thread(update_run, 'finish', status='outcome_unknown', code='provider_failure')
         else:
             await asyncio.to_thread(update_run, 'finish', status='ready')
@@ -233,6 +249,45 @@ class SurveyRunService:
     async def start_silicon_run(self, *, project_id: str, user, session, data, p, pretest=False):
         key_id = uuid_string(data['idempotencyKey'])
         digest = keyed(self.settings, 'silicon-pretest-consent/v1' if pretest else 'silicon-consent/v1', canonical(data))
+        if needs_vllm_probe(self.settings, action="silicon_run"):
+            existing_id = session.scalar(
+                select(SiliconRun.id).where(
+                    SiliconRun.project_id == p.id,
+                    SiliconRun.user_id == user.id,
+                    SiliconRun.idempotency_key == key_id,
+                )
+            )
+            if existing_id is None:
+                raw_sids: list[object] = []
+                if pretest:
+                    if isinstance(data, dict) and 'serviceId' in data:
+                        raw_sids.append(data.get('serviceId'))
+                else:
+                    raw_refs = data.get('services') if isinstance(data, dict) else None
+                    if isinstance(raw_refs, list):
+                        for ref in raw_refs[:silicon.LIMITS['services']]:
+                            if isinstance(ref, dict) and 'serviceId' in ref:
+                                raw_sids.append(ref.get('serviceId'))
+                has_managed = False
+                for raw_sid in raw_sids:
+                    try:
+                        sid = uuid_string(raw_sid)
+                    except ApiError:
+                        continue
+                    svc = session.get(Service, sid)
+                    is_managed_svc = bool(
+                        svc is not None
+                        and not svc.deleted
+                        and svc.user_id == user.id
+                        and is_managed_service_row(svc)
+                    )
+                    if svc is not None and hasattr(session, "expire"):
+                        session.expire(svc)
+                    if is_managed_svc:
+                        has_managed = True
+                        break
+                if has_managed:
+                    await refresh_vllm_gateway_health(self.settings, action="silicon_run")
         self.lock_user(session, user)
         self.expire_silicon(session=session, user=user)
         old = session.execute(select(SiliconRun).where(SiliconRun.project_id == p.id, SiliconRun.user_id == user.id, SiliconRun.idempotency_key == key_id)).scalar_one_or_none()
@@ -286,7 +341,7 @@ class SurveyRunService:
             name = f'{s.label} · {s.model}'
             name = name if name not in names else f'{name} #{names.count(name) + 1}'
             names.append(name)
-            services.append(({'serviceId': s.id, 'serviceRevision': s.revision, 'name': name}, config, key))
+            services.append(({'serviceId': s.id, 'serviceRevision': s.revision, 'name': name}, config, key, is_managed))
         credit_res = (
             reserve_managed_credits(
                 session,
@@ -301,7 +356,7 @@ class SurveyRunService:
             if managed_primary is not None
             else None
         )
-        run = SiliconRun(id=new_id(), user_id=user.id, project_id=p.id, idempotency_key=key_id, payload_hash=digest, status='running', services=[meta for meta, _, _ in services], plan=plan, total=total, done=0, responses=[])
+        run = SiliconRun(id=new_id(), user_id=user.id, project_id=p.id, idempotency_key=key_id, payload_hash=digest, status='running', services=[item[0] for item in services], plan=plan, total=total, done=0, responses=[])
         session.add(run)
         session.commit()
         if pretest:

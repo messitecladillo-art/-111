@@ -10,6 +10,7 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   type SetStateAction,
 } from 'react';
@@ -47,13 +48,14 @@ import type { ResultSnapshot } from '@/lib/research-quality';
 import type { AtypicaFlowBlueprint } from '@/lib/silicon/live-flow';
 import type { EffectiveBrainSummary, SiliconTheaterModalConfig } from './AgentModelConfigModal';
 import { LightBar } from './Glyphs';
-import { EvixIcon, Icon, ROOM_EVIX_ICON } from './icons';
+import { EvixIcon, Icon, ROOM_EVIX_ICON, type EvixIconId } from './icons';
 import type { LocalBrainSectionRevision } from './ReportWorkspace';
 import type { SectionRevisionProps } from './SectionRevision';
 import type { StudioTabId } from './studios/studio-hubs-meta';
 import { stamp, threads, type Message } from './threads';
 import { useLiveReportChoreography } from './useLiveReportChoreography';
 import styles from './AgentShell.module.css';
+import prismStyles from './AgentEmptyPrism.module.css';
 
 const Lobby = dynamic(() => import('./Lobby'), {
   ssr: false,
@@ -971,6 +973,62 @@ export function AgentRailMenus({
   );
 }
 
+const EMPTY_WORKBENCH_CARDS: ReadonlyArray<{
+  kind: WorkKind;
+  icon: EvixIconId;
+  tag: string;
+  title: string;
+  desc: string;
+  prompt: string;
+}> = [
+  {
+    kind: 'survey',
+    icon: 'questionnaire',
+    tag: '01 · 照度巡检',
+    title: '全站证据体检与问卷构念校准',
+    desc: '扫描四象限照度、定位尚未补全的研究盲区并规划问卷构念。',
+    prompt: '帮我扫描当前项目各模块的证据照度，目前还缺哪些核心证据？下一步该优先完善哪一块？',
+  },
+  {
+    kind: 'analysis',
+    icon: 'modeling',
+    tag: '02 · 统计绘图',
+    title: '多维统计检验与交互绘图工坊',
+    desc: '推导卡方、回归、结构方程等方案，在对话内直接呼出统计绘图工坊。',
+    prompt: '我想研究青年群体人工智能消费满意度的群体差异，帮我设计实证检验思路并打开统计绘图工坊。',
+  },
+  {
+    kind: 'research',
+    icon: 'formula',
+    tag: '03 · 公式溯源',
+    title: '抽样设计效应与样本量校验',
+    desc: '检索知识镜已审核词条，核对精确统计公式与抽样框边界。',
+    prompt: '什么是抽样设计效应（DEFF）？请用知识镜查一下公式，并说说多阶段分层抽样里怎么设定它。',
+  },
+  {
+    kind: 'report',
+    icon: 'editorial',
+    tag: '04 · 样板全案',
+    title: '铸造社区助餐教学模拟全案',
+    desc: '生成完整问卷、模拟样本与实测结果，直接切入 A4 成文镜台。',
+    prompt: '请围绕“社区养老助餐服务满意度与优化路径”生成一套教学模拟研究样板，并切到报告视图讲讲结构。',
+  },
+  {
+    kind: 'survey',
+    icon: 'silicon',
+    tag: '05 · 硅基预测试',
+    title: '分层硅基受访者预测试与焦点深访',
+    desc: '按需呼出内置硅基预测试演播室，运行分层模拟试答、3 轮访谈与焦点圆桌排查题干盲区。',
+    prompt: '/硅基推演',
+  },
+];
+
+function clearPrismCardTilt(card: HTMLButtonElement | null) {
+  if (!card) return;
+  card.style.removeProperty('--card-rx');
+  card.style.removeProperty('--card-ry');
+}
+
 export function AgentEmptyWorkbench({
   effectiveBrain,
   chatService,
@@ -1004,8 +1062,83 @@ export function AgentEmptyWorkbench({
   onGenerateFullReport: (topic: string) => void;
   onSendPrompt: (prompt: string) => void;
 }) {
+  const fieldRef = useRef<HTMLElement | null>(null);
+  const rafRef = useRef<number>(0);
+  const activeCardRef = useRef<HTMLButtonElement | null>(null);
+  const pendingPointerRef = useRef<{ clientX: number; clientY: number; card: HTMLButtonElement | null } | null>(null);
+
+  useEffect(() => () => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+  }, []);
+
+  const handlePrismPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.pointerType === 'touch') return;
+    if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const card = event.target instanceof Element
+      ? event.target.closest<HTMLButtonElement>('button[data-prism-card="true"]')
+      : null;
+    pendingPointerRef.current = { clientX: event.clientX, clientY: event.clientY, card };
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const field = fieldRef.current;
+      const sample = pendingPointerRef.current;
+      pendingPointerRef.current = null;
+      if (!field || !sample) return;
+      const fieldRect = field.getBoundingClientRect();
+      if (fieldRect.width > 0 && fieldRect.height > 0) {
+        const px = Math.max(0, Math.min(fieldRect.width, sample.clientX - fieldRect.left));
+        const py = Math.max(0, Math.min(fieldRect.height, sample.clientY - fieldRect.top));
+        field.style.setProperty('--prism-x', `${px.toFixed(1)}px`);
+        field.style.setProperty('--prism-y', `${py.toFixed(1)}px`);
+        field.dataset.prismLive = 'true';
+      }
+      if (activeCardRef.current && activeCardRef.current !== sample.card) {
+        clearPrismCardTilt(activeCardRef.current);
+      }
+      activeCardRef.current = sample.card;
+      if (sample.card) {
+        const rect = sample.card.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const cx = Math.max(0, Math.min(rect.width, sample.clientX - rect.left));
+          const cy = Math.max(0, Math.min(rect.height, sample.clientY - rect.top));
+          const nx = (cx / rect.width) * 2 - 1;
+          const ny = (cy / rect.height) * 2 - 1;
+          const rx = Math.max(-1.8, Math.min(1.8, -ny * 1.8));
+          const ry = Math.max(-1.8, Math.min(1.8, nx * 1.8));
+          sample.card.style.setProperty('--card-x', `${cx.toFixed(1)}px`);
+          sample.card.style.setProperty('--card-y', `${cy.toFixed(1)}px`);
+          sample.card.style.setProperty('--card-rx', `${rx.toFixed(2)}deg`);
+          sample.card.style.setProperty('--card-ry', `${ry.toFixed(2)}deg`);
+        }
+      }
+    });
+  };
+
+  const handlePrismPointerLeave = () => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    pendingPointerRef.current = null;
+    clearPrismCardTilt(activeCardRef.current);
+    activeCardRef.current = null;
+    if (fieldRef.current) {
+      delete fieldRef.current.dataset.prismLive;
+    }
+  };
+
   return (
-    <section className={styles.empty} aria-label="证见智能研究工作台">
+    <section
+      ref={fieldRef}
+      className={`${styles.empty} ${prismStyles.prismField}`}
+      aria-label="证见智能研究工作台"
+      onPointerMove={handlePrismPointerMove}
+      onPointerLeave={handlePrismPointerLeave}
+    >
       <header className={styles.emptyHeaderBar}>
         <div className={styles.emptyTitleBlock}>
           <div className={styles.emptyEyebrow}>
@@ -1037,7 +1170,7 @@ export function AgentEmptyWorkbench({
         </div>
       </header>
 
-      <div className={styles.heroQuickStart} role="region" aria-label="一句话课题快速启动">
+      <div className={`${styles.heroQuickStart} ${prismStyles.prismQuickStart}`} role="region" aria-label="一句话课题快速启动">
         <input
           className={styles.heroQuickInput}
           aria-label="输入一句话研究课题"
@@ -1054,7 +1187,7 @@ export function AgentEmptyWorkbench({
         />
         <button
           type="button"
-          className={styles.heroQuickPrimary}
+          className={`${styles.heroQuickPrimary} ${prismStyles.prismPrimaryBtn}`}
           disabled={liveWritingActive}
           onClick={() => onInstantForge(heroTopicDraft.trim() || 'current')}
         >
@@ -1086,56 +1219,41 @@ export function AgentEmptyWorkbench({
         </div>
 
         <div className={styles.bentoGrid} role="group" aria-label="典型研究调度情境">
-          {[
-            {
-              kind: 'survey' as const,
-              tag: '01 · 照度巡检',
-              title: '全站证据体检与问卷构念校准',
-              desc: '扫描四象限照度、定位尚未补全的研究盲区并规划问卷构念。',
-              prompt: '帮我扫描当前项目各模块的证据照度，目前还缺哪些核心证据？下一步该优先完善哪一块？',
-            },
-            {
-              kind: 'analysis' as const,
-              tag: '02 · 统计绘图',
-              title: '多维统计检验与交互绘图工坊',
-              desc: '推导卡方、回归、结构方程等方案，在对话内直接呼出统计绘图工坊。',
-              prompt: '我想研究青年群体人工智能消费满意度的群体差异，帮我设计实证检验思路并打开统计绘图工坊。',
-            },
-            {
-              kind: 'research' as const,
-              tag: '03 · 公式溯源',
-              title: '抽样设计效应与样本量校验',
-              desc: '检索知识镜已审核词条，核对精确统计公式与抽样框边界。',
-              prompt: '什么是抽样设计效应（DEFF）？请用知识镜查一下公式，并说说多阶段分层抽样里怎么设定它。',
-            },
-            {
-              kind: 'report' as const,
-              tag: '04 · 样板全案',
-              title: '铸造社区助餐教学模拟全案',
-              desc: '生成完整问卷、模拟样本与实测结果，直接切入 A4 成文镜台。',
-              prompt: '请围绕“社区养老助餐服务满意度与优化路径”生成一套教学模拟研究样板，并切到报告视图讲讲结构。',
-            },
-            {
-              kind: 'survey' as const,
-              tag: '05 · 硅基预测试',
-              title: '分层硅基受访者预测试与焦点深访',
-              desc: '按需呼出内置硅基预测试演播室，运行分层模拟试答、3 轮访谈与焦点圆桌排查题干盲区。',
-              prompt: '/硅基推演',
-            },
-          ].map((card, index) => (
+          {EMPTY_WORKBENCH_CARDS.map((card, index) => (
             <button
               key={card.title}
               type="button"
-              className={styles.bentoCard}
+              className={`${styles.bentoCard} ${prismStyles.prismBentoCard}`}
               style={{ '--stagger-i': Math.min(index, 10) } as CSSProperties}
+              data-prism-card="true"
               data-active={benchStation === card.kind ? 'true' : undefined}
               onMouseEnter={() => setBenchStation(card.kind)}
               onFocus={() => setBenchStation(card.kind)}
               onClick={() => onSendPrompt(card.prompt)}
             >
               <div className={styles.bentoTop}>
-                <span className={styles.bentoTag}>{card.tag}</span>
-                <span className={styles.bentoArrow} aria-hidden="true">↗</span>
+                <span className={prismStyles.bentoLeadMeta}>
+                  <span className={prismStyles.bentoIconTile} aria-hidden="true">
+                    <EvixIcon name={card.icon} size={16} />
+                  </span>
+                  <span className={styles.bentoTag}>{card.tag}</span>
+                </span>
+                <span className={`${styles.bentoArrow} ${prismStyles.prismBentoArrow}`} aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    width={14}
+                    height={14}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.9"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    focusable="false"
+                    aria-hidden="true"
+                  >
+                    <path d="M7 17 17 7M9 7h8v8" />
+                  </svg>
+                </span>
               </div>
               <strong className={styles.bentoTitle}>{card.title}</strong>
               <span className={styles.bentoDesc}>{card.desc}</span>

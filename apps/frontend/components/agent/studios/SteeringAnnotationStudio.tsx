@@ -151,21 +151,98 @@ const STEERING_STATIC_FIVE_STAGE_PREVIEW: ReadonlyArray<{
   },
 ];
 
-const QUICK_OPERATORS: Array<{ label: string; directive: string }> = [
+type SteeringGlyphKind = 'spark' | 'shield' | 'ruler' | 'target' | 'clarity' | 'award' | 'pin';
+
+function SteeringStudioGlyph({ kind }: { kind: SteeringGlyphKind }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      {kind === 'spark' && (
+        <>
+          <path d="M12 3.8 14.8 9.2 20.2 12l-5.4 2.8L12 20.2l-2.8-5.4L3.8 12l5.4-2.8L12 3.8Z" fill={tealFill} />
+          <path d="M12 6.8v10.4M6.8 12h10.4" stroke={teal} />
+          <circle cx="12" cy="12" r="1.3" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'shield' && (
+        <>
+          <path d="M12 3.8 18.6 6.4v5.2c0 4.2-2.8 7.2-6.6 8.6-3.8-1.4-6.6-4.4-6.6-8.6V6.4L12 3.8Z" fill={tealFill} />
+          <path d="m9.2 12.1 2 2 3.8-4.2" stroke={teal} />
+          <circle cx="17.2" cy="16.8" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'ruler' && (
+        <>
+          <path d="M4.6 19.4V4.8l14.6 14.6H4.6Z" fill={tealFill} />
+          <path d="M7.6 16.4v-5.2l5.2 5.2H7.6Z" stroke={teal} />
+          <circle cx="14.2" cy="16.4" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'target' && (
+        <>
+          <circle cx="12" cy="12" r="8" fill={tealFill} />
+          <circle cx="12" cy="12" r="4.4" stroke={teal} />
+          <circle cx="12" cy="12" r="1.45" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'clarity' && (
+        <>
+          <path d="M19.2 4.6c-4.6.4-9 3.2-11.2 7.8L6.2 17.8l5.4-1.8c4.6-2.2 7.4-6.6 7.6-11.4Z" fill={tealFill} />
+          <path d="m4.8 19.2 9.4-9.4M13.5 16.5h5.2" stroke={teal} />
+          <circle cx="15" cy="9" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'award' && (
+        <>
+          <circle cx="12" cy="9.4" r="5" fill={tealFill} />
+          <path d="M9.2 13.8 8 20l4-2.2L16 20l-1.2-6.2" stroke={teal} />
+          <circle cx="12" cy="9.4" r="1.45" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'pin' && (
+        <>
+          <path d="M6.4 4.2h11.2v15.4L12 16l-5.6 3.6V4.2Z" fill={tealFill} />
+          <path d="M9.2 8.2h5.6" stroke={teal} />
+          <circle cx="12" cy="11.6" r="1.3" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+const QUICK_OPERATORS: Array<{ icon: SteeringGlyphKind; label: string; directive: string }> = [
   {
-    label: '✨ 精炼学术表达',
+    icon: 'spark',
+    label: '精炼学术表达',
     directive: '采用标准计量实证学术句式重写，压缩口语与空泛过渡词，保留核心统计检验结论。',
   },
   {
-    label: '🛡️ 学术降重与去套话',
+    icon: 'shield',
+    label: '学术降重与去套话',
     directive: '禁用“综上所述/值得注意的是/赋能/抓手”等套话，打散机械对称排比，转为结论前置、证据紧跟的写法。',
   },
   {
-    label: '📐 三线表互文强化',
+    icon: 'ruler',
+    label: '三线表互文强化',
     directive: '正文严格与三线表相互指代，重点解释显著因子方向与效应量，避免流水账报数。',
   },
   {
-    label: '🎯 痛点—主体—量化指标对策',
+    icon: 'target',
+    label: '痛点—主体—量化指标对策',
     directive: '对策回溯前文关键改进项与群体断点，明确执行举措、协同责任主体与评估指标。',
   },
 ];
@@ -1370,7 +1447,10 @@ export default function SteeringAnnotationStudio({
       {/* 1. 学术文风与去套话实时检测与章节去味 */}
       <div className={styles.panel}>
         <div className={styles.heroHead}>
-          <strong style={{ fontSize: 12 }}>🧼 学术文风与去套话审查</strong>
+          <strong style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <SteeringStudioGlyph kind="clarity" />
+            <span>学术文风与去套话审查</span>
+          </strong>
           <span className={styles.badge}>
             套话指数 {aiAudit.score}/100（{aiAudit.level === 'clean' ? '自然' : aiAudit.level === 'mild' ? '轻度' : '偏高'}）
           </span>
@@ -1403,7 +1483,8 @@ export default function SteeringAnnotationStudio({
 
         <div className={styles.row}>
           <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={handleDeAiSectionBody}>
-            🧼 一键润色本节文风
+            <SteeringStudioGlyph kind="clarity" />
+            <span>一键润色本节文风</span>
           </button>
           <button type="button" className={styles.btn} onClick={injectDeAiRulesToPrompt}>
             + 写入下轮写作要求
@@ -1677,7 +1758,8 @@ export default function SteeringAnnotationStudio({
                     className={`${styles.btn} ${styles.btnPrimary}`}
                     onClick={() => void handleSanitizeAllBlindLeaks()}
                   >
-                    🛡️ 一键全稿 12 维匿名脱敏
+                    <SteeringStudioGlyph kind="shield" />
+                    <span>一键全稿 12 维匿名脱敏</span>
                   </button>
                 </div>
               )}
@@ -2162,7 +2244,8 @@ export default function SteeringAnnotationStudio({
                 setManualIdea(prev => (prev.trim() ? prev : op.directive));
               }}
             >
-              {op.label}
+              <SteeringStudioGlyph kind={op.icon} />
+              <span>{op.label}</span>
             </button>
           ))}
         </div>
@@ -2189,7 +2272,10 @@ export default function SteeringAnnotationStudio({
 
         <details>
           <summary style={{ cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}>
-            🏆 国奖 28 节点修辞骨架参考
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, verticalAlign: 'middle' }}>
+              <SteeringStudioGlyph kind="award" />
+              <span>国奖 28 节点修辞骨架参考</span>
+            </span>
           </summary>
           <div style={{ display: 'grid', gap: 6, marginTop: 8 }}>
             <select
@@ -2432,7 +2518,8 @@ export default function SteeringAnnotationStudio({
             placeholder="填写修改思路（例如删掉套话并补充统计检验置信边界）"
           />
           <button type="button" className={styles.btn} disabled={!manualIdea.trim()} onClick={submitManualAnnotation}>
-            📌 添加批注
+            <SteeringStudioGlyph kind="pin" />
+            <span>添加批注</span>
           </button>
         </div>
 
@@ -2462,7 +2549,8 @@ export default function SteeringAnnotationStudio({
                       aria-label={`按第 ${idx + 1} 条批注重写“${secName}”`}
                       onClick={() => onRewriteWithIdea(ann.sectionId, ann.quote, ann.note)}
                     >
-                      ✨ 按此重写
+                      <SteeringStudioGlyph kind="spark" />
+                      <span>按此重写</span>
                     </button>
                     <button
                       type="button"

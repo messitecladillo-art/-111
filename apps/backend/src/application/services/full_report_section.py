@@ -9,9 +9,13 @@ from datetime import timedelta
 
 from sqlalchemy import func, select, text as sql_text
 
-from infrastructure.database.models import Member, Operation, RateEvent, now
+from infrastructure.database.models import Member, Operation, RateEvent, Service, now
 from infrastructure.security import config_view, keyed
 from application.services.managed_compute import (
+    is_managed_service_row,
+    needs_vllm_probe,
+    record_managed_execution_failure,
+    refresh_vllm_gateway_health,
     reserve_managed_credits,
     resolve_service_execution_target,
 )
@@ -149,6 +153,26 @@ class FullReportSectionService:
 
     async def create_section(self, *, user, session, check_session, raw_data):
         data = domain.request_input(raw_data)
+        if needs_vllm_probe(self.settings, action="full_report_section"):
+            existing_key = session.scalar(
+                select(Operation.key).where(
+                    Operation.user_id == user.id,
+                    Operation.scope == domain.SCOPE,
+                    Operation.key == data["idempotencyKey"],
+                )
+            )
+            if existing_key is None:
+                svc = session.get(Service, data["serviceId"])
+                is_managed_svc = bool(
+                    svc is not None
+                    and not svc.deleted
+                    and svc.user_id == user.id
+                    and is_managed_service_row(svc)
+                )
+                if svc is not None and hasattr(session, "expire"):
+                    session.expire(svc)
+                if is_managed_svc:
+                    await refresh_vllm_gateway_health(self.settings, action="full_report_section")
         self.lock_user(session, user)
         run = self._run(session, user, data)
         self._project(session, user, data["projectId"], edit=True)
@@ -161,7 +185,7 @@ class FullReportSectionService:
             session.commit()
             return result
         rate_scope = self._reserve_limits(session, user, data, op)
-        config, key, _ = resolve_service_execution_target(self.settings, service, action="full_report_section")
+        config, key, is_managed = resolve_service_execution_target(self.settings, service, action="full_report_section")
         config["maxOutputTokens"] = min(config["maxOutputTokens"], domain.MAX_OUTPUT_TOKENS)
         prompt = domain.section_prompt(data)
         if domain.contains_secret(data["prompt"], key) or domain.contains_secret(prompt, key):
@@ -197,6 +221,8 @@ class FullReportSectionService:
             failure = ProviderFailure("provider_failure", unknown=True)
         finally:
             key = ""
+        if failure is not None and not cancelled:
+            record_managed_execution_failure(config, is_managed, failure.code)
 
         # The reservation commit consumed SET LOCAL. Restoring this request's actor
         # permits only recording its receipt, even if its session has since expired.

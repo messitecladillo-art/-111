@@ -18,6 +18,32 @@ function formatGroundingSourceLabel(source: string): string {
   return source || '文献核验库';
 }
 
+function CrossRefLinkGlyph() {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      <path d="M9.8 14.2 8 16a3.2 3.2 0 0 1-4.5-4.5l3-3a3.2 3.2 0 0 1 4.5 0" fill={tealFill} />
+      <path d="M14.2 9.8 16 8a3.2 3.2 0 0 1 4.5 4.5l-3 3a3.2 3.2 0 0 1-4.5 0" stroke={teal} />
+      <path d="m9.4 14.6 5.2-5.2" />
+      <circle cx="12" cy="12" r="1.25" fill={gold} stroke="none" />
+    </svg>
+  );
+}
+
 export default function CrossRefStudio({
   content,
   onUpdateReport,
@@ -332,7 +358,8 @@ export default function CrossRefStudio({
                   disabled={!canInsert}
                   onClick={() => injectAt(m.sectionId, m.paragraphIndex)}
                 >
-                  ✦ 在此段落插入交叉引用
+                  <CrossRefLinkGlyph />
+                  <span>在此段落插入交叉引用</span>
                 </button>
                 {onJumpToSection && (
                   <button

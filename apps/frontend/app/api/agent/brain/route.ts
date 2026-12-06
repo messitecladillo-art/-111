@@ -45,7 +45,14 @@ type BrainPostBody = {
   noTools?: unknown;
 };
 
-function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoint: string; model: string; apiKey: string } | null {
+function resolveServerBrain(): {
+  preset: BrainPresetId;
+  provider: string;
+  endpoint: string;
+  model: string;
+  apiKey: string;
+  isManagedGateway: boolean;
+} | null {
   const managedVllmUrl = (process.env.EVIX_MANAGED_VLLM_BASE_URL ?? '').trim().replace(/\/+$/, '');
   const managedVllmKey = (process.env.EVIX_MANAGED_VLLM_API_KEY ?? '').trim();
   if (managedVllmUrl && managedVllmKey && managedVllmUrl.startsWith('https://')) {
@@ -53,8 +60,9 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
       preset: 'deepseek',
       provider: '证见智能算力',
       endpoint: `${managedVllmUrl}/chat/completions`,
-      model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || 'evix-core-14b',
+      model: (process.env.EVIX_MANAGED_VLLM_MODEL ?? process.env.EVIX_BRAIN_MODEL ?? '').trim() || 'evix-core-14b',
       apiKey: managedVllmKey,
+      isManagedGateway: true,
     };
   }
   const managedFbKey = (process.env.EVIX_MANAGED_FALLBACK_API_KEY ?? '').trim();
@@ -68,6 +76,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
       endpoint: customBase && customBase.startsWith('https://') ? `${customBase}/chat/completions` : PRESETS[preset].endpoint,
       model: (process.env.EVIX_MANAGED_FALLBACK_MODEL ?? process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS[preset].defaultModel,
       apiKey: managedFbKey,
+      isManagedGateway: false,
     };
   }
   const deepseekKey = (process.env.DEEPSEEK_API_KEY ?? '').trim();
@@ -78,6 +87,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
       endpoint: PRESETS.deepseek.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.deepseek.defaultModel,
       apiKey: deepseekKey,
+      isManagedGateway: false,
     };
   }
   const openAiKey = (process.env.OPENAI_API_KEY ?? '').trim();
@@ -88,6 +98,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
       endpoint: PRESETS.openai.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.openai.defaultModel,
       apiKey: openAiKey,
+      isManagedGateway: false,
     };
   }
   const qwenKey = (process.env.DASHSCOPE_API_KEY ?? process.env.QWEN_API_KEY ?? '').trim();
@@ -98,6 +109,7 @@ function resolveServerBrain(): { preset: BrainPresetId; provider: string; endpoi
       endpoint: PRESETS.qwen.endpoint,
       model: (process.env.EVIX_BRAIN_MODEL ?? '').trim() || PRESETS.qwen.defaultModel,
       apiKey: qwenKey,
+      isManagedGateway: false,
     };
   }
   return null;
@@ -166,7 +178,7 @@ export async function GET(req: Request) {
       available: Boolean(serverBrain),
       directGatewayEnabled: localGatewayAllowed(req),
       provider: serverBrain ? serverBrain.provider : '内置研究引导',
-      model: serverBrain ? serverBrain.model : 'rule-engine',
+      model: serverBrain ? (serverBrain.isManagedGateway ? 'evix-managed-standard' : serverBrain.model) : 'rule-engine',
       source: serverBrain ? 'env' : 'offline',
       tools: AGENT_TOOL_SPECS.map(({ id, zhLabel, category, categoryLabel, mutates, summary, argsHint }) => ({
         id,
@@ -242,6 +254,7 @@ export async function POST(req: Request) {
       endpoint: spec.endpoint,
       model: modelName,
       apiKey: custom.apiKey.trim(),
+      isManagedGateway: false,
     };
   }
 
@@ -333,8 +346,15 @@ export async function POST(req: Request) {
 
     if (!upstream.ok || !data?.choices?.[0]?.message) {
       const unknown = upstream.status >= 500 || upstream.ok;
-      const msg = unknown ? '本次服务响应尚未确认，请稍后核对调用记录。'
-        : scrubSecret(data?.error?.message || `服务请求未获通过（状态码 ${upstream.status}）`, resolved.apiKey);
+      const msg = !upstream.ok && resolved.isManagedGateway
+        ? upstream.status === 401 || upstream.status === 403
+          ? '平台研究算力鉴权维护中，请稍后重试或联系管理员。'
+          : upstream.status === 429
+            ? '当前平台研究算力请求较忙，请稍候片刻再试。'
+            : '平台研究算力通道暂时繁忙或维护中，请稍后重试。'
+        : unknown
+          ? '本次服务响应尚未确认，请稍后核对调用记录。'
+          : scrubSecret(data?.error?.message || `服务请求未获通过（状态码 ${upstream.status}）`, resolved.apiKey);
       const code =
         unknown ? 'provider_outcome_unknown' : upstream.status === 401 || upstream.status === 403
           ? 'authentication_failed'
@@ -389,7 +409,7 @@ export async function POST(req: Request) {
       {
         ok: true,
         provider: resolved.provider,
-        model: resolved.model,
+        model: resolved.isManagedGateway ? 'evix-managed-standard' : resolved.model,
         reply: rawContent,
         ...(reasoning ? { reasoning } : {}),
         toolCalls,

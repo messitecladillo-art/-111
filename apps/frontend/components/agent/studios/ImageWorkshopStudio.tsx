@@ -176,11 +176,158 @@ function sanitizeLayeredState(state: CoverLayeredState): CoverLayeredState {
   };
 }
 
+type ImageStudioGlyphKind =
+  | 'arch'
+  | 'quill'
+  | 'cube'
+  | 'people'
+  | 'zoom'
+  | 'moon'
+  | 'sun'
+  | 'hourglass'
+  | 'spark'
+  | 'check'
+  | 'folio'
+  | 'frame'
+  | 'cloud'
+  | 'compass'
+  | 'cards';
+
+function ImageStudioGlyph({ kind, size = 14 }: { kind: ImageStudioGlyphKind; size?: number }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      {kind === 'arch' && (
+        <>
+          <path d="M4.2 9.2 12 4.2l7.8 5H4.2Z" fill={tealFill} />
+          <path d="M6.4 9.2v8.4M10.1 9.2v8.4M13.9 9.2v8.4M17.6 9.2v8.4" stroke={teal} />
+          <path d="M4.2 18.8h15.6" />
+          <circle cx="12" cy="7.2" r="1.05" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'quill' && (
+        <>
+          <path d="M19.2 4.6c-4.6.4-9 3.2-11.2 7.8L6.2 17.8l5.4-1.8c4.6-2.2 7.4-6.6 7.6-11.4Z" fill={tealFill} />
+          <path d="m4.8 19.2 9.4-9.4" stroke={teal} />
+          <circle cx="14.8" cy="9.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'cube' && (
+        <>
+          <path d="M12 4.2 19.2 8.2v7.6L12 19.8l-7.2-4V8.2L12 4.2Z" fill={tealFill} />
+          <path d="M4.8 8.2 12 12.2l7.2-4M12 12.2v7.6" stroke={teal} />
+          <circle cx="12" cy="12.2" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'people' && (
+        <>
+          <circle cx="9.2" cy="8.8" r="2.6" fill={tealFill} />
+          <path d="M4.6 18.2a4.6 4.6 0 0 1 9.2 0" />
+          <circle cx="16.4" cy="9.6" r="2.1" stroke={teal} />
+          <path d="M14.8 18.2a3.8 3.8 0 0 1 5.2-2.8" stroke={teal} />
+          <circle cx="16.4" cy="5.4" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'zoom' && (
+        <>
+          <circle cx="10.5" cy="10.5" r="6" fill={tealFill} />
+          <path d="m15 15 4.8 4.8" />
+          <path d="M8.4 10.5h4.2M10.5 8.4v4.2" stroke={teal} />
+          <circle cx="10.5" cy="10.5" r="1" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'moon' && (
+        <>
+          <path d="M19.8 14.4A7.8 7.8 0 0 1 9.6 4.2a7.8 7.8 0 1 0 10.2 10.2Z" fill={tealFill} />
+          <circle cx="16.8" cy="7.2" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'sun' && (
+        <>
+          <circle cx="12" cy="12" r="4.2" fill={tealFill} />
+          <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M5.5 18.5l1.6-1.6M16.9 7.1l1.6-1.6" stroke={teal} />
+          <circle cx="12" cy="12" r="1.25" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'hourglass' && (
+        <>
+          <path d="M6.8 4.2h10.4M6.8 19.8h10.4" />
+          <path d="M8 4.2v3.6L12 12l4-4.2V4.2M8 19.8v-3.6L12 12l4 4.2v3.6" fill={tealFill} stroke={teal} />
+          <circle cx="12" cy="12" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'spark' && (
+        <>
+          <path d="M12 3.8 14.8 9.2 20.2 12l-5.4 2.8L12 20.2l-2.8-5.4L3.8 12l5.4-2.8L12 3.8Z" fill={tealFill} />
+          <path d="M12 6.8v10.4M6.8 12h10.4" stroke={teal} />
+          <circle cx="12" cy="12" r="1.3" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'check' && (
+        <>
+          <circle cx="12" cy="12" r="8" fill={tealFill} stroke="none" />
+          <path d="m5.4 12.4 4.2 4.2L18.6 7.6" />
+          <circle cx="18.6" cy="7.6" r="1.1" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'folio' && (
+        <>
+          <rect x="4.4" y="4.2" width="11.2" height="15.6" rx="1.8" fill={tealFill} />
+          <path d="M15.6 6.8h2.6a1.4 1.4 0 0 1 1.4 1.4v10a1.6 1.6 0 0 1-1.6 1.6h-9.4" stroke={teal} />
+          <circle cx="10" cy="9.4" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'frame' && (
+        <>
+          <rect x="4.6" y="4.6" width="14.8" height="14.8" rx="2" fill={tealFill} />
+          <path d="M8.2 4.6V8.2H4.6M15.8 19.4v-3.6h3.6" stroke={teal} />
+          <circle cx="12" cy="12" r="1.25" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'cloud' && (
+        <>
+          <path d="M7.2 18.2a4.2 4.2 0 0 1-.5-8.36A5.6 5.6 0 0 1 17.6 9a3.8 3.8 0 0 1-.4 9.2H7.2Z" fill={tealFill} />
+          <path d="M9.8 13.1a2.5 2.5 0 0 1 4.1-.7M14.2 14.9a2.5 2.5 0 0 1-4.1.7" stroke={teal} />
+          <circle cx="16.8" cy="10.2" r="1.05" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'compass' && (
+        <>
+          <circle cx="12" cy="12" r="8" fill={tealFill} />
+          <path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1 5.1-2.1Z" stroke={teal} />
+          <circle cx="12" cy="12" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'cards' && (
+        <>
+          <rect x="4.2" y="5.2" width="15.6" height="13.6" rx="2" fill={tealFill} />
+          <path d="M4.2 10h15.6M9.6 10v8.8M14.4 10v8.8" stroke={teal} />
+          <circle cx="7.4" cy="7.6" r="1" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 const STYLE_PRESETS = [
-  { id: 'architectural', label: '🏛 建筑纸雕', clause: '采用温暖日光下的建筑多层纸雕浮雕质感，边缘锐利、纸纹清爽。' },
-  { id: 'etching', label: '🖋 孔版版画', clause: '采用孔版与铜版套色版画质感，搭配暖白书纸与单一学科强调色。' },
-  { id: 'diorama', label: '🧊 空间白模', clause: '采用清爽等距微缩建筑白模质感，搭配柔和日光与哑光纸板纹理。' },
-  { id: 'infographic_flat', label: '👥 人物画像', clause: '采用温暖编辑级扁平人物画像配比卡片质感，辅以清爽米白纸底。' },
+  { id: 'architectural', icon: 'arch' as const, label: '建筑纸雕', clause: '采用温暖日光下的建筑多层纸雕浮雕质感，边缘锐利、纸纹清爽。' },
+  { id: 'etching', icon: 'quill' as const, label: '孔版版画', clause: '采用孔版与铜版套色版画质感，搭配暖白书纸与单一学科强调色。' },
+  { id: 'diorama', icon: 'cube' as const, label: '空间白模', clause: '采用清爽等距微缩建筑白模质感，搭配柔和日光与哑光纸板纹理。' },
+  { id: 'infographic_flat', icon: 'people' as const, label: '人物画像', clause: '采用温暖编辑级扁平人物画像配比卡片质感，辅以清爽米白纸底。' },
 ] as const;
 
 type ShowcaseGalleryItem = {
@@ -2014,6 +2161,9 @@ export default function ImageWorkshopStudio({
                           position: 'absolute',
                           right: 4,
                           bottom: 4,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
                           padding: '1px 5px',
                           fontSize: 9.5,
                           borderRadius: 4,
@@ -2023,7 +2173,8 @@ export default function ImageWorkshopStudio({
                           cursor: 'pointer',
                         }}
                       >
-                        🔍 放大
+                        <ImageStudioGlyph kind="zoom" size={11} />
+                        <span>放大</span>
                       </button>
                     </div>
                     <strong style={{ fontSize: 10.5, lineHeight: 1.25 }}>{preset.label}</strong>
@@ -2162,7 +2313,8 @@ export default function ImageWorkshopStudio({
                     title="切换明底墨字 / 暗底暖金象牙白字形"
                     onClick={handleToggleLayeredInkMode}
                   >
-                    {isDarkLayeredInk ? '🌙 暗底浅金' : '☀️ 明底墨字'}
+                    <ImageStudioGlyph kind={isDarkLayeredInk ? 'moon' : 'sun'} />
+                    <span>{isDarkLayeredInk ? '暗底浅金' : '明底墨字'}</span>
                   </button>
                   <label
                     className={styles.stylePresetChip}
@@ -2496,7 +2648,8 @@ export default function ImageWorkshopStudio({
                 disabled={anyBusy}
                 onClick={() => void handleRunLayeredAssembly()}
               >
-                {quickActionBusy === 'assemble' ? '⏳ 智能组装中…' : '✨ 对照参照图智能组装'}
+                <ImageStudioGlyph kind={quickActionBusy === 'assemble' ? 'hourglass' : 'spark'} />
+                <span>{quickActionBusy === 'assemble' ? '智能组装中…' : '对照参照图智能组装'}</span>
               </button>
               <button
                 type="button"
@@ -2504,7 +2657,8 @@ export default function ImageWorkshopStudio({
                 disabled={anyBusy}
                 onClick={() => void handleApplyLayeredCover()}
               >
-                {quickActionBusy === 'apply_layered' ? '⏳ 正在写入报告…' : '✓ 设为正本+附录封面'}
+                <ImageStudioGlyph kind={quickActionBusy === 'apply_layered' ? 'hourglass' : 'check'} />
+                <span>{quickActionBusy === 'apply_layered' ? '正在写入报告…' : '设为正本+附录封面'}</span>
               </button>
             </div>
           </div>
@@ -2529,9 +2683,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleGenerateThreeCoverCandidates()}
           >
-            {quickActionBusy === 'cover'
-              ? '⏳ 并行生成 6 套封面…'
-              : '✨ 生成 6 套封面对比'}
+            <ImageStudioGlyph kind={quickActionBusy === 'cover' ? 'hourglass' : 'spark'} />
+            <span>{quickActionBusy === 'cover' ? '并行生成 6 套封面…' : '生成 6 套封面对比'}</span>
           </button>
           <button
             type="button"
@@ -2539,9 +2692,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleGenerateThreeFrameCandidates()}
           >
-            {quickActionBusy === 'frame'
-              ? '⏳ 并行生成 3 套页框…'
-              : '✨ 生成 3 套页框对比'}
+            <ImageStudioGlyph kind={quickActionBusy === 'frame' ? 'hourglass' : 'spark'} />
+            <span>{quickActionBusy === 'frame' ? '并行生成 3 套页框…' : '生成 3 套页框对比'}</span>
           </button>
           <button
             type="button"
@@ -2549,7 +2701,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleLoadPresetCoverCandidates()}
           >
-            📚 预置 6 套国奖封面
+            <ImageStudioGlyph kind="folio" />
+            <span>预置 6 套国奖封面</span>
           </button>
           <button
             type="button"
@@ -2557,7 +2710,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleLoadPresetFrameCandidates()}
           >
-            🖼 预置 3 套透明页框
+            <ImageStudioGlyph kind="frame" />
+            <span>预置 3 套透明页框</span>
           </button>
           <button
             type="button"
@@ -2570,7 +2724,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleOneClickDemographicInfographic()}
           >
-            {quickActionBusy === 'demographic' ? '⏳ 生成画像图中…' : '👥 小人占比人物画像'}
+            <ImageStudioGlyph kind={quickActionBusy === 'demographic' ? 'hourglass' : 'people'} />
+            <span>{quickActionBusy === 'demographic' ? '生成画像图中…' : '小人占比人物画像'}</span>
           </button>
           <button
             type="button"
@@ -2579,7 +2734,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleOneClickDenseWordCloud()}
           >
-            {quickActionBusy === 'wordcloud' ? '⏳ 渲染词云中…' : '☁️ 智能轮廓词云'}
+            <ImageStudioGlyph kind={quickActionBusy === 'wordcloud' ? 'hourglass' : 'cloud'} />
+            <span>{quickActionBusy === 'wordcloud' ? '渲染词云中…' : '智能轮廓词云'}</span>
           </button>
           <button
             type="button"
@@ -2588,7 +2744,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleOneClickActionRoadmap()}
           >
-            {quickActionBusy === 'roadmap' ? '⏳ 生成路径图中…' : '🧭 协同治理路径图（图9-1）'}
+            <ImageStudioGlyph kind={quickActionBusy === 'roadmap' ? 'hourglass' : 'compass'} />
+            <span>{quickActionBusy === 'roadmap' ? '生成路径图中…' : '协同治理路径图（图9-1）'}</span>
           </button>
         </div>
         <div className={styles.summaryActionRow}>
@@ -2616,7 +2773,8 @@ export default function ImageWorkshopStudio({
             disabled={anyBusy}
             onClick={() => void handleOneClickStructuredSummary()}
           >
-            {quickActionBusy === 'summary' ? '⏳ 生成总结卡…' : '🗂 生成总结卡'}
+            <ImageStudioGlyph kind={quickActionBusy === 'summary' ? 'hourglass' : 'cards'} />
+            <span>{quickActionBusy === 'summary' ? '生成总结卡…' : '生成总结卡'}</span>
           </button>
         </div>
       </div>
@@ -2674,6 +2832,9 @@ export default function ImageWorkshopStudio({
                         position: 'absolute',
                         right: 4,
                         bottom: 4,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
                         padding: '2px 5px',
                         fontSize: 10,
                         borderRadius: 4,
@@ -2683,7 +2844,8 @@ export default function ImageWorkshopStudio({
                         cursor: 'pointer',
                       }}
                     >
-                      🔍 放大
+                      <ImageStudioGlyph kind="zoom" size={11} />
+                      <span>放大</span>
                     </button>
                   </div>
                   <strong style={{ fontSize: 11, lineHeight: 1.25 }}>{cand.label}</strong>
@@ -2788,6 +2950,9 @@ export default function ImageWorkshopStudio({
                         position: 'absolute',
                         right: 4,
                         bottom: 4,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
                         padding: '2px 5px',
                         fontSize: 10,
                         borderRadius: 4,
@@ -2797,7 +2962,8 @@ export default function ImageWorkshopStudio({
                         cursor: 'pointer',
                       }}
                     >
-                      🔍 放大
+                      <ImageStudioGlyph kind="zoom" size={11} />
+                      <span>放大</span>
                     </button>
                   </div>
                   <strong style={{ fontSize: 11, lineHeight: 1.25 }}>{cand.label}</strong>
@@ -3085,7 +3251,8 @@ export default function ImageWorkshopStudio({
               aria-pressed={stylePresetId === p.id}
               onClick={() => toggleStylePreset(p)}
             >
-              {p.label}
+              <ImageStudioGlyph kind={p.icon} />
+              <span>{p.label}</span>
             </button>
           ))}
         </div>
@@ -3112,7 +3279,8 @@ export default function ImageWorkshopStudio({
           disabled={anyBusy}
           onClick={() => void handleGenerate()}
         >
-          {generating ? '⏳ 正在生成高清预览…' : '✦ 生成高清配图预览'}
+          <ImageStudioGlyph kind={generating ? 'hourglass' : 'spark'} />
+          <span>{generating ? '正在生成高清预览…' : '生成高清配图预览'}</span>
         </button>
       </div>
 
@@ -3207,7 +3375,8 @@ export default function ImageWorkshopStudio({
               disabled={anyBusy}
               onClick={() => void applyAsA4PageArt()}
             >
-              ✦ 应用为 A4 {task === 'report_frame' ? '艺术页框' : '报告封面（正本+附录同步）'}
+              <ImageStudioGlyph kind="spark" />
+              <span>应用为 A4 {task === 'report_frame' ? '艺术页框' : '报告封面（正本+附录同步）'}</span>
             </button>
           ) : (
             <button
@@ -3216,7 +3385,8 @@ export default function ImageWorkshopStudio({
               disabled={anyBusy}
               onClick={() => void insertInfographicIntoReport()}
             >
-              ✦ {viewMode === 'live' && (latestSectionArt || liveImageUrl) ? '将此高清信息图写入报告章节' : '插入当前报告章节'}
+              <ImageStudioGlyph kind="spark" />
+              <span>{viewMode === 'live' && (latestSectionArt || liveImageUrl) ? '将此高清信息图写入报告章节' : '插入当前报告章节'}</span>
             </button>
           )}
           {!isPageArtTask && (

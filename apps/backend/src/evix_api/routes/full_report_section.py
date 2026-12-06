@@ -2,8 +2,16 @@
 from fastapi import Depends, Request
 
 from application.services.full_report_section import FullReportSectionService
+from application.services.managed_compute import (
+    is_managed_service_row,
+    needs_vllm_probe,
+    refresh_vllm_gateway_health,
+)
 from evix_api.requests import body
+from infrastructure.database.models import Service
 from multi_agent.agents.writing_agent.services import full_report_section as domain
+from shared.contracts import uuid_string
+from shared.errors import ApiError
 
 
 def register_full_report_sections(app, *, settings, db, session_user, lock_user, operation, owned_project, owned_service, generator):
@@ -17,6 +25,23 @@ def register_full_report_sections(app, *, settings, db, session_user, lock_user,
     @app.post("/api/agent/report-sections/preflight")
     async def preflight(request: Request, user=Depends(auth), session=Depends(db)):
         data = await body(request, domain.PREFLIGHT_FIELDS, limit=4096)
+        if needs_vllm_probe(settings, action="full_report_section"):
+            try:
+                sid = uuid_string(data.get("serviceId"))
+            except ApiError:
+                sid = None
+            if sid is not None:
+                svc = session.get(Service, sid)
+                is_managed_svc = bool(
+                    svc is not None
+                    and not svc.deleted
+                    and svc.user_id == user.id
+                    and is_managed_service_row(svc)
+                )
+                if svc is not None and hasattr(session, "expire"):
+                    session.expire(svc)
+                if is_managed_svc:
+                    await refresh_vllm_gateway_health(settings, action="full_report_section")
         return service.preflight(user=user, session=session, raw_data=data,
             check_session=lambda session, **kwargs: session_user(request, session, **kwargs))
 

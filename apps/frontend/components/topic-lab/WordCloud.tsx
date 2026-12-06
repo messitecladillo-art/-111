@@ -25,6 +25,28 @@ function luminance(color: string) {
   return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
 }
 
+function WordCloudSparkGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      <path d="M12 3.8 14.8 9.2 20.2 12l-5.4 2.8L12 20.2l-2.8-5.4L3.8 12l5.4-2.8L12 3.8Z" fill="var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))" />
+      <path d="M12 6.8v10.4M6.8 12h10.4" stroke="var(--evix-icon-teal, currentColor)" />
+      <circle cx="12" cy="12" r="1.3" fill="var(--evix-icon-gold, currentColor)" stroke="none" />
+    </svg>
+  );
+}
+
 export default function WordCloud({ dataNote, map, trends, theme, basket, onToggle, colorBy, clusterNames, appearance, onAppearanceChange, projectPalette }: Props) {
   const [frameRef, width] = useElementWidth<HTMLDivElement>();
   const [fontsReady, setFontsReady] = useState(0);
@@ -124,7 +146,10 @@ export default function WordCloud({ dataNote, map, trends, theme, basket, onTogg
     />}
     {!table && <div className={styles.cloudFrame} style={{ height: height || 360 }} onPointerLeave={() => setTip(null)}>
       <div className={appearanceStyles.agentHud} aria-hidden="true">
-        <span>✨ {activeAuto ? '主题意象自动造型' : effectiveAppearance.customMask ? '主题语义定制造型' : '轮廓布局'}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <WordCloudSparkGlyph />
+          <span>{activeAuto ? '主题意象自动造型' : effectiveAppearance.customMask ? '主题语义定制造型' : '轮廓布局'}</span>
+        </span>
         <b>{shapeName}</b>
         {activeAuto && <span>· {recognition.domain} ({recognition.confidence}%)</span>}
       </div>

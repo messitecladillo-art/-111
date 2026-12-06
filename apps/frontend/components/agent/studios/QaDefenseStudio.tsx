@@ -94,6 +94,81 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
+type QaStudioGlyphKind = 'search' | 'pin' | 'shield' | 'error' | 'warn' | 'info' | 'scale';
+
+function QaStudioGlyph({ kind }: { kind: QaStudioGlyphKind }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      {kind === 'search' && (
+        <>
+          <circle cx="10.5" cy="10.5" r="6" fill={tealFill} />
+          <path d="m15 15 4.8 4.8" />
+          <path d="M8.4 10.5h4.2M10.5 8.4v4.2" stroke={teal} />
+          <circle cx="10.5" cy="10.5" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'pin' && (
+        <>
+          <path d="M6.4 4.2h11.2v15.4L12 16l-5.6 3.6V4.2Z" fill={tealFill} />
+          <path d="M9.2 8.2h5.6" stroke={teal} />
+          <circle cx="12" cy="11.6" r="1.3" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'shield' && (
+        <>
+          <path d="M12 3.8 18.6 6.4v5.2c0 4.2-2.8 7.2-6.6 8.6-3.8-1.4-6.6-4.4-6.6-8.6V6.4L12 3.8Z" fill={tealFill} />
+          <path d="m9.2 12.1 2 2 3.8-4.2" stroke={teal} />
+          <circle cx="17.2" cy="16.8" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'error' && (
+        <>
+          <path d="M8.5 3.8h7l4.7 4.7v7l-4.7 4.7h-7l-4.7-4.7v-7l4.7-4.7Z" fill={tealFill} />
+          <path d="m9 9 6 6M15 9l-6 6" />
+          <circle cx="12" cy="12" r="1.1" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'warn' && (
+        <>
+          <path d="M12 4.2 20 18.6H4L12 4.2Z" fill={tealFill} />
+          <path d="M12 9.4v4.2" stroke={teal} />
+          <circle cx="12" cy="16.1" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'info' && (
+        <>
+          <path d="M8.5 3.8h7l4.7 4.7v7l-4.7 4.7h-7l-4.7-4.7v-7l4.7-4.7Z" fill={tealFill} />
+          <path d="M12 11.4v4.8" stroke={teal} />
+          <circle cx="12" cy="8.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'scale' && (
+        <>
+          <path d="M12 5.4v13.8M8.6 19.2h6.8M6 8h12" />
+          <path d="m6 8-2.2 4.8h4.4L6 8ZM18 8l-2.2 4.8h4.4L18 8Z" stroke={teal} />
+          <path d="M3.8 12.8a2.2 2.2 0 0 0 4.4 0H3.8ZM15.8 12.8a2.2 2.2 0 0 0 4.4 0h-4.4Z" fill={tealFill} stroke={teal} />
+          <circle cx="12" cy="6.6" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export default function QaDefenseStudio({
   content,
   highlightTerms,
@@ -452,7 +527,8 @@ export default function QaDefenseStudio({
         </div>
         <div className={styles.row}>
           <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => runLookup()}>
-            🔍 全文检索并标红注释
+            <QaStudioGlyph kind="search" />
+            <span>全文检索并标红注释</span>
           </button>
           {highlightTerms.length > 0 && (
             <button type="button" className={styles.btn} onClick={clearHighlights}>
@@ -867,7 +943,8 @@ export default function QaDefenseStudio({
                       setStatus(`已将第 ${deck.length - i} 题预案加入“${item.hits[0]?.sectionTitle ?? '方法局限与正文'}”批注修订列表。`);
                     }}
                   >
-                    📌 沉淀为正文修撰批注
+                    <QaStudioGlyph kind="pin" />
+                    <span>沉淀为正文修撰批注</span>
                   </button>
                 </div>
               )}
@@ -885,7 +962,14 @@ export default function QaDefenseStudio({
             disabled={preflightBusy}
             onClick={() => void handleRunPreflightAudit()}
           >
-            {preflightBusy ? '预检中…' : '🛡️ 一键提交前质量预检'}
+            {preflightBusy ? (
+              '预检中…'
+            ) : (
+              <>
+                <QaStudioGlyph kind="shield" />
+                <span>一键提交前质量预检</span>
+              </>
+            )}
           </button>
         </div>
         {preflightResult && (
@@ -903,9 +987,9 @@ export default function QaDefenseStudio({
                 {preflightResult.checks.map((ck, idx) => (
                   <li key={`${ck.id}-${idx}`} className={styles.itemCard} style={{ padding: '6px 8px' }}>
                     <div className={styles.row} style={{ justifyContent: 'space-between', fontSize: 11 }}>
-                      <strong>
-                        {ck.severity === 'error' ? '❌ ' : ck.severity === 'warn' ? '⚠️ ' : 'ℹ️ '}
-                        {ck.title}
+                      <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <QaStudioGlyph kind={ck.severity} />
+                        <span>{ck.severity === 'error' ? '错误：' : ck.severity === 'warn' ? '提醒：' : '提示：'}{ck.title}</span>
                       </strong>
                       {ck.sectionTitle && (
                         <button
@@ -933,7 +1017,10 @@ export default function QaDefenseStudio({
 
       <details className={styles.panel}>
         <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>
-          ⚖️ 第十七届（{EDITION_17_OFFICIAL_GUIDE.noticeId}）省赛名额计算器 · 100分评审与排版红线
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, verticalAlign: 'middle' }}>
+            <QaStudioGlyph kind="scale" />
+            <span>第十七届（{EDITION_17_OFFICIAL_GUIDE.noticeId}）省赛名额计算器 · 100分评审与排版红线</span>
+          </span>
         </summary>
         <div style={{ marginTop: 10, display: 'grid', gap: 10, fontSize: 11.5 }}>
           <div className={styles.itemCard}>

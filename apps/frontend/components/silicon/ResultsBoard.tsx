@@ -45,6 +45,56 @@ function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return <span className={styles.verdict} data-verdict={verdict}><i aria-hidden="true">{VERDICT[verdict].icon}</i>{VERDICT[verdict].label}</span>;
 }
 
+function TheaterGlyph({ kind, inline = false }: { kind: 'chat' | 'flame' | 'matrix' | 'thought'; inline?: boolean }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={inline ? { display: 'inline-block', verticalAlign: '-2px', marginRight: 4, flex: 'none' } : { flex: 'none' }}
+    >
+      {kind === 'chat' && (
+        <>
+          <path d="M4.2 5.8A2.2 2.2 0 0 1 6.4 3.6h11.2a2.2 2.2 0 0 1 2.2 2.2v7.6a2.2 2.2 0 0 1-2.2 2.2H10l-4.2 3.8v-3.8a1.6 1.6 0 0 1-1.6-1.6V5.8Z" fill={tealFill} />
+          <path d="M8 8.4h8M8 11.6h5" stroke={teal} />
+          <circle cx="15.8" cy="11.6" r="1.1" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'flame' && (
+        <>
+          <path d="M12.2 3.8c1.2 3 4.8 4.4 4.8 8.8a5 5 0 1 1-10 0c0-2.4 1.3-4.6 3-6.2.3 1.4 1 2.2 2.2 2.4-.5-1.7-.6-3.4 0-5Z" fill={tealFill} />
+          <path d="M12 11.4c1.3 1.4 2 2.5 2 3.7a2 2 0 1 1-4 0c0-1.2.7-2.3 2-3.7Z" stroke={teal} />
+          <circle cx="12" cy="15.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'matrix' && (
+        <>
+          <rect x="4.2" y="4.2" width="15.6" height="15.6" rx="2" fill={tealFill} />
+          <path d="M12 4.2v15.6M4.2 12h15.6" stroke={teal} />
+          <circle cx="16" cy="8" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'thought' && (
+        <>
+          <path d="M7.2 15.8a3.8 3.8 0 0 1-.4-7.56A5 5 0 0 1 16.6 7.8a3.4 3.4 0 0 1-.4 8H7.2Z" fill={tealFill} />
+          <circle cx="8" cy="18.6" r="1.1" fill={teal} stroke="none" />
+          <circle cx="12" cy="11.4" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export default function ResultsBoard({ design, run, stale, expectations, setExpectations, onSendToAnalysis, onFocusQuestion }: Props) {
   const [tab, setTab] = useState<Tab>('findings');
   const findings = useMemo(() => pretestFindings(design, run), [design, run]);
@@ -274,9 +324,9 @@ function InterviewTheaterPanel({ design, run, onFocusQuestion }: { design: Quest
   return <div className={styles.theaterWrap}>
     <div className={styles.theaterHead}>
       <div className={styles.theaterModePills} role="tablist" aria-label="访谈呈现模式">
-        <button type="button" role="tab" aria-selected={mode === 'interview'} onClick={() => setMode('interview')}>💬 1v1 访谈实录</button>
-        <button type="button" role="tab" aria-selected={mode === 'roundtable'} onClick={() => setMode('roundtable')}>🔥 焦点小组圆桌</button>
-        <button type="button" role="tab" aria-selected={mode === 'matrix'} onClick={() => setMode('matrix')}>⊞ 受访者溯源矩阵</button>
+        <button type="button" role="tab" aria-selected={mode === 'interview'} onClick={() => setMode('interview')} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><TheaterGlyph kind="chat" /><span>1v1 访谈实录</span></button>
+        <button type="button" role="tab" aria-selected={mode === 'roundtable'} onClick={() => setMode('roundtable')} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><TheaterGlyph kind="flame" /><span>焦点小组圆桌</span></button>
+        <button type="button" role="tab" aria-selected={mode === 'matrix'} onClick={() => setMode('matrix')} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><TheaterGlyph kind="matrix" /><span>受访者溯源矩阵</span></button>
       </div>
       <span className={styles.simBanner}>硅基模拟实录 · 严禁充当真实访谈样本</span>
     </div>
@@ -311,7 +361,8 @@ function InterviewTheaterPanel({ design, run, onFocusQuestion }: { design: Quest
                   <strong>{a.refused ? '（选择跳过 / 不适用）' : cleanResultText(answerLabel(q, a.value))}</strong>
                   {a.unclear && (
                     <em>
-                      💭 {cleanResultText(a.unclear)}{' '}
+                      <TheaterGlyph kind="thought" inline />
+                      {cleanResultText(a.unclear)}{' '}
                       <button type="button" className={styles.linkButton} onClick={() => onFocusQuestion(q.id)}>核查此题 →</button>
                     </em>
                   )}
@@ -353,7 +404,7 @@ function InterviewTheaterPanel({ design, run, onFocusQuestion }: { design: Quest
                   <code className={styles.codePill}>{turn.persona.code}</code>
                 </div>
                 <p>{turn.reaction}</p>
-                {turn.unclear && <em className={styles.roundtableFlag}>💭 本题试答卡顿点在于“{cleanResultText(turn.unclear)}”</em>}
+                {turn.unclear && <em className={styles.roundtableFlag}><TheaterGlyph kind="thought" inline />本题试答卡顿点在于“{cleanResultText(turn.unclear)}”</em>}
               </div>
             </div>
             {turn.nextName && (

@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     default_team_trial_credits: int = 200
     managed_vllm_base_url: str = ""
     managed_vllm_api_key: str = Field(default="", repr=False)
+    managed_vllm_probe_enabled: bool = True
     managed_fallback_provider: Literal["", "deepseek", "qwen", "openai"] = ""
     managed_fallback_api_key: str = Field(default="", repr=False)
     object_store_dir: Path = Path(".local/object-store")

@@ -19010,11 +19010,10 @@ def test_wave46_neural_presets_hybrid_plan_credit_wallet_and_edu_auth_parity(p1a
 
     if p1a_case == "hosted_services_ui_wires_presets_hybrid_plan_and_wallet_testids":
         hs_src = (FRONTEND_DIR / "components" / "hosted" / "HostedServices.tsx").read_text(encoding="utf-8")
-        for tid in ("neural-presets-shelf", "hybrid-plan-card", "team-credit-wallet-card"):
-            assert tid in hs_src, f"Missing {tid} in HostedServices.tsx"
-        assert "/api/services/neural-presets" in hs_src
-        assert "/api/services/hybrid-plan" in hs_src
+        assert "team-credit-wallet-card" in hs_src, "Missing team-credit-wallet-card in HostedServices.tsx"
         assert "/api/services/managed-status" in hs_src
+        assert "/api/services/neural-presets" not in hs_src
+        assert "/api/services/hybrid-plan" not in hs_src
         assert FORBIDDEN_BRACKETS_RE.search(hs_src) is None
         return
 

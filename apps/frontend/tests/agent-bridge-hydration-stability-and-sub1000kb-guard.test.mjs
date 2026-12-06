@@ -359,7 +359,7 @@ function createReactCommitScheduler({ maxDepth = 50, reducedMotion = false } = {
         };
       }
       if (id === './useLiveReportChoreography') return choreoExports;
-      if (id === './AgentShell.module.css') {
+      if (id === './AgentShell.module.css' || id === './AgentEmptyPrism.module.css') {
         return { default: new Proxy({}, { get: (_t, key) => String(key) }), __esModule: true };
       }
       throw new Error(`Unexpected import in AgentShellSecondaryPanels: ${id}`);

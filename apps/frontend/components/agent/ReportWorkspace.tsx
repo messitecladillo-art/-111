@@ -264,8 +264,21 @@ export function ReportInspector({
                       data-primary="true"
                       disabled={localBusy || !!localBrainRevision.previewOnly}
                       onClick={() => void runLocalSectionRevise()}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                     >
-                      {localBusy ? '正在生成本节候选…' : hasContent(section) ? '✨ 润色精修本节' : '✍️ 起草本节初稿'}
+                      {localBusy ? (
+                        '正在生成本节候选…'
+                      ) : hasContent(section) ? (
+                        <>
+                          <EvixIcon name="polish" size={14} />
+                          <span>润色精修本节</span>
+                        </>
+                      ) : (
+                        <>
+                          <EvixIcon name="editorial" size={14} />
+                          <span>起草本节初稿</span>
+                        </>
+                      )}
                     </button>
                     {localBrainRevision.previewOnly && (
                       <small className={styles.hint}>请先在上方采纳候选稿后再执行单节精修。</small>

@@ -251,7 +251,9 @@
   .flow:not(.measure) [data-xref-target][data-fly-in="true"] {
     animation: none !important;
   }
-  .pages[data-manual-zoom="true"] {
+  .pages[data-manual-zoom="true"],
+  .selBar button,
+  .selBar button svg {
     transition: none !important;
   }
 }
@@ -261,19 +263,26 @@
   position: absolute; z-index: 9; box-sizing: border-box; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-inline-size: calc(100% - 12px); padding: 4px 6px;
   border: 1px solid rgba(15, 118, 110, 0.25); border-radius: 999px;
   background: color-mix(in srgb, var(--c-raise, #ffffff) 96%, transparent);
-  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.28); backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.72); backdrop-filter: blur(10px);
   transform-origin: bottom center;
   animation: selBarPop var(--evix-dur-ray, 180ms) var(--evix-ease-prism, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
 @keyframes selBarPop {
-  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.94); }
+  from { opacity: 0; transform: scaleX(0.9) scaleY(0.94) translate3d(0, 7px, 0); }
   to { opacity: 1; transform: none; }
 }
 .selBar button {
+  display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 9px; border: 0; border-radius: 999px; background: transparent; color: var(--c-fg, #1e293b);
   font: 600 11.5px/1.2 var(--c-sans, "Microsoft YaHei", sans-serif); cursor: pointer; white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-arrive), color var(--motion-fast) var(--ease-arrive), transform var(--motion-instant) var(--ease-apple-spring);
+}
+.selBar button svg {
+  flex: none;
+  transition: transform var(--motion-fast) var(--ease-apple-spring);
 }
 .selBar button:hover { background: rgba(15, 118, 110, 0.12); color: #0f766e; }
+.selBar button:hover svg { transform: translateY(-1px); }
 .noteBadge {
   display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
   background: rgba(220, 38, 38, 0.1); border: 1px solid rgba(220, 38, 38, 0.28);

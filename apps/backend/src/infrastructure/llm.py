@@ -20,6 +20,7 @@ _log = logging.getLogger("uvicorn.error")
 _CHAT_PROVIDERS = frozenset(("openai", "deepseek", "qwen", "compatible"))
 _WORKFLOW_MAX_MESSAGES = 16
 _WORKFLOW_MAX_BYTES = 262144
+MAX_MODEL_LIST_BYTES = 65_536
 
 _FORBIDDEN_BRACKET_RE = re.compile(r"[\u3010\u3011\u300c\u300d\u300e\u300f\[\]{}]+")
 _UPSTREAM_URL_RE = re.compile(
@@ -1013,3 +1014,153 @@ def _agent_response_turn(provider, data, key) -> AgentModelTurn:
         usage=_response_usage(provider, data),
         stop_reason=stop_reason,
     )
+
+
+def _header_get(headers: Any, name: str) -> str:
+    if headers is None:
+        return ""
+    val = headers.get(name)
+    if val is not None:
+        return str(val)
+    target = name.lower()
+    if hasattr(headers, "items"):
+        for k, v in headers.items():
+            if isinstance(k, str) and k.lower() == target:
+                return str(v)
+    return ""
+
+
+def _parse_compatible_model_ids(
+    status_code: int,
+    content_type: str,
+    raw_bytes: bytes,
+) -> frozenset[str]:
+    """Strictly parse OpenAI-compatible `/models` JSON catalog and return non-empty served model IDs."""
+    if 300 <= status_code < 400:
+        raise _provider_failure("redirect_blocked")
+    if status_code in (401, 403):
+        raise _provider_failure("authentication_failed")
+    if status_code == 429:
+        raise _provider_failure("rate_limited")
+    if not 200 <= status_code < 300:
+        raise _provider_failure("provider_rejected")
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if "json" not in media_type:
+        raise _provider_failure("invalid_response")
+    if len(raw_bytes) > MAX_MODEL_LIST_BYTES:
+        raise _provider_failure("response_too_large")
+    if not raw_bytes:
+        raise _provider_failure("invalid_response")
+    try:
+        decoded = raw_bytes.decode("utf-8", errors="strict")
+        payload = strict_json(decoded)
+    except Exception:
+        raise _provider_failure("invalid_response") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise _provider_failure("invalid_response")
+    ids = frozenset(
+        item["id"].strip()
+        for item in payload["data"]
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+    )
+    if not ids:
+        raise _provider_failure("invalid_response")
+    return ids
+
+
+def _models_probe_request(base_url: str, api_key: str) -> tuple[str, dict[str, str]]:
+    if (
+        not isinstance(base_url, str)
+        or not base_url.strip()
+        or any(ord(ch) <= 32 for ch in base_url)
+        or not isinstance(api_key, str)
+        or not api_key
+        or any(ch in api_key for ch in "\r\n\x00")
+    ):
+        raise _provider_failure("invalid_response")
+    return f"{base_url.rstrip('/')}/models", {"Authorization": f"Bearer {api_key}"}
+
+
+def fetch_compatible_model_ids_sync(
+    base_url: str,
+    api_key: str,
+    *,
+    timeout: float = 1.2,
+) -> frozenset[str]:
+    """Fetch and validate served model IDs from an OpenAI-compatible `/models` endpoint synchronously."""
+    url, headers = _models_probe_request(base_url, api_key)
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+            with client.stream("GET", url, headers=headers) as response:
+                status_code = response.status_code
+                content_type = _header_get(response.headers, "content-type")
+                media_type = content_type.split(";", 1)[0].strip().lower()
+                if not 200 <= status_code < 300 or "json" not in media_type:
+                    return _parse_compatible_model_ids(status_code, content_type, b"")
+                advertised = _header_get(response.headers, "content-length").strip()
+                if advertised and advertised.isdecimal() and int(advertised) > MAX_MODEL_LIST_BYTES:
+                    raise _provider_failure("response_too_large")
+                buf = bytearray()
+                for chunk in response.iter_bytes():
+                    if not chunk:
+                        continue
+                    remaining = (MAX_MODEL_LIST_BYTES + 1) - len(buf)
+                    buf.extend(chunk[:remaining])
+                    if len(buf) > MAX_MODEL_LIST_BYTES:
+                        raise _provider_failure("response_too_large")
+                return _parse_compatible_model_ids(status_code, content_type, bytes(buf))
+    except ProviderFailure as failure:
+        failure.__cause__ = None
+        failure.__context__ = None
+        failure.__suppress_context__ = True
+        raise
+    except (TimeoutError, httpx.HTTPError):
+        failure = _provider_failure("provider_timeout", unknown=True)
+        failure.__cause__ = None
+        failure.__context__ = None
+        failure.__suppress_context__ = True
+        raise failure from None
+
+
+async def fetch_compatible_model_ids_async(
+    base_url: str,
+    api_key: str,
+    *,
+    timeout: float = 1.2,
+) -> frozenset[str]:
+    """Fetch and validate served model IDs from an OpenAI-compatible `/models` endpoint asynchronously."""
+    url, headers = _models_probe_request(base_url, api_key)
+    try:
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+                async with client.stream("GET", url, headers=headers) as response:
+                    status_code = response.status_code
+                    content_type = _header_get(response.headers, "content-type")
+                    media_type = content_type.split(";", 1)[0].strip().lower()
+                    if not 200 <= status_code < 300 or "json" not in media_type:
+                        return _parse_compatible_model_ids(status_code, content_type, b"")
+                    advertised = _header_get(response.headers, "content-length").strip()
+                    if advertised and advertised.isdecimal() and int(advertised) > MAX_MODEL_LIST_BYTES:
+                        raise _provider_failure("response_too_large")
+                    buf = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if not chunk:
+                            continue
+                        remaining = (MAX_MODEL_LIST_BYTES + 1) - len(buf)
+                        buf.extend(chunk[:remaining])
+                        if len(buf) > MAX_MODEL_LIST_BYTES:
+                            raise _provider_failure("response_too_large")
+                    return _parse_compatible_model_ids(status_code, content_type, bytes(buf))
+    except ProviderFailure as failure:
+        failure.__cause__ = None
+        failure.__context__ = None
+        failure.__suppress_context__ = True
+        raise
+    except asyncio.CancelledError:
+        raise
+    except (TimeoutError, httpx.HTTPError):
+        failure = _provider_failure("provider_timeout", unknown=True)
+        failure.__cause__ = None
+        failure.__context__ = None
+        failure.__suppress_context__ = True
+        raise failure from None

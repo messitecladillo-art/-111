@@ -8,8 +8,11 @@ Design invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import threading
+import time
 from typing import Any
 
 from sqlalchemy import func, select, text as sql_text
@@ -28,8 +31,12 @@ from infrastructure.database.models import (
     new_id,
     now,
 )
+from infrastructure.llm import (
+    fetch_compatible_model_ids_async,
+    fetch_compatible_model_ids_sync,
+)
 from infrastructure.security import config_view, decrypt, encrypt
-from infrastructure.settings import BASES
+from infrastructure.settings import BASES, validate_base
 from shared.contracts import integer, text, uuid_string
 from shared.errors import ApiError
 
@@ -120,6 +127,305 @@ ACTION_TO_LORA_MODEL: dict[str, tuple[str, str]] = {
 
 _CREDIT_BY_ACTION: dict[str, dict[str, Any]] = {item["action"]: item for item in CREDIT_SCHEDULE}
 
+VLLM_PROBE_TIMEOUT_SECONDS: float = 1.2
+VLLM_COOLDOWN_SECONDS: float = 60.0
+VLLM_HEALTHY_CACHE_SECONDS: float = 15.0
+
+_monotonic = time.monotonic
+
+_VLLM_CIRCUIT_LOCK = threading.Lock()
+_VLLM_CIRCUIT_OPEN_UNTIL: dict[str, float] = {}
+_VLLM_HEALTHY_UNTIL: dict[str, float] = {}
+_VLLM_ADVERTISED_MODELS: dict[str, frozenset[str]] = {}
+_VLLM_INFLIGHT_EVENTS: dict[str, threading.Event] = {}
+_VLLM_GENERATION: dict[str, int] = {}
+
+_VLLM_TRIP_FAILURE_CODES: frozenset[str] = frozenset(
+    {"provider_timeout", "provider_failure", "provider_unavailable", "provider_rejected"}
+)
+
+
+def _norm_vllm_url(url: str) -> str:
+    return str(url or "").strip().rstrip("/")
+
+
+def reset_vllm_circuit_state() -> None:
+    """Clear tidal vLLM circuit-breaker open/healthy TTL, inflight, generation, and catalog caches."""
+    with _VLLM_CIRCUIT_LOCK:
+        _VLLM_CIRCUIT_OPEN_UNTIL.clear()
+        _VLLM_HEALTHY_UNTIL.clear()
+        _VLLM_ADVERTISED_MODELS.clear()
+        for ev in _VLLM_INFLIGHT_EVENTS.values():
+            ev.set()
+        _VLLM_INFLIGHT_EVENTS.clear()
+        _VLLM_GENERATION.clear()
+
+
+def record_vllm_failure(vllm_url: str, *, cooldown_seconds: float = VLLM_COOLDOWN_SECONDS) -> None:
+    """Open the circuit for `vllm_url` for `cooldown_seconds`, bump generation, and evict healthy caches."""
+    norm = _norm_vllm_url(vllm_url)
+    if not norm:
+        return
+    with _VLLM_CIRCUIT_LOCK:
+        _VLLM_GENERATION[norm] = _VLLM_GENERATION.get(norm, 0) + 1
+        _VLLM_CIRCUIT_OPEN_UNTIL[norm] = _monotonic() + cooldown_seconds
+        _VLLM_HEALTHY_UNTIL.pop(norm, None)
+        _VLLM_ADVERTISED_MODELS.pop(norm, None)
+
+
+def is_vllm_circuit_open(vllm_url: str) -> bool:
+    """Return True while `vllm_url` is within its open-circuit cooldown window."""
+    norm = _norm_vllm_url(vllm_url)
+    if not norm:
+        return False
+    with _VLLM_CIRCUIT_LOCK:
+        return bool(norm and _monotonic() < _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0))
+
+
+def _should_probe_vllm(settings: Any) -> tuple[str, str] | None:
+    if getattr(settings, "provider_mode", "live") != "live":
+        return None
+    if getattr(settings, "managed_vllm_probe_enabled", True) is not True:
+        return None
+    norm = _norm_vllm_url(str(getattr(settings, "managed_vllm_base_url", "") or ""))
+    vllm_key = str(getattr(settings, "managed_vllm_api_key", "") or "").strip()
+    if not norm or not vllm_key:
+        return None
+    return (norm, vllm_key)
+
+
+def needs_vllm_probe(
+    settings: Any,
+    *,
+    action: str = "full_report_section",
+    service: Any | None = None,
+) -> bool:
+    """Return True only when this request could actually route to a probed managed vLLM gateway."""
+    if _should_probe_vllm(settings) is None:
+        return False
+    if service is not None and not is_managed_service_row(service):
+        return False
+    if action not in ACTION_TO_LORA_MODEL and _resolve_cloud_credentials(settings, flagship=False) is not None:
+        return False
+    return True
+
+
+def record_managed_execution_failure(
+    config: dict[str, Any], is_managed: bool, failure_code: str | None
+) -> None:
+    """Trip the tidal vLLM circuit immediately when a managed compatible vLLM inference call fails."""
+    if (
+        is_managed
+        and isinstance(config, dict)
+        and str(config.get("provider") or "") == "compatible"
+        and failure_code in _VLLM_TRIP_FAILURE_CODES
+    ):
+        record_vllm_failure(str(config.get("baseUrl") or ""))
+
+
+def _probe_vllm_sync_for_target(settings: Any, norm: str, vllm_key: str) -> bool:
+    existing_ev: threading.Event | None = None
+    my_ev: threading.Event | None = None
+    my_gen = 0
+    with _VLLM_CIRCUIT_LOCK:
+        now_mono = _monotonic()
+        if now_mono < _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0):
+            return False
+        if now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0):
+            return True
+        existing_ev = _VLLM_INFLIGHT_EVENTS.get(norm)
+        if existing_ev is None:
+            my_ev = threading.Event()
+            _VLLM_INFLIGHT_EVENTS[norm] = my_ev
+            my_gen = _VLLM_GENERATION.get(norm, 0) + 1
+            _VLLM_GENERATION[norm] = my_gen
+
+    if existing_ev is not None:
+        existing_ev.wait(timeout=VLLM_PROBE_TIMEOUT_SECONDS + 0.5)
+        with _VLLM_CIRCUIT_LOCK:
+            now_mono = _monotonic()
+            return (
+                now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0)
+                and now_mono >= _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0)
+            )
+
+    assert my_ev is not None
+    try:
+        allowed_bases = tuple(getattr(settings, "compatible_bases", ()) or ())
+        try:
+            validate_base("compatible", norm, {"compatible": allowed_bases})
+            model_ids = fetch_compatible_model_ids_sync(
+                norm,
+                vllm_key,
+                timeout=VLLM_PROBE_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            with _VLLM_CIRCUIT_LOCK:
+                if _VLLM_GENERATION.get(norm) == my_gen:
+                    _VLLM_CIRCUIT_OPEN_UNTIL[norm] = _monotonic() + VLLM_COOLDOWN_SECONDS
+                    _VLLM_HEALTHY_UNTIL.pop(norm, None)
+                    _VLLM_ADVERTISED_MODELS.pop(norm, None)
+            return False
+
+        with _VLLM_CIRCUIT_LOCK:
+            if _VLLM_GENERATION.get(norm) == my_gen:
+                _VLLM_ADVERTISED_MODELS[norm] = model_ids
+                _VLLM_HEALTHY_UNTIL[norm] = _monotonic() + VLLM_HEALTHY_CACHE_SECONDS
+                _VLLM_CIRCUIT_OPEN_UNTIL.pop(norm, None)
+                return True
+            now_mono = _monotonic()
+            return (
+                now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0)
+                and now_mono >= _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0)
+            )
+    finally:
+        with _VLLM_CIRCUIT_LOCK:
+            if _VLLM_INFLIGHT_EVENTS.get(norm) is my_ev:
+                _VLLM_INFLIGHT_EVENTS.pop(norm, None)
+        my_ev.set()
+
+
+def refresh_vllm_gateway_health_sync(
+    settings: Any, *, action: str = "full_report_section"
+) -> bool:
+    """Synchronously refresh tidal vLLM gateway health and `/models` catalog outside DB locks."""
+    if not needs_vllm_probe(settings, action=action):
+        return True
+    target = _should_probe_vllm(settings)
+    if target is None:
+        return True
+    norm, vllm_key = target
+    return _probe_vllm_sync_for_target(settings, norm, vllm_key)
+
+
+async def refresh_vllm_gateway_health(
+    settings: Any, *, action: str = "full_report_section"
+) -> bool:
+    """Asynchronously refresh tidal vLLM gateway health and `/models` catalog off DB locks."""
+    if not needs_vllm_probe(settings, action=action):
+        return True
+    target = _should_probe_vllm(settings)
+    if target is None:
+        return True
+    norm, vllm_key = target
+
+    existing_ev: threading.Event | None = None
+    my_ev: threading.Event | None = None
+    my_gen = 0
+    with _VLLM_CIRCUIT_LOCK:
+        now_mono = _monotonic()
+        if now_mono < _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0):
+            return False
+        if now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0):
+            return True
+        existing_ev = _VLLM_INFLIGHT_EVENTS.get(norm)
+        if existing_ev is None:
+            my_ev = threading.Event()
+            _VLLM_INFLIGHT_EVENTS[norm] = my_ev
+            my_gen = _VLLM_GENERATION.get(norm, 0) + 1
+            _VLLM_GENERATION[norm] = my_gen
+
+    if existing_ev is not None:
+        await asyncio.to_thread(existing_ev.wait, VLLM_PROBE_TIMEOUT_SECONDS + 0.5)
+        with _VLLM_CIRCUIT_LOCK:
+            now_mono = _monotonic()
+            return (
+                now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0)
+                and now_mono >= _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0)
+            )
+
+    assert my_ev is not None
+    try:
+        allowed_bases = tuple(getattr(settings, "compatible_bases", ()) or ())
+        try:
+            validate_base("compatible", norm, {"compatible": allowed_bases})
+            model_ids = await fetch_compatible_model_ids_async(
+                norm,
+                vllm_key,
+                timeout=VLLM_PROBE_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            with _VLLM_CIRCUIT_LOCK:
+                if _VLLM_GENERATION.get(norm) == my_gen:
+                    _VLLM_CIRCUIT_OPEN_UNTIL[norm] = _monotonic() + VLLM_COOLDOWN_SECONDS
+                    _VLLM_HEALTHY_UNTIL.pop(norm, None)
+                    _VLLM_ADVERTISED_MODELS.pop(norm, None)
+            return False
+
+        with _VLLM_CIRCUIT_LOCK:
+            if _VLLM_GENERATION.get(norm) == my_gen:
+                _VLLM_ADVERTISED_MODELS[norm] = model_ids
+                _VLLM_HEALTHY_UNTIL[norm] = _monotonic() + VLLM_HEALTHY_CACHE_SECONDS
+                _VLLM_CIRCUIT_OPEN_UNTIL.pop(norm, None)
+                return True
+            now_mono = _monotonic()
+            return (
+                now_mono < _VLLM_HEALTHY_UNTIL.get(norm, 0.0)
+                and now_mono >= _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0)
+            )
+    finally:
+        with _VLLM_CIRCUIT_LOCK:
+            if _VLLM_INFLIGHT_EVENTS.get(norm) is my_ev:
+                _VLLM_INFLIGHT_EVENTS.pop(norm, None)
+        my_ev.set()
+
+
+def probe_vllm_gateway(
+    settings: Any,
+    vllm_url: str,
+    vllm_key: str,
+    *,
+    required_model: str | None = None,
+) -> bool:
+    """Fast-fail health probe wrapper backed by `refresh_vllm_gateway_health_sync` and catalog cache."""
+    norm = _norm_vllm_url(vllm_url)
+    if not norm:
+        return False
+    target = _should_probe_vllm(settings)
+    if target is None:
+        return not is_vllm_circuit_open(norm)
+    healthy = (
+        refresh_vllm_gateway_health_sync(settings)
+        if target[0] == norm
+        else _probe_vllm_sync_for_target(settings, norm, vllm_key)
+    )
+    if not healthy:
+        return False
+    if required_model is None:
+        return True
+    with _VLLM_CIRCUIT_LOCK:
+        advertised = _VLLM_ADVERTISED_MODELS.get(norm)
+        return advertised is not None and required_model in advertised
+
+
+def _is_vllm_model_available(
+    settings: Any,
+    vllm_url: str,
+    vllm_key: str,
+    model_id: str,
+    *,
+    allow_sync_probe: bool = False,
+) -> bool:
+    """Check cached gateway health and advertised model membership without blocking DB transactions."""
+    norm = _norm_vllm_url(vllm_url)
+    if not norm:
+        return False
+    with _VLLM_CIRCUIT_LOCK:
+        if _monotonic() < _VLLM_CIRCUIT_OPEN_UNTIL.get(norm, 0.0):
+            return False
+    if _should_probe_vllm(settings) is None:
+        return True
+    with _VLLM_CIRCUIT_LOCK:
+        if _monotonic() < _VLLM_HEALTHY_UNTIL.get(norm, 0.0):
+            advertised = _VLLM_ADVERTISED_MODELS.get(norm)
+            return advertised is not None and model_id in advertised
+    if allow_sync_probe:
+        if not refresh_vllm_gateway_health_sync(settings):
+            return False
+        with _VLLM_CIRCUIT_LOCK:
+            return model_id in _VLLM_ADVERTISED_MODELS.get(norm, frozenset())
+    return False
+
 
 def _bind_rls_if_postgres(session: Any, user_id: str) -> None:
     bind = session.get_bind()
@@ -191,7 +497,11 @@ def _resolve_cloud_credentials(settings: Any, *, flagship: bool) -> tuple[str, s
 
 
 def _resolve_upstream_credentials(
-    settings: Any, *, flagship: bool, action: str = "agent_chat"
+    settings: Any,
+    *,
+    flagship: bool,
+    action: str = "agent_chat",
+    allow_sync_probe: bool = False,
 ) -> tuple[str, str, str, str] | None:
     """Resolve real operator upstream `(provider, base_url, model, api_key)` without storing keys in DB.
 
@@ -203,9 +513,16 @@ def _resolve_upstream_credentials(
     """
     if action in ACTION_TO_LORA_MODEL:
         vllm_target = _resolve_vllm_credentials(settings, flagship=flagship, action=action)
-        if vllm_target is not None:
-            return vllm_target
         cloud_target = _resolve_cloud_credentials(settings, flagship=flagship)
+        if vllm_target is not None:
+            if _is_vllm_model_available(
+                settings,
+                vllm_target[1],
+                vllm_target[3],
+                vllm_target[2],
+                allow_sync_probe=allow_sync_probe,
+            ):
+                return vllm_target
         if cloud_target is not None:
             return cloud_target
     else:
@@ -214,7 +531,14 @@ def _resolve_upstream_credentials(
             return cloud_target
         vllm_target = _resolve_vllm_credentials(settings, flagship=flagship, action=action)
         if vllm_target is not None:
-            return vllm_target
+            if _is_vllm_model_available(
+                settings,
+                vllm_target[1],
+                vllm_target[3],
+                vllm_target[2],
+                allow_sync_probe=allow_sync_probe,
+            ):
+                return vllm_target
 
     if getattr(settings, "provider_mode", "live") == "fixture":
         return (
@@ -227,7 +551,12 @@ def _resolve_upstream_credentials(
 
 
 def managed_pool_ready(settings: Any) -> bool:
-    return _resolve_upstream_credentials(settings, flagship=False) is not None
+    if _resolve_cloud_credentials(settings, flagship=False) is not None:
+        return True
+    vllm_target = _resolve_vllm_credentials(settings, flagship=False, action="agent_chat")
+    if vllm_target is not None:
+        return not is_vllm_circuit_open(vllm_target[1])
+    return getattr(settings, "provider_mode", "live") == "fixture"
 
 
 def configured_cloud_ready(settings: Any) -> bool:
@@ -238,13 +567,23 @@ def configured_cloud_ready(settings: Any) -> bool:
     return _resolve_cloud_credentials(settings, flagship=False) is not None
 
 
-def build_managed_neural_critic(settings: Any) -> Any | None:
+def build_managed_neural_critic(
+    settings: Any, *, allow_sync_probe: bool = False
+) -> Any | None:
     """Construct a zero-config `evix-critic-v2-14b` callback when a live vLLM Multi-LoRA gateway is configured."""
     if getattr(settings, "provider_mode", "live") != "live":
         return None
     vllm_url = str(getattr(settings, "managed_vllm_base_url", "") or "").strip()
     vllm_key = str(getattr(settings, "managed_vllm_api_key", "") or "").strip()
     if not vllm_url or not vllm_key:
+        return None
+    if not _is_vllm_model_available(
+        settings,
+        vllm_url,
+        vllm_key,
+        "evix-critic-v2-14b",
+        allow_sync_probe=allow_sync_probe,
+    ):
         return None
     from application.providers import compatible_neural_critic
 
@@ -260,7 +599,11 @@ def build_managed_neural_critic(settings: Any) -> Any | None:
 
 
 def resolve_service_execution_target(
-    settings: Any, service: Any, *, action: str = "agent_chat"
+    settings: Any,
+    service: Any,
+    *,
+    action: str = "agent_chat",
+    allow_sync_probe: bool = False,
 ) -> tuple[dict[str, Any], str, bool]:
     """Return `(config_dict, api_key, is_managed)` for a `Service` row."""
     if not is_managed_service_row(service):
@@ -271,7 +614,12 @@ def resolve_service_execution_target(
         raise ApiError(403, "invalid_managed_service", "托管算力配置校验失败，请重新启用平台托管算力。")
 
     flagship = is_flagship_managed_service(service)
-    resolved = _resolve_upstream_credentials(settings, flagship=flagship, action=action)
+    resolved = _resolve_upstream_credentials(
+        settings,
+        flagship=flagship,
+        action=action,
+        allow_sync_probe=allow_sync_probe,
+    )
     if resolved is None:
         raise ApiError(503, "managed_compute_unconfigured", "平台统一算力池暂未配置上游连接，请联系管理员开启。")
     provider, base_url, upstream_model, api_key = resolved

@@ -65,6 +65,42 @@ function cleanTeamText(raw: string): string {
 const buildAvatar = (name: string, accentHex: string) =>
   assertTrueVector(generateProceduralStudioSvg({ preset: 'avatar', prompt: name, accentHex }));
 
+function TeamStudioGlyph({ kind }: { kind: 'megaphone' | 'palette' }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      {kind === 'megaphone' ? (
+        <>
+          <path d="M5.2 10.2h4.2l8.6-4.2v12l-8.6-4.2H5.2a1.6 1.6 0 0 1-1.6-1.6v-.4a1.6 1.6 0 0 1 1.6-1.6Z" fill={tealFill} />
+          <path d="M8.6 13.8 9.8 19H12l-1-5.2" stroke={teal} />
+          <circle cx="19.6" cy="12" r="1.25" fill={gold} stroke="none" />
+        </>
+      ) : (
+        <>
+          <path d="M12 4.2a7.8 7.8 0 1 0 0 15.6h1.3a1.9 1.9 0 0 0 1.4-3.2 1.8 1.8 0 0 1 1.3-3h1.8A3.8 3.8 0 0 0 19.8 10 7.6 7.6 0 0 0 12 4.2Z" fill={tealFill} />
+          <circle cx="8.5" cy="10.2" r="1.1" fill={teal} stroke="none" />
+          <circle cx="11.5" cy="7.8" r="1.2" fill={gold} stroke="none" />
+          <circle cx="15.2" cy="9.4" r="1.1" fill="currentColor" stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export default function TeamLiaisonStudio({
   content,
   teamId,
@@ -319,7 +355,8 @@ export default function TeamLiaisonStudio({
             className={styles.btn}
             onClick={() => setStatus(`已向全队 ${mates.filter(m => m.status !== 'offline').length} 名在线成员发送看板通知“${cleanTeamText(pingNote)}”。`)}
           >
-            📣 全队广播
+            <TeamStudioGlyph kind="megaphone" />
+            <span>全队广播</span>
           </button>
         </div>
 
@@ -360,7 +397,8 @@ export default function TeamLiaisonStudio({
                   aria-label={`为 ${cleanTeamText(m.name)} 更换专属头像`}
                   onClick={() => regenerateAvatar(m.id)}
                 >
-                  🎨 更换专属头像
+                  <TeamStudioGlyph kind="palette" />
+                  <span>更换专属头像</span>
                 </button>
                 {m.role !== 'owner' && (
                   <button

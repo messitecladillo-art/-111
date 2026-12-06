@@ -21,6 +21,28 @@ type WordCloudAppearanceProps = {
   onToggleAuto?: (next: boolean) => void;
 };
 
+function CloudSparkGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      <path d="M12 3.8 14.8 9.2 20.2 12l-5.4 2.8L12 20.2l-2.8-5.4L3.8 12l5.4-2.8L12 3.8Z" fill="var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))" />
+      <path d="M12 6.8v10.4M6.8 12h10.4" stroke="var(--evix-icon-teal, currentColor)" />
+      <circle cx="12" cy="12" r="1.3" fill="var(--evix-icon-gold, currentColor)" stroke="none" />
+    </svg>
+  );
+}
+
 export default function WordCloudAppearance({
   value,
   onChange,
@@ -72,12 +94,22 @@ export default function WordCloudAppearance({
   return <section className={styles.appearance} aria-label="词云形状设置">
     {recognition && <div className={styles.agentBar}>
       <div className={styles.agentMeta}>
-        <span className={styles.agentBadge}>✨ 主题意象自动造型</span>
+        <span className={styles.agentBadge}>
+          <CloudSparkGlyph />
+          <span>主题意象自动造型</span>
+        </span>
         <span className={styles.agentCopy}>{recognition.reason}</span>
       </div>
       <div className={styles.agentControls}>
         {onToggleAuto && <button type="button" className={styles.autoBtn} aria-pressed={autoRecognize} onClick={() => onToggleAuto(!autoRecognize)}>
-          {autoRecognize ? '✨ 已开启主题意象造型' : `应用推荐“${recognition.label}”`}
+          {autoRecognize ? (
+            <>
+              <CloudSparkGlyph />
+              <span>已开启主题意象造型</span>
+            </>
+          ) : (
+            `应用推荐“${recognition.label}”`
+          )}
         </button>}
         <div className={styles.promptRow}>
           <input

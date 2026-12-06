@@ -3,9 +3,13 @@ from datetime import timedelta
 from sqlalchemy import func, select, text as sql_text
 from shared.errors import ApiError, ProviderFailure
 from shared.contracts import uuid_string
-from infrastructure.database.models import Operation, RateEvent, now
+from infrastructure.database.models import Operation, RateEvent, Service, now
 from infrastructure.security import keyed
 from application.services.managed_compute import (
+    is_managed_service_row,
+    needs_vllm_probe,
+    record_managed_execution_failure,
+    refresh_vllm_gateway_health,
     reserve_managed_credits,
     resolve_service_execution_target,
 )
@@ -34,7 +38,33 @@ class SectionDraftService:
         return op.response
 
     async def create_draft(self, *, user, session, check_session, raw_data):
-        uuid_string(raw_data['idempotencyKey'])
+        key_id = uuid_string(raw_data['idempotencyKey'])
+        if needs_vllm_probe(self.settings, action="section_draft"):
+            existing_key = session.scalar(
+                select(Operation.key).where(
+                    Operation.user_id == user.id,
+                    Operation.scope == domain.SCOPE,
+                    Operation.key == key_id,
+                )
+            )
+            if existing_key is None:
+                raw_sid = raw_data.get('serviceId') if isinstance(raw_data, dict) else None
+                try:
+                    sid = uuid_string(raw_sid)
+                except ApiError:
+                    sid = None
+                if sid is not None:
+                    svc = session.get(Service, sid)
+                    is_managed_svc = bool(
+                        svc is not None
+                        and not svc.deleted
+                        and svc.user_id == user.id
+                        and is_managed_service_row(svc)
+                    )
+                    if svc is not None and hasattr(session, "expire"):
+                        session.expire(svc)
+                    if is_managed_svc:
+                        await refresh_vllm_gateway_health(self.settings, action="section_draft")
         self.lock_user(session, user)
         op, repeated = self.operation(session, user, domain.SCOPE, raw_data)
         if repeated:
@@ -60,7 +90,7 @@ class SectionDraftService:
         unknown = select(Operation.key).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key != op.key, Operation.response['status'].as_string() == 'outcome_unknown', Operation.response['inputFingerprint'].as_string() == domain.input_fingerprint(data)).exists()
         if session.scalar(select(unknown)):
             raise ApiError(409, 'outcome_unknown', '同样的拟稿有一次结果尚未明确，请先核对原回执。')
-        config, key, _ = resolve_service_execution_target(self.settings, service, action="section_draft")
+        config, key, is_managed = resolve_service_execution_target(self.settings, service, action="section_draft")
         message = domain.draft_prompt(data)
         if key in message or domain.contains_secret({name: data[name] for name in ('section', 'project', 'facts', 'findings', 'existing', 'outline') if name in data}, key):
             raise ApiError(422, 'sensitive_input', '资料包含服务密钥，请移除后重试。')
@@ -95,6 +125,8 @@ class SectionDraftService:
             failure = ProviderFailure('provider_failure', unknown=True)
         finally:
             key = ''
+        if failure is not None:
+            record_managed_execution_failure(config, is_managed, failure.code)
         session.execute(sql_text("SELECT set_config('evix.user_id', :id, true)"), {'id': user.id})
         current = session.execute(select(Operation).where(Operation.user_id == user.id, Operation.scope == domain.SCOPE, Operation.key == op.key).with_for_update().execution_options(populate_existing=True)).scalar_one()
         if current.response['status'] == 'running':

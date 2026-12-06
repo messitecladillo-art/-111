@@ -35,6 +35,56 @@ export type LiveReviewState = { sectionId: string; badPhrase: string; goodPhrase
 export type PaperAnnotation = { id: string; sectionId: string; quote: string; note: string; status: 'open' | 'applied' };
 export type PaperSelectionAction = { sectionId: string; text: string; action: 'annotate' | 'rewrite' | 'deai' | 'qa' };
 
+function PaperSelectionGlyph({ kind }: { kind: PaperSelectionAction['action'] }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+    >
+      {kind === 'annotate' && (
+        <>
+          <path d="M6.4 4.2h11.2v15.4L12 16l-5.6 3.6V4.2Z" fill={tealFill} />
+          <path d="M9.2 8.2h5.6" stroke={teal} />
+          <circle cx="12" cy="11.6" r="1.35" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'rewrite' && (
+        <>
+          <path d="M12 3.8 18.2 12l-6.2 8.2L5.8 12 12 3.8Z" fill={tealFill} />
+          <path d="M12 3.8v7.6M8.4 12h7.2" stroke={teal} />
+          <circle cx="12" cy="12" r="1.35" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'deai' && (
+        <>
+          <path d="M19.2 4.6c-4.6.4-9 3.2-11.2 7.8L6.2 17.8l5.4-1.8c4.6-2.2 7.4-6.6 7.6-11.4Z" fill={tealFill} />
+          <path d="m4.8 19.2 9.4-9.4M13.5 16.5h5.2" stroke={teal} />
+          <circle cx="15" cy="9" r="1.25" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'qa' && (
+        <>
+          <circle cx="10.5" cy="10.5" r="6" fill={tealFill} />
+          <path d="m15 15 4.8 4.8" />
+          <path d="M8.4 10.5h4.2M10.5 8.4v4.2" stroke={teal} />
+          <circle cx="10.5" cy="10.5" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 type Kind = 'cover' | 'title' | 'special' | 'entry' | 'heading' | 'para' | 'ref' | 'figure' | 'caption' | 'table' | 'equation' | 'small' | 'note' | 'review';
 type Item = {
   key: string;
@@ -1449,16 +1499,20 @@ const PaperPages = memo(function PaperPages({
       {selectionMenu && onSelectionAction && (
         <div className={css.selBar} role="toolbar" aria-label="选中文本操作" style={{ top: selectionMenu.top, left: selectionMenu.left }}>
           <button type="button" aria-label="对选中文本添加标红批注" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'annotate' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
-            📌 标红批注
+            <PaperSelectionGlyph kind="annotate" />
+            <span>标红批注</span>
           </button>
           <button type="button" aria-label="按想法重写选中段落" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'rewrite' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
-            ✨ 按想法重写
+            <PaperSelectionGlyph kind="rewrite" />
+            <span>按想法重写</span>
           </button>
           <button type="button" aria-label="去除选中段落模板套话并锁死数字重铸" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'deai' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
-            🪶 去套话重铸
+            <PaperSelectionGlyph kind="deai" />
+            <span>去套话重铸</span>
           </button>
           <button type="button" aria-label="对选中文本执行问辩核查" onClick={() => { onSelectionAction({ sectionId: selectionMenu.sectionId, text: selectionMenu.text, action: 'qa' }); setSelectionMenu(null); window.getSelection()?.removeAllRanges(); }}>
-            🔍 问辩核查
+            <PaperSelectionGlyph kind="qa" />
+            <span>问辩核查</span>
           </button>
         </div>
       )}

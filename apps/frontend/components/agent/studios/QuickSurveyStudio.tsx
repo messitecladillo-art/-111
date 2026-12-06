@@ -57,6 +57,101 @@ interface RoundtableTurn {
   cueReason?: string;
 }
 
+type SurveyGlyphKind = 'survey' | 'personas' | 'mic' | 'dice' | 'flame' | 'bolt' | 'folder' | 'book' | 'spark';
+
+function SurveyStudioGlyph({ kind }: { kind: SurveyGlyphKind }) {
+  const tealFill = 'var(--evix-icon-teal-fill, rgba(15, 118, 110, 0.22))';
+  const teal = 'var(--evix-icon-teal, currentColor)';
+  const gold = 'var(--evix-icon-gold, currentColor)';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      focusable="false"
+      aria-hidden="true"
+      style={{ flex: 'none' }}
+    >
+      {kind === 'survey' && (
+        <>
+          <rect x="4.2" y="4" width="11.6" height="16" rx="2" fill={tealFill} />
+          <path d="m7 8.4 1.3 1.3 2.3-2.3M7.2 12.6h6M7.2 16h4.2" stroke={teal} />
+          <circle cx="18.2" cy="16.5" r="1.4" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'personas' && (
+        <>
+          <circle cx="9.2" cy="8.8" r="2.6" fill={tealFill} />
+          <path d="M4.6 18.2a4.6 4.6 0 0 1 9.2 0" />
+          <circle cx="16.4" cy="9.6" r="2.1" stroke={teal} />
+          <path d="M14.8 18.2a3.8 3.8 0 0 1 5.2-2.8" stroke={teal} />
+          <circle cx="16.4" cy="5.4" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'mic' && (
+        <>
+          <rect x="8.8" y="3.8" width="6.4" height="10.2" rx="3.2" fill={tealFill} />
+          <path d="M6.2 11.2a5.8 5.8 0 0 0 11.6 0M12 17v3.2M9 20.2h6" stroke={teal} />
+          <circle cx="12" cy="8.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'dice' && (
+        <>
+          <rect x="4.2" y="4.2" width="15.6" height="15.6" rx="3" fill={tealFill} />
+          <circle cx="8.8" cy="8.8" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="15.2" cy="8.8" r="1.1" fill={teal} stroke="none" />
+          <circle cx="12" cy="12" r="1.25" fill={gold} stroke="none" />
+          <circle cx="8.8" cy="15.2" r="1.1" fill={teal} stroke="none" />
+          <circle cx="15.2" cy="15.2" r="1.1" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'flame' && (
+        <>
+          <path d="M12.2 3.8c1.2 3 4.8 4.4 4.8 8.8a5 5 0 1 1-10 0c0-2.4 1.3-4.6 3-6.2.3 1.4 1 2.2 2.2 2.4-.5-1.7-.6-3.4 0-5Z" fill={tealFill} />
+          <path d="M12 11.4c1.3 1.4 2 2.5 2 3.7a2 2 0 1 1-4 0c0-1.2.7-2.3 2-3.7Z" stroke={teal} />
+          <circle cx="12" cy="15.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'bolt' && (
+        <>
+          <path d="M14.4 9.6h5.8L12 20l2.4-10.4Z" fill={tealFill} stroke="none" />
+          <path d="M7.4 4.5h9.2l3.6 5.1L12 20 3.8 9.6l3.6-5.1ZM3.8 9.6h16.4" />
+          <path d="M7.4 4.5 9.6 9.6 12 20l2.4-10.4 2.2-5.1" stroke={teal} />
+          <circle cx="12" cy="12.2" r="1.15" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'folder' && (
+        <>
+          <path d="M3.5 6.8h4.2v12.7H5.5a2 2 0 0 1-2-2V6.8Z" fill={tealFill} stroke="none" />
+          <path d="M3.5 6.5a2 2 0 0 1 2-2h3.8l1.8 2.2h7.4a2 2 0 0 1 2 2v8.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5Z" />
+          <path d="M7.7 6.8v12.7M11 11.4h5.6" stroke={teal} />
+          <circle cx="16.6" cy="15.2" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'book' && (
+        <>
+          <path d="M12 6.2c2.5-1.5 5.3-1.5 8-.7v12.6c-2.7-.8-5.5-.8-8 .7V6.2Z" fill={tealFill} stroke="none" />
+          <path d="M12 6.2c-2.5-1.5-5.3-1.5-8-.7v12.6c2.7-.8 5.5-.8 8 .7 2.5-1.5 5.3-1.5 8-.7V5.5c-2.7-.8-5.5-.8-8 .7Z" />
+          <path d="M12 6.2v12.6" stroke={teal} />
+          <circle cx="16.2" cy="11.5" r="1.2" fill={gold} stroke="none" />
+        </>
+      )}
+      {kind === 'spark' && (
+        <>
+          <path d="M12 3.8 14.8 9.2 20.2 12l-5.4 2.8L12 20.2l-2.8-5.4L3.8 12l5.4-2.8L12 3.8Z" fill={tealFill} />
+          <path d="M12 6.8v10.4M6.8 12h10.4" stroke={teal} />
+          <circle cx="12" cy="12" r="1.3" fill={gold} stroke="none" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 export default function QuickSurveyStudio({
   content,
   design,
@@ -507,7 +602,8 @@ export default function QuickSurveyStudio({
           aria-pressed={subMode === 'survey'}
           onClick={() => setSubMode('survey')}
         >
-          📝 问卷快搭
+          <SurveyStudioGlyph kind="survey" />
+          <span>问卷快搭</span>
         </button>
         <button
           type="button"
@@ -515,7 +611,8 @@ export default function QuickSurveyStudio({
           aria-pressed={subMode === 'personas'}
           onClick={() => setSubMode('personas')}
         >
-          🎭 人设与圆桌
+          <SurveyStudioGlyph kind="personas" />
+          <span>人设与圆桌</span>
         </button>
         <button
           type="button"
@@ -523,7 +620,8 @@ export default function QuickSurveyStudio({
           aria-pressed={subMode === 'interview'}
           onClick={() => setSubMode('interview')}
         >
-          🎙️ 深访语料库
+          <SurveyStudioGlyph kind="mic" />
+          <span>深访语料库</span>
         </button>
       </div>
 
@@ -553,7 +651,8 @@ export default function QuickSurveyStudio({
                   setLiveRoundtable(null);
                 }}
               >
-                🎲 换一批人设
+                <SurveyStudioGlyph kind="dice" />
+                <span>换一批人设</span>
               </button>
             </div>
 
@@ -604,7 +703,10 @@ export default function QuickSurveyStudio({
 
           <div className={styles.panel}>
             <div className={styles.heroHead}>
-              <strong style={{ fontSize: 12 }}>🔥 焦点小组圆桌讨论（4 人互评）</strong>
+              <strong style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <SurveyStudioGlyph kind="flame" />
+                <span>焦点小组圆桌讨论（4 人互评）</span>
+              </strong>
               <span className={styles.monoTag}>{liveRoundtable ? '实时推演' : '示例预演'}</span>
             </div>
             <input
@@ -642,7 +744,8 @@ export default function QuickSurveyStudio({
                   }
                 }}
               >
-                ⚡ 全流程预测试演播室
+                <SurveyStudioGlyph kind="bolt" />
+                <span>全流程预测试演播室</span>
               </button>
               <a className={styles.btn} href="/agent#silicon">
                 空间舞台 ↗
@@ -679,7 +782,10 @@ export default function QuickSurveyStudio({
         <>
           <div className={styles.panel}>
             <label className={styles.field}>
-              <span>📂 套用 17 类国奖经典问卷模板</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <SurveyStudioGlyph kind="folder" />
+                <span>套用 17 类国奖经典问卷模板</span>
+              </span>
               <select className={styles.select} aria-label="套用 17 类国奖经典问卷模板" value={selectedCatId} onChange={e => applyCategoryTemplate(e.target.value)}>
                 <option value="">选择场景一键填充（共 {SURVEY_17_CATEGORY_TEMPLATES.length} 类）</option>
                 {SURVEY_17_CATEGORY_TEMPLATES.map(c => (
@@ -720,7 +826,8 @@ export default function QuickSurveyStudio({
 
             <div className={styles.row}>
               <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} style={{ flex: 1 }} onClick={() => void applyAndSyncSurvey()}>
-                ✦ 一键生成问卷并同步至报告
+                <SurveyStudioGlyph kind="spark" />
+                <span>一键生成问卷并同步至报告</span>
               </button>
               <button
                 type="button"
@@ -886,7 +993,10 @@ export default function QuickSurveyStudio({
 
           <details className={styles.panel}>
             <summary style={{ cursor: 'pointer', fontSize: 11.5, fontWeight: 600 }}>
-              📘 问卷与质控 4 条国奖红线
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, verticalAlign: 'middle' }}>
+                <SurveyStudioGlyph kind="book" />
+                <span>问卷与质控 4 条国奖红线</span>
+              </span>
             </summary>
             <ul className={styles.list} style={{ marginTop: 8 }}>
               {SURVEY_DESIGN_BEST_PRACTICES.map(bp => (
@@ -908,7 +1018,8 @@ export default function QuickSurveyStudio({
             <p className={styles.muted}>{interviewCorpus.disclaimer}</p>
             <div className={styles.row}>
               <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={injectInterviewAppendix}>
-                ✦ 一键写入报告附录四
+                <SurveyStudioGlyph kind="spark" />
+                <span>一键写入报告附录四</span>
               </button>
               <button type="button" className={styles.btn} onClick={downloadInterviewMd}>
                 ↓ 导出深访实录
@@ -1027,7 +1138,8 @@ export default function QuickSurveyStudio({
                 className={`${styles.btn} ${styles.btnPrimary}`}
                 onClick={syncTriangulationAppendix}
               >
-                ✦ 一键写入报告三角互证附录
+                <SurveyStudioGlyph kind="spark" />
+                <span>一键写入报告三角互证附录</span>
               </button>
               <button type="button" className={styles.btn} onClick={copyTriangulationTable}>
                 {copiedTriangulation ? '已复制三角互证三线表' : '复制三角互证三线表'}
@@ -1126,7 +1238,8 @@ export default function QuickSurveyStudio({
                 className={`${styles.btn} ${styles.btnPrimary}`}
                 onClick={syncConjointAppendix}
               >
-                ✦ 一键写入报告联合分析附录
+                <SurveyStudioGlyph kind="spark" />
+                <span>一键写入报告联合分析附录</span>
               </button>
               <button type="button" className={styles.btn} onClick={copyConjointTable}>
                 {copiedConjoint ? '已复制联合分析三线表' : '复制联合分析三线表'}

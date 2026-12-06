@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, type ReactNode, type RefObject } from 'react';
 import { matchCommands, type Command } from '@/lib/agent/commands';
 import type { RoomId } from '@/lib/agent/rooms';
+import { EvixIcon, Icon } from './icons';
 import styles from './AgentShell.module.css';
 
 export { matchCommands, type Command };
@@ -26,7 +27,7 @@ function renderMenuItem(
   label: ReactNode,
   onClick: () => void,
   onClose: () => void,
-  extra: { checked?: boolean; note?: string } = {},
+  extra: { checked?: boolean; note?: string; icon?: ReactNode } = {},
 ) {
   return (
     <button
@@ -40,6 +41,7 @@ function renderMenuItem(
         onClose();
       }}
     >
+      {extra.icon}
       <span className={styles.menuItemLabel}>{label}</span>
       {extra.note && <small>{extra.note}</small>}
     </button>
@@ -54,6 +56,7 @@ function renderModeCard(
   checked: boolean,
   onClick: () => void,
   onClose: () => void,
+  icon?: ReactNode,
 ) {
   return (
     <button
@@ -70,13 +73,16 @@ function renderModeCard(
     >
       <span className={styles.menuCardBody}>
         <span className={styles.menuCardTop}>
-          <strong className={styles.menuCardTitle}>{title}</strong>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+            {icon}
+            <strong className={styles.menuCardTitle}>{title}</strong>
+          </span>
           <span className={styles.menuCardCost}>{badge}</span>
         </span>
         <span className={styles.menuCardDesc}>{desc}</span>
       </span>
       <span className={styles.menuCardCheck} aria-hidden="true">
-        {checked ? '✓' : ''}
+        {checked ? <Icon name="check" size={12} variant="outline" /> : null}
       </span>
     </button>
   );
@@ -166,7 +172,9 @@ export function ProjectPopupMenu({
           <div className={styles.menuFooter}>
             <Link role="menuitem" className={styles.menuFooterAction} href="/login?next=/agent" onClick={onClose}>
               <span>邮箱登录领取 200 积分</span>
-              <span aria-hidden="true">↗</span>
+              <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                <Icon name="arrow-up-right" size={13} variant="outline" />
+              </span>
             </Link>
           </div>
         </>
@@ -196,7 +204,9 @@ export function ProjectPopupMenu({
               }}
             >
               <span>新建或管理研究项目</span>
-              <span aria-hidden="true">→</span>
+              <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+                <Icon name="arrow-right" size={13} variant="outline" />
+              </span>
             </button>
           </div>
         </>
@@ -267,9 +277,18 @@ export function AttachPopupMenu({
         <span className={styles.menuStatusPill} data-online="true">0 积分</span>
       </div>
       <div className={styles.menuGroup}>
-        {renderMenuItem('analysis', '导入调查数据表格', () => onOpen('analysis'), onClose, { note: '数据分析' })}
-        {renderMenuItem('design', '导入或编排调查问卷', () => onOpen('design'), onClose, { note: '问卷设计' })}
-        {renderMenuItem('preflight', '检查待提交参赛文件', () => onOpen('preflight'), onClose, { note: '提交体检' })}
+        {renderMenuItem('analysis', '导入调查数据表格', () => onOpen('analysis'), onClose, {
+          note: '数据分析',
+          icon: <EvixIcon name="modeling" size={15} />,
+        })}
+        {renderMenuItem('design', '导入或编排调查问卷', () => onOpen('design'), onClose, {
+          note: '问卷设计',
+          icon: <EvixIcon name="questionnaire" size={15} />,
+        })}
+        {renderMenuItem('preflight', '检查待提交参赛文件', () => onOpen('preflight'), onClose, {
+          note: '提交体检',
+          icon: <EvixIcon name="blind-mask" size={15} />,
+        })}
       </div>
     </div>
   );
@@ -337,6 +356,7 @@ export function ModelPopupMenu({
           mode === 'model',
           () => onMode('model'),
           onClose,
+          <EvixIcon name="prism" size={15} />,
         )}
         {renderModeCard(
           'command',
@@ -346,6 +366,7 @@ export function ModelPopupMenu({
           mode === 'command',
           () => onMode('command'),
           onClose,
+          <Icon name="code" size={15} />,
         )}
       </div>
 
@@ -379,13 +400,17 @@ export function ModelPopupMenu({
             }}
           >
             <span>算力积分与充值兑换</span>
-            <span aria-hidden="true">→</span>
+            <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <Icon name="arrow-right" size={13} variant="outline" />
+            </span>
           </button>
         )}
         {account !== 'ready' && (
           <Link role="menuitem" className={styles.menuFooterAction} href="/login?next=/agent" onClick={onClose}>
             <span>邮箱登录领 200 体验积分</span>
-            <span aria-hidden="true">↗</span>
+            <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <Icon name="arrow-up-right" size={13} variant="outline" />
+            </span>
           </Link>
         )}
         <button
@@ -398,7 +423,9 @@ export function ModelPopupMenu({
           }}
         >
           <span>查看赛队账单与额度明细</span>
-          <span aria-hidden="true">→</span>
+          <span aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+            <Icon name="arrow-right" size={13} variant="outline" />
+          </span>
         </button>
       </div>
     </div>

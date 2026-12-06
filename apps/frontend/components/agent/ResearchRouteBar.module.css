@@ -16,11 +16,13 @@
 
 .routeMarker {
   position: absolute;
-  top: -1px;
+  top: -1.5px;
   left: -1px;
   z-index: 2;
+  min-height: 2.5px;
   border-radius: 2px 2px 0 0;
-  background: var(--c-accent);
+  background: linear-gradient(90deg, var(--c-accent), var(--c-gold));
+  box-shadow: 0 -1px 8px color-mix(in srgb, var(--c-accent) 32%, transparent);
   pointer-events: none;
 }
 
@@ -64,8 +66,20 @@
   border-radius: 9px 0 0 9px;
 }
 
-.group:last-child .groupButton {
+.group:last-of-type .groupButton {
   border-radius: 0 9px 9px 0;
+}
+
+.groupIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transition: transform var(--motion-fast) var(--ease-apple-spring), color var(--motion-fast) var(--ease-arrive);
+}
+
+.groupButton:hover .groupIcon,
+.groupButton[data-active='true'] .groupIcon {
+  transform: translateY(-0.5px);
 }
 
 .overview svg,
@@ -104,7 +118,7 @@
   color: currentColor;
 }
 
-.groupButton[aria-expanded='true'] svg {
+.groupButton[aria-expanded='true'] svg:last-child {
   transform: rotate(180deg);
 }
 
@@ -166,7 +180,23 @@
   }
 }
 
-.group:nth-last-child(-n + 2) .steps {
+.steps li {
+  animation: routeStepIn var(--motion-fast) var(--ease-apple-spring) backwards;
+  animation-delay: calc(var(--step-i, 0) * 18ms);
+}
+
+@keyframes routeStepIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.group:nth-last-of-type(-n + 2) .steps {
   inset-inline: auto 0;
 }
 
@@ -206,21 +236,21 @@
     border-block-start: 1px solid var(--c-line);
   }
 
-  .group:nth-child(3n + 2) {
+  .group:nth-of-type(3n + 1) {
     border-inline-start: 0;
   }
 
-  .group:last-child .groupButton {
+  .group:last-of-type .groupButton {
     border-radius: 0 0 9px 0;
   }
 }
 
 @container research-route (width < 500px) {
-  .group:nth-child(3n + 1) .steps {
+  .group:nth-of-type(3n) .steps {
     inset-inline: auto 0;
   }
 
-  .group:nth-last-child(2) .steps {
+  .group:nth-last-of-type(2) .steps {
     inset-inline: 0 auto;
   }
 }
@@ -230,19 +260,19 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .group:nth-child(n) {
+  .group:nth-of-type(n) {
     border-inline-start: 1px solid var(--c-line);
   }
 
-  .group:nth-child(even) {
+  .group:nth-of-type(odd) {
     border-inline-start: 0;
   }
 
-  .group:nth-child(even) .steps {
+  .group:nth-of-type(odd) .steps {
     inset-inline: 0 auto;
   }
 
-  .group:nth-child(odd) .steps {
+  .group:nth-of-type(even) .steps {
     inset-inline: auto 0;
   }
 }
@@ -250,9 +280,15 @@
 @media (prefers-reduced-motion: reduce) {
   .overview svg,
   .groupButton svg,
-  .steps:not([hidden]) {
+  .groupIcon,
+  .steps:not([hidden]),
+  .steps li {
     animation: none !important;
     transition: none !important;
+  }
+  .groupButton:hover .groupIcon,
+  .groupButton[data-active='true'] .groupIcon {
+    transform: none;
   }
   .routeMarker {
     display: none !important;

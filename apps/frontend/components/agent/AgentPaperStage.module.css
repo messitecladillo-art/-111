@@ -12,6 +12,19 @@
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--wb-text);
+  transform-origin: top center;
+  animation: deaiUnfold var(--motion-base) var(--ease-apple-spring) both;
+}
+
+@keyframes deaiUnfold {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .deaiBody {
@@ -24,6 +37,9 @@
 }
 
 .deaiBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: none;
   padding: 2px 8px;
   border-radius: 999px;
@@ -31,6 +47,10 @@
   font-weight: 650;
   color: var(--wb-amber, #b45309);
   background: color-mix(in srgb, var(--wb-amber, #b45309) 14%, transparent);
+}
+
+.deaiBadge svg {
+  flex: none;
 }
 
 .deaiText {
@@ -81,6 +101,12 @@
 .deaiDismiss:hover {
   color: var(--wb-text);
   border-color: var(--wb-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deaiNudge {
+    animation: none;
+  }
 }
 
 @media (forced-colors: active) {

@@ -12,6 +12,7 @@ from application.services.managed_compute import (
     configured_cloud_ready,
     create_credit_voucher,
     is_managed_service_row,
+    is_vllm_circuit_open,
     list_credit_vouchers,
     managed_pool_ready,
     provision_user_managed_services,
@@ -68,13 +69,21 @@ class ModelConfigurationService:
         fb_ready = bool(fb_provider and (fb_has_key or (self.settings.provider_mode == "fixture" and fb_provider != "")))
         pool_ready = managed_pool_ready(self.settings)
         cloud_ready = fb_ready or configured_cloud_ready(self.settings)
+        circuit_open = is_vllm_circuit_open(vllm_url)
+        vllm_operational = vllm_ready and not circuit_open
 
-        if vllm_ready and fb_ready:
+        if vllm_operational and fb_ready:
             active_mode = "dual_active"
-            mode_label = "平台专精微调网关与云端备用通道双活就绪"
-        elif vllm_ready:
+            mode_label = "平台专精算力集群与云端通道双活就绪"
+        elif vllm_operational:
             active_mode = "managed_vllm"
-            mode_label = "平台单卡多适配器专精微调网关已就绪"
+            mode_label = "平台统一专精研究算力集群已就绪"
+        elif circuit_open and cloud_ready:
+            active_mode = "cloud_fallback"
+            mode_label = "专精算力节点休眠熔断中，已自动切换云端通道"
+        elif circuit_open:
+            active_mode = "degraded_vllm_cooldown"
+            mode_label = "专精算力节点休眠重连中，暂由自配或本地向导响应"
         elif cloud_ready:
             active_mode = "cloud_fallback"
             mode_label = "平台统一托管算力池已就绪，免配密钥即开即用"
@@ -99,12 +108,13 @@ class ModelConfigurationService:
             "schema": "ManagedComputeStatus/v1",
             "managedVllmConfigured": vllm_ready,
             "vllmConfigured": vllm_ready,
-            "managedVllmBaseUrl": vllm_url,
+            "managedVllmBaseUrl": vllm_url if is_operator else "",
+            "vllmCircuitOpen": circuit_open,
             "multiLoraEnabled": vllm_ready,
             "maxLoraAdapters": 5,
             "fallbackConfigured": fb_ready,
             "fallbackProvider": fb_provider,
-            "dualActiveReady": vllm_ready and fb_ready,
+            "dualActiveReady": vllm_operational and fb_ready,
             "managedPoolReady": pool_ready,
             "isOperator": is_operator,
             "creditSchedule": list(CREDIT_SCHEDULE),

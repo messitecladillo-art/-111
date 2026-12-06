@@ -214,7 +214,29 @@ export default function AgentPaperStage({
       {deaiCandidate && onHumanizeSection && (
         <aside className={pStyles.deaiNudge} data-testid="paper-deai-nudge" aria-label="实证学术语感提示">
           <div className={pStyles.deaiBody}>
-            <span className={pStyles.deaiBadge}>语感提示</span>
+            <span className={pStyles.deaiBadge}>
+              <svg
+                viewBox="0 0 16 16"
+                width={13}
+                height={13}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                focusable="false"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 1.75 13.5 8 8 14.25 2.5 8 8 1.75Z"
+                  fill="currentColor"
+                  fillOpacity="0.14"
+                />
+                <path d="M8 4.4v7.2M4.9 8h6.2" strokeOpacity="0.88" />
+                <circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none" />
+              </svg>
+              <span>语感提示</span>
+            </span>
             <span className={pStyles.deaiText}>
               《{deaiCandidate.section.title}》检出 {deaiCandidate.hitLabels} 等 {deaiCandidate.report.hits.length} 处套话痕迹
               <small>可按国奖实证语感重铸并锁死原统计数字</small>

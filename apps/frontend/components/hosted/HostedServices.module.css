@@ -12,8 +12,7 @@
 .accountScope svg { width: 15px; height: 15px; }
 .heroKicker { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--wb-accent); font-size: 11.5px; font-weight: 650; letter-spacing: .04em; }
 .heroHeaderRight { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.saasDeck { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; min-width: 0; }
-.saasCard, .presetShelf { min-width: 0; max-width: 100%; padding: 24px 26px; border: 1px solid var(--wb-line); border-radius: 16px; background: var(--wb-surface); box-shadow: var(--wb-shadow); display: grid; gap: 18px; }
+.saasCard { min-width: 0; max-width: 100%; padding: 24px 26px; border: 1px solid var(--wb-line); border-radius: 16px; background: var(--wb-surface); box-shadow: var(--wb-shadow); display: grid; gap: 18px; }
 .walletHero { background: linear-gradient(155deg, color-mix(in srgb, var(--wb-accent) 7%, var(--wb-surface)), var(--wb-surface) 58%); border-color: color-mix(in srgb, var(--wb-accent) 24%, var(--wb-line)); }
 .walletGrid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .95fr); gap: 22px; align-items: start; min-width: 0; }
 .walletLeft { display: grid; gap: 16px; min-width: 0; }
@@ -63,11 +62,6 @@
 .planTable :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--wb-line); text-align: left; vertical-align: middle; }
 .planTable th { color: var(--wb-muted); font-weight: 600; background: var(--wb-well); }
 .planTable code { padding: 2px 6px; border-radius: 5px; background: var(--wb-well); font: 500 11.5px/1.4 var(--wb-mono); }
-.presetGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; min-width: 0; }
-.presetItem { padding: 14px 16px; border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-well); display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-width: 0; }
-.presetItem strong { display: block; font-size: 14px; font-weight: 650; }
-.presetItem p { margin-top: 4px; color: var(--wb-muted); font-size: 12.5px; line-height: 1.5; }
-.presetItem small { display: block; margin-top: 6px; color: var(--wb-muted); font: 400 11.5px/1.4 var(--wb-mono); }
 .layout { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); align-items: start; gap: 28px; min-width: 0; }
 .formCard { min-width: 0; max-width: 100%; overflow: hidden; padding: 24px; border: 1px solid var(--wb-line); border-radius: 14px; background: var(--wb-solid); }
 .formHeader { display: flex; align-items: center; gap: 14px; padding-bottom: 20px; border-bottom: 1px solid var(--wb-line); margin-bottom: 20px; min-width: 0; }
@@ -103,7 +97,7 @@
 .formActions, .receiptActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
 .services .primary { min-height: 43px; padding-inline: 18px; background: var(--wb-accent); color: var(--wb-accent-text); border-color: var(--wb-accent); }
 .primary:hover:not(:disabled) { filter: brightness(1.06); }
-.primary > span { margin-left: 8px; font-size: 18px; }
+.primary > svg { width: 16px; height: 16px; }
 .services .secondary { border-color: var(--wb-line-strong); background: var(--wb-solid); color: var(--wb-text); }
 .services .secondary:hover:not(:disabled) { border-color: var(--wb-accent); color: var(--wb-accent); }
 .services .privacy { display: flex; align-items: center; gap: 7px; min-width: 0; padding-top: 16px; margin-top: 18px; border-top: 1px solid var(--wb-line); color: var(--wb-muted); font-size: 12px; }
@@ -124,6 +118,7 @@
 .serviceHeading { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .serviceHeading > div { min-width: 0; flex: 1; }
 .providerMark { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border: 1px solid var(--wb-line-strong); border-radius: 10px; background: var(--wb-well); color: var(--wb-accent); font: 600 18px/1 var(--wb-mono); }
+.providerMark svg { width: 18px; height: 18px; }
 .services .providerName { color: var(--wb-muted); font-size: 11px; }
 .services .serviceHeading h3 { margin-top: 2px; font-size: 15.5px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
 .revision { flex-shrink: 0; align-self: flex-start; color: var(--wb-muted); font: 400 11px/1.5 var(--wb-mono); }
@@ -134,12 +129,14 @@
 .cardActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 11px 0; margin-top: 14px; border-top: 1px solid var(--wb-line); }
 .services .cardActions button { min-height: 30px; padding: 4px 0; background: transparent; font-size: 12px; }
 .services .editButton { color: var(--wb-accent); }
+.editButton svg { width: 14px; height: 14px; }
 .services .removeButton { color: var(--wb-muted); }
 .removeButton:hover:not(:disabled) { color: var(--wb-risk); }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-width: 0; max-width: 100%; min-height: 310px; padding: 30px 24px; border: 1px dashed var(--wb-line-strong); border-radius: 14px; background: radial-gradient(ellipse at 50% 30%, var(--wb-accent-soft), transparent 65%), var(--wb-solid); text-align: center; }
 .emptyIllustration { position: relative; display: grid; grid-template-columns: repeat(2, 40px); gap: 16px; padding-bottom: 18px; color: var(--wb-accent); }
 .emptyIllustration > span { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--wb-line-strong); border-radius: 10px; background: var(--wb-surface); font: 500 16px/1 var(--wb-mono); }
 .emptyIllustration > span:nth-child(4) { border-color: var(--wb-gold-line); color: var(--wb-gold-text); background: var(--wb-gold-soft); }
+.emptyIllustration > span svg { width: 18px; height: 18px; }
 .emptyIllustration > svg { position: absolute; inset: 32px auto auto 32px; width: 32px; height: 32px; padding: 6px; border-radius: 8px; background: var(--wb-solid); color: var(--wb-muted); }
 .services .empty h3 { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .services .empty p { max-width: 27em; margin: 0 0 8px; color: var(--wb-muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -147,13 +144,13 @@
 .loading > span { flex-shrink: 0; width: 15px; height: 15px; border: 1.5px solid var(--wb-line-strong); border-top-color: var(--wb-accent); border-radius: 50%; animation: load 900ms linear infinite; }
 @keyframes load { to { transform: rotate(360deg); } }
 @media (max-width: 1140px) { .layout, .walletGrid, .operatorGrid { gap: 20px; } .formCard { padding: 20px; } .fieldGrid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .formHeader { align-items: flex-start; } .headerIcon { flex-basis: 38px; height: 38px; } }
-@media (max-width: 900px) { .walletGrid, .operatorGrid, .saasDeck, .layout { grid-template-columns: minmax(0, 1fr); } .fieldGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .serviceList { grid-template-columns: repeat(2, minmax(0, 1fr)); } .empty { min-height: 280px; } }
+@media (max-width: 900px) { .walletGrid, .operatorGrid, .layout { grid-template-columns: minmax(0, 1fr); } .fieldGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; } .serviceList { grid-template-columns: repeat(2, minmax(0, 1fr)); } .empty { min-height: 280px; } }
 @media (max-width: 640px) {
   .navigation { align-items: stretch; flex-direction: column; gap: 12px; padding-bottom: 16px; }
   .tabs { width: 100%; }
   .tabs button { flex: 1 1 120px; min-width: 0; padding-inline: 10px; }
   .accountScope { display: none; }
-  .saasCard, .presetShelf, .formCard { padding: 18px 16px; }
+  .saasCard, .formCard { padding: 18px 16px; }
   .advancedGateSummary { padding: 15px 16px; }
   .advancedGateBody { padding: 4px 16px 18px; }
   .walletMetrics, .redeemForm, .operatorTriple, .fieldGrid, .serviceList, .capabilities > div { grid-template-columns: minmax(0, 1fr); }
@@ -169,7 +166,7 @@
   .services :is(button, input, select, summary):focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px; box-shadow: none !important; }
   .services :is(button, input:not([type=checkbox]), select),
   .services .capabilities label { border: 1px solid ButtonText; }
-  .saasCard, .presetShelf, .presetItem, .walletMetrics > div, .tierBadge, .priceBoard, .operatorBox, .advancedGate, .formCard, .serviceCard, .empty, .loading, .tabs { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none !important; }
+  .saasCard, .walletMetrics > div, .tierBadge, .priceBoard, .operatorBox, .advancedGate, .formCard, .serviceCard, .empty, .loading, .tabs { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none !important; }
   .formHeader, .advanced, .services .privacy, .cardActions, .planTable :is(th, td) { border-color: CanvasText; }
   .services .capabilities label[data-checked=true], .serviceCard[data-selected=true] { border-color: Highlight !important; }
   .tabs button[aria-selected=true], .services .primary { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important; }

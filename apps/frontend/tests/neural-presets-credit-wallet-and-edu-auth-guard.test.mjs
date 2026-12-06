@@ -16,17 +16,21 @@ const SERVICES_CSS_REL = 'components/hosted/HostedServices.module.css';
 const LOGIN_REL = 'components/hosted/HostedLogin.tsx';
 const MEMBERS_REL = 'components/hosted/HostedMembers.tsx';
 const SERVICES_PAGE_REL = 'app/services/page.tsx';
+const BRAIN_ROUTE_REL = 'app/api/agent/brain/route.ts';
 const SELF_REL = 'tests/neural-presets-credit-wallet-and-edu-auth-guard.test.mjs';
 
 const servicesSrc = fs.readFileSync(path.join(FRONTEND_ROOT, SERVICES_REL), 'utf8');
 const servicesCss = fs.readFileSync(path.join(FRONTEND_ROOT, SERVICES_CSS_REL), 'utf8');
 const loginSrc = fs.readFileSync(path.join(FRONTEND_ROOT, LOGIN_REL), 'utf8');
 const membersSrc = fs.readFileSync(path.join(FRONTEND_ROOT, MEMBERS_REL), 'utf8');
+const brainRouteSrc = fs.readFileSync(path.join(FRONTEND_ROOT, BRAIN_ROUTE_REL), 'utf8');
 
 const FORBIDDEN_BRACKETS_RE = /[\u3010\u3011\u300c\u300d\u300e\u300f]/u;
 const HEX_COLOR_RE = /#[0-9a-fA-F]{3,8}\b/u;
 const BANNED_JARGON_RE =
   /\b(?:ReAct|DAG|EpistemicGraph|BYOK|Bento|Atypica|Q\/A|Track\s*[12]|Prompt)\b|算子|沙盒|提示词|大模型|兜底/u;
+const ZERO_LORA_LEAKAGE_RE =
+  /(\blora\b|multilora|多适配器|evix-(?:core|critic|writer|humanizer|silicon)|(?:core|silicon|humanizer)-14b|critic-v2|writer-v3)/iu;
 
 const USER_ID = '33333333-3333-4333-8333-333333333333';
 const OTHER_USER_ID = '44444444-4444-4444-8444-444444444444';
@@ -34,9 +38,9 @@ const ADVISOR_USER_ID = '55555555-5555-4555-8555-555555555555';
 const TEAM_A = '11111111-1111-4111-8111-111111111111';
 const TEAM_B = '22222222-2222-4222-8222-222222222222';
 const SVC_FRONTIER = '66666666-6666-4666-8666-666666666666';
-const SVC_CORE = '77777777-7777-4777-8777-777777777777';
-const SVC_HUMANIZER = '88888888-8888-4888-8888-888888888888';
-const SVC_CRITIC = '99999999-9999-4999-8999-999999999999';
+const SVC_MANAGED_STD = '77777777-7777-4777-8777-777777777777';
+const SVC_MANAGED_FLAGSHIP = '88888888-8888-4888-8888-888888888888';
+const SVC_LAB_NODE = '99999999-9999-4999-8999-999999999999';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 const sameDeps = (a, b) => Boolean(a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i])));
@@ -49,7 +53,7 @@ class HostedApiError extends Error {
   }
 }
 
-const cssProxy = new Proxy({}, { get: (_, prop) => String(prop) });
+const cssProxy = new Proxy({}, { get: (_, prop) => (prop === '__esModule' ? false : String(prop)) });
 
 function nodes(node) {
   if (!node || typeof node !== 'object') return [];
@@ -391,21 +395,52 @@ function traceClosure(entryRel) {
   return seen;
 }
 
+function loadBrainRoute({ env = {}, fetchImpl } = {}) {
+  const code = compileTsx(BRAIN_ROUTE_REL);
+  const routeExports = {};
+  const routeImports = {
+    'next/server': {
+      NextResponse: {
+        json(data, init = {}) {
+          return new Response(JSON.stringify(data), {
+            status: init.status ?? 200,
+            headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+          });
+        },
+      },
+    },
+    '@/lib/agent/tools-schema': {
+      AGENT_TOOL_SPECS: [],
+      toOpenAiToolDefinitions: () => [],
+      validateToolAction: () => null,
+    },
+    '@/lib/agent/local-gateway-policy': {
+      localGatewayAllowed: () => true,
+      boundedGatewayJson: async req => req.json(),
+    },
+  };
+  const routeRequire = spec => {
+    assert.ok(spec in routeImports, `Unexpected require(${spec}) in ${BRAIN_ROUTE_REL}`);
+    return routeImports[spec];
+  };
+  const fn = new Function('exports', 'require', 'process', 'fetch', code);
+  fn(routeExports, routeRequire, { env }, fetchImpl ?? (async () => { throw new Error('Unexpected fetch'); }));
+  return routeExports;
+}
+
 // ============================================================================
 // Group 1: Pure SaaS Parsers, Sanitizers & Schema Contracts (W46-01..W46-12)
 // ============================================================================
 
-test('W46-01: FALLBACK_NEURAL_PRESETS defines all 5 verified EVI-X specialist models with valid ServiceCapabilities', () => {
-  const { FALLBACK_NEURAL_PRESETS } = servicesExports.exports;
-  assert.equal(FALLBACK_NEURAL_PRESETS.length, 5);
-  assert.deepEqual(
-    FALLBACK_NEURAL_PRESETS.map(p => p.shortTag),
-    ['EVI-X-Core-14B', 'Critic-v2', 'Writer-v3', 'Humanizer', 'Silicon-14B'],
-  );
-  for (const p of FALLBACK_NEURAL_PRESETS) {
-    assert.ok(p.serviceCapabilities.length >= 1);
-    assert.ok(p.recommendedMaxOutputTokens >= 128 && p.recommendedMaxOutputTokens <= 4096);
-  }
+test('W46-01: HostedServices removes 5-adapter preset/hybrid exports and exposes opaque managed-compute & wallet parsers', () => {
+  const exp = servicesExports.exports;
+  assert.equal('FALLBACK_NEURAL_PRESETS' in exp, false);
+  assert.equal('parseNeuralPresetsPayload' in exp, false);
+  assert.equal('parseHybridPlanPayload' in exp, false);
+  assert.equal(typeof exp.sanitizePresetCopy, 'function');
+  assert.equal(typeof exp.parseManagedStatusPayload, 'function');
+  assert.equal(typeof exp.parseTeamsPayload, 'function');
+  assert.equal(typeof exp.parseCreditWalletPayload, 'function');
 });
 
 test('W46-02: sanitizePresetCopy strips forbidden brackets and normalizes private engineering terms', () => {
@@ -416,73 +451,204 @@ test('W46-02: sanitizePresetCopy strips forbidden brackets and normalizes privat
   assert.match(cleaned, /生成式模型/u);
 });
 
-test('W46-03: parseNeuralPresetsPayload parses EvixNeuralModelPresets/v1, filters zero-capability scorers, and clamps tokens', () => {
-  const { parseNeuralPresetsPayload } = servicesExports.exports;
-  const parsed = parseNeuralPresetsPayload({
-    schema: 'EvixNeuralModelPresets/v1',
-    presets: [
-      {
-        presetId: 'evix-core-14b-flagship',
-        displayName: 'EVI-X-Core-14B 旗舰',
-        vllmServedModelName: 'evix-core-14b',
-        roleBinding: 'all_roles',
-        recommendedMaxOutputTokens: 8192,
-        serviceCapabilities: ['research', 'questionnaire', 'report', 'defense'],
-        provenanceWarning: null,
-      },
-      {
-        presetId: 'evix-reranker-v2-m3',
-        displayName: '精排器',
-        vllmServedModelName: 'evix-reranker-v2-m3',
-        serviceCapabilities: [],
-      },
-    ],
-  });
-  assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].shortTag, 'EVI-X-Core-14B');
-  assert.equal(parsed[0].recommendedMaxOutputTokens, 4096);
-  assert.equal(parseNeuralPresetsPayload(null).length, 5);
-});
+test('W46-03: brain/route.ts defaults managed vLLM upstream to evix-core-14b, masks only isManagedGateway responses, and preserves custom user models verbatim', async () => {
+  assert.match(brainRouteSrc, /export\s+const\s+runtime\s*=\s*['"]nodejs['"]/u);
+  assert.equal(brainRouteSrc.includes('publicModelLabel'), false, 'Substring-based publicModelLabel must be removed');
 
-test('W46-04: parseHybridPlanPayload extracts frontier + specialist role bindings and falls back cleanly', () => {
-  const { parseHybridPlanPayload } = servicesExports.exports;
-  const parsed = parseHybridPlanPayload({
-    plan: {
-      default: { alternative: { model: 'evix-core-14b' } },
-      roles: { reviewer: { model: 'evix-critic-v2-14b' } },
-      steps: {
-        'survey.design_questionnaire': { model: 'evix-core-14b' },
-        'writing.draft_report': { model: 'evix-humanizer-14b' },
-      },
-      siliconPretest: { model: 'evix-silicon-14b' },
+  // 1. Default managed vLLM (only BASE_URL + API_KEY): GET masks to evix-managed-standard,
+  //    POST sends real evix-core-14b upstream while returning evix-managed-standard publicly.
+  let defaultUpstreamUrl = '';
+  let defaultUpstreamModel = '';
+  const defaultRoute = loadBrainRoute({
+    env: {
+      EVIX_MANAGED_VLLM_BASE_URL: 'https://vllm.evix.edu.cn/v1',
+      EVIX_MANAGED_VLLM_API_KEY: 'sk-vllm',
+    },
+    fetchImpl: async (url, init) => {
+      defaultUpstreamUrl = String(url);
+      defaultUpstreamModel = JSON.parse(String(init.body)).model;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '方法核查完成。' } }], usage: { prompt_tokens: 12, completion_tokens: 9 } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
     },
   });
-  assert.equal(parsed.defaultAlternativeModel, 'evix-core-14b');
-  assert.equal(parsed.questionnaireModel, 'evix-core-14b');
-  assert.equal(parsed.reportDraftModel, 'evix-humanizer-14b');
-  assert.equal(parsed.reviewerModel, 'evix-critic-v2-14b');
-  assert.equal(parsed.siliconModel, 'evix-silicon-14b');
-  assert.equal(parseHybridPlanPayload('invalid').reviewerModel, 'evix-critic-v2-14b');
+  const defaultGet = await (await defaultRoute.GET(new Request('http://127.0.0.1:3180/api/agent/brain'))).json();
+  assert.equal(defaultGet.available, true);
+  assert.equal(defaultGet.model, 'evix-managed-standard');
+
+  const defaultPostRes = await defaultRoute.POST(
+    new Request('http://127.0.0.1:3180/api/agent/brain', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: '核查抽样框设计', context: { stage: 'design' } }),
+    }),
+  );
+  const defaultPostBody = await defaultPostRes.json();
+  assert.equal(defaultPostBody.ok, true);
+  assert.equal(defaultUpstreamUrl, 'https://vllm.evix.edu.cn/v1/chat/completions');
+  assert.equal(defaultUpstreamModel, 'evix-core-14b');
+  assert.equal(defaultPostBody.model, 'evix-managed-standard');
+
+  // 2. Explicit custom user model containing the substring "lora" (floral-survey) must NEVER be masked.
+  let customUpstreamUrl = '';
+  let customUpstreamModel = '';
+  const customRoute = loadBrainRoute({
+    env: {
+      EVIX_MANAGED_VLLM_BASE_URL: 'https://vllm.evix.edu.cn/v1',
+      EVIX_MANAGED_VLLM_API_KEY: 'sk-vllm',
+    },
+    fetchImpl: async (url, init) => {
+      customUpstreamUrl = String(url);
+      customUpstreamModel = JSON.parse(String(init.body)).model;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: '花卉调研问卷检验通过。' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+  const customPostRes = await customRoute.POST(
+    new Request('http://127.0.0.1:3180/api/agent/brain', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        message: '校验花卉市场调研问卷信度',
+        context: { stage: 'design' },
+        custom: {
+          apiKey: 'sk-user-key',
+          preset: 'openai',
+          model: 'ft:gpt-4o-mini:org:floral-survey:1',
+        },
+      }),
+    }),
+  );
+  const customPostBody = await customPostRes.json();
+  assert.equal(customPostBody.ok, true);
+  assert.equal(customUpstreamUrl, 'https://api.openai.com/v1/chat/completions');
+  assert.equal(customUpstreamModel, 'ft:gpt-4o-mini:org:floral-survey:1');
+  assert.equal(customPostBody.model, 'ft:gpt-4o-mini:org:floral-survey:1');
+
+  // 3. Explicit managed vLLM override still sends real configured model upstream while masking public responses.
+  for (const internalModel of ['evix-core-14b', 'evix-critic-v2-14b', 'qwen-14b-lora-adapter']) {
+    let upstreamModel = '';
+    const maskedRoute = loadBrainRoute({
+      env: {
+        EVIX_MANAGED_VLLM_BASE_URL: 'https://vllm.evix.edu.cn/v1',
+        EVIX_MANAGED_VLLM_API_KEY: 'sk-vllm',
+        EVIX_MANAGED_VLLM_MODEL: internalModel,
+      },
+      fetchImpl: async (_url, init) => {
+        upstreamModel = JSON.parse(String(init.body)).model;
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: '方法核查完成。' } }], usage: { prompt_tokens: 10, completion_tokens: 8 } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    const getBody = await (await maskedRoute.GET(new Request('http://127.0.0.1:3180/api/agent/brain'))).json();
+    assert.equal(getBody.model, 'evix-managed-standard', `GET must mask ${internalModel}`);
+
+    const postRes = await maskedRoute.POST(
+      new Request('http://127.0.0.1:3180/api/agent/brain', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: '核查抽样框设计', context: { stage: 'design' } }),
+      }),
+    );
+    const postBody = await postRes.json();
+    assert.equal(postBody.ok, true);
+    assert.equal(postBody.model, 'evix-managed-standard', `POST must mask ${internalModel}`);
+    assert.equal(upstreamModel, internalModel, 'Upstream gateway call still receives real configured model');
+  }
+
+  // 4. Non-managed fallback/provider branches report their real provider model unmasked.
+  const directProviderRoute = loadBrainRoute({
+    env: {
+      DEEPSEEK_API_KEY: 'sk-deepseek-direct',
+      EVIX_BRAIN_MODEL: 'deepseek-chat',
+    },
+  });
+  const directGet = await (await directProviderRoute.GET(new Request('http://127.0.0.1:3180/api/agent/brain'))).json();
+  assert.equal(directGet.available, true);
+  assert.equal(directGet.model, 'deepseek-chat');
 });
 
-test('W46-05: parseManagedStatusPayload enforces https:// on managedVllmBaseUrl and reads fallback status', () => {
-  const { parseManagedStatusPayload } = servicesExports.exports;
-  const secure = parseManagedStatusPayload({
-    schema: 'ManagedComputeStatus/v1',
-    managedVllmConfigured: true,
-    managedVllmBaseUrl: 'https://vllm.evix.edu.cn/v1',
-    fallbackConfigured: true,
-    fallbackProvider: 'deepseek',
-    multiLoraEnabled: true,
-    availablePresets: ['evix-core-14b', 'evix-critic-v2-14b'],
-  });
-  assert.equal(secure.vllmConfigured, true);
-  assert.equal(secure.managedVllmBaseUrl, 'https://vllm.evix.edu.cn/v1');
-  assert.equal(secure.fallbackConfigured, true);
-  assert.equal(secure.availablePresets.length, 2);
+test('W46-04: HostedServices uses inline EVI-X editorial duotone SVGs without importing EvixIcons or raw glyph symbols', () => {
+  const staticImports = collectStaticValueImports(SERVICES_REL, servicesSrc);
+  assert.equal(staticImports.some(spec => spec.includes('EvixIcons') || spec.includes('agent/icons')), false);
+  assert.equal(servicesSrc.includes('⚡'), false, 'HostedServices must not render raw lightning emoji');
+  assert.equal(servicesSrc.includes('>→<'), false, 'HostedServices must replace raw right arrow text with inline SVG');
+  assert.equal(servicesSrc.includes('>↗<'), false, 'HostedServices must replace raw diagonal arrow text with inline SVG');
+  assert.match(servicesSrc, /function ProviderGlyph\(/u);
+  assert.match(servicesSrc, /color-mix\(in srgb, var\(--wb-accent\) 18%, transparent\)/u);
+  assert.match(servicesSrc, /var\(--wb-gold-text, currentColor\)/u);
+});
 
-  const insecure = parseManagedStatusPayload({ managedVllmConfigured: true, managedVllmBaseUrl: 'http://127.0.0.1:8000/v1' });
-  assert.equal(insecure.managedVllmBaseUrl, '', 'Non-HTTPS base URL must not be auto-populated');
+test('W46-05: parseManagedStatusPayload returns opaque managed compute status, preserves activeMode/vllmCircuitOpen, and strips legacy adapter/URL fields', () => {
+  const { parseManagedStatusPayload } = servicesExports.exports;
+  const parsed = parseManagedStatusPayload({
+    schema: 'ManagedComputeStatus/v2',
+    managedVllmConfigured: true,
+    managedVllmBaseUrl: 'https://internal-vllm.evix.edu.cn/v1',
+    fallbackConfigured: true,
+    multiLoraEnabled: true,
+    availablePresets: ['evix-core-14b'],
+    managedPoolReady: true,
+    isOperator: true,
+    defaultTrialCredits: 240,
+  });
+  assert.deepEqual(parsed, {
+    vllmConfigured: true,
+    fallbackConfigured: true,
+    managedPoolReady: true,
+    activeMode: '',
+    vllmCircuitOpen: false,
+    isOperator: true,
+    defaultTrialCredits: 240,
+  });
+  assert.equal('multiLoraEnabled' in parsed, false);
+  assert.equal('managedVllmBaseUrl' in parsed, false);
+  assert.equal('availablePresets' in parsed, false);
+
+  const degraded = parseManagedStatusPayload({
+    managedVllmConfigured: true,
+    vllmCircuitOpen: true,
+    activeMode: 'degraded_vllm_cooldown',
+    fallbackConfigured: false,
+  });
+  assert.equal(degraded.vllmConfigured, true);
+  assert.equal(degraded.vllmCircuitOpen, true);
+  assert.equal(degraded.activeMode, 'degraded_vllm_cooldown');
+  assert.equal(degraded.fallbackConfigured, false);
+
+  const snake = parseManagedStatusPayload({
+    status: {
+      managed_vllm_configured: false,
+      fallback_configured: true,
+      active_mode: 'fallback_pool',
+      vllm_circuit_open: true,
+      is_operator: false,
+      default_trial_credits: 180,
+    },
+  });
+  assert.deepEqual(snake, {
+    vllmConfigured: false,
+    fallbackConfigured: true,
+    managedPoolReady: true,
+    activeMode: 'fallback_pool',
+    vllmCircuitOpen: true,
+    isOperator: false,
+    defaultTrialCredits: 180,
+  });
+  assert.deepEqual(parseManagedStatusPayload(null), {
+    vllmConfigured: false,
+    fallbackConfigured: false,
+    managedPoolReady: false,
+    activeMode: '',
+    vllmCircuitOpen: false,
+    isOperator: false,
+    defaultTrialCredits: 0,
+  });
 });
 
 test('W46-06: parseTeamsPayload accepts all 5 team roles including advisor without throwing', () => {
@@ -577,7 +743,7 @@ test('W46-12: EXTENDED_ROLE_LABELS maps advisor to 指导教师 and preserves al
 // Group 2: HostedServices.tsx VM Interactive Execution (W46-13..W46-24)
 // ============================================================================
 
-test('W46-13: HostedServices degrades silently with 0 alerts when optional SaaS endpoints return 404', async () => {
+test('W46-13: HostedServices degrades silently with 0 alerts on 404, omits removed preset/hybrid cards, and never calls legacy preset endpoints', async () => {
   const host = mountHosted(SERVICES_REL, {
     onRequest(urlPath) {
       if (urlPath === '/api/services') return { services: [] };
@@ -586,41 +752,29 @@ test('W46-13: HostedServices degrades silently with 0 alerts when optional SaaS 
   });
   await host.settle();
   assert.ok(byTestId(host.tree, 'team-credit-wallet-card'));
-  assert.ok(byTestId(host.tree, 'hybrid-plan-card'));
-  assert.ok(byTestId(host.tree, 'neural-presets-shelf'));
+  assert.equal(byTestId(host.tree, 'hybrid-plan-card'), null);
+  assert.equal(byTestId(host.tree, 'neural-presets-shelf'), null);
+  const paths = host.requests.map(r => r.path);
+  assert.equal(paths.includes('/api/services/neural-presets'), false);
+  assert.equal(paths.includes('/api/services/hybrid-plan'), false);
+  assert.ok(paths.includes('/api/services/managed-status'));
+  assert.ok(paths.includes('/api/teams'));
   const alerts = nodes(host.tree).filter(n => n.props?.role === 'alert');
   assert.equal(alerts.length, 0, '404 on optional SaaS discovery endpoints must not raise error alerts');
   host.unmount();
 });
 
-test('W46-14: HostedServices hydrates neural-presets, hybrid-plan, managed-status, teams, and credits wallet', async () => {
+test('W46-14: HostedServices hydrates managed-status, teams, and credits wallet with opaque cluster copy and zero legacy requests', async () => {
   const host = mountHosted(SERVICES_REL, {
     onRequest(urlPath) {
       if (urlPath === '/api/services') return { services: [] };
-      if (urlPath === '/api/services/neural-presets') {
-        return {
-          schema: 'EvixNeuralModelPresets/v1',
-          presets: servicesExports.exports.FALLBACK_NEURAL_PRESETS,
-        };
-      }
-      if (urlPath === '/api/services/hybrid-plan') {
-        return {
-          plan: {
-            default: { alternative: { model: 'evix-core-14b' } },
-            roles: { reviewer: { model: 'evix-critic-v2-14b' } },
-            steps: {
-              'survey.design_questionnaire': { model: 'evix-core-14b' },
-              'writing.draft_report': { model: 'evix-humanizer-14b' },
-            },
-            siliconPretest: { model: 'evix-silicon-14b' },
-          },
-        };
-      }
       if (urlPath === '/api/services/managed-status') {
         return {
           managedVllmConfigured: true,
-          managedVllmBaseUrl: 'https://vllm.evix.edu.cn/v1',
           fallbackConfigured: true,
+          managedPoolReady: true,
+          isOperator: false,
+          defaultTrialCredits: 200,
         };
       }
       if (urlPath === '/api/teams') {
@@ -642,35 +796,214 @@ test('W46-14: HostedServices hydrates neural-presets, hybrid-plan, managed-statu
   });
   await host.settle();
 
+  const paths = host.requests.map(r => r.path);
+  assert.equal(paths.includes('/api/services/neural-presets'), false);
+  assert.equal(paths.includes('/api/services/hybrid-plan'), false);
+
   const walletCard = byTestId(host.tree, 'team-credit-wallet-card');
   assert.match(textOf(walletCard), /185/u);
   assert.match(textOf(walletCard), /200/u);
   assert.match(textOf(walletCard), /15/u);
-  assert.match(textOf(host.tree), /平台托管专精多适配器节点在线/u);
+  const fullText = textOf(host.tree);
+  assert.match(fullText, /平台统一研究算力集群在线/u);
+  assert.doesNotMatch(fullText, ZERO_LORA_LEAKAGE_RE);
   host.unmount();
 });
 
-test('W46-15: Selecting EVI-X-Core-14B preset calls POST /api/services/neural-presets/config and populates compatible service form', async () => {
+test('W46-15: One-click managed compute provisioning posts /api/services/managed-provision and renders bespoke prism SVG card', async () => {
+  const provisioned = [
+    {
+      id: SVC_MANAGED_STD,
+      label: '平台标准研究算力',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'evix-managed-standard',
+      maxOutputTokens: 2048,
+      capabilities: ['research', 'questionnaire', 'report', 'defense'],
+      revision: 1,
+    },
+    {
+      id: SVC_MANAGED_FLAGSHIP,
+      label: '平台国赛旗舰算力',
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'evix-managed-flagship',
+      maxOutputTokens: 4096,
+      capabilities: ['research', 'questionnaire', 'report', 'defense'],
+      revision: 1,
+    },
+  ];
   const host = mountHosted(SERVICES_REL, {
     onRequest(urlPath) {
       if (urlPath === '/api/services') return { services: [] };
-      if (urlPath === '/api/services/managed-status') {
-        return { managedVllmConfigured: true, managedVllmBaseUrl: 'https://vllm.evix.edu.cn/v1' };
-      }
+      if (urlPath === '/api/services/managed-status') return { vllmConfigured: true, managedPoolReady: true };
+      throw new HostedApiError(404);
+    },
+    onMutate(urlPath) {
+      if (urlPath === '/api/services/managed-provision') return { services: provisioned };
+      throw new HostedApiError(404);
+    },
+  });
+  await host.settle();
+
+  const enableBtn = nodes(host.tree).find(n => n.type === 'button' && textOf(n).includes('一键启用平台托管算力'));
+  assert.ok(enableBtn);
+  await enableBtn.props.onClick();
+  await host.settle();
+
+  assert.equal(host.mutations[0]?.path, '/api/services/managed-provision');
+  assert.ok(host.dispatchedEvents.some(ev => ev.type === 'evix:model-services-updated'));
+  assert.match(textOf(host.tree), /已启用平台统一托管算力/u);
+  assert.equal(nodes(host.tree).some(n => n.type === 'button' && textOf(n).includes('一键启用平台托管算力')), false);
+  const marks = nodes(host.tree).filter(n => n.type === 'span' && n.props?.className === 'providerMark');
+  assert.equal(marks.length, 2);
+  for (const mark of marks) {
+    assert.ok(nodes(mark).some(n => n.type === 'svg'), 'Managed service mark must render bespoke inline prism SVG');
+    assert.equal(textOf(mark), '', 'Provider mark must not contain plain text or emoji characters');
+  }
+  host.unmount();
+});
+
+test('W46-16: Managed status displays cluster-online, pool-online, degraded-reconnecting, and wallet-ready copy accurately', async () => {
+  for (const [payload, expectedPattern, forbiddenPattern] of [
+    [{ managedVllmConfigured: true, fallbackConfigured: false }, /平台统一研究算力集群在线/u, null],
+    [{ managedVllmConfigured: false, fallbackConfigured: true }, /平台统一算力池在线/u, /集群在线/u],
+    [{ managedVllmConfigured: false, fallbackConfigured: false, managedPoolReady: true }, /平台统一算力池在线/u, /集群在线/u],
+    [{ managedVllmConfigured: true, vllmCircuitOpen: true, fallbackConfigured: true }, /平台统一算力池在线/u, /集群在线/u],
+    [
+      { managedVllmConfigured: true, vllmCircuitOpen: true, activeMode: 'degraded_vllm_cooldown', fallbackConfigured: false },
+      /平台研究算力节点正在重连恢复中/u,
+      /集群在线/u,
+    ],
+    [{ managedVllmConfigured: false, fallbackConfigured: false, managedPoolReady: false }, /赛队算力钱包与按需计费已就绪/u, /集群在线/u],
+  ]) {
+    const host = mountHosted(SERVICES_REL, {
+      onRequest(urlPath) {
+        if (urlPath === '/api/services') return { services: [] };
+        if (urlPath === '/api/services/managed-status') return payload;
+        throw new HostedApiError(404);
+      },
+    });
+    await host.settle();
+    const rendered = textOf(host.tree);
+    assert.match(rendered, expectedPattern);
+    if (forbiddenPattern) assert.doesNotMatch(rendered, forbiddenPattern);
+    assert.doesNotMatch(rendered, ZERO_LORA_LEAKAGE_RE);
+    host.unmount();
+  }
+});
+
+test('W46-17: Operator credit studio renders exclusively when isOperator is true and mints 12-digit vouchers', async () => {
+  const host = mountHosted(SERVICES_REL, {
+    onRequest(urlPath) {
+      if (urlPath === '/api/services') return { services: [] };
+      if (urlPath === '/api/services/managed-status') return { managedPoolReady: true, isOperator: true };
+      if (urlPath === '/api/services/credit-vouchers') return { vouchers: [] };
+      if (urlPath === '/api/teams') return { teams: [{ id: TEAM_A, name: '国赛一队', role: 'owner' }] };
       throw new HostedApiError(404);
     },
     onMutate(urlPath, body) {
-      if (urlPath === '/api/services/neural-presets/config') {
+      if (urlPath === '/api/services/credit-vouchers') {
+        assert.equal(body.creditsAmount, 1000);
+        return { code: 'EVIX-2026-GOLD' };
+      }
+      throw new HostedApiError(404);
+    },
+  });
+  await host.settle();
+
+  assert.match(textOf(host.tree), /发放充值激活码与赛队直接充值/u);
+  const operatorSection = nodes(host.tree).find(n => n.props?.['aria-labelledby'] === 'operator-credit-studio-heading');
+  const mintForm = nodes(operatorSection).find(n => n.type === 'form');
+  await mintForm.props.onSubmit({ preventDefault() {} });
+  await host.settle();
+
+  assert.match(textOf(host.tree), /EVIX-2026-GOLD/u);
+  assert.match(textOf(host.tree), /已生成 1000 积分充值码/u);
+  host.unmount();
+});
+
+test('W46-18: Institutional private-node form validates missing key, saves compatible node, and renders inline provider SVG glyphs', async () => {
+  const saved = [];
+  const host = mountHosted(SERVICES_REL, {
+    onRequest(urlPath) {
+      if (urlPath === '/api/services') return { services: saved };
+      throw new HostedApiError(404);
+    },
+    onMutate(urlPath, body, method) {
+      if (urlPath === '/api/services' && method === 'POST') {
+        const row = {
+          id: SVC_LAB_NODE,
+          label: body.label,
+          provider: body.provider,
+          baseUrl: body.baseUrl,
+          model: body.model,
+          maxOutputTokens: body.maxOutputTokens,
+          capabilities: body.capabilities,
+          revision: 1,
+        };
+        saved.push(row);
+        return row;
+      }
+      throw new HostedApiError(404);
+    },
+  });
+  await host.settle();
+
+  const connPanel = nodes(host.tree).find(n => n.props?.id === 'model-connections-panel');
+  const providerSelect = nodes(connPanel).find(n => n.type === 'select');
+  providerSelect.props.onChange({ target: { value: 'compatible' } });
+  await host.settle();
+
+  const panelAfterSelect = nodes(host.tree).find(n => n.props?.id === 'model-connections-panel');
+  const inputs = nodes(panelAfterSelect).filter(n => n.type === 'input' && n.props.type !== 'checkbox');
+  inputs[0].props.onChange({ target: { value: '学院统计实验室节点' } });
+  inputs[1].props.onChange({ target: { value: 'qwen-plus' } });
+  inputs[3].props.onChange({ target: { value: 'https://lab.pku.edu.cn/v1' } });
+  await host.settle();
+
+  // Submitting without API key surfaces validation alert
+  const formMissingKey = nodes(nodes(host.tree).find(n => n.props?.id === 'model-connections-panel')).find(n => n.type === 'form');
+  await formMissingKey.props.onSubmit({ preventDefault() {} });
+  await host.settle();
+  assert.match(textOf(nodes(host.tree).find(n => n.props?.role === 'alert')), /首次保存需要填写访问密钥/u);
+
+  // Supply API key and submit cleanly
+  const inputsWithKey = nodes(nodes(host.tree).find(n => n.props?.id === 'model-connections-panel')).filter(
+    n => n.type === 'input' && n.props.type !== 'checkbox',
+  );
+  inputsWithKey[2].props.onChange({ target: { value: 'sk-lab-node-secret' } });
+  await host.settle();
+
+  const formReady = nodes(nodes(host.tree).find(n => n.props?.id === 'model-connections-panel')).find(n => n.type === 'form');
+  await formReady.props.onSubmit({ preventDefault() {} });
+  await host.settle();
+
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].baseUrl, 'https://lab.pku.edu.cn/v1');
+  const marks = nodes(host.tree).filter(n => n.type === 'span' && n.props?.className === 'providerMark');
+  assert.equal(marks.length, 1);
+  assert.ok(nodes(marks[0]).some(n => n.type === 'svg'));
+  assert.equal(textOf(marks[0]), '');
+  host.unmount();
+});
+
+test('W46-19: Credit ledger renders sanitized entries and tab switching opens ModelRoutingSettings for saved services', async () => {
+  const savedServices = [
+    { id: SVC_FRONTIER, label: 'DeepSeek 主干', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', maxOutputTokens: 2048, capabilities: ['research', 'questionnaire', 'report', 'defense'], revision: 1 },
+    { id: SVC_MANAGED_STD, label: '平台标准研究算力', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'evix-managed-standard', maxOutputTokens: 2048, capabilities: ['research', 'questionnaire', 'report', 'defense'], revision: 1 },
+  ];
+  const host = mountHosted(SERVICES_REL, {
+    onRequest(urlPath) {
+      if (urlPath === '/api/services') return { services: savedServices };
+      if (urlPath === '/api/teams') return { teams: [{ id: TEAM_A, name: '国赛一队', role: 'owner' }] };
+      if (urlPath === `/api/teams/${TEAM_A}/credits`) {
         return {
-          presetId: body.presetId,
-          serviceConfig: {
-            label: 'EVI-X-Core-14B 专精旗舰',
-            provider: 'compatible',
-            baseUrl: body.baseUrl,
-            model: 'evix-core-14b',
-            maxOutputTokens: 4096,
-            capabilities: ['research', 'questionnaire', 'report', 'defense'],
-          },
+          wallet: { teamId: TEAM_A, planTier: 'season_pass', balanceCredits: 1185, reservedCredits: 0, availableCredits: 1185 },
+          recentEntries: [
+            { id: 'led-1', kind: 'redeem', deltaCredits: 1000, note: '【季卡】核销充值', createdAt: '2026-05-01T08:00:00Z' },
+            { id: 'led-2', kind: 'settle', deltaCredits: -15, note: '预测试模拟结算', createdAt: '2026-05-01T09:00:00Z' },
+          ],
         };
       }
       throw new HostedApiError(404);
@@ -678,100 +1011,11 @@ test('W46-15: Selecting EVI-X-Core-14B preset calls POST /api/services/neural-pr
   });
   await host.settle();
 
-  const btn = byTestId(host.tree, 'preset-apply-evix-core-14b-flagship');
-  assert.ok(btn);
-  await btn.props.onClick();
-  await host.settle();
-
-  assert.equal(host.mutations.length, 1);
-  assert.equal(host.mutations[0].path, '/api/services/neural-presets/config');
-  assert.equal(host.mutations[0].body.presetId, 'evix-core-14b-flagship');
-  const inputs = nodes(host.tree).filter(n => n.type === 'input');
-  assert.ok(inputs.some(i => i.props.value === 'EVI-X-Core-14B 专精旗舰'));
-  assert.ok(inputs.some(i => i.props.value === 'evix-core-14b'));
-  assert.ok(inputs.some(i => i.props.value === 'https://vllm.evix.edu.cn/v1'));
-  host.unmount();
-});
-
-test('W46-16: Selecting Critic-v2, Writer-v3, and Humanizer presets populates exact model IDs & token caps even offline', async () => {
-  const host = mountHosted(SERVICES_REL, {
-    onRequest(urlPath) {
-      if (urlPath === '/api/services') return { services: [] };
-      throw new HostedApiError(404);
-    },
-  });
-  await host.settle();
-
-  for (const [presetId, expectedModel, expectedTokens] of [
-    ['evix-critic-v2-14b-grpo', 'evix-critic-v2-14b', '1536'],
-    ['evix-writer-v3-14b-grpo', 'evix-writer-v3-14b', '3072'],
-    ['evix-humanizer-14b-grpo', 'evix-humanizer-14b', '2048'],
-  ]) {
-    await byTestId(host.tree, `preset-apply-${presetId}`).props.onClick();
-    await host.settle();
-    const inputs = nodes(host.tree).filter(n => n.type === 'input');
-    assert.ok(inputs.some(i => i.props.value === expectedModel), `Expected model ${expectedModel}`);
-    assert.ok(inputs.some(i => i.props.value === expectedTokens), `Expected tokens ${expectedTokens}`);
-  }
-  host.unmount();
-});
-
-test('W46-17: Selecting Silicon-14B preset populates 256-token pretest profile and displays provenance warning', async () => {
-  const host = mountHosted(SERVICES_REL, {
-    onRequest(urlPath) {
-      if (urlPath === '/api/services') return { services: [] };
-      throw new HostedApiError(404);
-    },
-  });
-  await host.settle();
-
-  await byTestId(host.tree, 'preset-apply-evix-silicon-14b').props.onClick();
-  await host.settle();
-
-  const inputs = nodes(host.tree).filter(n => n.type === 'input');
-  assert.ok(inputs.some(i => i.props.value === 'evix-silicon-14b'));
-  assert.ok(inputs.some(i => i.props.value === '256'));
-  assert.match(textOf(host.tree), /严禁冒充一手真实抽样数据/u);
-  host.unmount();
-});
-
-test('W46-18: Clicking apply-hybrid-plan-btn with zero saved services prompts user on connections tab without throwing', async () => {
-  const host = mountHosted(SERVICES_REL, {
-    onRequest(urlPath) {
-      if (urlPath === '/api/services') return { services: [] };
-      throw new HostedApiError(404);
-    },
-  });
-  await host.settle();
-
-  await byTestId(host.tree, 'apply-hybrid-plan-btn').props.onClick();
-  await host.settle();
-  assert.match(textOf(host.tree), /请先在服务接入页保存至少一项模型服务/u);
-  host.unmount();
-});
-
-test('W46-19: Clicking apply-hybrid-plan-btn binds frontier default and specialist stage preferences and switches to routing tab', async () => {
-  const savedServices = [
-    { id: SVC_FRONTIER, label: 'DeepSeek 主干', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', maxOutputTokens: 2048, capabilities: ['research', 'questionnaire', 'report', 'defense'], revision: 1 },
-    { id: SVC_CORE, label: 'Core-14B', provider: 'compatible', baseUrl: 'https://vllm.evix.edu.cn/v1', model: 'evix-core-14b', maxOutputTokens: 4096, capabilities: ['research', 'questionnaire', 'report', 'defense'], revision: 1 },
-    { id: SVC_HUMANIZER, label: 'Humanizer-14B', provider: 'compatible', baseUrl: 'https://vllm.evix.edu.cn/v1', model: 'evix-humanizer-14b', maxOutputTokens: 2048, capabilities: ['report'], revision: 1 },
-    { id: SVC_CRITIC, label: 'Critic-v2', provider: 'compatible', baseUrl: 'https://vllm.evix.edu.cn/v1', model: 'evix-critic-v2-14b', maxOutputTokens: 1536, capabilities: ['report', 'defense'], revision: 1 },
-  ];
-  const host = mountHosted(SERVICES_REL, {
-    onRequest(urlPath) {
-      if (urlPath === '/api/services') return { services: savedServices };
-      throw new HostedApiError(404);
-    },
-  });
-  await host.settle();
-
-  await byTestId(host.tree, 'apply-hybrid-plan-btn').props.onClick();
-  await host.settle();
-
-  assert.equal(host.routingMock.defaultService?.svcId, SVC_FRONTIER);
-  assert.equal(host.routingMock.stagePrefs['survey.questionnaire']?.svcId, SVC_CORE);
-  assert.equal(host.routingMock.stagePrefs['report.draft']?.svcId, SVC_HUMANIZER);
-  assert.equal(host.routingMock.stagePrefs['report.revision']?.svcId, SVC_CRITIC);
+  const fullText = textOf(host.tree);
+  assert.match(fullText, /\+1000/u);
+  assert.match(fullText, /-15/u);
+  assert.match(fullText, /季卡核销充值/u);
+  assert.doesNotMatch(fullText, FORBIDDEN_BRACKETS_RE);
   const routingPanel = nodes(host.tree).find(n => n.props?.id === 'model-routing-panel');
   assert.equal(routingPanel.props.hidden, false);
   host.unmount();
@@ -1275,11 +1519,13 @@ test('W46-37: All form controls and buttons across HostedServices, HostedLogin, 
   }
 });
 
-test('W46-38: HostedServices.module.css enforces zero hex colors, prefers-reduced-motion, and forced-colors high-contrast rules', () => {
+test('W46-38: HostedServices.module.css enforces zero hex colors, zero transition:all, provider SVG sizing, prefers-reduced-motion, and forced-colors high-contrast rules', () => {
   assert.doesNotMatch(servicesCss, HEX_COLOR_RE, 'HostedServices.module.css must not use raw hex colors');
+  assert.doesNotMatch(servicesCss, /transition\s*:\s*all\b/iu, 'HostedServices.module.css must not use transition: all');
+  assert.match(servicesCss, /\.providerMark\s+svg\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px;/u);
   assert.match(servicesCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u);
   assert.match(servicesCss, /@media\s*\(forced-colors:\s*active\)/u);
-  for (const cls of ['.saasCard', '.presetShelf', '.presetItem', '.tierBadge', '.planTable']) {
+  for (const cls of ['.saasCard', '.priceBoard', '.advancedGate', '.tierBadge', '.planTable']) {
     const idx = servicesCss.indexOf('@media (forced-colors: active)');
     assert.ok(idx > 0 && servicesCss.slice(idx).includes(cls), `forced-colors block must cover ${cls}`);
   }
@@ -1314,8 +1560,8 @@ test('W46-41: Frozen @evix/shared ROLE_LABELS remains 4-role pristine while Host
   assert.equal('advisor' in membersExports.exports.EXTENDED_ROLE_LABELS, true);
 });
 
-test('W46-42: Pure UTF-8 without BOM and pure LF line endings across all 5 Wave 46 files', () => {
-  for (const rel of [SERVICES_REL, SERVICES_CSS_REL, LOGIN_REL, MEMBERS_REL, SELF_REL]) {
+test('W46-42: Pure UTF-8 without BOM and pure LF line endings across all owned Wave 46/59 files', () => {
+  for (const rel of [SERVICES_REL, SERVICES_CSS_REL, LOGIN_REL, MEMBERS_REL, BRAIN_ROUTE_REL, SELF_REL]) {
     const buf = fs.readFileSync(path.join(FRONTEND_ROOT, rel));
     const text = buf.toString('utf8');
     assert.equal(text.charCodeAt(0) === 0xfeff, false, `${rel} must not contain BOM`);
@@ -1361,4 +1607,131 @@ test('W46-45: Live /login LoginClient.tsx and /agent StudioPanel.tsx forward .ed
   const studioPanelSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'components/agent/studios/StudioPanel.tsx'), 'utf8');
   assert.match(studioPanelSrc, /<SteeringAnnotationStudio[\s\S]*?projectId=\{projectId\}[\s\S]*?signedIn=\{signedIn\}[\s\S]*?csrfToken=\{csrfToken\}/u);
   assert.equal(studioPanelSrc.includes('\r'), false, 'StudioPanel.tsx must use pure LF');
+});
+
+test('W46-46: Repo-wide Zero-LoRA-Leakage CI guard verifies zero adapter/14B identifiers across client/UI modules in apps/frontend/{app,components,lib}', () => {
+  const walk = (dir, acc = []) => {
+    if (!fs.existsSync(dir)) return acc;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.next') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, acc);
+      else if (entry.isFile() && /\.(?:ts|tsx|css|mjs|js)$/u.test(entry.name)) acc.push(full);
+    }
+    return acc;
+  };
+  const files = ['app', 'components', 'lib'].flatMap(sub => walk(path.join(FRONTEND_ROOT, sub)));
+  assert.ok(files.length >= 100, `Expected >= 100 frontend source files, scanned ${files.length}`);
+  const leaks = [];
+  for (const full of files) {
+    const rel = path.relative(FRONTEND_ROOT, full).replace(/\\/gu, '/');
+    if (rel === BRAIN_ROUTE_REL) continue;
+    const lines = fs.readFileSync(full, 'utf8').split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      if (ZERO_LORA_LEAKAGE_RE.test(lines[i])) {
+        leaks.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 120)}`);
+      }
+    }
+  }
+  assert.deepEqual(leaks, [], `Zero-LoRA-Leakage guard caught forbidden identifiers:\n${leaks.join('\n')}`);
+});
+
+test('W46-47: Degraded vLLM-only circuit-open status preserves activeMode/vllmCircuitOpen and renders reconnecting copy instead of cluster online', async () => {
+  const { parseManagedStatusPayload } = servicesExports.exports;
+  const payload = {
+    managedVllmConfigured: true,
+    vllmCircuitOpen: true,
+    activeMode: 'degraded_vllm_cooldown',
+    fallbackConfigured: false,
+  };
+  const parsed = parseManagedStatusPayload(payload);
+  assert.equal(parsed.activeMode, 'degraded_vllm_cooldown');
+  assert.equal(parsed.vllmCircuitOpen, true);
+  assert.equal(parsed.vllmConfigured, true);
+  assert.equal(parsed.fallbackConfigured, false);
+
+  for (const statusBody of [
+    payload,
+    { managedVllmConfigured: true, vllmCircuitOpen: true, fallbackConfigured: false },
+  ]) {
+    const host = mountHosted(SERVICES_REL, {
+      onRequest(urlPath) {
+        if (urlPath === '/api/services') return { services: [] };
+        if (urlPath === '/api/services/managed-status') return statusBody;
+        throw new HostedApiError(404);
+      },
+    });
+    await host.settle();
+    const rendered = textOf(host.tree);
+    assert.match(rendered, /平台研究算力节点正在重连恢复中/u);
+    assert.equal(rendered.includes('集群在线'), false, 'Degraded circuit-open state must not display 集群在线');
+    assert.doesNotMatch(rendered, ZERO_LORA_LEAKAGE_RE);
+    host.unmount();
+  }
+});
+
+test('W46-48: POST /api/agent/brain masks managed vLLM 4xx/5xx error messages (zero internal model ID leak) while preserving custom user error diagnostics', async () => {
+  for (const [status, expectedCode, expectedMsg] of [
+    [404, 'provider_rejected', '平台研究算力通道暂时繁忙或维护中，请稍后重试。'],
+    [401, 'authentication_failed', '平台研究算力鉴权维护中，请稍后重试或联系管理员。'],
+    [403, 'authentication_failed', '平台研究算力鉴权维护中，请稍后重试或联系管理员。'],
+    [429, 'rate_limited', '当前平台研究算力请求较忙，请稍候片刻再试。'],
+    [503, 'provider_outcome_unknown', '平台研究算力通道暂时繁忙或维护中，请稍后重试。'],
+  ]) {
+    const route = loadBrainRoute({
+      env: {
+        EVIX_MANAGED_VLLM_BASE_URL: 'https://vllm.evix.edu.cn/v1',
+        EVIX_MANAGED_VLLM_API_KEY: 'sk-vllm-secret',
+      },
+      fetchImpl: async () => new Response(
+        JSON.stringify({ error: { message: 'The model evix-core-14b does not exist' } }),
+        { status, headers: { 'content-type': 'application/json' } },
+      ),
+    });
+    const res = await route.POST(
+      new Request('http://127.0.0.1:3180/api/agent/brain', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: '检验问卷抽样框', context: { stage: 'design' } }),
+      }),
+    );
+    assert.equal(res.status, 502);
+    const rawText = await res.text();
+    assert.equal(rawText.includes('evix-core-14b'), false, `Managed HTTP ${status} error must not leak evix-core-14b`);
+    assert.equal(rawText.includes('sk-vllm-secret'), false, `Managed HTTP ${status} error must not leak API key`);
+    const body = JSON.parse(rawText);
+    assert.equal(body.ok, false);
+    assert.equal(body.code, expectedCode);
+    assert.equal(body.error, expectedMsg);
+  }
+
+  // Non-managed custom user service preserves scrubbed upstream error message for debugging
+  const customRoute = loadBrainRoute({
+    env: {
+      EVIX_MANAGED_VLLM_BASE_URL: 'https://vllm.evix.edu.cn/v1',
+      EVIX_MANAGED_VLLM_API_KEY: 'sk-vllm-secret',
+    },
+    fetchImpl: async () => new Response(
+      JSON.stringify({ error: { message: 'Model my-custom-model rejected for sk-user-debug-key' } }),
+      { status: 404, headers: { 'content-type': 'application/json' } },
+    ),
+  });
+  const customRes = await customRoute.POST(
+    new Request('http://127.0.0.1:3180/api/agent/brain', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        message: '检验问卷抽样框',
+        context: { stage: 'design' },
+        custom: { apiKey: 'sk-user-debug-key', preset: 'openai', model: 'my-custom-model' },
+      }),
+    }),
+  );
+  assert.equal(customRes.status, 502);
+  const customBody = await customRes.json();
+  assert.equal(customBody.ok, false);
+  assert.equal(customBody.code, 'provider_rejected');
+  assert.match(customBody.error, /my-custom-model/u);
+  assert.match(customBody.error, /已脱敏/u);
+  assert.equal(customBody.error.includes('sk-user-debug-key'), false);
 });
