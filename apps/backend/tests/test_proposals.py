@@ -532,3 +532,13 @@ def test_reverse_scoring_derives_from_explicit_flag_or_marker_not_negative_affec
     # Explicit proposal reverse=False is strictly respected
     assert qs[5]["reverse"] is False
 
+
+def test_parse_proposal_accepts_scale_brief_above_eight_items_and_markdown_fence():
+    scale_brief = "武汉市青年夜间文体消费调查，涵盖商圈片区、性别、收入与4个构念5级Likert量表"
+    assert proposals._requested_item_bounds(scale_brief) == (3, 32)
+    fenced = "```json\n" + _make_raw(10) + "\n```"
+    parsed = proposals.parse_proposal(fenced, brief=scale_brief)
+    assert len(parsed["questions"]) == 10
+    assert parsed["questions"][-1]["variable"] == "Q10"
+
+

@@ -101,7 +101,7 @@ class ProposalService:
         session.commit()
         design, failure = (None, None)
         try:
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(45):
                 raw = await self.generator(config, key, brief)
                 if not isinstance(raw, str) or key in raw:
                     raise ProviderFailure('invalid_response')

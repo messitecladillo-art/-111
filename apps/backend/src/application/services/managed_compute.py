@@ -718,6 +718,8 @@ class ManagedCreditReservation:
         except ApiError as err:
             if err.code not in ("reservation_already_closed", "reservation_not_found"):
                 raise
+        finally:
+            _bind_rls_if_postgres(session, self.user.id)
 
     def refund(self, session: Any, *, reason: str = "") -> None:
         if self._closed or self.amount <= 0:
@@ -743,6 +745,8 @@ class ManagedCreditReservation:
         except ApiError as err:
             if err.code not in ("reservation_already_closed", "reservation_not_found"):
                 raise
+        finally:
+            _bind_rls_if_postgres(session, self.user.id)
 
 
 def reserve_managed_credits(
@@ -789,6 +793,7 @@ def reserve_managed_credits(
             ) from None
         raise
 
+    _bind_rls_if_postgres(session, user.id)
     return ManagedCreditReservation(
         settings=settings,
         team_id=team_id,
@@ -837,6 +842,7 @@ def provision_user_managed_services(session: Any, settings: Any, user: Any, *, l
         current_count += 1
 
     session.commit()
+    _bind_rls_if_postgres(session, user.id)
 
     # Best-effort initialize primary team credit wallet so trial credits appear immediately.
     wallet_view: dict[str, Any] | None = None
@@ -845,6 +851,7 @@ def provision_user_managed_services(session: Any, settings: Any, user: Any, *, l
         wallet_view = _quota_service(settings).get_credits(team_id=team_id, user=user, session=session)
     except ApiError:
         wallet_view = None
+    _bind_rls_if_postgres(session, user.id)
 
     all_rows = (
         session.execute(

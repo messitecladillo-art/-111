@@ -1112,7 +1112,10 @@ export function verifyAndHydrateV2Section(
   // Flatten multi-line paragraphs cleanly (up to 12 paragraphs per backend v2 envelope)
   const rawParagraphTexts: string[] = [];
   for (const row of rows.slice(0, 12)) {
-    const rawText = typeof (row as { text?: unknown })?.text === 'string' ? (row as { text: string }).text : '';
+    const rawText = (typeof (row as { text?: unknown })?.text === 'string' ? (row as { text: string }).text : '')
+      .replace(/[\u0000\u0008](?:ar)?\{([A-Za-z0-9_]+)\}/gu, '$1')
+      .replace(/\u0008eta\b/gu, 'β')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '');
     if (!rawText.trim()) {
       droppedParagraphs++;
       dropReasons.push('空段落');

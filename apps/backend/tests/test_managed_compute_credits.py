@@ -880,3 +880,80 @@ def test_single_flight_coalescing_generation_guard_and_execution_failure_breaker
             assert still_cloud_cfg["model"] == "deepseek-chat"
     finally:
         reset_vllm_circuit_state()
+
+
+def test_managed_compute_and_quotas_rebind_postgres_rls_after_commit(monkeypatch):
+    """After every session.commit() inside quotas/managed_compute, evix.user_id must be rebound before returning."""
+    import application.services.managed_compute as mc_mod
+    import application.services.quotas as quotas_mod
+
+    engine = _setup_db()
+    settings = _make_settings(provider_mode="fixture")
+    events: list[tuple[str, str]] = []
+
+    def _record_rls_quotas(session, user_id):
+        events.append(("rls_quotas", str(user_id)))
+
+    def _record_rls_mc(session, user_id):
+        events.append(("rls_mc", str(user_id)))
+
+    monkeypatch.setattr(quotas_mod, "_bind_rls_user_if_postgres", _record_rls_quotas)
+    monkeypatch.setattr(mc_mod, "_bind_rls_if_postgres", _record_rls_mc)
+
+    with DBSession(engine, expire_on_commit=False) as session:
+        user, team, project = _seed_user_team(session)
+        orig_commit = session.commit
+
+        def _tracked_commit():
+            orig_commit()
+            events.append(("commit", user.id))
+
+        monkeypatch.setattr(session, "commit", _tracked_commit)
+
+        access = AccessControl()
+        events.clear()
+        provision_user_managed_services(session, settings, user, lock_user=access.lock_user)
+        assert events[-1][0] in ("rls_mc", "rls_quotas") and events[-1][1] == user.id
+
+        svc = session.execute(
+            select(Service).where(Service.user_id == user.id, Service.model == MANAGED_FLAGSHIP_MODEL)
+        ).scalar_one()
+
+        events.clear()
+        res = reserve_managed_credits(
+            session,
+            settings,
+            user,
+            service=svc,
+            action="questionnaire_proposal",
+            operation_key="rls-rebind-op-1",
+            project_id=project.id,
+        )
+        assert res is not None
+        commit_positions = [i for i, ev in enumerate(events) if ev[0] == "commit"]
+        assert commit_positions, "expected reserve_managed_credits to commit"
+        assert any(ev[0] in ("rls_quotas", "rls_mc") and ev[1] == user.id for ev in events[commit_positions[-1] + 1 :])
+
+        events.clear()
+        res.settle(session, usage={"inputTokens": 120, "outputTokens": 240})
+        commit_positions = [i for i, ev in enumerate(events) if ev[0] == "commit"]
+        assert commit_positions
+        assert any(ev[0] in ("rls_quotas", "rls_mc") and ev[1] == user.id for ev in events[commit_positions[-1] + 1 :])
+
+        events.clear()
+        res2 = reserve_managed_credits(
+            session,
+            settings,
+            user,
+            service=svc,
+            action="questionnaire_proposal",
+            operation_key="rls-rebind-op-2",
+            project_id=project.id,
+        )
+        assert res2 is not None
+        events.clear()
+        res2.refund(session, reason="upstream_timeout")
+        commit_positions = [i for i, ev in enumerate(events) if ev[0] == "commit"]
+        assert commit_positions
+        assert any(ev[0] in ("rls_quotas", "rls_mc") and ev[1] == user.id for ev in events[commit_positions[-1] + 1 :])
+

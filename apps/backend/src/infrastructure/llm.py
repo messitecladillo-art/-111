@@ -169,8 +169,13 @@ def _request(config, key, message):
         raise _provider_failure("provider_rejected")
     headers["authorization"] = "Bearer " + key
     parameter = "max_completion_tokens" if provider in ("openai", "qwen") else "max_tokens"
+    effective_max_tokens = (
+        max(max_output_tokens, 8192)
+        if provider == "deepseek" and model == "deepseek-reasoner"
+        else max_output_tokens
+    )
     payload = {"model": model, "messages": [{"role": "user", "content": message}], "stream": False,
-               parameter: max_output_tokens}
+               parameter: effective_max_tokens}
     if provider == "openai":
         payload["store"] = False
     return base_url + "/chat/completions", headers, payload

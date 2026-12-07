@@ -57,6 +57,9 @@ _CJK_SINGLE_BRACKET_RE = re.compile(r"\[([^\[\]]*[\u4e00-\u9fa5][^\[\]]*)\]")
 
 
 def _sanitize_draft_paragraph(paragraph: str) -> str:
+    paragraph = re.sub(r"[\x00\x08](?:ar)?\{([A-Za-z0-9_]+)\}", r"\1", paragraph)
+    paragraph = re.sub(r"\x08eta\b", "β", paragraph)
+    paragraph = CONTROL.sub("", paragraph)
     protected: list[str] = []
 
     def _stash(match: re.Match[str]) -> str:
@@ -70,7 +73,7 @@ def _sanitize_draft_paragraph(paragraph: str) -> str:
     staged = _CJK_SINGLE_BRACKET_RE.sub(r"（\1）", staged)
     for idx, token in enumerate(protected):
         staged = staged.replace(f"\x01{idx}\x02", token)
-    return staged.strip()
+    return CONTROL.sub("", staged).strip()
 
 
 def iso(value):

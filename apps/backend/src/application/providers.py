@@ -186,7 +186,7 @@ class LiveProvider(ChatCompletionClient):
         return await self.complete(config, key, message, 65536)
 
     async def __call__(self, config, key, brief):
-        return await self.complete(config, key, prompt(brief), 32768)
+        return await self.complete(config, key, prompt(brief), 32768, timeout=42)
 
     async def answer(self, config, key, message, spec):
         """One simulated-respondent turn, with calibrated sampling for compatible services."""

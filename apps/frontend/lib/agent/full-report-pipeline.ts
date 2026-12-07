@@ -158,6 +158,23 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('本次运行已取消。', 'AbortError');
 }
 
+/**
+ * Returns true when `r` is a four-stage quality-control snapshot registered on the raw parent
+ * survey table right before the user continued analysis on the QC-screened child dataset.
+ */
+export function isParentQualityControlSnapshot(r: ResultSnapshot, dataset: DatasetValue): boolean {
+  if (r.method !== 'quality-control') return false;
+  const keptRows = dataset.table.rows.length;
+  const removed = r.total - r.n;
+  if (r.n !== keptRows || removed <= 0) return false;
+  if (!/^[a-f0-9]{64}$/u.test(r.sourceHash) || !r.sourceName.trim()) return false;
+  const expectedPrefix = `质控：自“${r.sourceName}”剔除 ${removed} 行`;
+  return (
+    Array.isArray(dataset.lineage) &&
+    dataset.lineage.some(step => typeof step === 'string' && step.startsWith(expectedPrefix))
+  );
+}
+
 /** Provenance checks establish consistency of registered input; they do not certify fieldwork or statistical validity. */
 export async function validateFullReportBase(
   base: FullReportBase | undefined,
@@ -207,7 +224,13 @@ export async function validateFullReportBase(
     }
   }
   if (results.length) {
-    if (statResults.length && (!dataset || statResults.some(r => r.sourceHash !== dataset.sourceHash))) {
+    if (
+      statResults.length &&
+      (!dataset ||
+        statResults.some(
+          r => r.sourceHash !== dataset.sourceHash && !isParentQualityControlSnapshot(r, dataset),
+        ))
+    ) {
       throw new FullReportInputError('source_hash_mismatch', '分析结果与当前数据的来源指纹不一致，请重新登记计算结果。');
     }
     try {
@@ -714,8 +737,12 @@ function toChineseNumber(n: number): string {
  * 又严格保留对一切真实统计数字必须走 {F编号} 占位符的铁律。
  */
 export function sanitizeModelParagraph(raw: string): string {
+  const normalizedRaw = raw
+    .replace(/[\u0000\u0008](?:ar)?\{([A-Za-z0-9_]+)\}/gu, '$1')
+    .replace(/\u0008eta\b/gu, 'β')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '');
   // Split around {F..}, {G..}, {R..} placeholders so we only sanitize outside placeholders
-  const parts = raw.trim().split(/(\{(?:F[1-9][0-9]{0,2}|G[1-9][0-9]?|R[1-9][0-9]?)\})/gu);
+  const parts = normalizedRaw.trim().split(/(\{(?:F[1-9][0-9]{0,2}|G[1-9][0-9]?|R[1-9][0-9]?)\})/gu);
   const cleaned = parts
     .map((segment, idx) => {
       if (idx % 2 === 1) return segment;
@@ -3042,6 +3069,9 @@ function fullReportQuality(
  */
 function scrubEmpiricalDraftParagraph(text: string, reportTitle: string): string {
   const cleanedLines = text
+    .replace(/[\u0000\u0008](?:ar)?\{([A-Za-z0-9_]+)\}/gu, '$1')
+    .replace(/\u0008eta\b/gu, 'β')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
     .split(/\r?\n/u)
     .filter(line => !/^\s*(?:表注|图注|注)[:：]/u.test(line));
   if (!cleanedLines.length) return '';

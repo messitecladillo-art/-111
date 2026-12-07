@@ -655,8 +655,19 @@ function descriptiveSources(content: EditorContent): ResultSnapshot[] {
   const results = (content.quality?.results ?? []).filter(result => result.n > 0
     && !['infographic', 'framework', 'diagram', 'wordcloud', 'sampling-frame', 'cooccurrence', 'macro-trend', 'summary-card'].includes(result.method));
   const primary = results.find(result => result.method === 'frequency') ?? results.find(result => result.method === 'quality-control') ?? results[0];
-  return primary ? results.filter(result => result.sourceHash === primary.sourceHash && result.classification === primary.classification
-    && result.n === primary.n && result.total === primary.total) : [];
+  return primary
+    ? results.filter(
+        result =>
+          (result.sourceHash === primary.sourceHash &&
+            result.classification === primary.classification &&
+            result.n === primary.n &&
+            result.total === primary.total) ||
+          (result.method === 'quality-control' &&
+            result.classification === primary.classification &&
+            result.n === primary.n &&
+            result.total > primary.n),
+      )
+    : [];
 }
 
 /** 从当前报告已冻结的 ResultSnapshot 中无幻觉提取描述性统计摘要 */

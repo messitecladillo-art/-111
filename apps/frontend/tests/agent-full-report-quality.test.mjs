@@ -381,3 +381,55 @@ test('valid tokens do not permit response-rate or total-N substitution into subg
   assert.equal(parseAndHydrateSectionDraft(draft('总体有效样本为{F2}份，有效回收率为{F1}。'), tokens, context).paragraphs.length, 1);
   assert.equal(parseAndHydrateSectionDraft(draft('其中「A组」受访者人数为{F3}人。'), tokens, context).paragraphs.length, 1);
 });
+
+test('validateFullReportBase accepts parent quality-control snapshot linked via QC lineage while rejecting mismatched sources', async () => {
+  const base = await empiricalBase();
+  const parentHash = await digestText('raw-parent-5-rows');
+  const qcParent = await snapshotRecipe(
+    { method: 'quality-control', n: 3, total: 5, headers: ['规则', '标记份数'], rows: [['作答过快', 2]], metrics: [], warnings: [] },
+    { title: '回收问卷质量控制', sourceName: 'raw_survey.csv', sourceUrl: '', sourceHash: parentHash, classification: 'user_provided' },
+    'qc-parent-result',
+  );
+  const screenedBase = {
+    ...base,
+    dataset: {
+      ...base.dataset,
+      name: 'raw_survey · 质控后（剔除 2 行）',
+      lineage: ['质控：自“raw_survey.csv”剔除 2 行（作答过快），剔除台账 SHA-256 0123456789abcdef…'],
+    },
+    report: {
+      ...base.report,
+      quality: { version: 1, results: [qcParent, ...base.report.quality.results], findings: [] },
+    },
+  };
+  await validateFullReportBase(screenedBase, 'empirical', project);
+
+  // Unlinked lineage (missing QC provenance step) must still reject with source_hash_mismatch
+  const unlinked = { ...screenedBase, dataset: { ...screenedBase.dataset, lineage: [] } };
+  await assert.rejects(validateFullReportBase(unlinked, 'empirical', project), e => e instanceof FullReportInputError && e.code === 'source_hash_mismatch');
+
+  // Wrong kept count (n !== dataset.table.rows.length) must still reject
+  const badCountQc = await snapshotRecipe(
+    { method: 'quality-control', n: 4, total: 5, headers: ['规则', '标记份数'], rows: [['作答过快', 1]], metrics: [], warnings: [] },
+    { title: '回收问卷质量控制', sourceName: 'raw_survey.csv', sourceUrl: '', sourceHash: parentHash, classification: 'user_provided' },
+    'qc-bad-count',
+  );
+  const badCountBase = {
+    ...screenedBase,
+    report: { ...base.report, quality: { version: 1, results: [badCountQc, ...base.report.quality.results], findings: [] } },
+  };
+  await assert.rejects(validateFullReportBase(badCountBase, 'empirical', project), e => e instanceof FullReportInputError && e.code === 'source_hash_mismatch');
+});
+
+test('parseAndHydrateSectionDraft strips JSON-decoded control chars like \\u0000{s} so parseEditorContent never aborts streaming', () => {
+  const tokens = { facts: [{ id: 'F1', text: '轮廓系数', value: '0.203' }], exhibits: [], references: [] };
+  const raw = JSON.stringify({
+    paragraphs: [{ text: '平均轮廓系数 \u0000{s}={F1}，参数 \u0008eta 表现稳健\u000c。' }],
+  });
+  const hydrated = parseAndHydrateSectionDraft(raw, tokens, { methods: ['cluster'], planSection: false });
+  assert.equal(hydrated.paragraphs.length, 1);
+  assert.equal(hydrated.paragraphs[0], '平均轮廓系数 s=0.203，参数 β 表现稳健。');
+  const content = createEditorContent();
+  content.report[0].body = hydrated.paragraphs[0];
+  assert.doesNotThrow(() => parseEditorContent(content));
+});

@@ -74,6 +74,9 @@ ALL_REPORT_AND_APPENDIX_NODES = ALL_SECTION_NODES | APPENDIX_SECTION_NODES
 
 def _sanitize_section_paragraph_text(text_val: str) -> str:
     # Presentation edits must preserve the evidence, including its reported precision.
+    text_val = re.sub(r"[\x00\x08](?:ar)?\{([A-Za-z0-9_]+)\}", r"\1", text_val)
+    text_val = re.sub(r"\x08eta\b", "β", text_val)
+    text_val = CONTROL.sub("", text_val)
     protected: list[str] = []
 
     def _stash(match: re.Match[str]) -> str:
@@ -91,7 +94,7 @@ def _sanitize_section_paragraph_text(text_val: str) -> str:
         staged = pattern.sub(replacement, staged)
     for idx, token in enumerate(protected):
         staged = staged.replace(f"\x01{idx}\x02", token)
-    return staged
+    return CONTROL.sub("", staged)
 
 
 def _sanitize_outbound_section_json(raw: str) -> str:

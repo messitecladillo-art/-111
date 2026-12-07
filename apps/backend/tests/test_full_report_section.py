@@ -910,3 +910,14 @@ def test_phase3b_conditional_sentiment_gating_and_keyword_paragraph_harmonizatio
     sample_prompt = report.section_prompt(request(nodeId="drivers.model", wave=1, purpose="draft", prompt=no_sentiment_prompt))
     assert "正文推荐 3–8 段" in sample_prompt and "最多十二段" in sample_prompt and "12 段" in sample_prompt
 
+
+def test_safe_content_repairs_json_decoded_control_chars_from_latex_macros():
+    raw = r'{"paragraphs":[{"text":"k=3 时平均轮廓系数 \u0000{s}=0.203，回归系数 \beta 显著，无 \f 残留。"}]}'
+    cleaned = report.safe_content(raw, "sk-test-secret-xyz")
+    parsed = json.loads(cleaned)
+    text_out = parsed["paragraphs"][0]["text"]
+    assert "s=0.203" in text_out
+    assert "β" in text_out
+    assert not report.CONTROL.search(text_out)
+
+

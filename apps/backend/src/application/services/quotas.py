@@ -301,6 +301,7 @@ class TeamQuotaService:
         self.membership(session, user, team_id, owner=False)
         wallet = self._ensure_wallet(session, team_id=team_id, user_id=user.id, lock=False)
         session.commit()
+        _bind_rls_user_if_postgres(session, user.id)
         return self._envelope(session, wallet)
 
     def redeem_code(self, *, team_id: str, user: Any, session: Any, data: dict[str, Any]) -> dict[str, Any]:
@@ -321,6 +322,7 @@ class TeamQuotaService:
             if existing.kind != "redeem":
                 raise ApiError(409, "idempotency_conflict", "该幂等校验标识已绑定其他账本操作，请更换后重试。")
             session.commit()
+            _bind_rls_user_if_postgres(session, user.id)
             return self._envelope(
                 session,
                 wallet,
@@ -395,6 +397,7 @@ class TeamQuotaService:
         )
         session.add(entry)
         session.commit()
+        _bind_rls_user_if_postgres(session, user.id)
         return self._envelope(
             session,
             wallet,
@@ -443,6 +446,7 @@ class TeamQuotaService:
             if existing.kind != kind_raw:
                 raise ApiError(409, "idempotency_conflict", "该幂等校验标识已用于其他类型账本记录，请更换标识。")
             session.commit()
+            _bind_rls_user_if_postgres(session, user.id)
             return self._envelope(session, wallet, entry=existing, idempotent_replay=True)
 
         ts = now()
@@ -567,4 +571,5 @@ class TeamQuotaService:
         )
         session.add(entry)
         session.commit()
+        _bind_rls_user_if_postgres(session, user.id)
         return self._envelope(session, wallet, entry=entry, idempotent_replay=False)

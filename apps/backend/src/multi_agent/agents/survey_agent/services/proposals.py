@@ -13,6 +13,8 @@ RICH_MIN_ITEMS = 12
 RICH_MAX_ITEMS = 32
 _COUNT_HINT_RE = re.compile(r"(\d{1,2})\s*(?:道?题|个?题项)")
 _RICH_HINT_RE = re.compile(r"完整问卷|全套问卷|全量问卷|多维量表|深度问卷|全面问卷")
+_FLEX_SCALE_HINT_RE = re.compile(r"正式问卷|结构化问卷|量表|构念|维度|[Ll]ikert|李克特")
+_FENCED_JSON_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n([\s\S]*?)\r?\n\s*```\s*$")
 _CLEAN_PROPOSAL_MAP = {
     0x300C: "\u201c",
     0x300D: "\u201d",
@@ -275,6 +277,8 @@ def _requested_item_bounds(brief):
         return max(DEFAULT_MIN_ITEMS, min(target, 12)), target
     if _RICH_HINT_RE.search(probe):
         return RICH_MIN_ITEMS, RICH_MAX_ITEMS
+    if _FLEX_SCALE_HINT_RE.search(probe) or len(probe.strip()) >= 80:
+        return DEFAULT_MIN_ITEMS, RICH_MAX_ITEMS
     return DEFAULT_MIN_ITEMS, DEFAULT_MAX_ITEMS
 
 
@@ -336,8 +340,13 @@ def parse_proposal(raw, *, max_items=None, brief=None):
                 return ""
             return _clean_text(text(container[key], maximum, 0), prefix_re)
 
+        cleaned_raw = raw
+        fence_match = _FENCED_JSON_RE.match(raw)
+        if fence_match:
+            cleaned_raw = fence_match.group(1)
+
         r = object_fields(
-            strict_json(raw),
+            strict_json(cleaned_raw),
             ("title", "objective", "population", "items"),
             optional=("geography", "period", "recruitment", "introduction"),
         )

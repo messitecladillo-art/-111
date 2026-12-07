@@ -399,7 +399,7 @@ def validate_body(content, figure_count=0, image_count=0):
 
 def sanitized_environment(directory, executable):
     # Standard runtime/font discovery paths only; never forward arbitrary app env or EVIX secrets.
-    env = {name: os.environ[name] for name in ("SystemRoot", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "LANG", "LC_ALL") if name in os.environ}
+    env = {name: os.environ[name] for name in ("SystemDrive", "SystemRoot", "WINDIR", "ALLUSERSPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramW6432", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "HOME", "LANG", "LC_ALL") if name in os.environ}
     env.update({"PATH": str(Path(executable).parent) + os.pathsep + (str(Path(env.get("SystemRoot", "/")) / "System32") if os.name == "nt" else "/usr/bin:/bin"), "TMP": str(directory), "TEMP": str(directory), "TMPDIR": str(directory), "TEXMFOUTPUT": str(directory), "openin_any": "p", "openout_any": "p", "shell_escape": "f", "MIKTEX_ENABLE_INSTALLER": "0"})
     return env
 

@@ -81,6 +81,7 @@ class Settings(BaseSettings):
     managed_vllm_api_key: str = Field(default="", repr=False)
     managed_vllm_probe_enabled: bool = True
     managed_fallback_provider: Literal["", "deepseek", "qwen", "openai"] = ""
+    managed_fallback_model: str = ""
     managed_fallback_api_key: str = Field(default="", repr=False)
     object_store_dir: Path = Path(".local/object-store")
     libreoffice_binary: str = ""

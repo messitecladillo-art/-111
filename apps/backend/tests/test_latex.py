@@ -151,11 +151,14 @@ def test_schema_keeps_unfinished_latex_and_legacy_without_adding_fields():
 
 
 def test_sanitized_environment_never_inherits_application_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("SystemDrive", "C:")
+    monkeypatch.setenv("ALLUSERSPROFILE", r"C:\ProgramData")
     monkeypatch.setenv("EVIX_AUTH_SECRET", "must-not-leak")
     monkeypatch.setenv("DATABASE_URL", "must-not-leak")
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
     monkeypatch.setenv("TEXINPUTS", "/secret")
     env = latex.sanitized_environment(tmp_path, "/fixed/bin/xelatex")
+    assert env["SystemDrive"] == "C:" and env["ALLUSERSPROFILE"] == r"C:\ProgramData"
     assert not any(key in env for key in ("EVIX_AUTH_SECRET", "DATABASE_URL", "OPENAI_API_KEY", "TEXINPUTS"))
     assert env["openin_any"] == env["openout_any"] == "p" and env["shell_escape"] == "f"
 
