@@ -51,6 +51,13 @@ export const IDE_SKILLS: readonly IdeSkillDef[] = [
     samplePrompt: '@国赛精修润色 请对照国赛规范精修报告正文并清理不严谨因果措辞',
   },
   {
+    id: 'award-skeleton',
+    mention: '@国赛范文骨架',
+    label: '国赛范文骨架',
+    description: '套用 205 篇获奖范文论证母型、句长爆发度与因果克制叙事',
+    samplePrompt: '@国赛范文骨架 请按民生政策与异质性响应母型重塑当前报告骨架与五步摘要',
+  },
+  {
     id: 'page-art',
     mention: '@封面与页框',
     label: '封面与页框',
@@ -94,6 +101,7 @@ export type IdeCommandActionId =
   | 'open-library-silicon'
   | 'open-library-exam'
   | 'open-artifact-shelf'
+  | 'apply-award-skeleton'
   | 'mount-local-folder'
   | 'sync-local-folder'
   | 'run-audit'
@@ -251,6 +259,13 @@ export function buildCommandPaletteItems(
       action: 'open-library-cases',
       label: '打开历届获奖优秀案例库',
       detail: '浏览 205 篇历届正大杯国奖范文结构拆解、方法体系与论证写法',
+    },
+    {
+      id: 'cmd:apply-award-skeleton',
+      mode: 'command',
+      action: 'apply-award-skeleton',
+      label: '套用国赛获奖范文论证骨架与去模板味精修',
+      detail: '匹配 205 篇国奖六大论证母型，重塑五步单页摘要、章节悬念桥与四要素对策',
     },
     {
       id: 'cmd:open-library-resources',

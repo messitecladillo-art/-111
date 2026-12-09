@@ -4,7 +4,9 @@ import dynamic from 'next/dynamic';
 import { useState, type ReactNode } from 'react';
 import { Icon, type EvixIconId } from '@/components/agent/icons';
 import type { WorkbenchPanel } from '@/components/workbench/nav-context';
+import { serializeEvixDragAsset } from '@/lib/agent/chat-attachments';
 import type { EditorContent } from '@/lib/editor-model';
+import { AWARD_CORPUS_ARCHETYPES } from '@/lib/ide/award-corpus-skeletons';
 import {
   IDE_LIBRARY_PATHS,
   resolveLibrarySubTabFromPath,
@@ -151,7 +153,71 @@ export default function IdeLibraryHubTab({
         aria-label={activeSpec.label}
       >
         {activeSubTab === 'cases' && (
-          <div className={styles.paneInnerPad}>{panels.cases}</div>
+          <div className={styles.paneInnerPad}>
+            <section
+              className={styles.archetypeStripWrap}
+              data-testid="ide-award-archetype-strip"
+              aria-label="六大获奖范文论证母型"
+            >
+              <div className={styles.archetypeStripHead}>
+                <h3 className={styles.archetypeStripTitle}>
+                  <Icon name="page-grid" size={15} variant="duotone" />
+                  <span>205 篇获奖范文提炼 · 六大高分论证母型（点击套用骨架或拖入对话）</span>
+                </h3>
+              </div>
+
+              <div className={styles.archetypeGrid}>
+                {AWARD_CORPUS_ARCHETYPES.map(arch => {
+                  const ladderPreview = arch.chapterLadder.join(' → ');
+                  return (
+                    <article
+                      key={arch.id}
+                      className={styles.archetypeCard}
+                      draggable
+                      onDragStart={e => {
+                        serializeEvixDragAsset(e.dataTransfer, {
+                          name: `${arch.name}.md`,
+                          category: 'document',
+                          mime: 'text/markdown',
+                          origin: '获奖优秀范文库',
+                          artifactId: `award-archetype:${arch.id}`,
+                          excerpt: `${arch.name}（${arch.applicableDomains}）：${ladderPreview}`,
+                        });
+                      }}
+                      title={`适用领域：${arch.applicableDomains}（可拖入左侧对话输入框作为参考卡片）`}
+                    >
+                      <div>
+                        <div className={styles.archetypeBadgeRow}>
+                          <span className={styles.archetypeBadge}>
+                            <Icon name="literature" size={12} variant="duotone" />
+                            <span>{arch.badge}</span>
+                          </span>
+                          <span className={styles.archetypeDomains}>{arch.applicableDomains}</span>
+                        </div>
+                        <h4 className={styles.archetypeName}>{arch.name}</h4>
+                        <p className={styles.archetypeLadder}>{ladderPreview}</p>
+                      </div>
+
+                      <button
+                        type="button"
+                        className={styles.archetypeApplyBtn}
+                        aria-label={`套用${arch.name}重塑当前报告骨架`}
+                        onClick={() =>
+                          onRunPrompt?.(
+                            `@国赛范文骨架 请按“${arch.name}”重塑当前报告章节过渡桥、五步摘要、表文叙事节奏与四要素建议`,
+                          )
+                        }
+                      >
+                        套用此母型骨架 ›
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+
+            {panels.cases}
+          </div>
         )}
         {activeSubTab === 'resources' && (
           <div className={styles.paneInnerPad}>

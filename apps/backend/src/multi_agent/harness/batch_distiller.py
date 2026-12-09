@@ -13,6 +13,14 @@ from types import SimpleNamespace
 from typing import Any, Mapping, Sequence
 
 from multi_agent.agents.contracts import ToolResult
+from multi_agent.harness.corpus_lora_pack import (
+    build_corpus_redteam_sft_and_dpo,
+    build_corpus_writing_sft_and_dpo,
+    build_silicon_anticollapse_sft,
+    export_training_and_vllm_pack,
+    load_corpus_skill_digest,
+    resolve_topic_structural_archetype,
+)
 from multi_agent.harness.ptc_stats import StatisticalPtcRuntime, validate_stat_ptc_ast
 from multi_agent.harness.session_events import (
     HarnessSessionLog,
@@ -1070,6 +1078,11 @@ def distill_batch_trajectories(
         out_root / "golden_sft_trajectories.jsonl",
         out_root / "failed_trajectories.jsonl",
         out_root / "dpo_preference_pairs.jsonl",
+        out_root / "writing_style_dpo_pairs.jsonl",
+        out_root / "redteam_needle_dpo_pairs.jsonl",
+        out_root / "evix_core_unified_sft.jsonl",
+        out_root / "evix_stat_ptc_combined_sft.jsonl",
+        out_root / "evix_silicon_and_framing_sft.jsonl",
         *(by_lora_dir / f"{role}.jsonl" for role in LORA_ADAPTER_ROLES),
     ):
         if stale_file.is_file():
@@ -1082,7 +1095,9 @@ def distill_batch_trajectories(
     per_lora_counts: dict[str, int] = {role: 0 for role in LORA_ADAPTER_ROLES}
     trap_coverage: dict[str, int] = {}
     domain_coverage: dict[str, int] = {}
+    archetype_coverage: dict[str, int] = {}
     scenario_summaries: list[dict[str, Any]] = []
+    executed_pairs: list[tuple[DistillationScenario, StatisticalSandbox]] = []
 
     system_prompt = (
         "你是国家级市场调查与统计建模实证研究助手。所有统计推断须通过程序化多步统计工具获取带指纹快照，"
@@ -1294,11 +1309,20 @@ def distill_batch_trajectories(
             append_locked_trajectory(by_lora_dir / f"{role}.jsonl", role_entry)
             per_lora_counts[role] += 1
 
+        archetype_info = resolve_topic_structural_archetype(
+            scenario.domain,
+            scenario_index=scenario.scenario_index,
+        )
+        arch_id = str(archetype_info["archetypeId"])
+        archetype_coverage[arch_id] = archetype_coverage.get(arch_id, 0) + 1
+        executed_pairs.append((scenario, sandbox))
+
         scenario_summaries.append({
             "scenarioId": scenario.scenario_id,
             "scenarioIndex": scenario.scenario_index,
             "topic": scenario.title,
             "domain": scenario.domain,
+            "archetype": arch_id,
             "geography": scenario.geography,
             "trap": scenario.trap,
             "respondentCount": scenario.respondent_count,
@@ -1309,31 +1333,93 @@ def distill_batch_trajectories(
             "receiptAuditPassed": True,
         })
 
+    # Stage 3B: Merge 205-Report National-Award Corpus Skeletons & 11-Pitfall Red-Team Needles
+    corpus_digest = load_corpus_skill_digest()
+    writing_sft_rows, writing_dpo_rows, writing_stats = build_corpus_writing_sft_and_dpo(
+        executed_pairs,
+        base_model=base_model,
+    )
+    writing_lora_target = by_lora_dir / "lora_academic_writing.jsonl"
+    writing_dpo_target = out_root / "writing_style_dpo_pairs.jsonl"
+    for w_sft in writing_sft_rows:
+        _assert_hygiene_recursive(w_sft, context_label=f"corpus_writing_sft.{w_sft['run_id']}")
+        append_locked_trajectory(writing_lora_target, w_sft)
+        per_lora_counts["lora_academic_writing"] += 1
+    for w_dpo in writing_dpo_rows:
+        _assert_hygiene_recursive(w_dpo, context_label=f"corpus_writing_dpo.{w_dpo['run_id']}")
+        append_locked_trajectory(writing_dpo_target, w_dpo)
+
+    redteam_sft_rows, redteam_dpo_rows, redteam_stats = build_corpus_redteam_sft_and_dpo(
+        executed_pairs,
+        base_model=base_model,
+    )
+    redteam_lora_target = by_lora_dir / "lora_redteam_reviewer.jsonl"
+    redteam_dpo_target = out_root / "redteam_needle_dpo_pairs.jsonl"
+    for r_sft in redteam_sft_rows:
+        _assert_hygiene_recursive(r_sft, context_label=f"corpus_redteam_sft.{r_sft['run_id']}")
+        append_locked_trajectory(redteam_lora_target, r_sft)
+        per_lora_counts["lora_redteam_reviewer"] += 1
+    for r_dpo in redteam_dpo_rows:
+        _assert_hygiene_recursive(r_dpo, context_label=f"corpus_redteam_dpo.{r_dpo['run_id']}")
+        append_locked_trajectory(redteam_dpo_target, r_dpo)
+
+    silicon_extra_rows = build_silicon_anticollapse_sft(executed_pairs, base_model=base_model)
+    for s_rec in silicon_extra_rows:
+        _assert_hygiene_recursive(s_rec, context_label=f"silicon_sft.{s_rec['run_id']}")
+
+    pack_summary = export_training_and_vllm_pack(
+        out_root,
+        silicon_extra_records=silicon_extra_rows,
+    )
+
     shard_digests: dict[str, str] = {}
-    sft_path = out_root / "golden_sft_trajectories.jsonl"
-    if sft_path.is_file():
-        shard_digests["golden_sft_trajectories.jsonl"] = _sha256_file(sft_path)
-    dpo_path = out_root / "dpo_preference_pairs.jsonl"
-    if dpo_path.is_file():
-        shard_digests["dpo_preference_pairs.jsonl"] = _sha256_file(dpo_path)
+    for root_jsonl in (
+        "golden_sft_trajectories.jsonl",
+        "dpo_preference_pairs.jsonl",
+        "writing_style_dpo_pairs.jsonl",
+        "redteam_needle_dpo_pairs.jsonl",
+        "evix_core_unified_sft.jsonl",
+        "evix_stat_ptc_combined_sft.jsonl",
+        "evix_silicon_and_framing_sft.jsonl",
+    ):
+        f_path = out_root / root_jsonl
+        if f_path.is_file():
+            shard_digests[root_jsonl] = _sha256_file(f_path)
     for role in LORA_ADAPTER_ROLES:
         r_path = by_lora_dir / f"{role}.jsonl"
         if r_path.is_file():
             shard_digests[f"by_lora/{role}.jsonl"] = _sha256_file(r_path)
 
+    corpus_grounded_stats = {
+        "corpusSchema": corpus_digest["schema"],
+        "corpusAssetVersion": corpus_digest["assetVersion"],
+        "corpusReportCount": corpus_digest["corpusReportCount"],
+        "corpusTotalPages": corpus_digest["corpusTotalPages"],
+        "verbatimCopyForbidden": corpus_digest["verbatimCopyForbidden"],
+        "archetypeCoverage": archetype_coverage,
+        **writing_stats,
+        **redteam_stats,
+        "siliconAntiCollapseSftCount": len(silicon_extra_rows),
+    }
+
     manifest: dict[str, Any] = {
         "schemaVersion": "HarnessMultiLoraDistillationManifest/v1",
         "baseModel": base_model,
         "loraAdapterRoles": list(LORA_ADAPTER_ROLES),
+        "servedVllmLoraModules": pack_summary["servedVllmLoraModules"],
         "scenarioCount": count,
         "totalSnapshotsVerified": total_snapshots_verified,
         "allReceiptsVerified": True,
         "sftCount": sft_count,
         "dpoPairCount": dpo_pair_count,
+        "writingStyleDpoPairCount": len(writing_dpo_rows),
+        "redteamNeedleDpoPairCount": len(redteam_dpo_rows),
         "perLoraCounts": per_lora_counts,
         "trapCoverage": trap_coverage,
         "domainCoverage": domain_coverage,
+        "corpusGroundedStats": corpus_grounded_stats,
         "shardDigests": shard_digests,
+        "trainingPackFiles": pack_summary["trainingPackFiles"],
         "scenarios": scenario_summaries,
     }
     _write_lf_json(out_root / "distillation_manifest.json", manifest)

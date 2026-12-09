@@ -18,6 +18,7 @@ from application.services.autonomous_recommendations import (
     export_registered_results,
     synthesize_national_award_recommendations,
 )
+from application.services.managed_compute import HARNESS_SPECIALIST_LORA_ROUTES
 from application.workflow_data_tools import build_inline_sandbox
 from evix_mcp.tools import (
     MAX_INLINE_CSV_BYTES,
@@ -119,6 +120,10 @@ _PRESERVED_IDENTIFIER_KEYS = frozenset({
     "status",
     "mode",
     "fieldPath",
+    "loraRole",
+    "action",
+    "standardAdapter",
+    "flagshipAdapter",
 })
 
 
@@ -1372,6 +1377,7 @@ def execute_ide_harness_stream_events(
         "registeredResults": registered_results,
         "recommendations": clean_recommendations,
         "qcSummary": qc_summary,
+        "specialistLoraRoutes": deepcopy(HARNESS_SPECIALIST_LORA_ROUTES),
         "prefixCachePreserved": True,
         "receiptAuditPassed": bool(audit["passed"]),
     }

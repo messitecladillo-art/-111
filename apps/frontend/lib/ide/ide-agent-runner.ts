@@ -69,6 +69,7 @@ export type IdeHarnessTelemetry = {
   spillRefs: IdeSpillDescriptor[];
   prefixCachePreserved: boolean;
   receiptAuditPassed: boolean;
+  specialistLoraRoutes?: string[];
 };
 
 export type IdeAgentStepTrace = {
@@ -1067,6 +1068,7 @@ type BackendHarnessStreamOutcome = {
   summary: string;
   prefixCachePreserved: boolean;
   receiptAuditPassed: boolean;
+  specialistLoraRoutes: string[];
 };
 
 function uniqueStrings(items: readonly string[]): string[] {
@@ -1405,6 +1407,14 @@ async function streamBackendHarness(params: {
   const recommendations = extractRecommendationTexts(doneObj.recommendations);
   const rawSummary = doneObj.summary ?? doneObj.assistantSummary ?? doneObj.assistant_summary;
   const summary = typeof rawSummary === 'string' && rawSummary.trim() ? normalizePaperProse(rawSummary.trim()) : '';
+  const rawLoraRoutes = doneObj.specialistLoraRoutes ?? doneObj.specialist_lora_routes;
+  const specialistLoraRoutes = Array.isArray(rawLoraRoutes)
+    ? uniqueStrings(
+        rawLoraRoutes
+          .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+          .map(item => item.trim()),
+      )
+    : [];
 
   if (!completedPayload && spillRefs.length === 0 && subCallCount === 0) {
     return null;
@@ -1425,6 +1435,7 @@ async function streamBackendHarness(params: {
       typeof (doneObj.receiptAuditPassed ?? doneObj.receipt_audit_passed) === 'boolean'
         ? Boolean(doneObj.receiptAuditPassed ?? doneObj.receipt_audit_passed)
         : true,
+    specialistLoraRoutes,
   };
 }
 
@@ -1583,6 +1594,9 @@ export async function runIdeAgentWorkflow(
       spillRefs: mergeSpillRefs(backendStream.spillRefs, localSpills),
       prefixCachePreserved: backendStream.prefixCachePreserved,
       receiptAuditPassed: backendStream.receiptAuditPassed,
+      ...(backendStream.specialistLoraRoutes.length > 0
+        ? { specialistLoraRoutes: backendStream.specialistLoraRoutes }
+        : {}),
     };
   };
 
@@ -1883,6 +1897,105 @@ export async function runIdeAgentWorkflow(
       candidate,
       changeSet,
       harnessTelemetry,
+      suggestedOpenPath: VIRTUAL_FILE_PATHS.report,
+    };
+  }
+
+  // Branch 3.0: @国赛范文骨架 (205 National-Award Structural Archetypes & Prose/Table Narrative Forger)
+  const wantsAwardSkeleton =
+    /@国赛范文骨架/u.test(prompt) || (/(?:套用|重塑)/u.test(prompt) && /母型/u.test(prompt));
+  if (wantsAwardSkeleton) {
+    emitStep(1, 3, '匹配 205 篇获奖范文论证母型', '识别研究领域与最佳章节推演阶梯', 'running');
+    const { forgeNationalAwardSkeletonReport } = await import('./award-corpus-skeletons.ts');
+    const forged = forgeNationalAwardSkeletonReport(snapshot.report, prompt || snapshot.projectTitle);
+    emitStep(
+      1,
+      3,
+      '匹配 205 篇获奖范文论证母型',
+      `锁定“${forged.archetype.name}”（${forged.archetype.chapterLadder.join(' → ')}）`,
+      'done',
+    );
+    checkAborted(signal);
+
+    emitStep(
+      2,
+      3,
+      '重塑五步单页摘要、章节悬念桥与四要素对策',
+      '清理模板套话与越界因果断言，优化句长爆发度节奏',
+      'running',
+    );
+    const syncedSlides: Slide[] = forged.nextReport.slides.map((slide, idx, arr) => {
+      const cleanedNotes = slide.notes
+        .split('\n')
+        .filter(line => !line.trim().startsWith('国奖路演配比（18% 破题'))
+        .join('\n')
+        .trim();
+      const stageNote =
+        idx === 0
+          ? `国奖路演配比（18% 破题 / 14% 质控 / 48% 核心机制发现 / 20% 四要素对策）：开场紧扣“${forged.archetype.name}”现实张力破题，界定抽样总体与决策目标。`
+          : idx === arr.length - 1
+            ? `国奖路演配比（18% 破题 / 14% 质控 / 48% 核心机制发现 / 20% 四要素对策）：收尾按“实证依据锚点 → 牵头执行主体 → 具体干预动作 → 试点复测与止损边界”闭环汇报。`
+            : `国奖路演配比（18% 破题 / 14% 质控 / 48% 核心机制发现 / 20% 四要素对策）：中段沿“${forged.archetype.chapterLadder.slice(1, 5).join(' → ')}”呈现核心统计证据，严格区分横截面关联与因果边界。`;
+      const nextNotes = [cleanedNotes, stageNote].filter(Boolean).join('\n\n').slice(0, 5800);
+      const nextSlideTitle =
+        idx === 0 && slide.title === snapshot.report.title ? forged.nextReport.title : slide.title;
+      return {
+        ...slide,
+        title: nextSlideTitle,
+        notes: nextNotes,
+      };
+    });
+
+    const reportWithSlides = parseEditorContent({
+      ...forged.nextReport,
+      slides: syncedSlides,
+    });
+
+    let finalReport = reportWithSlides;
+    try {
+      const latexBody = generateLatexBody(reportWithSlides);
+      const reportHash = await latexReportHash(reportWithSlides);
+      finalReport = parseEditorContent({
+        ...reportWithSlides,
+        latex: { version: 1, body: latexBody, reportHash },
+      });
+    } catch {
+      finalReport = reportWithSlides;
+    }
+    emitStep(
+      2,
+      3,
+      '重塑五步单页摘要、章节悬念桥与四要素对策',
+      `清理套话/越界措辞 ${forged.excisedCliches} 处 · 句长标准差 ${formatStat(forged.burstinessStd, 2)} 字`,
+      'done',
+    );
+    checkAborted(signal);
+
+    emitStep(3, 3, '同步 CTeX 源码与路演配速并生成审阅包', '汇总 report.doc / main.tex / slides.deck 差异', 'running');
+    const nextProjectTitle =
+      finalReport.title !== snapshot.report.title ? finalReport.title : snapshot.projectTitle;
+    const candidate: IdeProjectSnapshot = {
+      ...snapshot,
+      projectTitle: nextProjectTitle,
+      report: finalReport,
+    };
+    const changeSet = computeWorkspaceChangeSet(snapshot, candidate);
+    emitStep(3, 3, '同步 CTeX 源码与路演配速并生成审阅包', `共 ${changeSet.totalChanged} 个文件待审阅`, 'done');
+
+    const afterBench = benchmarkReport(finalReport);
+    const summary = [
+      `已按 205 篇获奖语料提炼的“${forged.archetype.name}”完成全报告论证骨架重塑（章节推演阶梯：${forged.archetype.chapterLadder.join(' → ')}）。`,
+      `本次精修${forged.dualTitleApplied ? '已补齐双段式学术副标题，' : ''}重构了四段五步单页高密摘要、章末统计局限悬念过渡桥与四要素靶向对策，共替换模板套话及越界横截面因果措辞 ${forged.excisedCliches} 处，正文句长爆发度标准差达 ${formatStat(forged.burstinessStd, 2)} 字，当前体检基准分 ${afterBench.score}/100。`,
+      '已同步更新 report.doc、main.tex 与 slides.deck（18% 破题 / 14% 质控 / 48% 核心机制发现 / 20% 四要素对策配比备注），请点击下方“审阅变更”逐文件核对差异或点击“全部采纳”写入项目。',
+    ].join('\n\n');
+
+    return {
+      assistantSummary: summary,
+      steps,
+      elapsedMs: Math.max(1, Date.now() - startedAt),
+      candidate: changeSet.totalChanged > 0 ? candidate : null,
+      changeSet: changeSet.totalChanged > 0 ? changeSet : null,
+      ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
       suggestedOpenPath: VIRTUAL_FILE_PATHS.report,
     };
   }

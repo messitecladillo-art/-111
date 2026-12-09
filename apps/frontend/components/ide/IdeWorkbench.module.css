@@ -1181,6 +1181,7 @@
 }
 
 .diffDetail {
+  min-height: 0;
   overflow-y: auto;
   padding: 16px 20px;
   display: flex;
@@ -1189,6 +1190,7 @@
 }
 
 .diffSectionCard {
+  flex-shrink: 0;
   border: 1px solid var(--ide-border);
   border-radius: 8px;
   overflow: hidden;
@@ -1800,6 +1802,118 @@
   flex-direction: column;
 }
 
+.archetypeStripWrap {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--ide-border);
+  border-radius: 8px;
+  background: var(--ide-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.archetypeStripHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.archetypeStripTitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ide-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.archetypeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 8px;
+}
+
+.archetypeCard {
+  border: 1px solid var(--ide-border);
+  border-radius: 7px;
+  background: var(--ide-bg);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  cursor: grab;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.archetypeCard:hover {
+  border-color: var(--ide-accent);
+  background: var(--ide-bg-hover);
+}
+
+.archetypeBadgeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.archetypeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ide-accent-soft);
+  color: var(--ide-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.archetypeDomains {
+  font-size: 11px;
+  color: var(--ide-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archetypeName {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ide-text);
+}
+
+.archetypeLadder {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ide-text-muted);
+}
+
+.archetypeApplyBtn {
+  align-self: flex-start;
+  border: 1px solid var(--ide-accent);
+  background: var(--ide-accent-soft);
+  color: var(--ide-accent);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.archetypeApplyBtn:hover {
+  background: var(--ide-bg-active);
+  border-color: var(--ide-accent-hover);
+}
+
 .toastBanner {
   position: fixed;
   right: 14px;
@@ -1840,6 +1954,8 @@
   .chevron,
   .starterBtn,
   .libraryHeroBtn,
+  .archetypeCard,
+  .archetypeApplyBtn,
   .resizeHandle,
   .composerBox {
     transition: none;
@@ -1855,6 +1971,8 @@
   .statusBar,
   .changeSetCard,
   .harnessStrip,
+  .archetypeStripWrap,
+  .archetypeCard,
   .spillTable,
   .paletteModal {
     border-color: ButtonText;

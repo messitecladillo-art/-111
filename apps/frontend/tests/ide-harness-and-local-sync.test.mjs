@@ -10,6 +10,11 @@ import {
   serializeEvixDragAsset,
 } from '../lib/agent/chat-attachments.ts';
 import {
+  AWARD_CORPUS_ARCHETYPES,
+  forgeNationalAwardSkeletonReport,
+  matchAwardArchetype,
+} from '../lib/ide/award-corpus-skeletons.ts';
+import {
   clearSpillStoreForTests,
   fetchSpillPage,
   getSpillDescriptor,
@@ -37,6 +42,7 @@ import {
 } from '../lib/ide/project-fs.ts';
 import { createInitialTabsState, openTab } from '../lib/ide/workspace-tabs.ts';
 import { newQuestion, newQuestionnaire } from '../lib/questionnaire.ts';
+import { auditNarrativeCoherence } from '../lib/report-benchmark.ts';
 import { parseSurveyCsv } from '../lib/survey-analysis.ts';
 
 function createMockDirectoryHandle(name = 'evix-local-study') {
@@ -668,4 +674,195 @@ test('ide-agent-runner: zero-CSV @全流程成稿 stages multi-file ChangeSet (s
     globalThis.fetch = prevFetch;
   }
 });
+
+test('award-corpus-skeletons: 6 national-award archetypes, cliché excision, cross-sectional causal restraint, 5-step tight abstract, and narrative coherence', () => {
+  assert.equal(AWARD_CORPUS_ARCHETYPES.length, 6);
+  const expectedIds = [
+    'consumer-journey',
+    'policy-heterogeneity',
+    'dual-track-space',
+    'digital-trust',
+    'cultural-heritage',
+    'supply-demand-chain',
+  ];
+  assert.deepEqual(
+    AWARD_CORPUS_ARCHETYPES.map(a => a.id),
+    expectedIds,
+  );
+
+  for (const arch of AWARD_CORPUS_ARCHETYPES) {
+    assert.equal(arch.chapterLadder.length, 6);
+    assert.doesNotMatch(
+      JSON.stringify(arch),
+      /[【】「」『』]|ReAct|EpistemicGraph|BYOK|Bento|Atypica|沙盒|算子|DAG|去\s*AI\s*味/iu,
+    );
+  }
+
+  assert.equal(matchAwardArchetype('现制茶饮复购与门店触点分群').id, 'consumer-journey');
+  assert.equal(matchAwardArchetype('城市社区银发助餐补贴与托育可及性').id, 'policy-heterogeneity');
+  assert.equal(matchAwardArchetype('高校与周边街区夜间文体空间双轨治理').id, 'dual-track-space');
+  assert.equal(matchAwardArchetype('智慧急救与反诈数字金融隐私信任').id, 'digital-trust');
+  assert.equal(matchAwardArchetype('非遗手作与博物馆研学文创破圈').id, 'cultural-heritage');
+  assert.equal(matchAwardArchetype('县域助农电商冷链物流履约错配').id, 'supply-demand-chain');
+
+  // Inject banned cloud-LLM clichés, robotic chapter bridge, and unverified cross-sectional causal claims
+  const starter = createEditorContent();
+  const dirtyReport = {
+    ...starter,
+    title: '社区银发智慧助餐补贴响应调查',
+    subtitle: '研究报告 · 写作草稿',
+    report: starter.report.map(sec => {
+      if (sec.title.includes('数据质量与分析')) {
+        return {
+          ...sec,
+          body: '综上所述，补贴档位导致了老年人用餐意愿提升，服务半径决定了高频复购率，并显著提升了整体满意度、彻底消除了用餐顾虑。值得注意的是，K-means 聚类将受访者划分为 3 类差异化子群。与此同时，本章主要分析了样本分布与回归结果，下一章将对具体政策建议进行分析。',
+        };
+      }
+      if (sec.title.includes('发现与行动建议')) {
+        return {
+          ...sec,
+          body: '由此可见，街道应全方位多措并举打出组合拳，以数字化抓手赋能助餐服务闭环。',
+        };
+      }
+      return sec;
+    }),
+  };
+
+  const forged = forgeNationalAwardSkeletonReport(
+    dirtyReport,
+    '@国赛范文骨架 请按“民生政策与异质性响应母型”重塑当前报告',
+  );
+
+  assert.equal(forged.archetype.id, 'policy-heterogeneity');
+  assert.equal(forged.dualTitleApplied, true);
+  assert.match(forged.nextReport.subtitle, /^——基于多阶段分层抽样与子群异质性响应的民生政策调查研究/u);
+  assert.ok(forged.excisedCliches >= 11, `Expected >=11 excised clichés/causal overreaches, got ${forged.excisedCliches}`);
+  assert.ok(forged.burstinessStd >= 8, `Expected sentence burstiness SD >= 8, got ${forged.burstinessStd}`);
+
+  const allText = forged.nextReport.report.map(s => s.body).join('\n');
+  for (const banned of [
+    '综上所述',
+    '由此可见',
+    '值得注意的是',
+    '与此同时',
+    '全方位',
+    '多措并举',
+    '组合拳',
+    '赋能',
+    '抓手',
+    '闭环',
+    '导致了',
+    '决定了',
+    '显著提升了',
+    '彻底消除了',
+    '下一章将对具体政策建议进行分析',
+  ]) {
+    assert.equal(allText.includes(banned), false, `Expected "${banned}" to be excised`);
+  }
+  assert.match(allText, /在统计上显著关联于/u);
+  assert.match(allText, /在回归模型中显著预测了/u);
+
+  // Check 4-paragraph 5-step tight single-page executive abstract outside 1,051–1,450 dead zone
+  const abstractBody = forged.nextReport.report[0].body;
+  assert.ok(
+    abstractBody.length >= 280 && abstractBody.length <= 1050,
+    `Abstract length ${abstractBody.length} must stay in tight single-page range (< 1,051)`,
+  );
+  assert.match(abstractBody, /关键词：[^\n]+；[^\n]+/u);
+
+  // Verify narrative coherence passes cleanly (zero robotic bridge, zero segment-action disconnect, zero orphan NLP)
+  const coherence = auditNarrativeCoherence(forged.nextReport);
+  assert.equal(coherence.clean, true, `Narrative coherence failed: ${coherence.failedIds.join(', ')}`);
+});
+
+test('ide-agent-runner: @国赛范文骨架 stages multi-file WorkspaceChangeSet (report.doc + main.tex + slides.deck 18/14/48/20% pacing), preserves verified quality numbers, and forwards specialistLoraRoutes', async () => {
+  clearSpillStoreForTests();
+
+  // First run @全流程成稿 on real CSV so snapshot has verified SHA-256 ResearchQuality results & findings
+  const modeledRun = await runIdeAgentWorkflow({
+    prompt: '@全流程成稿',
+    snapshot: {
+      projectTitle: '新消费茶饮门店触点体验研究',
+      report: createEditorContent(),
+      design: null,
+      dataset: null,
+    },
+    files: [{ name: 'tea_touchpoint.csv', text: buildSampleCsv() }],
+    isSignedIn: false,
+  });
+  assert.ok(modeledRun.candidate);
+  const modeledSnap = modeledRun.candidate;
+  const beforeResultsCount = modeledSnap.report.quality?.results.length ?? 0;
+  assert.ok(beforeResultsCount >= 4);
+
+  const prevFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async input => {
+      if (String(input) === '/api/ide/harness-stream') {
+        const encoder = new TextEncoder();
+        const frames = [
+          'event: completed\ndata: {"ptcSubCallCount":3,"snapshotIds":["snap_lora_01"],"specialistLoraRoutes":["prose-burstiness-v2","table-narrative-v2"],"prefixCachePreserved":true,"receiptAuditPassed":true}\n\n',
+        ];
+        return new Response(
+          new ReadableStream({
+            start(c) {
+              for (const f of frames) c.enqueue(encoder.encode(f));
+              c.close();
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    };
+
+    const skeletonRun = await runIdeAgentWorkflow({
+      prompt: '@国赛范文骨架 请按“消费旅程与人群分群母型”重塑当前报告章节过渡桥、五步摘要、表文叙事节奏与四要素建议',
+      snapshot: modeledSnap,
+      isSignedIn: true,
+      canCallBackendHarness: true,
+    });
+
+    assert.ok(skeletonRun.candidate, '@国赛范文骨架 must stage a reviewable candidate without overwriting live snapshot');
+    assert.ok(skeletonRun.changeSet);
+    const changedPaths = skeletonRun.changeSet.files.map(f => f.path);
+    assert.ok(changedPaths.includes(VIRTUAL_FILE_PATHS.report), 'Must stage report.doc changes');
+    assert.ok(changedPaths.includes(VIRTUAL_FILE_PATHS.latex), 'Must stage regenerated main.tex changes');
+    assert.ok(changedPaths.includes(VIRTUAL_FILE_PATHS.slides), 'Must stage slides.deck pacing note changes');
+
+    // Verified ResearchQuality results & n must remain 100% intact
+    const expectedPostQcN = modeledSnap.dataset?.table.rows.length ?? 14;
+    assert.equal(skeletonRun.candidate.report.quality?.results.length, beforeResultsCount);
+    const abstractText = skeletonRun.candidate.report.report[0].body;
+    assert.match(
+      abstractText,
+      new RegExp(`n = ${expectedPostQcN}`, 'u'),
+      `Abstract must preserve exact verified post-QC sample size n = ${expectedPostQcN}`,
+    );
+    assert.match(abstractText, /Cronbach's α = 0\.884/u);
+    assert.match(abstractText, /调整后 R² = 0\.930/u);
+
+    // Slides notes must carry the 18% / 14% / 48% / 20% national-award deck allocation
+    assert.ok(
+      skeletonRun.candidate.report.slides.every(s =>
+        s.notes.includes('18% 破题 / 14% 质控 / 48% 核心机制发现 / 20% 四要素对策'),
+      ),
+    );
+
+    // Backend SSE specialistLoraRoutes compatibility
+    assert.deepEqual(skeletonRun.harnessTelemetry?.specialistLoraRoutes, [
+      'prose-burstiness-v2',
+      'table-narrative-v2',
+    ]);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  // Verify Command Palette includes apply-award-skeleton
+  const tree = projectToVirtualTree(modeledSnap);
+  const palette = buildCommandPaletteItems(tree.files, modeledSnap.report.report);
+  const skeletonCmds = filterCommandPaletteItems(palette, '> 论证骨架');
+  assert.ok(skeletonCmds.some(item => item.action === 'apply-award-skeleton'));
+});
+
 

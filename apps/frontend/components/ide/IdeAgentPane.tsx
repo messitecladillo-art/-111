@@ -308,6 +308,17 @@ export default function IdeAgentPane({
                 type="button"
                 className={styles.starterBtn}
                 onClick={() => {
+                  setDraft('@国赛范文骨架 请匹配最适获奖论证母型重塑五步摘要、章节过渡桥与四要素对策');
+                  composerRef.current?.focus();
+                }}
+              >
+                <span>@国赛范文骨架 套用 205 篇获奖论证母型</span>
+                <span className={styles.starterMeta}>六大高分母型 · 五步单页摘要 · 去模板味表文叙事</span>
+              </button>
+              <button
+                type="button"
+                className={styles.starterBtn}
+                onClick={() => {
                   setDraft('@国赛精修润色 请检查全报告统计符号、因果边界与学术表述');
                   composerRef.current?.focus();
                 }}
@@ -378,6 +389,12 @@ export default function IdeAgentPane({
                       <span className={styles.harnessBadge}>
                         {msg.harnessTelemetry.receiptAuditPassed ? '结果指纹已核验' : '待复核'}
                       </span>
+                      {msg.harnessTelemetry.specialistLoraRoutes &&
+                        msg.harnessTelemetry.specialistLoraRoutes.length > 0 && (
+                          <span className={styles.harnessBadge}>
+                            专项语料路由 {msg.harnessTelemetry.specialistLoraRoutes.length} 项
+                          </span>
+                        )}
                     </div>
 
                     {msg.harnessTelemetry.spillRefs.length > 0 && (

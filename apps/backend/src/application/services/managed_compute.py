@@ -115,6 +115,20 @@ CREDIT_SCHEDULE: tuple[dict[str, Any], ...] = (
         "flagshipCredits": 5,
         "unit": "次",
     },
+    {
+        "action": "ide_harness_ptc",
+        "label": "程序化多步统计编排与四阶质控诊断",
+        "standardCredits": 4,
+        "flagshipCredits": 6,
+        "unit": "轮",
+    },
+    {
+        "action": "award_skeleton_rewrite",
+        "label": "国奖语料骨架织造与去模板节奏重铸",
+        "standardCredits": 6,
+        "flagshipCredits": 10,
+        "unit": "节",
+    },
 )
 
 ACTION_TO_LORA_MODEL: dict[str, tuple[str, str]] = {
@@ -123,7 +137,67 @@ ACTION_TO_LORA_MODEL: dict[str, tuple[str, str]] = {
     "full_report_section": ("evix-core-14b", "evix-writer-v3-14b"),
     "questionnaire_proposal": ("evix-core-14b", "evix-core-14b"),
     "neural_audit": ("evix-critic-v2-14b", "evix-critic-v2-14b"),
+    "ide_harness_ptc": ("evix-stat-ptc-14b", "evix-core-14b"),
+    "award_skeleton_rewrite": ("evix-writer-v3-14b", "evix-humanizer-14b"),
 }
+
+HARNESS_SPECIALIST_LORA_ROUTES: dict[str, dict[str, str]] = {
+    "topicFraming": {
+        "loraRole": "lora_topic_framing",
+        "action": "questionnaire_proposal",
+        "standardAdapter": "evix-core-14b",
+        "flagshipAdapter": "evix-silicon-14b",
+        "label": "选题破题与问卷构念规划",
+    },
+    "dataCleaningQc": {
+        "loraRole": "lora_data_cleaning_qc",
+        "action": "ide_harness_ptc",
+        "standardAdapter": "evix-stat-ptc-14b",
+        "flagshipAdapter": "evix-stat-ptc-14b",
+        "label": "四阶数据质控与信度纯化",
+    },
+    "statPtcModeling": {
+        "loraRole": "lora_stat_ptc_modeling",
+        "action": "ide_harness_ptc",
+        "standardAdapter": "evix-stat-ptc-14b",
+        "flagshipAdapter": "evix-core-14b",
+        "label": "程序化多步统计建模",
+    },
+    "academicWriting": {
+        "loraRole": "lora_academic_writing",
+        "action": "award_skeleton_rewrite",
+        "standardAdapter": "evix-writer-v3-14b",
+        "flagshipAdapter": "evix-humanizer-14b",
+        "label": "国奖骨架织造与去模板润色",
+    },
+    "redTeamReviewer": {
+        "loraRole": "lora_redteam_reviewer",
+        "action": "neural_audit",
+        "standardAdapter": "evix-critic-v2-14b",
+        "flagshipAdapter": "evix-critic-v2-14b",
+        "label": "零误报大海捞针红队审稿",
+    },
+}
+
+
+def describe_multi_lora_routing_table(settings: Any = None) -> dict[str, dict[str, Any]]:
+    """Describe the 5 Harness phase-to-adapter bindings and live vLLM gateway readiness."""
+    vllm_url = _norm_vllm_url(str(getattr(settings, "managed_vllm_base_url", "") or "")) if settings is not None else ""
+    circuit_open = is_vllm_circuit_open(vllm_url) if vllm_url else False
+    with _VLLM_CIRCUIT_LOCK:
+        advertised = _VLLM_ADVERTISED_MODELS.get(vllm_url, frozenset()) if vllm_url else frozenset()
+
+    table: dict[str, dict[str, Any]] = {}
+    for phase_key, meta in HARNESS_SPECIALIST_LORA_ROUTES.items():
+        std_model = meta["standardAdapter"]
+        flg_model = meta["flagshipAdapter"]
+        gateway_active = bool(vllm_url and not circuit_open and (not advertised or std_model in advertised))
+        table[phase_key] = {
+            **meta,
+            "vllmGatewayConfigured": bool(vllm_url),
+            "vllmAdapterActive": gateway_active,
+        }
+    return table
 
 _CREDIT_BY_ACTION: dict[str, dict[str, Any]] = {item["action"]: item for item in CREDIT_SCHEDULE}
 

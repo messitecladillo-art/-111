@@ -1,6 +1,7 @@
 """Permanent CI guard for IDE Harness v2 SSE streaming, tenant-isolated spill pagination, and 24-topic Multi-LoRA distillation."""
 from __future__ import annotations
 
+import ast
 from datetime import timedelta
 import hashlib
 import json
@@ -13,6 +14,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.pool import StaticPool
 
+from application.services.managed_compute import (
+    ACTION_TO_LORA_MODEL,
+    describe_multi_lora_routing_table,
+)
 from evix_api.app import create_app
 from infrastructure.database.models import (
     Base,
@@ -27,10 +32,15 @@ from infrastructure.security import keyed
 from infrastructure.settings import Settings
 from multi_agent.harness import (
     COMPETITION_DISTILLATION_TOPICS,
+    CORPUS_STRUCTURAL_ARCHETYPES,
+    FATAL_CORPUS_PITFALLS,
     LORA_ADAPTER_ROLES,
+    SERVED_VLLM_LORA_MODULES,
     build_distillation_scenario_sandbox,
     distill_batch_trajectories,
     find_prose_hygiene_issues,
+    load_corpus_skill_digest,
+    score_national_award_prose,
 )
 
 TRUSTED_ORIGIN = "http://127.0.0.1:3180"
@@ -319,6 +329,26 @@ def test_ide_harness_stream_auth_csrf_csv_ptc_and_tenant_isolated_spills(tmp_pat
             assert len(completed["spillRefs"]) == len(spills)
             assert len(completed["registeredResults"]) >= 4
 
+            lora_routes = completed["specialistLoraRoutes"]
+            assert set(lora_routes.keys()) == {
+                "topicFraming",
+                "dataCleaningQc",
+                "statPtcModeling",
+                "academicWriting",
+                "redTeamReviewer",
+            }
+            assert lora_routes["topicFraming"]["standardAdapter"] == "evix-core-14b"
+            assert lora_routes["dataCleaningQc"]["standardAdapter"] == "evix-stat-ptc-14b"
+            assert lora_routes["statPtcModeling"]["standardAdapter"] == "evix-stat-ptc-14b"
+            assert lora_routes["academicWriting"]["standardAdapter"] == "evix-writer-v3-14b"
+            assert lora_routes["academicWriting"]["flagshipAdapter"] == "evix-humanizer-14b"
+            assert lora_routes["redTeamReviewer"]["standardAdapter"] == "evix-critic-v2-14b"
+
+            assert ACTION_TO_LORA_MODEL["ide_harness_ptc"] == ("evix-stat-ptc-14b", "evix-core-14b")
+            assert ACTION_TO_LORA_MODEL["award_skeleton_rewrite"] == ("evix-writer-v3-14b", "evix-humanizer-14b")
+            routing_table = describe_multi_lora_routing_table(settings)
+            assert set(routing_table.keys()) == set(lora_routes.keys())
+
             # 4. Paginate rows 0..10 and 10..20 via GET /api/ide/spills
             r_invalid_uri = client_a.get("/api/ide/spills", params={"spill_uri": "file:///etc/passwd"})
             assert r_invalid_uri.status_code == 422
@@ -456,16 +486,31 @@ def test_24_topic_multi_lora_batch_distiller_receipts_dpo_and_hygiene(tmp_path: 
         assert pair["critique"].strip()
         assert pair["rejected"] != pair["chosen"]
 
-    # Verify all 5 Multi-LoRA JSONL shards + strict hygiene / zero PII / zero jargon
+    # Verify all 5 Multi-LoRA JSONL shards + 205-Corpus enriched counts + strict hygiene / zero PII / zero jargon
+    corpus_digest = load_corpus_skill_digest()
+    assert corpus_digest["corpusReportCount"] == 205
+    assert corpus_digest["corpusTotalPages"] == 18148
+    assert corpus_digest["verbatimCopyForbidden"] is True
+    assert len(CORPUS_STRUCTURAL_ARCHETYPES) == 6
+    assert len(FATAL_CORPUS_PITFALLS) == 11
+
+    expected_role_counts = {
+        "lora_topic_framing": 24,
+        "lora_data_cleaning_qc": 24,
+        "lora_stat_ptc_modeling": 24,
+        "lora_academic_writing": 96,   # 24 base + 72 corpus-skeleton (24 abstracts + 24 table weaves + 24 actions)
+        "lora_redteam_reviewer": 60,   # 24 base + 36 needle audits (24 11-pitfall defects + 12 zero-defect controls)
+    }
     for role in LORA_ADAPTER_ROLES:
-        assert manifest["perLoraCounts"][role] == 24
+        expected_cnt = expected_role_counts[role]
+        assert manifest["perLoraCounts"][role] == expected_cnt
         shard_path = out_dir / "by_lora" / f"{role}.jsonl"
         assert shard_path.is_file()
         raw_bytes = shard_path.read_bytes()
         assert b"\r" not in raw_bytes
         assert hashlib.sha256(raw_bytes).hexdigest() == manifest["shardDigests"][f"by_lora/{role}.jsonl"]
         shard_lines = raw_bytes.decode("utf-8").splitlines()
-        assert len(shard_lines) == 24
+        assert len(shard_lines) == expected_cnt
         for ln in shard_lines:
             assert _PII_OR_SECRET_LEAK_RE.search(ln) is None
             entry = json.loads(ln)
@@ -474,3 +519,75 @@ def test_24_topic_multi_lora_batch_distiller_receipts_dpo_and_hygiene(tmp_path: 
             for turn in entry["conversations"]:
                 issues = find_prose_hygiene_issues(str(turn.get("value") or ""), check_zero_p=True)
                 assert issues == [], f"Hygiene issues in {role}: {issues}"
+
+    # Verify 24 single-page abstracts stay strictly inside 900..1020 chars (zero 1051..1450 dead-zone!)
+    writing_entries = [
+        json.loads(ln)
+        for ln in (out_dir / "by_lora" / "lora_academic_writing.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    abstract_entries = [e for e in writing_entries if e.get("corpus_task") == "single_page_5step_abstract"]
+    assert len(abstract_entries) == 24
+    for abs_e in abstract_entries:
+        abs_txt = str(abs_e["conversations"][-1]["value"])
+        assert 900 <= len(abs_txt) <= 1020
+        assert abs_txt.splitlines()[-1].startswith("关键词：")
+
+    # Verify 24 Writing Style DPO pairs (burstiness rhythm, zero clichés, causal restraint, 100% number retention)
+    style_dpo_path = out_dir / "writing_style_dpo_pairs.jsonl"
+    assert style_dpo_path.is_file()
+    style_lines = style_dpo_path.read_text(encoding="utf-8").splitlines()
+    assert len(style_lines) == 24
+    for ln in style_lines:
+        pair = json.loads(ln)
+        c_score = score_national_award_prose(pair["chosen"])
+        r_score = score_national_award_prose(pair["rejected"])
+        assert c_score["passed_national_award_gate"] is True
+        assert c_score["cliche_count"] == 0
+        assert c_score["causal_overreach_count"] == 0
+        assert c_score["burstiness_std"] >= 20.0
+        assert r_score["passed_national_award_gate"] is False
+        assert r_score["cliche_count"] > 0 and r_score["causal_overreach_count"] > 0
+
+    # Verify 24 Red-Team Needle DPO pairs (all 11 fatal corpus pitfalls + zero-FP clean controls)
+    redteam_entries = [
+        json.loads(ln)
+        for ln in (out_dir / "by_lora" / "lora_redteam_reviewer.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    clean_sft_controls = [e for e in redteam_entries if e.get("verdict") == "PASS_ZERO_DEFECT"]
+    assert len(clean_sft_controls) == 12
+    covered_sft_pitfalls = {e.get("pitfall_code") for e in redteam_entries if e.get("verdict") == "REJECT_FATAL_PITFALL"}
+    assert covered_sft_pitfalls == {p["code"] for p in FATAL_CORPUS_PITFALLS}
+
+    needle_dpo_path = out_dir / "redteam_needle_dpo_pairs.jsonl"
+    assert needle_dpo_path.is_file()
+    needle_lines = [json.loads(ln) for ln in needle_dpo_path.read_text(encoding="utf-8").splitlines()]
+    assert len(needle_lines) == 24
+    assert sum(1 for p in needle_lines if p.get("verdict") == "PASS_ZERO_DEFECT") == 6
+    assert sum(1 for p in needle_lines if p.get("verdict") == "REJECT_FATAL_PITFALL") == 18
+
+    # Verify Turnkey Training & vLLM Multi-LoRA Serving Pack
+    pack_files = manifest["trainingPackFiles"]
+    assert len(pack_files) == 11
+    for rel_key, expected_sha in pack_files.items():
+        fpath = out_dir / rel_key
+        assert fpath.is_file(), f"Missing training pack file: {rel_key}"
+        fbytes = fpath.read_bytes()
+        assert b"\r" not in fbytes
+        assert hashlib.sha256(fbytes).hexdigest() == expected_sha
+
+    ds_info = json.loads((out_dir / "training_pack" / "dataset_info.json").read_text(encoding="utf-8"))
+    assert len(ds_info) == 9
+    for ds_key, ds_meta in ds_info.items():
+        resolved_jsonl = (out_dir / "training_pack" / ds_meta["file_name"]).resolve()
+        assert resolved_jsonl.is_file(), f"Unresolved dataset_info target for {ds_key}: {resolved_jsonl}"
+        assert hashlib.sha256(resolved_jsonl.read_bytes()).hexdigest() == ds_meta["sha256"]
+
+    unsloth_src = (out_dir / "training_pack" / "unsloth_train_multi_lora.py").read_text(encoding="utf-8")
+    ast.parse(unsloth_src)
+
+    sh_src = (out_dir / "training_pack" / "serve_vllm_multi_lora.sh").read_text(encoding="utf-8")
+    ps1_src = (out_dir / "training_pack" / "serve_vllm_multi_lora.ps1").read_text(encoding="utf-8")
+    assert "--enable-lora" in sh_src and "--enable-lora" in ps1_src
+    for served_mod in SERVED_VLLM_LORA_MODULES:
+        assert f"{served_mod}=" in sh_src
+        assert f"{served_mod}=" in ps1_src

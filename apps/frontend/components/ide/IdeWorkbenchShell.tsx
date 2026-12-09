@@ -883,83 +883,6 @@ export default function IdeWorkbenchShell() {
     }
   }, [commitSnapshotToWorkspace, showToast]);
 
-  const handleSelectCommand = useCallback(
-    (item: CommandPaletteItem) => {
-      switch (item.action) {
-        case 'open-file':
-          if (item.path) openPath(item.path, { pin: true, anchor: item.anchor });
-          break;
-        case 'open-library-cases':
-          openPinnedByPath(IDE_LIBRARY_PATHS.cases, { pin: true });
-          break;
-        case 'open-library-resources':
-          openPinnedByPath(IDE_LIBRARY_PATHS.resources, { pin: true });
-          break;
-        case 'open-library-rules':
-          openPinnedByPath(IDE_LIBRARY_PATHS.rules, { pin: true });
-          break;
-        case 'open-library-canvas':
-          openPinnedByPath(IDE_LIBRARY_PATHS.canvas, { pin: true });
-          break;
-        case 'open-library-silicon':
-          openPinnedByPath(IDE_LIBRARY_PATHS.silicon, { pin: true });
-          break;
-        case 'open-library-exam':
-          openPinnedByPath(IDE_LIBRARY_PATHS.exam, { pin: true });
-          break;
-        case 'open-artifact-shelf':
-          openPinnedByPath(IDE_ARTIFACT_SHELF_PATH, { pin: true });
-          break;
-        case 'mount-local-folder':
-          void handleMountLocalFolder();
-          break;
-        case 'sync-local-folder':
-          if (folderSyncRef.current.isMounted) {
-            void handlePullLocalFolder(false);
-          } else {
-            void handleMountLocalFolder();
-          }
-          break;
-        case 'run-audit':
-          setProblemsOpen(true);
-          showToast(`体检完成：${passedChecks}/${totalChecks} 项通过，基准分 ${benchmark.score}/100。`);
-          break;
-        case 'toggle-split':
-          setTabsState(prev => toggleSplitPane(prev));
-          break;
-        case 'toggle-dual-dock':
-          setDualDockOpen(v => !v);
-          break;
-        case 'toggle-problems':
-          setProblemsOpen(v => !v);
-          break;
-        case 'focus-agent':
-          focusAgentComposer();
-          break;
-        case 'toggle-theme':
-          void import('@/components/workbench/shell-kit').then(m =>
-            m.saveTheme(theme === 'dark' ? 'light' : 'dark'),
-          );
-          break;
-        case 'open-projects':
-          openSystemTab('projects');
-          break;
-        case 'open-services':
-          openSystemTab('services');
-          break;
-        case 'export-main-docx':
-        case 'export-appendix-docx':
-        case 'export-pptx':
-        case 'export-latex':
-        case 'export-bundle-zip':
-        case 'export-backup-json':
-          void handleExport(item.action);
-          break;
-      }
-    },
-    [openPath, openPinnedByPath, handleMountLocalFolder, handlePullLocalFolder, passedChecks, totalChecks, benchmark.score, showToast, focusAgentComposer, theme, openSystemTab, handleExport],
-  );
-
   // Listen for cross-module "evix:attach-to-chat" events from ArtifactShelf / ResourceLibraryStudio
   useEffect(() => {
     const onAttachToChat = (event: Event) => {
@@ -1096,6 +1019,104 @@ export default function IdeWorkbenchShell() {
       }
     },
     [currentSnapshot, projectId, isSignedIn, csrfToken],
+  );
+
+  const handleSelectCommand = useCallback(
+    (item: CommandPaletteItem) => {
+      switch (item.action) {
+        case 'open-file':
+          if (item.path) openPath(item.path, { pin: true, anchor: item.anchor });
+          break;
+        case 'open-library-cases':
+          openPinnedByPath(IDE_LIBRARY_PATHS.cases, { pin: true });
+          break;
+        case 'open-library-resources':
+          openPinnedByPath(IDE_LIBRARY_PATHS.resources, { pin: true });
+          break;
+        case 'open-library-rules':
+          openPinnedByPath(IDE_LIBRARY_PATHS.rules, { pin: true });
+          break;
+        case 'open-library-canvas':
+          openPinnedByPath(IDE_LIBRARY_PATHS.canvas, { pin: true });
+          break;
+        case 'open-library-silicon':
+          openPinnedByPath(IDE_LIBRARY_PATHS.silicon, { pin: true });
+          break;
+        case 'open-library-exam':
+          openPinnedByPath(IDE_LIBRARY_PATHS.exam, { pin: true });
+          break;
+        case 'open-artifact-shelf':
+          openPinnedByPath(IDE_ARTIFACT_SHELF_PATH, { pin: true });
+          break;
+        case 'apply-award-skeleton':
+          focusAgentComposer();
+          void handleSendMessage(
+            '@国赛范文骨架 请匹配最适获奖论证母型，重塑当前报告五步摘要、章节过渡桥、表文叙事节奏与四要素对策',
+            [],
+          );
+          break;
+        case 'mount-local-folder':
+          void handleMountLocalFolder();
+          break;
+        case 'sync-local-folder':
+          if (folderSyncRef.current.isMounted) {
+            void handlePullLocalFolder(false);
+          } else {
+            void handleMountLocalFolder();
+          }
+          break;
+        case 'run-audit':
+          setProblemsOpen(true);
+          showToast(`体检完成：${passedChecks}/${totalChecks} 项通过，基准分 ${benchmark.score}/100。`);
+          break;
+        case 'toggle-split':
+          setTabsState(prev => toggleSplitPane(prev));
+          break;
+        case 'toggle-dual-dock':
+          setDualDockOpen(v => !v);
+          break;
+        case 'toggle-problems':
+          setProblemsOpen(v => !v);
+          break;
+        case 'focus-agent':
+          focusAgentComposer();
+          break;
+        case 'toggle-theme':
+          void import('@/components/workbench/shell-kit').then(m =>
+            m.saveTheme(theme === 'dark' ? 'light' : 'dark'),
+          );
+          break;
+        case 'open-projects':
+          openSystemTab('projects');
+          break;
+        case 'open-services':
+          openSystemTab('services');
+          break;
+        case 'export-main-docx':
+        case 'export-appendix-docx':
+        case 'export-pptx':
+        case 'export-latex':
+        case 'export-bundle-zip':
+        case 'export-backup-json':
+          void handleExport(item.action);
+          break;
+      }
+    },
+    [
+      openPath,
+      openPinnedByPath,
+      focusAgentComposer,
+      handleSendMessage,
+      handleMountLocalFolder,
+      handlePullLocalFolder,
+      passedChecks,
+      totalChecks,
+      benchmark.score,
+      showToast,
+      theme,
+      openSystemTab,
+      handleExport,
+    ],
   );
 
   const handleUploadLocalFiles = useCallback(
