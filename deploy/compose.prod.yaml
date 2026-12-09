@@ -27,6 +27,7 @@ services:
       dockerfile: deploy/Dockerfile.api
       args:
         INSTALL_LIBREOFFICE: "true"
+        INSTALL_TEXLIVE: "true"
     image: evix-backend:prod
     restart: "no"
     depends_on:
@@ -47,6 +48,7 @@ services:
       dockerfile: deploy/Dockerfile.api
       args:
         INSTALL_LIBREOFFICE: "true"
+        INSTALL_TEXLIVE: "true"
     image: evix-backend:prod
     restart: unless-stopped
     stop_grace_period: 30s
@@ -67,6 +69,7 @@ services:
       EVIX_DB_POOL_TIMEOUT_SECONDS: ${EVIX_DB_POOL_TIMEOUT_SECONDS:-5}
       EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
       EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
+      EVIX_LATEX_COMPILER: /usr/bin/xelatex
       EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
       EVIX_SAV_TEMP_DIR: /tmp/evix/sav-imports
       EVIX_PREFLIGHT_TEMP_DIR: /tmp/evix/submission-preflight
@@ -122,6 +125,7 @@ services:
       EVIX_DB_POOL_TIMEOUT_SECONDS: ${EVIX_DB_POOL_TIMEOUT_SECONDS:-5}
       EVIX_OBJECT_STORE_DIR: /var/lib/evix/object-store
       EVIX_LIBREOFFICE_BINARY: /usr/bin/soffice
+      EVIX_LATEX_COMPILER: /usr/bin/xelatex
       EVIX_AWARD_RAG_DIR: /srv/evix/award-rag
       EVIX_SAV_TEMP_DIR: /tmp/evix/sav-imports
       EVIX_PREFLIGHT_TEMP_DIR: /tmp/evix/submission-preflight

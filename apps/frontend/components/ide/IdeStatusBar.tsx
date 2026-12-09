@@ -1,0 +1,204 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import styles from './IdeWorkbench.module.css';
+
+export type IdeExportKind =
+  | 'export-main-docx'
+  | 'export-appendix-docx'
+  | 'export-pptx'
+  | 'export-latex'
+  | 'export-bundle-zip'
+  | 'export-backup-json';
+
+type Props = {
+  isCloudSynced: boolean;
+  errorCount: number;
+  warningCount: number;
+  passedChecks: number;
+  totalChecks: number;
+  juryScore: number;
+  mainChars: number;
+  estimatedPages: number;
+  pageLimit: number;
+  exportingLabel: string | null;
+  onToggleProblems: () => void;
+  onOpenPreflight: () => void;
+  onOpenServices: () => void;
+  onExport: (kind: IdeExportKind) => void;
+};
+
+export default function IdeStatusBar({
+  isCloudSynced,
+  errorCount,
+  warningCount,
+  passedChecks,
+  totalChecks,
+  juryScore,
+  mainChars,
+  estimatedPages,
+  pageLimit,
+  exportingLabel,
+  onToggleProblems,
+  onOpenPreflight,
+  onOpenServices,
+  onExport,
+}: Props) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const overPageLimit = estimatedPages > pageLimit;
+
+  const triggerExport = (kind: IdeExportKind) => {
+    setMenuOpen(false);
+    onExport(kind);
+  };
+
+  return (
+    <footer className={styles.statusBar} aria-label="工作台状态栏">
+      <div className={styles.statusCluster}>
+        <button
+          type="button"
+          className={styles.statusItemBtn}
+          title={isCloudSynced ? '已绑定云端项目，自动保存' : '当前为浏览器本地草稿，建议随时导出备份'}
+          onClick={onOpenServices}
+        >
+          <span className={styles.syncDot} aria-hidden="true" />
+          <span>{isCloudSynced ? '云端同步' : '本地草稿'}</span>
+        </button>
+
+        <button
+          type="button"
+          className={styles.statusItemBtn}
+          title="查看报告体检与待修复项 (Ctrl+J)"
+          onClick={onToggleProblems}
+        >
+          <span>
+            ⊗ {errorCount} ⚠ {warningCount} · 体检 {passedChecks}/{totalChecks}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={styles.statusItemBtn}
+          title="查看五维评审仿真与提交前体检"
+          onClick={onOpenPreflight}
+        >
+          <span>导师评分 {Math.round(juryScore)}/100</span>
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.statusItemBtn} ${overPageLimit ? styles.statusWarn : ''}`}
+          title="正本卷含封面、摘要、目录与正文，须控制在 65 页以内"
+          onClick={onToggleProblems}
+        >
+          <span>
+            正文 {mainChars.toLocaleString('zh-CN')} 字 · 预估 {estimatedPages}/{pageLimit} 页
+          </span>
+        </button>
+      </div>
+
+      <div className={styles.statusCluster}>
+        <button
+          type="button"
+          className={styles.statusItemBtn}
+          title="查看赛队算力余额与账号服务"
+          onClick={onOpenServices}
+        >
+          <span>⚡ 算力</span>
+        </button>
+
+        <div className={styles.exportMenuWrap} ref={menuWrapRef}>
+          <button
+            type="button"
+            className={styles.statusItemBtn}
+            aria-expanded={menuOpen}
+            aria-haspopup="menu"
+            disabled={Boolean(exportingLabel)}
+            onClick={() => setMenuOpen(v => !v)}
+          >
+            <span>{exportingLabel ? `正在导出 ${exportingLabel}…` : '导出终稿 ▾'}</span>
+          </button>
+
+          {menuOpen && (
+            <div className={styles.exportMenu} role="menu" aria-label="终稿导出菜单">
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-main-docx')}
+              >
+                <span>Word 正本卷</span>
+                <span className={styles.fileBadge}>.docx</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-appendix-docx')}
+              >
+                <span>Word 独立附录卷</span>
+                <span className={styles.fileBadge}>.docx</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-pptx')}
+              >
+                <span>路演演示文稿</span>
+                <span className={styles.fileBadge}>.pptx</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-latex')}
+              >
+                <span>LaTeX 源码包</span>
+                <span className={styles.fileBadge}>.zip</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-bundle-zip')}
+              >
+                <span>第十七届双卷交付包</span>
+                <span className={styles.fileBadge}>.zip</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.exportMenuItem}
+                onClick={() => triggerExport('export-backup-json')}
+              >
+                <span>工程备份文件</span>
+                <span className={styles.fileBadge}>.json</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </footer>
+  );
+}

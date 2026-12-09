@@ -1,7 +1,7 @@
 'use client';
 
 import { currentSectionIllustration } from '@/lib/page-art-schema';
-import {useEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
+import {useEffect,useMemo,useRef,useState,type PointerEvent,type ReactNode} from 'react';
 import type {DefenseSlideTiming} from '@/lib/defense-rehearsal-simulator';
 import {EDITOR_LIMITS,type EditorContent,type ReportSection,type Slide} from '@/lib/editor-model';
 import {blueprintNode,insertBeforeBackMatter} from '@/lib/report-blueprint';
@@ -226,9 +226,81 @@ export function summarizeDualVolumeSubmissionReadiness(
 async function copyText(text:string){try{if(!navigator.clipboard?.writeText)return false;await navigator.clipboard.writeText(text);return true;}catch{return false;}}
 const number=(value:string|number|null)=>value===null?'—':typeof value==='number'?Number.isInteger(value)?String(value):value.toLocaleString('zh-CN',{maximumFractionDigits:3}):value;
 
+// Isomorphic to lib/inline-emphasis.ts#splitInlineBold so slide previews render balanced **...**
+// as <strong> while preserving statistical significance stars and line breaks.
+const SLIDE_PROTECTED_INLINE_SPAN_RE=/(\$\$[\s\S]+?\$\$|(?<!\\)\$(?=\S)(?:\\\$|[^$\r\n])+?(?<=\S)(?<!\\)\$|\[\[[^\]\r\n]{1,120}\]\])/gu;
+const SLIDE_LEADING_SEP_PUNCT_RE=/^[,，;；。:：!！?？、)）\]｝》”’]/u;
+const SLIDE_P_VALUE_SIG_RE=/^[pP]\s*(?:[<≤=＜]|&lt;|值\s*[<≤=＜])/u;
+const SLIDE_TRAILING_DECIMAL_RE=/\d\.\d+%?$/u;
+const SLIDE_TRAILING_NUMBER_RE=/\d%?$/u;
+const SLIDE_MEANINGFUL_BOLD_RE=/[0-9A-Za-z\u00C0-\u024F\u0370-\u03FF\u4E00-\u9FFF]/u;
+
+export function splitSlideInlineBold(text:string):{text:string;bold:boolean}[]{
+  if(!text)return [];
+  const out:{text:string;bold:boolean}[]=[];
+  const push=(chunk:string,bold:boolean)=>{
+    if(!chunk)return;
+    const last=out.at(-1);
+    if(!bold&&last&&!last.bold){last.text+=chunk;return;}
+    out.push({text:chunk,bold});
+  };
+  const scanPlain=(slice:string)=>{
+    let plainStart=0,i=0;
+    while(i<slice.length){
+      if(slice[i]!=='*'){i++;continue;}
+      let starEnd=i;
+      while(starEnd<slice.length&&slice[starEnd]==='*')starEnd++;
+      if(starEnd-i!==2){i=starEnd;continue;}
+      const afterOpen=slice.slice(i+2),beforeOpen=slice.slice(0,i);
+      const statGuard=!afterOpen||/^[\s\r\n]/u.test(afterOpen)||SLIDE_LEADING_SEP_PUNCT_RE.test(afterOpen)||SLIDE_P_VALUE_SIG_RE.test(afterOpen)||SLIDE_TRAILING_DECIMAL_RE.test(beforeOpen)||(SLIDE_TRAILING_NUMBER_RE.test(beforeOpen)&&/^[（(]/u.test(afterOpen));
+      if(statGuard){i+=2;continue;}
+      const contentStart=i+2,maxEnd=Math.min(slice.length,contentStart+61);
+      let j=contentStart,matchedClose=-1;
+      while(j<maxEnd){
+        const ch=slice[j];
+        if(ch==='\r'||ch==='\n')break;
+        if(ch==='*'){
+          let closeEnd=j;
+          while(closeEnd<slice.length&&slice[closeEnd]==='*')closeEnd++;
+          if(closeEnd-j===2){
+            const inner=slice.slice(contentStart,j),afterClose=slice.slice(closeEnd);
+            if(inner.length>=1&&inner.length<=60&&!/\s$/u.test(inner)&&!SLIDE_P_VALUE_SIG_RE.test(afterClose)&&SLIDE_MEANINGFUL_BOLD_RE.test(inner))matchedClose=j;
+          }
+          break;
+        }
+        j++;
+      }
+      if(matchedClose!==-1){
+        if(i>plainStart)push(slice.slice(plainStart,i),false);
+        push(slice.slice(contentStart,matchedClose),true);
+        i=matchedClose+2;plainStart=i;
+      }else{
+        i+=2;
+      }
+    }
+    if(plainStart<slice.length)push(slice.slice(plainStart),false);
+  };
+  let last=0;
+  for(const match of text.matchAll(SLIDE_PROTECTED_INLINE_SPAN_RE)){
+    const start=match.index??0;
+    if(start>last)scanPlain(text.slice(last,start));
+    push(match[0],false);
+    last=start+match[0].length;
+  }
+  if(last<text.length)scanPlain(text.slice(last));
+  return out;
+}
+
+function renderSlideInlineBold(text:string):ReactNode{
+  if(!text)return text;
+  const segments=splitSlideInlineBold(text);
+  if(!segments.some(seg=>seg.bold))return text;
+  return segments.map((seg,i)=>seg.bold?<strong key={i}>{seg.text}</strong>:seg.text);
+}
+
 export function QualityGraphic({object:storedObject,quality,figures,visualStyle,projectInk,illustrations,surface='slide'}:{object:SlideObject;quality?:ResearchQuality;figures?:ReportFigure[];visualStyle?:ProjectVisualStyle;projectInk?:FigureInk;illustrations?:EditorContent['illustrations'];surface?:'slide'|'report'}) {
   const object=slideObjectInk(storedObject,projectInk);
-  if(object.kind==='text')return <div className={styles.textObject} style={{fontSize:`${object.fontSize/9}cqw`,color:object.color,textAlign:object.align,fontWeight:object.bold?700:400}}>{object.text}</div>;
+  if(object.kind==='text')return <div className={styles.textObject} style={{fontSize:`${object.fontSize/9}cqw`,color:object.color,textAlign:object.align,fontWeight:object.bold?700:400}}>{renderSlideInlineBold(object.text)}</div>;
   if(object.kind==='vector')return <div className={styles.vector} aria-hidden="true" dangerouslySetInnerHTML={{__html:getVectorAsset(object.assetId,object.color)}}/>;
   if(object.kind==='shape')return object.shape==='line'?<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="0" x2="100" y2="100" stroke={object.color} strokeWidth="2" vectorEffect="non-scaling-stroke"/></svg>:<div style={{width:'100%',height:'100%',background:object.color,borderRadius:object.shape==='ellipse'?'50%':0}}/>;
   if(object.figureId){

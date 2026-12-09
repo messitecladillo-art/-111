@@ -10,13 +10,14 @@ from evix_api.app import create_app
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
-LAYERS = {"evix_api", "application", "multi_agent", "infrastructure", "features", "shared"}
+LAYERS = {"evix_api", "evix_mcp", "application", "multi_agent", "infrastructure", "features", "shared"}
 FORBIDDEN = {
     "shared": LAYERS - {"shared"} | {"fastapi", "starlette", "sqlalchemy", "httpx"},
-    "infrastructure": {"evix_api", "application", "multi_agent", "features", "fastapi", "starlette"},
-    "features": {"evix_api", "application", "multi_agent", "fastapi", "starlette"},
-    "multi_agent": {"evix_api", "application", "features", "fastapi", "starlette"},
+    "infrastructure": {"evix_api", "evix_mcp", "application", "multi_agent", "features", "fastapi", "starlette"},
+    "features": {"evix_api", "evix_mcp", "application", "multi_agent", "fastapi", "starlette"},
+    "multi_agent": {"evix_api", "evix_mcp", "application", "features", "fastapi", "starlette"},
     "application": {"evix_api", "fastapi", "starlette"},
+    "evix_mcp": {"evix_api", "fastapi", "starlette"},
     "evix_api": set(),
 }
 

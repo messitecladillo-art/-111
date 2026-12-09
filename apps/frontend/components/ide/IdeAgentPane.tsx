@@ -1,0 +1,500 @@
+'use client';
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
+import {
+  attachmentsFromFiles,
+  extractDroppedChatAttachments,
+  hasEvixOrFileDrag,
+  type EvixChatAttachment,
+} from '@/lib/agent/chat-attachments';
+import type { ReportSection } from '@/lib/editor-model';
+import type { IdeAgentStepTrace } from '@/lib/ide/ide-agent-runner';
+import { IDE_SKILLS, matchAtMentions, type AtMentionItem } from '@/lib/ide/ide-commands';
+import type { VirtualFileNode, WorkspaceChangeSet } from '@/lib/ide/project-fs';
+import styles from './IdeWorkbench.module.css';
+
+export type IdeChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  attachments?: EvixChatAttachment[];
+  steps?: IdeAgentStepTrace[];
+  elapsedMs?: number;
+  changeSet?: WorkspaceChangeSet | null;
+  changeSetStatus?: 'pending' | 'accepted' | 'discarded';
+};
+
+type Props = {
+  projectTitle: string;
+  messages: readonly IdeChatMessage[];
+  running: boolean;
+  liveStep: IdeAgentStepTrace | null;
+  nodes: readonly VirtualFileNode[];
+  reportSections: readonly ReportSection[];
+  composerRef: RefObject<HTMLTextAreaElement | null>;
+  attachments: readonly EvixChatAttachment[];
+  onAttachmentsChange: (next: EvixChatAttachment[]) => void;
+  onSendMessage: (prompt: string, attachments: readonly EvixChatAttachment[]) => void;
+  onStopRun: () => void;
+  onNewThread: () => void;
+  onOpenProjects: () => void;
+  onReviewChangeSet: (messageId: string, focusPath?: string) => void;
+  onAcceptAllChangeSet: (messageId: string) => void;
+};
+
+function formatSeconds(ms?: number): string {
+  if (!ms || ms < 100) return '0.1 秒';
+  return `${(ms / 1000).toFixed(1)} 秒`;
+}
+
+export default function IdeAgentPane({
+  projectTitle,
+  messages,
+  running,
+  liveStep,
+  nodes,
+  reportSections,
+  composerRef,
+  attachments,
+  onAttachmentsChange,
+  onSendMessage,
+  onStopRun,
+  onNewThread,
+  onOpenProjects,
+  onReviewChangeSet,
+  onAcceptAllChangeSet,
+}: Props) {
+  const [draft, setDraft] = useState('');
+  const [dropActive, setDropActive] = useState(false);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const streamEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, liveStep?.stepIndex]);
+
+  // Detect active @ or / trigger at the end of draft
+  const triggerState = useMemo(() => {
+    const atMatch = /(?:^|\s)(@[^\s]*)$/u.exec(draft);
+    if (atMatch) {
+      return { mode: 'at' as const, token: atMatch[1], query: atMatch[1].slice(1) };
+    }
+    const slashMatch = /(?:^|\s)(\/[^\s]*)$/u.exec(draft);
+    if (slashMatch) {
+      return { mode: 'slash' as const, token: slashMatch[1], query: slashMatch[1].slice(1) };
+    }
+    return null;
+  }, [draft]);
+
+  const mentionItems = useMemo<AtMentionItem[]>(() => {
+    if (!triggerState || mentionDismissed) return [];
+    if (triggerState.mode === 'slash') {
+      const q = triggerState.query.toLowerCase();
+      return IDE_SKILLS.filter(
+        s => !q || s.label.toLowerCase().includes(q) || s.description.toLowerCase().includes(q),
+      ).map(s => ({
+        kind: 'skill',
+        id: `slash:${s.id}`,
+        label: s.mention,
+        detail: s.description,
+        insertText: `${s.mention} `,
+      }));
+    }
+    return matchAtMentions(triggerState.query, nodes, reportSections);
+  }, [triggerState, mentionDismissed, nodes, reportSections]);
+
+  const activeMentionIdx = mentionItems.length ? Math.min(mentionIdx, mentionItems.length - 1) : 0;
+
+  const insertMention = (item: AtMentionItem) => {
+    if (!triggerState) return;
+    const cut = draft.lastIndexOf(triggerState.token);
+    if (cut < 0) return;
+    const next = `${draft.slice(0, cut)}${item.insertText}`;
+    setDraft(next);
+    setMentionIdx(0);
+    setMentionDismissed(false);
+    composerRef.current?.focus();
+  };
+
+  const handleSubmit = () => {
+    const trimmed = draft.trim();
+    if ((!trimmed && attachments.length === 0) || running) return;
+    onSendMessage(trimmed, attachments);
+    setDraft('');
+    onAttachmentsChange([]);
+    setMentionDismissed(false);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionItems.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setMentionIdx(i => (i + 1) % mentionItems.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setMentionIdx(i => (i - 1 + mentionItems.length) % mentionItems.length);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        insertMention(mentionItems[activeMentionIdx]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+    }
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  const handleDrop = async (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDropActive(false);
+    const extracted = await extractDroppedChatAttachments(event.dataTransfer);
+    if (extracted.length) {
+      onAttachmentsChange([...attachments, ...extracted].slice(0, 12));
+      composerRef.current?.focus();
+    }
+  };
+
+  const handleLocalFilePick = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const added = await attachmentsFromFiles(files, '本地文件');
+    if (added.length) {
+      onAttachmentsChange([...attachments, ...added].slice(0, 12));
+      composerRef.current?.focus();
+    }
+  };
+
+  return (
+    <>
+      <header className={styles.dockHeader}>
+        <button
+          type="button"
+          className={styles.dockTitleBtn}
+          onClick={onOpenProjects}
+          title={`当前项目：${projectTitle}`}
+        >
+          <span className={styles.dockTitleText}>{projectTitle}</span>
+        </button>
+
+        <div className={styles.dockActions}>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            title="新建研究对话"
+            onClick={onNewThread}
+          >
+            ＋ 新建对话
+          </button>
+          <button
+            type="button"
+            className={styles.iconBtn}
+            title="导入 .csv 问卷数据或 .json 工程备份"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            导入数据/备份
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.tsv,.json,.txt,.md"
+            multiple
+            hidden
+            onChange={e => {
+              void handleLocalFilePick(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+      </header>
+
+      <div className={styles.agentStream} aria-label="研究助手对话记录">
+        {messages.length === 0 ? (
+          <div className={styles.agentWelcome}>
+            <h2 className={styles.agentWelcomeTitle}>实证调研助手就绪</h2>
+            <p className={styles.agentWelcomeDesc}>
+              拖入原始调查数据 (.csv) 或工程备份 (.json)，输入 @ 调用核心研究能力。全部改动将先进入差异审阅卡片，经你确认后才写入项目。
+            </p>
+            <div className={styles.starterList}>
+              <button
+                type="button"
+                className={styles.starterBtn}
+                onClick={() => {
+                  setDraft('@全流程成稿 请对当前数据执行四阶清洗、统计建模并生成报告候选变更');
+                  composerRef.current?.focus();
+                }}
+              >
+                <span>@全流程成稿 一键清洗、建模并起草</span>
+                <span className={styles.starterMeta}>四阶质控 · 回归 · IPA · K-means · 正文与 CTeX</span>
+              </button>
+              <button
+                type="button"
+                className={styles.starterBtn}
+                onClick={() => {
+                  setDraft('@问卷设计 请围绕我的研究主题构建构念量表与质量陷阱题');
+                  composerRef.current?.focus();
+                }}
+              >
+                <span>@问卷设计 构建高信度调查问卷</span>
+                <span className={styles.starterMeta}>资格筛选 · 李克特量表 · 反向校验 · 注意力题</span>
+              </button>
+              <button
+                type="button"
+                className={styles.starterBtn}
+                onClick={() => {
+                  setDraft('@国赛精修润色 请检查全报告统计符号、因果边界与学术表述');
+                  composerRef.current?.focus();
+                }}
+              >
+                <span>@国赛精修润色 审查全文边界与表达</span>
+                <span className={styles.starterMeta}>横截面关联约束 · 统计格式 · 双卷规范</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          messages.map(msg => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className={styles.msgUser}>
+                  {msg.attachments && msg.attachments.length > 0 && (
+                    <div className={styles.msgChips}>
+                      {msg.attachments.map(att => (
+                        <span key={att.id} className={styles.chip}>
+                          <span className={styles.chipLabel}>{att.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {msg.text && <span>{msg.text}</span>}
+                </div>
+              );
+            }
+
+            const cs = msg.changeSet;
+            const csStatus = msg.changeSetStatus ?? 'pending';
+
+            return (
+              <div key={msg.id} className={styles.msgAssistant}>
+                {msg.steps && msg.steps.length > 0 && (
+                  <details className={styles.traceDisclosure}>
+                    <summary className={styles.traceSummary}>
+                      <span>
+                        已完成 {msg.steps.length} 步 · 用时 {formatSeconds(msg.elapsedMs)} ›
+                      </span>
+                    </summary>
+                    <ul className={styles.traceList}>
+                      {msg.steps.map(step => (
+                        <li key={step.stepIndex} className={styles.traceStepItem}>
+                          <span>
+                            {step.stepIndex}. {step.label}
+                          </span>
+                          <span>{step.detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                <p className={styles.msgBody}>{msg.text}</p>
+
+                {cs && cs.totalChanged > 0 && (
+                  <div className={styles.changeSetCard} data-testid="ide-changeset-card">
+                    <div className={styles.changeSetHead}>
+                      <div className={styles.changeSetStats}>
+                        <span>变更 {cs.totalChanged} 个文件</span>
+                        <span className={styles.statAdd}>+{cs.totalAddedChars}</span>
+                        <span className={styles.statDel}>-{cs.totalRemovedChars}</span>
+                      </div>
+                      <span className={styles.changeSetStatus}>
+                        {csStatus === 'accepted'
+                          ? '已采纳'
+                          : csStatus === 'discarded'
+                            ? '已放弃'
+                            : '待审阅'}
+                      </span>
+                    </div>
+
+                    <div className={styles.changeSetFiles}>
+                      {cs.files.map(file => (
+                        <button
+                          key={file.path}
+                          type="button"
+                          className={styles.changeSetFileBtn}
+                          onClick={() => onReviewChangeSet(msg.id, file.path)}
+                        >
+                          <span className={styles.fileName}>{file.name}</span>
+                          <span>
+                            <span className={styles.statAdd}>+{file.addedChars}</span>{' '}
+                            {file.removedChars > 0 && (
+                              <span className={styles.statDel}>-{file.removedChars}</span>
+                            )}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className={styles.changeSetActions}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => onReviewChangeSet(msg.id)}
+                      >
+                        审阅变更
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        disabled={csStatus !== 'pending'}
+                        onClick={() => onAcceptAllChangeSet(msg.id)}
+                      >
+                        {csStatus === 'accepted' ? '已写入项目' : '全部采纳'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        {running && liveStep && (
+          <div className={styles.liveTraceRow} role="status" aria-live="polite">
+            <span className={styles.liveDot} aria-hidden="true" />
+            <span className={styles.fileName}>
+              正在执行 · {liveStep.label} ({liveStep.stepIndex}/{liveStep.totalSteps}) · {formatSeconds(liveStep.elapsedMs)} ›
+            </span>
+          </div>
+        )}
+        <div ref={streamEndRef} />
+      </div>
+
+      <div
+        className={styles.composerWrap}
+        onDragOver={e => {
+          if (hasEvixOrFileDrag(e.dataTransfer)) {
+            e.preventDefault();
+            setDropActive(true);
+          }
+        }}
+        onDragLeave={() => setDropActive(false)}
+        onDrop={e => {
+          void handleDrop(e);
+        }}
+      >
+        {mentionItems.length > 0 && (
+          <div className={styles.mentionPopover} role="listbox" aria-label="快捷引用与能力列表">
+            {mentionItems.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                role="option"
+                aria-selected={idx === activeMentionIdx}
+                className={`${styles.mentionItem} ${idx === activeMentionIdx ? styles.mentionItemActive : ''}`}
+                onMouseDown={e => {
+                  e.preventDefault();
+                  insertMention(item);
+                }}
+              >
+                <span className={styles.mentionLabel}>{item.label}</span>
+                <span className={styles.mentionDetail}>{item.detail}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className={`${styles.composerBox} ${dropActive ? styles.composerDropActive : ''}`}>
+          {attachments.length > 0 && (
+            <div className={styles.composerAttachments}>
+              {attachments.map(att => (
+                <span key={att.id} className={styles.chip}>
+                  <span className={styles.chipLabel}>{att.name}</span>
+                  <button
+                    type="button"
+                    className={styles.chipRemove}
+                    aria-label={`移除附件 ${att.name}`}
+                    onClick={() => onAttachmentsChange(attachments.filter(item => item.id !== att.id))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <textarea
+            ref={composerRef}
+            className={styles.composerInput}
+            aria-label="向研究助手输入研究指令"
+            placeholder="输入 @ 调用能力或引用文件/章节，拖入 .csv 或 .json 文件开始…"
+            value={draft}
+            onChange={e => {
+              setDraft(e.target.value);
+              setMentionDismissed(false);
+              setMentionIdx(0);
+            }}
+            onKeyDown={handleKeyDown}
+          />
+
+          <div className={styles.composerFooter}>
+            <div className={styles.composerHints}>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                title="插入 @ 快捷能力或文件引用"
+                onClick={() => {
+                  setDraft(prev => (prev.endsWith(' ') || !prev ? `${prev}@` : `${prev} @`));
+                  setMentionDismissed(false);
+                  composerRef.current?.focus();
+                }}
+              >
+                @ 引用
+              </button>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                title="附加本地 CSV 或 JSON 文件"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                ＋ 文件
+              </button>
+            </div>
+
+            {running ? (
+              <button type="button" className={styles.btnSecondary} onClick={onStopRun}>
+                停止
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                disabled={!draft.trim() && attachments.length === 0}
+                onClick={handleSubmit}
+              >
+                发送
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

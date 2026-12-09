@@ -622,7 +622,7 @@ export async function buildSectionNoteParagraph(used:ResultSnapshot[],ctx:WordCo
  return new Paragraph({style:'ReportNote',children:await captionRuns(notes,ctx)});
 }
 export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:SvgPreviewRenderer=preview,context?:WordContext){
- const {Paragraph,TextRun,Table,TableRow,TableCell,AlignmentType,BorderStyle,WidthType,ImageRun,VerticalAlign,VerticalMergeType}=await import('docx');
+ const {Paragraph,TextRun,Table,TableRow,TableCell,AlignmentType,BorderStyle,WidthType,ImageRun,VerticalAlign,VerticalMergeType,EmptyElement}=await import('docx');
  const {figureSVG,svgSize}=await import('./report-figures.ts');
  const {texToOmml}=await import('./omml.ts');
  const ctx:WordContext=context??{labels:(await import('./report-numbering.ts')).reportLabels(c.report),math:[],where:'内容块',section:'',citations:(await import('./references.ts')).referenceNumbers(c).numbers};
@@ -635,7 +635,7 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
  const used:ResultSnapshot[]=ctx.usedResults??[];
  for(const [index,b] of blocks.entries()){
   if(b.kind==='formula'){
-   // Display equation: a borderless three-cell row [650, 7000, 650] (~124mm center) keeps Word display style & right-aligned number.
+   // Display equation: a borderless three-cell row [1050, 6200, 1050] (~109mm center, 18.5mm noWrap side label) keeps Word display style & single-line right-aligned number.
    const label=blockLabel(ctx.labels,sectionId,b.id)?.label??'';
    let equationRuns:InstanceType<typeof TextRun>[];
    try{
@@ -647,13 +647,23 @@ export async function wordBlocks(blocks:ReportBlock[],c:EditorContent,renderSvg:
     if(/Expected\s+['"}a-z]|Got group|Extra\s+\}|公式为空/iu.test(msg))throw err;
     equationRuns=textRuns(TextRun,texToSlideUnicode(b.text),{font:{ascii:'Cambria Math',hAnsi:'Cambria Math',eastAsia:'宋体',cs:'Cambria Math',hint:'default'}});
    }
-   const side=650,middle=TEXT_WIDTH.twips-2*side;
+   const side=1050,middle=TEXT_WIDTH.twips-2*side;
    const eqMargins={top:0,bottom:0,left:0,right:0};
-   const cell=(width:number,children:InstanceType<typeof Paragraph>[])=>new TableCell({width:{size:width,type:WidthType.DXA},margins:eqMargins,verticalAlign:VerticalAlign.CENTER,borders:{top:none,bottom:none,left:none,right:none},children});
+   const cell=(width:number,children:InstanceType<typeof Paragraph>[],noWrap=false)=>{
+    const tc=new TableCell({width:{size:width,type:WidthType.DXA},margins:eqMargins,verticalAlign:VerticalAlign.CENTER,borders:{top:none,bottom:none,left:none,right:none},children});
+    if(noWrap){
+     const tcPr=(tc as unknown as {root?:Array<{rootKey?:string;root?:unknown[]}>}).root?.[0];
+     if(tcPr?.rootKey==='w:tcPr'&&Array.isArray(tcPr.root)){
+      const marIdx=tcPr.root.findIndex(item=>(item as {rootKey?:string})?.rootKey==='w:tcMar');
+      tcPr.root.splice(marIdx>=0?marIdx:tcPr.root.length,0,new EmptyElement('w:noWrap'));
+     }
+    }
+    return tc;
+   };
    out.push(new Table({width:{size:TEXT_WIDTH.twips,type:WidthType.DXA},columnWidths:[side,middle,side],margins:eqMargins,borders:{top:none,bottom:none,left:none,right:none,insideHorizontal:none,insideVertical:none},rows:[new TableRow({cantSplit:true,children:[
     cell(side,[new Paragraph({style:'ReportEquation'})]),
     cell(middle,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.CENTER,children:equationRuns})]),
-    cell(side,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.RIGHT,children:[new TextRun(label)]})]),
+    cell(side,[new Paragraph({style:'ReportEquation',alignment:AlignmentType.RIGHT,keepLines:true,children:[new TextRun(label)]})],true),
    ]})]}));
    continue;
   }

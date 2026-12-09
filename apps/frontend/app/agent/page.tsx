@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import AgentShell from '@/components/agent/AgentShell';
+import IdeWorkbenchLazy from '@/components/ide/IdeWorkbenchLazy';
 
 export const metadata: Metadata = {
   title: '证见 EVI-X｜智能实证调研工作台',
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function AgentPage() {
-  return <AgentShell />;
+  return <IdeWorkbenchLazy />;
 }

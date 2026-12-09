@@ -5,7 +5,8 @@ import { applyArtifactToReport, type ArtifactRecord } from '@/lib/agent/artifact
 import { applySectionRevision, type RevisionSnapshot, type SectionRevisionProposal, type RevisionApplyResult } from '@/lib/agent/section-revision';
 import type { ReportRunScope } from '@/lib/agent/report-work';
 import type { ResearchStageId } from '@/lib/agent/research-stages';
-import { useCallback, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { splitInlineBold, stripInlineBold } from '@/lib/inline-emphasis';
 import {figureInk, type FigureInk} from '@/lib/figure-palette';
 import { ACCENTS, applyCoverImage, applyFrameImage, applyReportFrame, createEditorContent, draftTextBytes, EDITOR_LIMITS, EDITOR_SIZE_LABEL, PAGE_ART_DRAFT_BYTES, parseEditorContent, parseVersionLabel, sectionProseText, type Draft, type DraftSummary, type DraftVersion, type DraftVersionSummary, type EditorContent, type ReportSection, type Slide } from "@/lib/editor-model";
 import { blueprintSections, insertBlueprintNode, LEGACY_SECTION_IDS, matchBlueprintNode, type BlueprintModule } from "@/lib/report-blueprint";
@@ -771,7 +772,7 @@ export default function EditingStudio({revisionInputVersion="standalone",localOn
       <aside className={styles.outline} aria-label={mode === "report" ? "报告目录" : "幻灯片列表"}>
         <div className={styles.paneLabel}><strong>{mode === "report" ? "章节目录" : "幻灯片"}</strong><span>{items.length} / {itemLimit}</span></div>
         <input className={styles.outlineSearch} aria-label="搜索目录" placeholder="搜索目录…" value={outlineQuery} onChange={e => setOutlineQuery(e.target.value)}/>
-        <div ref={outlineMotion} className={styles.itemList}><span className={styles.motionMarker} data-motion-marker aria-hidden="true"/>{visibleItems.map(({ item, index }) => { const report = mode === "report", written = report && (sectionWritten(item as ReportSection) || (reportPart(item.title) === "references" && cited.order.length > 0)); return <button type="button" key={item.id} data-motion-id={`${mode}:${item.id}`} data-mode={mode} data-kind={report ? outlineKind(item.title) : undefined} data-written={report ? String(written) : undefined} title={report ? item.title || "未命名" : undefined} aria-current={selectedId === item.id ? "true" : undefined} onClick={() => report ? setSectionId(item.id) : setSlideId(item.id)}><span className={styles.itemLabel}>{report ? <span className={styles.statusDot} aria-hidden="true"/> : <span className={styles.number}>{String(index + 1).padStart(2, "0")}</span>}<span className={styles.itemTitle}>{item.title || "未命名"}</span>{report && <span className={styles.srOnly}>{written ? "（已撰写）" : "（待撰写）"}</span>}</span>{mode === "slides" && <span className={styles.thumbnail} aria-hidden="true" style={{ borderColor: `#${ACCENTS[content.accent]}` }}><strong>{item.title}</strong><span>{item.body.slice(0, 90)}</span></span>}</button>; })}{!visibleItems.length && <p className={styles.noResults} role="status">没有匹配标题。<button type="button" onClick={() => setOutlineQuery("")}>清除搜索</button></p>}</div>
+        <div ref={outlineMotion} className={styles.itemList}><span className={styles.motionMarker} data-motion-marker aria-hidden="true"/>{visibleItems.map(({ item, index }) => { const report = mode === "report", written = report && (sectionWritten(item as ReportSection) || (reportPart(item.title) === "references" && cited.order.length > 0)); return <button type="button" key={item.id} data-motion-id={`${mode}:${item.id}`} data-mode={mode} data-kind={report ? outlineKind(item.title) : undefined} data-written={report ? String(written) : undefined} title={report ? item.title || "未命名" : undefined} aria-current={selectedId === item.id ? "true" : undefined} onClick={() => report ? setSectionId(item.id) : setSlideId(item.id)}><span className={styles.itemLabel}>{report ? <span className={styles.statusDot} aria-hidden="true"/> : <span className={styles.number}>{String(index + 1).padStart(2, "0")}</span>}<span className={styles.itemTitle}>{item.title || "未命名"}</span>{report && <span className={styles.srOnly}>{written ? "（已撰写）" : "（待撰写）"}</span>}</span>{mode === "slides" && <span className={styles.thumbnail} aria-hidden="true" style={{ borderColor: `#${ACCENTS[content.accent]}` }}><strong>{typeof stripInlineBold === "function" ? stripInlineBold(item.title) : item.title}</strong><span>{(typeof stripInlineBold === "function" ? stripInlineBold(item.body) : item.body).slice(0, 90)}</span></span>}</button>; })}{!visibleItems.length && <p className={styles.noResults} role="status">没有匹配标题。<button type="button" onClick={() => setOutlineQuery("")}>清除搜索</button></p>}</div>
         <button type="button" className={styles.addItem} disabled={readOnly || items.length >= itemLimit || phase === "loading" || versionBusy} onClick={addItem}>＋ {mode === "report" ? "添加章节" : "添加页面"}</button>
       </aside>
       <fieldset className={styles.fields} disabled={readOnly || phase === "loading" || versionBusy}>
@@ -846,8 +847,15 @@ export default function EditingStudio({revisionInputVersion="standalone",localOn
   </section>;
 }
 
+function renderSlideInlineBold(text: string): ReactNode {
+  if (!text || typeof splitInlineBold !== 'function') return text;
+  const segments = splitInlineBold(text);
+  if (!segments.some(seg => seg.bold)) return text;
+  return segments.map((seg, i) => (seg.bold ? <strong key={i}>{seg.text}</strong> : seg.text));
+}
+
 function SlidePreview({ slide, accent, index, label,quality,figures,visualStyle,projectInk,illustrations }: { slide: Slide; accent: EditorContent["accent"]; index: number; label: string;quality?:EditorContent['quality'];figures?:ReportFigure[];visualStyle?:ProjectVisualStyle;projectInk?:FigureInk;illustrations?:EditorContent['illustrations'] }) {
   const reveal = useContentReveal<HTMLDivElement>({ token: slide.id });
   if(slide.objects)return <QualitySlidePreview slide={slide} quality={quality} figures={figures} visualStyle={visualStyle} projectInk={projectInk} illustrations={illustrations} label={label}/>;
-  return <div ref={reveal} className={styles.slideCanvas} data-layout={slide.layout} style={{ "--slide-accent": `#${ACCENTS[accent]}` } as React.CSSProperties} aria-label={label}><h2>{slide.title}</h2><div className={styles.slideBody}><p>{slide.body}</p>{slide.layout === "two-column" && <aside>{slide.aside}</aside>}</div><span className={styles.slideNumber}>{String(index + 1).padStart(2,"0")}</span></div>;
+  return <div ref={reveal} className={styles.slideCanvas} data-layout={slide.layout} style={{ "--slide-accent": `#${ACCENTS[accent]}` } as React.CSSProperties} aria-label={label}><h2>{renderSlideInlineBold(slide.title)}</h2><div className={styles.slideBody}><p>{renderSlideInlineBold(slide.body)}</p>{slide.layout === "two-column" && <aside>{renderSlideInlineBold(slide.aside)}</aside>}</div><span className={styles.slideNumber}>{String(index + 1).padStart(2,"0")}</span></div>;
 }

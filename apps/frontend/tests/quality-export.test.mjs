@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {test} from 'node:test';
 import JSZip from 'jszip';
 import sharp from 'sharp';
 import {getVectorPrimitives} from '../lib/vector-assets.ts';
 import {buildCooccurrenceResultSnapshot,buildDiagramResultSnapshot,buildWordCloudResultSnapshot} from '../lib/diagram-figures.ts';
 import {createEditorContent,parseEditorContent} from '../lib/editor-model.ts';
+import {splitInlineBold} from '../lib/inline-emphasis.ts';
 import {makeSlideObject,resultPayload,digestText,confirmFinding,findingSignature} from '../lib/research-quality.ts';
 import {buildDocx,buildPptx} from '../lib/editor-export.ts';
 import {createLatexReport,generateLatexBody,latexReportKey,buildLatexSource} from '../lib/latex-report.ts';
@@ -172,7 +174,7 @@ test('DOCX wp:docPr and PPTX p:cNvPr write non-empty sanitized Chinese descr wit
  assert.ok(cNvPrCount>=10,'all PPTX charts, tables, vector primitives, shapes, and text frames carry p:cNvPr descr');
 });
 
-test('Phase 4C DOCX fidelity: 98mm figure cap, OMML+bold in ResultTable, [650,7000,650] equation + exotic macro fallback, inline block weaving, tight table spacing, <=8-char noWrap, body frame headers, and cover eyebrow/team',async()=>{
+test('Phase 4C DOCX fidelity: 98mm figure cap, OMML+bold in ResultTable, [1050,6200,1050] noWrap equation + exotic macro fallback, inline block weaving, tight table spacing, <=8-char noWrap, body frame headers, and cover eyebrow/team',async()=>{
  const c=await fixture();
  c.version=3;
  const richRes={
@@ -271,11 +273,15 @@ test('Phase 4C DOCX fidelity: 98mm figure cap, OMML+bold in ResultTable, [650,70
  assert.ok(ciCell&&!ciCell.includes('<w:noWrap/>'),'CI bracket cell must not get <w:noWrap/>');
  assert.ok(shortNumCell&&shortNumCell.includes('<w:noWrap/>'),'short <=8-char numeric cell keeps <w:noWrap/>');
 
- // 6. Display equation widened to [650, 7000, 650] and exotic macro falls back cleanly to Unicode without crashing
+ // 6. Display equation uses [1050, 6200, 1050] with <w:noWrap/> on the right label cell, and exotic macro falls back cleanly to Unicode without crashing
  const eqTable=[...docXml.matchAll(/<w:tbl>[\s\S]*?<\/w:tbl>/g)].map(m=>m[0]).find(t=>t.includes('ReportEquation'));
  assert.ok(eqTable,'expected display equation table');
- assert.match(eqTable,/w:w="7000"/);
- assert.match(eqTable,/w:w="650"/);
+ assert.match(eqTable,/w:w="6200"/);
+ assert.match(eqTable,/w:w="1050"/);
+ const eqCells=[...eqTable.matchAll(/<w:tc>[\s\S]*?<\/w:tc>/g)].map(m=>m[0]);
+ assert.equal(eqCells.length,3,'display equation table must keep 3 balanced cells');
+ assert.match(eqCells[2],/<w:noWrap\/>/,'right equation number cell must emit <w:noWrap/> so labels like （8-1） or （10-12） never wrap');
+ assert.match(eqCells[2],/<w:keepLines\/>/,'right equation number paragraph must set <w:keepLines/>');
  assert.match(eqTable.replace(/<[^>]+>/gu,''),/β₁/u);
 
  // 7. Embedded Word figure height capped at <= 98mm (~370px = 3,524,250 EMU)
@@ -320,4 +326,23 @@ test('Phase 4C PPTX fidelity: addSvgFigure preserves wide aspect ratio via cente
  const trList=[...tblXml.matchAll(/<a:tr\b[\s\S]*?<\/a:tr>/g)].map(m=>m[0]);
  assert.ok(trList.length>=2);
  assert.match(trList[1],/val="1E293B"/,'table body row must render in dark neutral 1E293B');
+});
+
+test('Phase 4 PPT web slide preview renders **...** inline bold segments without raw asterisk leaks while preserving line breaks and statistical stars',()=>{
+ const sample='**主效应与机制**：数字化协同对采纳意愿呈正向关联（0.418**，**p < 0.01）。\n**异质性发现**：老年群体效应量达 0.642***，满足 $R^2 = 0.54$。';
+ const segments=splitInlineBold(sample);
+ const boldTexts=segments.filter(s=>s.bold).map(s=>s.text);
+ assert.deepEqual(boldTexts,['主效应与机制','异质性发现']);
+ const joined=segments.map(s=>s.text).join('');
+ assert.ok(joined.includes('\n'),'line breaks must remain intact for white-space: pre-wrap slide blocks');
+ assert.ok(joined.includes('0.418**'),'regression coefficient significance ** must remain intact');
+ assert.ok(joined.includes('**p < 0.01'),'p-value significance ** must remain intact');
+ assert.ok(joined.includes('0.642***'),'triple significance *** must remain intact');
+ assert.doesNotMatch(joined,/\*\*主效应与机制\*\*|\*\*异质性发现\*\*/u,'raw ** delimiters around bold scan anchors must never leak');
+
+ const qualityStudioSrc=fs.readFileSync(new URL('../components/editors/QualityStudio.tsx',import.meta.url),'utf8');
+ const editingStudioSrc=fs.readFileSync(new URL('../components/editors/EditingStudio.tsx',import.meta.url),'utf8');
+ assert.match(qualityStudioSrc,/object\.kind==='text'[\s\S]*?renderSlideInlineBold\(object\.text\)/u,'QualityGraphic must render text objects through renderSlideInlineBold');
+ assert.match(editingStudioSrc,/import\s*\{[^}]*splitInlineBold[^}]*\}\s*from\s*['"]@\/lib\/inline-emphasis['"]/u,'EditingStudio must import splitInlineBold from @/lib/inline-emphasis');
+ assert.match(editingStudioSrc,/<p>\{renderSlideInlineBold\(slide\.body\)\}<\/p>[\s\S]*?<aside>\{renderSlideInlineBold\(slide\.aside\)\}<\/aside>/u,'SlidePreview fallback canvas must render slide.body and slide.aside via renderSlideInlineBold');
 });
