@@ -2,7 +2,10 @@
 
 import dynamic from 'next/dynamic';
 import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { Icon } from '@/components/agent/icons';
+import CaliperSeal from '@/components/motion/CaliperSeal';
 import type { WorkbenchPanel } from '@/components/workbench/nav-context';
+import type { ArtifactRecord } from '@/lib/agent/artifact-library';
 import {
   applyReportFrame,
   parseEditorContent,
@@ -43,12 +46,25 @@ const EvidenceAppendicesPanel = dynamic(() => import('@/components/editors/Evide
   ssr: false,
   loading: () => <p role="status" className={styles.paneInnerPad}>正在载入独立附录编排…</p>,
 });
+const IdeSpillViewerTab = dynamic(() => import('./IdeSpillViewerTab'), {
+  ssr: false,
+  loading: () => <p role="status" className={styles.paneInnerPad}>正在载入长表无损归档详表…</p>,
+});
+const IdeLibraryHubTab = dynamic(() => import('./IdeLibraryHubTab'), {
+  ssr: false,
+  loading: () => <p role="status" className={styles.paneInnerPad}>正在载入优秀案例与科研资料库…</p>,
+});
+const IdeArtifactShelfTab = dynamic(() => import('./IdeArtifactShelfTab'), {
+  ssr: false,
+  loading: () => <p role="status" className={styles.paneInnerPad}>正在载入项目产出物与素材架…</p>,
+});
 
 type Props = {
   tabsState: IdeTabsState;
   panels: Record<WorkbenchPanel, ReactNode>;
   report: EditorContent;
   design: Questionnaire | null;
+  owner: string;
   projectId: string | null;
   reviewerName: string;
   currentSnapshot: IdeProjectSnapshot;
@@ -62,7 +78,12 @@ type Props = {
   onFocusGroup: (group: IdeTabGroupId) => void;
   onToggleSplit: () => void;
   onSelectAnchor: (path: string, anchor: string) => void;
-  onUpdateReport: (next: EditorContent) => void;
+  onUpdateReport: (next: EditorContent, message?: string) => void;
+  onOpenSection: (sectionId: string) => void;
+  onRunPrompt: (prompt: string) => void;
+  onApplyArtifact: (record: ArtifactRecord, sectionId: string | null) => { ok: boolean; reason?: string };
+  onOpenLibraryHub: () => void;
+  onSwitchLibraryTabPath?: (group: IdeTabGroupId, oldPath: string, nextPath: string, nextTitle: string, badge: string) => void;
   onFocusAgent: () => void;
   onOpenQuickOpen: () => void;
   onOpenCommandPalette: () => void;
@@ -102,6 +123,7 @@ export default function IdeEditorCanvas({
   panels,
   report,
   design,
+  owner,
   projectId,
   reviewerName,
   currentSnapshot,
@@ -116,6 +138,11 @@ export default function IdeEditorCanvas({
   onToggleSplit,
   onSelectAnchor,
   onUpdateReport,
+  onOpenSection,
+  onRunPrompt,
+  onApplyArtifact,
+  onOpenLibraryHub,
+  onSwitchLibraryTabPath,
   onFocusAgent,
   onOpenQuickOpen,
   onOpenCommandPalette,
@@ -167,6 +194,49 @@ export default function IdeEditorCanvas({
           onAcceptAll={onAcceptAllDiff}
           onAcceptSingleFile={onAcceptSingleDiff}
           onDiscard={onDiscardDiff}
+        />
+      );
+    }
+
+    if (tab.kind === 'spill-viewer') {
+      const spillUri = tab.anchor || decodeURIComponent(tab.path.replace(/^__ide__\/spill\//u, ''));
+      return <IdeSpillViewerTab spillUri={spillUri} fallbackTitle={tab.name} />;
+    }
+
+    if (tab.kind === 'library') {
+      return (
+        <IdeLibraryHubTab
+          tabPath={tab.path}
+          panels={panels}
+          report={report}
+          onCommitReport={onUpdateReport}
+          onOpenSection={onOpenSection}
+          onRunPrompt={onRunPrompt}
+          onSwitchLibraryPath={(nextPath, nextTitle, badge) =>
+            onSwitchLibraryTabPath?.(groupId, tab.path, nextPath, nextTitle, badge)
+          }
+        />
+      );
+    }
+
+    if (tab.kind === 'artifact-shelf') {
+      return (
+        <IdeArtifactShelfTab
+          owner={owner}
+          projectId={projectId}
+          report={report}
+          pendingCandidateReport={pendingCandidate?.report ?? null}
+          pendingChangeSetId={pendingChangeSet?.id}
+          activeSectionId={
+            tabsState.primary.tabs.find(t => t.kind === 'report')?.anchor ??
+            report.report[0]?.id ??
+            null
+          }
+          onApplyArtifact={onApplyArtifact}
+          onCommitReport={onUpdateReport}
+          onSendPrompt={onRunPrompt}
+          onFocusAgent={onFocusAgent}
+          onCloseTab={() => onCloseTab(tab.path, groupId)}
         />
       );
     }
@@ -332,22 +402,16 @@ export default function IdeEditorCanvas({
             onDragLeave={() => setDropActive(false)}
             onDrop={handleEmptyDrop}
           >
-            <svg
-              width="48"
-              height="48"
-              viewBox="0 0 48 48"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              opacity="0.34"
-              aria-hidden="true"
-            >
-              <polygon points="24,4 42,15 42,33 24,44 6,33 6,15" />
-              <line x1="24" y1="4" x2="24" y2="44" />
-              <line x1="6" y1="15" x2="42" y2="33" />
-              <line x1="42" y1="15" x2="6" y2="33" />
-            </svg>
+            <CaliperSeal mode="spine" compact />
             <h1 className={styles.emptyTitle}>证见 EVI-X 实证调研工作台</h1>
+            <button
+              type="button"
+              className={styles.libraryHeroBtn}
+              onClick={onOpenLibraryHub}
+            >
+              <Icon name="page-grid" size={16} variant="duotone" />
+              <span>浏览优秀范文与图表资料库</span>
+            </button>
             <div className={styles.shortcutTable}>
               <button type="button" className={styles.shortcutRowBtn} onClick={onFocusAgent}>
                 聚焦侧栏对话
@@ -370,9 +434,14 @@ export default function IdeEditorCanvas({
       );
     }
 
-    const folderSegment = activeTab.path.includes('/')
-      ? activeTab.path.split('/')[0]
-      : '工作区视图';
+    const folderSegment =
+      activeTab.kind === 'spill-viewer'
+        ? '长表无损归档'
+        : activeTab.kind === 'library' || activeTab.kind === 'artifact-shelf'
+          ? '00_优秀资料与素材库'
+          : activeTab.path.includes('/') && !activeTab.path.startsWith('__ide__/')
+            ? activeTab.path.split('/')[0]
+            : '工作区视图';
 
     return (
       <div

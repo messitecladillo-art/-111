@@ -35,8 +35,157 @@ export type VirtualFileKind =
   | 'defense'
   | 'export-bundle'
   | 'diff-review'
+  | 'spill-viewer'
+  | 'library'
+  | 'artifact-shelf'
   | 'services'
   | 'projects';
+
+export type IdeLibrarySubTabId =
+  | 'cases'
+  | 'resources'
+  | 'rules'
+  | 'canvas'
+  | 'silicon'
+  | 'exam';
+
+export const IDE_LIBRARY_PATHS: Record<IdeLibrarySubTabId, string> = {
+  cases: '__ide__/library/cases',
+  resources: '__ide__/library/resources',
+  rules: '__ide__/library/rules',
+  canvas: '__ide__/library/canvas',
+  silicon: '__ide__/library/silicon',
+  exam: '__ide__/library/exam',
+} as const;
+
+export const IDE_ARTIFACT_SHELF_PATH = '__ide__/artifacts/shelf' as const;
+
+export type IdePinnedShelfEntry = {
+  path: string;
+  name: string;
+  shortLabel: string;
+  badge: string;
+  kind: 'library' | 'artifact-shelf';
+  subTab?: IdeLibrarySubTabId;
+  description: string;
+  dragCategory: EvixAssetCategory;
+  explorerVisible: boolean;
+};
+
+export const IDE_PINNED_LIBRARY_ENTRIES: readonly IdePinnedShelfEntry[] = [
+  {
+    path: IDE_LIBRARY_PATHS.cases,
+    name: '历届获奖优秀范文库',
+    shortLabel: '获奖优秀范文库 (205篇)',
+    badge: '205 篇',
+    kind: 'library',
+    subTab: 'cases',
+    description: '历届国奖实证范文结构拆解、方法路线与章节对照',
+    dragCategory: 'document',
+    explorerVisible: true,
+  },
+  {
+    path: IDE_LIBRARY_PATHS.resources,
+    name: '图表·三线表·县域图鉴库',
+    shortLabel: '图表·三线表·2845县域图鉴',
+    badge: '图鉴库',
+    kind: 'library',
+    subTab: 'resources',
+    description: '出版级科研数据图、学术三线表、流程图与 2,845 县域风物志一键插入报告',
+    dragCategory: 'chart',
+    explorerVisible: true,
+  },
+  {
+    path: IDE_LIBRARY_PATHS.rules,
+    name: '国赛评分细则与红线库',
+    shortLabel: '国赛评分细则与红线库',
+    badge: '五维评分',
+    kind: 'library',
+    subTab: 'rules',
+    description: '第十七届双卷排版要求、评审五维打分权重与常见扣分红线核查',
+    dragCategory: 'document',
+    explorerVisible: true,
+  },
+  {
+    path: IDE_LIBRARY_PATHS.canvas,
+    name: '研究逻辑与变量画布',
+    shortLabel: '研究逻辑与变量画布',
+    badge: '画布',
+    kind: 'library',
+    subTab: 'canvas',
+    description: '研究问题、构念变量、抽样设计与统计检验链路的交互画布',
+    dragCategory: 'diagram',
+    explorerVisible: true,
+  },
+  {
+    path: IDE_LIBRARY_PATHS.silicon,
+    name: '硅基预调研演练',
+    shortLabel: '硅基预调研演练',
+    badge: '预调研',
+    kind: 'library',
+    subTab: 'silicon',
+    description: '正式发卷前基于分层受访画像开展问卷预测试与跳题检验',
+    dragCategory: 'dataset',
+    explorerVisible: false,
+  },
+  {
+    path: IDE_LIBRARY_PATHS.exam,
+    name: '网考真题演练题库',
+    shortLabel: '网考真题演练题库',
+    badge: '真题库',
+    kind: 'library',
+    subTab: 'exam',
+    description: '市场调查与统计分析知识网赛真题实训与知识点定位',
+    dragCategory: 'text',
+    explorerVisible: false,
+  },
+  {
+    path: IDE_ARTIFACT_SHELF_PATH,
+    name: '项目产出物与素材架',
+    shortLabel: '项目产出物与图表素材架',
+    badge: '素材架',
+    kind: 'artifact-shelf',
+    description: '集中管理封面、页框、统计图表与本地图片，支持直接重命名与拖入对话',
+    dragCategory: 'image',
+    explorerVisible: true,
+  },
+] as const;
+
+export function resolveLibrarySubTabFromPath(path: string): IdeLibrarySubTabId {
+  const clean = path.trim();
+  for (const entry of IDE_PINNED_LIBRARY_ENTRIES) {
+    if (entry.kind === 'library' && entry.subTab && entry.path === clean) {
+      return entry.subTab;
+    }
+  }
+  const suffix = clean.replace(/^__ide__\/library\//u, '');
+  if (
+    suffix === 'cases' ||
+    suffix === 'resources' ||
+    suffix === 'rules' ||
+    suffix === 'canvas' ||
+    suffix === 'silicon' ||
+    suffix === 'exam'
+  ) {
+    return suffix;
+  }
+  return 'cases';
+}
+
+export function findPinnedShelfEntry(path: string): IdePinnedShelfEntry | undefined {
+  return IDE_PINNED_LIBRARY_ENTRIES.find(entry => entry.path === path);
+}
+
+export function buildPinnedEntryDragPayload(entry: IdePinnedShelfEntry): EvixDragAssetPayload {
+  return {
+    name: entry.name,
+    category: entry.dragCategory,
+    mime: 'application/json',
+    origin: '00_优秀资料与素材库',
+    artifactId: entry.path,
+    excerpt: `${entry.badge} · ${entry.description}`,
+  };
+}
 
 export type VirtualChapterAnchor = {
   id: string;
@@ -784,15 +933,19 @@ function kindToAssetCategory(kind: VirtualFileKind): EvixAssetCategory {
       return 'dataset';
     case 'models':
     case 'findings':
+    case 'spill-viewer':
       return 'table';
     case 'page-art':
       return 'cover';
+    case 'artifact-shelf':
+      return 'image';
     case 'report':
     case 'appendices':
     case 'latex':
     case 'slides':
     case 'defense':
     case 'export-bundle':
+    case 'library':
       return 'document';
     default:
       return 'text';

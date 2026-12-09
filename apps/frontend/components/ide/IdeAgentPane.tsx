@@ -1,14 +1,19 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
+  type Dispatch,
   type DragEvent,
   type KeyboardEvent,
   type RefObject,
+  type SetStateAction,
 } from 'react';
+import { Icon } from '@/components/agent/icons';
+import CaliperSeal from '@/components/motion/CaliperSeal';
 import {
   attachmentsFromFiles,
   extractDroppedChatAttachments,
@@ -16,10 +21,16 @@ import {
   type EvixChatAttachment,
 } from '@/lib/agent/chat-attachments';
 import type { ReportSection } from '@/lib/editor-model';
-import type { IdeAgentStepTrace } from '@/lib/ide/ide-agent-runner';
+import type { IdeSpillDescriptor } from '@/lib/ide/browser-spill-store';
+import type { IdeAgentStepTrace, IdeHarnessTelemetry } from '@/lib/ide/ide-agent-runner';
 import { IDE_SKILLS, matchAtMentions, type AtMentionItem } from '@/lib/ide/ide-commands';
 import type { VirtualFileNode, WorkspaceChangeSet } from '@/lib/ide/project-fs';
 import styles from './IdeWorkbench.module.css';
+
+const ComposerAttachmentBar = dynamic(
+  () => import('@/components/agent/ComposerAttachmentBar'),
+  { ssr: false },
+);
 
 export type IdeChatMessage = {
   id: string;
@@ -28,6 +39,7 @@ export type IdeChatMessage = {
   attachments?: EvixChatAttachment[];
   steps?: IdeAgentStepTrace[];
   elapsedMs?: number;
+  harnessTelemetry?: IdeHarnessTelemetry;
   changeSet?: WorkspaceChangeSet | null;
   changeSetStatus?: 'pending' | 'accepted' | 'discarded';
 };
@@ -41,13 +53,15 @@ type Props = {
   reportSections: readonly ReportSection[];
   composerRef: RefObject<HTMLTextAreaElement | null>;
   attachments: readonly EvixChatAttachment[];
-  onAttachmentsChange: (next: EvixChatAttachment[]) => void;
+  onAttachmentsChange: Dispatch<SetStateAction<EvixChatAttachment[]>>;
   onSendMessage: (prompt: string, attachments: readonly EvixChatAttachment[]) => void;
   onStopRun: () => void;
   onNewThread: () => void;
   onOpenProjects: () => void;
+  onOpenLibrary?: () => void;
   onReviewChangeSet: (messageId: string, focusPath?: string) => void;
   onAcceptAllChangeSet: (messageId: string) => void;
+  onOpenSpillRef?: (ref: IdeSpillDescriptor) => void;
 };
 
 function formatSeconds(ms?: number): string {
@@ -69,8 +83,10 @@ export default function IdeAgentPane({
   onStopRun,
   onNewThread,
   onOpenProjects,
+  onOpenLibrary,
   onReviewChangeSet,
   onAcceptAllChangeSet,
+  onOpenSpillRef,
 }: Props) {
   const [draft, setDraft] = useState('');
   const [dropActive, setDropActive] = useState(false);
@@ -166,11 +182,12 @@ export default function IdeAgentPane({
   };
 
   const handleDrop = async (event: DragEvent<HTMLDivElement>) => {
+    if (!hasEvixOrFileDrag(event.dataTransfer)) return;
     event.preventDefault();
     setDropActive(false);
     const extracted = await extractDroppedChatAttachments(event.dataTransfer);
     if (extracted.length) {
-      onAttachmentsChange([...attachments, ...extracted].slice(0, 12));
+      onAttachmentsChange(prev => [...prev, ...extracted].slice(0, 12));
       composerRef.current?.focus();
     }
   };
@@ -179,7 +196,7 @@ export default function IdeAgentPane({
     if (!files || files.length === 0) return;
     const added = await attachmentsFromFiles(files, '本地文件');
     if (added.length) {
-      onAttachmentsChange([...attachments, ...added].slice(0, 12));
+      onAttachmentsChange(prev => [...prev, ...added].slice(0, 12));
       composerRef.current?.focus();
     }
   };
@@ -208,7 +225,7 @@ export default function IdeAgentPane({
           <button
             type="button"
             className={styles.iconBtn}
-            title="导入 .csv 问卷数据或 .json 工程备份"
+            title="导入 .csv 问卷数据、研究图片或 .json 工程备份"
             onClick={() => fileInputRef.current?.click()}
           >
             导入数据/备份
@@ -216,7 +233,8 @@ export default function IdeAgentPane({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".csv,.tsv,.json,.txt,.md"
+            aria-label="选择要附带到对话的本地文件"
+            accept=".csv,.tsv,.json,.txt,.md,.png,.jpg,.jpeg,.webp,.svg,.docx,.pdf"
             multiple
             hidden
             onChange={e => {
@@ -227,13 +245,42 @@ export default function IdeAgentPane({
         </div>
       </header>
 
-      <div className={styles.agentStream} aria-label="研究助手对话记录">
+      <div
+        className={styles.agentStream}
+        aria-label="研究助手对话记录"
+        onDragOver={e => {
+          if (hasEvixOrFileDrag(e.dataTransfer)) {
+            e.preventDefault();
+            setDropActive(true);
+          }
+        }}
+        onDragLeave={e => {
+          const related = e.relatedTarget as Node | null;
+          if (!related || !e.currentTarget.contains(related)) {
+            setDropActive(false);
+          }
+        }}
+        onDrop={e => {
+          void handleDrop(e);
+        }}
+      >
         {messages.length === 0 ? (
           <div className={styles.agentWelcome}>
+            <CaliperSeal mode="spine" compact />
             <h2 className={styles.agentWelcomeTitle}>实证调研助手就绪</h2>
             <p className={styles.agentWelcomeDesc}>
-              拖入原始调查数据 (.csv) 或工程备份 (.json)，输入 @ 调用核心研究能力。全部改动将先进入差异审阅卡片，经你确认后才写入项目。
+              拖入原始调查数据 (.csv)、配图素材或资料库卡片，输入 @ 调用核心研究能力。全部改动先进入差异审阅卡片，经你确认后才写入项目。
             </p>
+            {onOpenLibrary && (
+              <button
+                type="button"
+                className={styles.libraryHeroBtn}
+                onClick={onOpenLibrary}
+              >
+                <Icon name="page-grid" size={16} variant="duotone" />
+                <span>浏览 205 篇获奖范文与图表资料库 ›</span>
+              </button>
+            )}
             <div className={styles.starterList}>
               <button
                 type="button"
@@ -316,6 +363,42 @@ export default function IdeAgentPane({
 
                 <p className={styles.msgBody}>{msg.text}</p>
 
+                {msg.harnessTelemetry && (
+                  <div className={styles.harnessStrip} data-testid="ide-harness-strip">
+                    <div className={styles.harnessBadges}>
+                      <span className={styles.harnessBadge}>
+                        单轮条件编排 {msg.harnessTelemetry.subCallCount} 项检验
+                      </span>
+                      <span className={styles.harnessBadge}>
+                        签发 {msg.harnessTelemetry.snapshotIds.length} 项快照
+                      </span>
+                      <span className={styles.harnessBadge}>
+                        {msg.harnessTelemetry.prefixCachePreserved ? '前缀缓存已锁定' : '常规上下文'}
+                      </span>
+                      <span className={styles.harnessBadge}>
+                        {msg.harnessTelemetry.receiptAuditPassed ? '结果指纹已核验' : '待复核'}
+                      </span>
+                    </div>
+
+                    {msg.harnessTelemetry.spillRefs.length > 0 && (
+                      <div className={styles.harnessSpillList}>
+                        {msg.harnessTelemetry.spillRefs.map(ref => (
+                          <button
+                            key={ref.uri}
+                            type="button"
+                            className={styles.spillRefBtn}
+                            onClick={() => onOpenSpillRef?.(ref)}
+                          >
+                            <span>
+                              查看归档详表 · {ref.title} ({ref.totalRows} 行) ›
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {cs && cs.totalChanged > 0 && (
                   <div className={styles.changeSetCard} data-testid="ide-changeset-card">
                     <div className={styles.changeSetHead}>
@@ -395,7 +478,12 @@ export default function IdeAgentPane({
             setDropActive(true);
           }
         }}
-        onDragLeave={() => setDropActive(false)}
+        onDragLeave={e => {
+          const related = e.relatedTarget as Node | null;
+          if (!related || !e.currentTarget.contains(related)) {
+            setDropActive(false);
+          }
+        }}
         onDrop={e => {
           void handleDrop(e);
         }}
@@ -422,21 +510,14 @@ export default function IdeAgentPane({
         )}
 
         <div className={`${styles.composerBox} ${dropActive ? styles.composerDropActive : ''}`}>
-          {attachments.length > 0 && (
+          {(attachments.length > 0 || dropActive) && (
             <div className={styles.composerAttachments}>
-              {attachments.map(att => (
-                <span key={att.id} className={styles.chip}>
-                  <span className={styles.chipLabel}>{att.name}</span>
-                  <button
-                    type="button"
-                    className={styles.chipRemove}
-                    aria-label={`移除附件 ${att.name}`}
-                    onClick={() => onAttachmentsChange(attachments.filter(item => item.id !== att.id))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
+              <ComposerAttachmentBar
+                attachments={attachments}
+                dragging={dropActive}
+                setAttachments={onAttachmentsChange}
+                onPickFiles={() => fileInputRef.current?.click()}
+              />
             </div>
           )}
 
@@ -444,7 +525,7 @@ export default function IdeAgentPane({
             ref={composerRef}
             className={styles.composerInput}
             aria-label="向研究助手输入研究指令"
-            placeholder="输入 @ 调用能力或引用文件/章节，拖入 .csv 或 .json 文件开始…"
+            placeholder="输入 @ 调用能力或引用文件/章节，拖入 .csv、图片或资料库卡片开始…"
             value={draft}
             onChange={e => {
               setDraft(e.target.value);
@@ -471,7 +552,7 @@ export default function IdeAgentPane({
               <button
                 type="button"
                 className={styles.iconBtn}
-                title="附加本地 CSV 或 JSON 文件"
+                title="附加本地 CSV、图片或 JSON 文件"
                 onClick={() => fileInputRef.current?.click()}
               >
                 ＋ 文件

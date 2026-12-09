@@ -1,7 +1,9 @@
 'use client';
 
 import type { MouseEvent } from 'react';
+import { Icon } from '@/components/agent/icons';
 import type { Theme } from '@/components/workbench/shell-kit';
+import type { VirtualFileKind } from '@/lib/ide/project-fs';
 import styles from './IdeWorkbench.module.css';
 
 export type LeftDockView = 'agent' | 'explorer';
@@ -9,11 +11,14 @@ export type LeftDockView = 'agent' | 'explorer';
 type Props = {
   leftDockOpen: boolean;
   leftDockView: LeftDockView;
+  activeTabKind?: VirtualFileKind | null;
   dualDockOpen: boolean;
   problemsOpen: boolean;
   problemCount: number;
   theme: Theme;
   onSelectLeftView: (view: LeftDockView) => void;
+  onOpenLibrary: () => void;
+  onOpenArtifactShelf: () => void;
   onOpenKnowledge: () => void;
   onOpenAnalysis: () => void;
   onToggleProblems: () => void;
@@ -22,33 +27,17 @@ type Props = {
   onOpenServices: () => void;
 };
 
-function Icon({ d, extra }: { d: string; extra?: React.ReactNode }) {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={d} />
-      {extra}
-    </svg>
-  );
-}
-
 export default function IdeActivityBar({
   leftDockOpen,
   leftDockView,
+  activeTabKind,
   dualDockOpen,
   problemsOpen,
   problemCount,
   theme,
   onSelectLeftView,
+  onOpenLibrary,
+  onOpenArtifactShelf,
   onOpenKnowledge,
   onOpenAnalysis,
   onToggleProblems,
@@ -56,6 +45,9 @@ export default function IdeActivityBar({
   onToggleTheme,
   onOpenServices,
 }: Props) {
+  const isLibraryActive = activeTabKind === 'library';
+  const isShelfActive = activeTabKind === 'artifact-shelf';
+
   return (
     <aside
       className={styles.activityBar}
@@ -72,7 +64,7 @@ export default function IdeActivityBar({
           title="研究助手对话 (Ctrl+L)"
           onClick={() => onSelectLeftView('agent')}
         >
-          <Icon d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6a8 8 0 1 1 18-5Z" />
+          <Icon name="chat" size={19} variant="duotone" />
         </button>
 
         <button
@@ -83,7 +75,29 @@ export default function IdeActivityBar({
           title="资源管理器 (Ctrl+B)"
           onClick={() => onSelectLeftView('explorer')}
         >
-          <Icon d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+          <Icon name="folder" size={19} variant="duotone" />
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.activityBtn} ${isLibraryActive ? styles.activityBtnActive : ''}`}
+          aria-label="优秀案例与科研资料库"
+          aria-pressed={isLibraryActive}
+          title="优秀案例范文库、科研图表三线表与 2,845 县域图鉴库"
+          onClick={onOpenLibrary}
+        >
+          <Icon name="page-grid" size={19} variant="duotone" />
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.activityBtn} ${isShelfActive ? styles.activityBtnActive : ''}`}
+          aria-label="项目产出物与素材架"
+          aria-pressed={isShelfActive}
+          title="项目产出物与图表素材架（导入图片、重命名、拖入对话）"
+          onClick={onOpenArtifactShelf}
+        >
+          <Icon name="chart-studio" size={19} variant="duotone" />
         </button>
 
         <button
@@ -93,10 +107,7 @@ export default function IdeActivityBar({
           title="检索方法与术语知识库"
           onClick={onOpenKnowledge}
         >
-          <Icon
-            d="m21 21-4.35-4.35"
-            extra={<circle cx="11" cy="11" r="7" />}
-          />
+          <Icon name="literature" size={19} variant="duotone" />
         </button>
 
         <button
@@ -106,7 +117,7 @@ export default function IdeActivityBar({
           title="打开数据表与统计模型视图"
           onClick={onOpenAnalysis}
         >
-          <Icon d="M4 19h16M7 15V9m5 6V5m5 10v-3" />
+          <Icon name="modeling" size={19} variant="duotone" />
         </button>
 
         <button
@@ -117,10 +128,7 @@ export default function IdeActivityBar({
           title="切换底部体检问题抽屉 (Ctrl+J)"
           onClick={onToggleProblems}
         >
-          <Icon
-            d="M12 9v4m0 4h.01"
-            extra={<path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />}
-          />
+          <Icon name="compliance" size={19} variant="duotone" />
           {problemCount > 0 && (
             <span className={styles.activityBadge} aria-hidden="true">
               {problemCount > 99 ? '99' : problemCount}
@@ -138,10 +146,7 @@ export default function IdeActivityBar({
           title="双侧栏同开：左侧对话 + 中央画布 + 右侧文件树"
           onClick={onToggleDualDock}
         >
-          <Icon
-            d="M9 4v16M15 4v16"
-            extra={<rect x="3" y="4" width="18" height="16" rx="2" />}
-          />
+          <Icon name="panel" size={18} variant="duotone" />
         </button>
 
         <button
@@ -151,14 +156,7 @@ export default function IdeActivityBar({
           title={theme === 'dark' ? '切换浅色主题' : '切换深色主题'}
           onClick={onToggleTheme}
         >
-          {theme === 'dark' ? (
-            <Icon
-              d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"
-              extra={<circle cx="12" cy="12" r="4" />}
-            />
-          ) : (
-            <Icon d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z" />
-          )}
+          <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} variant="duotone" />
         </button>
 
         <button
@@ -168,10 +166,7 @@ export default function IdeActivityBar({
           title="算力余额、账单与账号管理"
           onClick={onOpenServices}
         >
-          <Icon
-            d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"
-            extra={<circle cx="12" cy="7" r="4" />}
-          />
+          <Icon name="prism" size={18} variant="duotone" />
         </button>
       </div>
     </aside>

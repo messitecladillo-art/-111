@@ -21,12 +21,14 @@ import {
 } from '@/components/workbench/shell-kit';
 import {
   attachmentsFromFiles,
+  EVIX_ATTACH_TO_CHAT_EVENT,
   getStashedAttachmentFile,
   type EvixChatAttachment,
 } from '@/lib/agent/chat-attachments';
 import type { ResearchStageId } from '@/lib/agent/research-stages';
 import type { DatasetValue } from '@/lib/canvas/execute';
 import { createEditorContent, sectionProseText, type EditorContent } from '@/lib/editor-model';
+import type { IdeSpillDescriptor } from '@/lib/ide/browser-spill-store';
 import {
   runIdeAgentWorkflow,
   type IdeAgentInputFile,
@@ -37,10 +39,20 @@ import {
   type CommandPaletteItem,
 } from '@/lib/ide/ide-commands';
 import {
+  isLocalFolderSyncSupported,
+  LocalFolderSyncController,
+  pickLocalDirectoryHandle,
+} from '@/lib/ide/local-folder-sync';
+import {
   applySingleFileChangeToSnapshot,
+  findPinnedShelfEntry,
+  IDE_ARTIFACT_SHELF_PATH,
+  IDE_LIBRARY_PATHS,
   projectToVirtualTree,
   renameVirtualFileNode,
+  resolveLibrarySubTabFromPath,
   VIRTUAL_FILE_PATHS,
+  type IdePinnedShelfEntry,
   type IdeProjectSnapshot,
   type VirtualFileKind,
   type VirtualFileNode,
@@ -158,6 +170,7 @@ export default function IdeWorkbenchShell() {
     reportSource,
     setLiveReport,
     applyCandidate,
+    applyArtifact,
   } = useWorkbenchModules(true, projectId, requestedStage, stageVisit);
 
   // Local synchronized dataset/design overrides when accepted via ChangeSet
@@ -203,10 +216,15 @@ export default function IdeWorkbenchShell() {
   } | null>(null);
   const [exportingLabel, setExportingLabel] = useState<string | null>(null);
   const [toastText, setToastText] = useState<string | null>(null);
+  const [mountedFolderName, setMountedFolderName] = useState<string | null>(null);
+  const [localSyncBusy, setLocalSyncBusy] = useState(false);
 
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const abortRunRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const folderSyncRef = useRef<LocalFolderSyncController>(new LocalFolderSyncController());
+  const localSyncLockRef = useRef(false);
+  const lastLibraryPathRef = useRef<string>(IDE_LIBRARY_PATHS.cases);
 
   const showToast = useCallback((message: string) => {
     setToastText(message);
@@ -224,6 +242,10 @@ export default function IdeWorkbenchShell() {
     }),
     [report, design, dataset, customNames],
   );
+  const latestSnapshotRef = useRef<IdeProjectSnapshot>(currentSnapshot);
+  useEffect(() => {
+    latestSnapshotRef.current = currentSnapshot;
+  }, [currentSnapshot]);
 
   const tree = useMemo(() => projectToVirtualTree(currentSnapshot), [currentSnapshot]);
   const nodeByPath = useMemo(() => new Map(tree.files.map(f => [f.path, f])), [tree.files]);
@@ -343,14 +365,113 @@ export default function IdeWorkbenchShell() {
     [],
   );
 
+  const openPinnedShelfEntry = useCallback(
+    (
+      entry: IdePinnedShelfEntry,
+      options?: { pin?: boolean; splitRight?: boolean },
+    ) => {
+      if (entry.kind === 'library') {
+        lastLibraryPathRef.current = entry.path;
+      }
+      setTabsState(prev => {
+        const targetGroupId: IdeTabGroupId = options?.splitRight ? 'secondary' : prev.focusedGroup;
+        if (entry.kind === 'library') {
+          const existingLibTab = prev[targetGroupId].tabs.find(t => t.kind === 'library');
+          if (existingLibTab && existingLibTab.path !== entry.path) {
+            const updatedTabs = prev[targetGroupId].tabs.map(t =>
+              t.path === existingLibTab.path
+                ? {
+                    ...t,
+                    path: entry.path,
+                    name: entry.name,
+                    badge: entry.badge,
+                    preview: options?.pin === false ? t.preview : false,
+                  }
+                : t,
+            );
+            return {
+              ...prev,
+              splitOpen: targetGroupId === 'secondary' ? true : prev.splitOpen,
+              focusedGroup: targetGroupId,
+              [targetGroupId]: {
+                ...prev[targetGroupId],
+                tabs: updatedTabs,
+                activePath: entry.path,
+              },
+            };
+          }
+        }
+        return openTab(
+          prev,
+          {
+            path: entry.path,
+            name: entry.name,
+            kind: entry.kind,
+            badge: entry.badge,
+          },
+          {
+            pin: options?.pin ?? true,
+            group: options?.splitRight ? 'secondary' : undefined,
+          },
+        );
+      });
+    },
+    [],
+  );
+
+  const openPinnedByPath = useCallback(
+    (path: string, options?: { pin?: boolean; splitRight?: boolean }) => {
+      const entry = findPinnedShelfEntry(path);
+      if (entry) {
+        openPinnedShelfEntry(entry, options);
+      }
+    },
+    [openPinnedShelfEntry],
+  );
+
+  const handleSwitchLibraryTabPath = useCallback(
+    (
+      groupId: IdeTabGroupId,
+      oldPath: string,
+      nextPath: string,
+      nextTitle: string,
+      badge: string,
+    ) => {
+      lastLibraryPathRef.current = nextPath;
+      if (oldPath === nextPath) return;
+      setTabsState(prev => {
+        const group = prev[groupId];
+        const nextTabs = group.tabs.map(t =>
+          t.path === oldPath
+            ? { ...t, path: nextPath, name: nextTitle, badge, preview: false }
+            : t,
+        );
+        return {
+          ...prev,
+          [groupId]: {
+            ...group,
+            tabs: nextTabs,
+            activePath: group.activePath === oldPath ? nextPath : group.activePath,
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const openPath = useCallback(
     (path: string, options?: { pin?: boolean; splitRight?: boolean; anchor?: string }) => {
+      const pinned = findPinnedShelfEntry(path);
+      if (pinned) {
+        openPinnedShelfEntry(pinned, options);
+        return;
+      }
       const node = nodeByPath.get(path);
       if (node) {
         openVirtualNode(node, options);
       }
     },
-    [nodeByPath, openVirtualNode],
+    [nodeByPath, openPinnedShelfEntry, openVirtualNode],
   );
 
   const openSystemTab = useCallback((kind: 'services' | 'projects') => {
@@ -364,6 +485,26 @@ export default function IdeWorkbenchShell() {
       ),
     );
   }, []);
+
+  const openSpillViewerTab = useCallback(
+    (spillUri: string, title?: string, totalRows?: number) => {
+      const safeKey = encodeURIComponent(spillUri);
+      setTabsState(prev =>
+        openTab(
+          prev,
+          {
+            path: `__ide__/spill/${safeKey}`,
+            name: title?.trim() || '归档详表',
+            kind: 'spill-viewer',
+            anchor: spillUri,
+            ...(typeof totalRows === 'number' ? { badge: `${totalRows} 行` } : {}),
+          },
+          { pin: true },
+        ),
+      );
+    },
+    [],
+  );
 
   // Sync URL hash deep links (#services, #workspace, #research/<stage>, #editor, #analysis, etc.)
   useEffect(() => {
@@ -386,6 +527,13 @@ export default function IdeWorkbenchShell() {
         '#defense': VIRTUAL_FILE_PATHS.defense,
         '#preflight': VIRTUAL_FILE_PATHS.exportBundle,
         '#diagnose': VIRTUAL_FILE_PATHS.references,
+        '#cases': IDE_LIBRARY_PATHS.cases,
+        '#resources': IDE_LIBRARY_PATHS.resources,
+        '#rules': IDE_LIBRARY_PATHS.rules,
+        '#canvas': IDE_LIBRARY_PATHS.canvas,
+        '#silicon': IDE_LIBRARY_PATHS.silicon,
+        '#exam': IDE_LIBRARY_PATHS.exam,
+        '#shelf': IDE_ARTIFACT_SHELF_PATH,
         '#research/topic': VIRTUAL_FILE_PATHS.references,
         '#research/diagnosis': VIRTUAL_FILE_PATHS.references,
         '#research/literature': VIRTUAL_FILE_PATHS.references,
@@ -498,53 +646,6 @@ export default function IdeWorkbenchShell() {
     });
   }, []);
 
-  const handleSelectCommand = useCallback(
-    (item: CommandPaletteItem) => {
-      switch (item.action) {
-        case 'open-file':
-          if (item.path) openPath(item.path, { pin: true, anchor: item.anchor });
-          break;
-        case 'run-audit':
-          setProblemsOpen(true);
-          showToast(`体检完成：${passedChecks}/${totalChecks} 项通过，基准分 ${benchmark.score}/100。`);
-          break;
-        case 'toggle-split':
-          setTabsState(prev => toggleSplitPane(prev));
-          break;
-        case 'toggle-dual-dock':
-          setDualDockOpen(v => !v);
-          break;
-        case 'toggle-problems':
-          setProblemsOpen(v => !v);
-          break;
-        case 'focus-agent':
-          focusAgentComposer();
-          break;
-        case 'toggle-theme':
-          // Fall back to direct saveTheme via button event isn't available from keyboard
-          void import('@/components/workbench/shell-kit').then(m =>
-            m.saveTheme(theme === 'dark' ? 'light' : 'dark'),
-          );
-          break;
-        case 'open-projects':
-          openSystemTab('projects');
-          break;
-        case 'open-services':
-          openSystemTab('services');
-          break;
-        case 'export-main-docx':
-        case 'export-appendix-docx':
-        case 'export-pptx':
-        case 'export-latex':
-        case 'export-bundle-zip':
-        case 'export-backup-json':
-          void handleExport(item.action);
-          break;
-      }
-    },
-    [openPath, passedChecks, totalChecks, benchmark.score, showToast, focusAgentComposer, theme, openSystemTab, handleExport],
-  );
-
   // Global VS Code keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -611,14 +712,27 @@ export default function IdeWorkbenchShell() {
   };
 
   // Commit candidate snapshot to project
+  const flushSnapshotToMountedFolder = useCallback(async (snap: IdeProjectSnapshot) => {
+    if (!folderSyncRef.current.isMounted || localSyncLockRef.current) return;
+    localSyncLockRef.current = true;
+    try {
+      await folderSyncRef.current.writeAll(snap);
+    } catch {
+      /* Next edit or polling cycle reconciles transient disk lock */
+    } finally {
+      localSyncLockRef.current = false;
+    }
+  }, []);
+
   const commitSnapshotToWorkspace = useCallback(
-    (next: IdeProjectSnapshot) => {
+    (next: IdeProjectSnapshot, options?: { skipDiskFlush?: boolean }) => {
       if (next.dataset !== dataset) {
         setAcceptedDataset(next.dataset);
       }
       if (next.design !== design) {
         setAcceptedDesign(next.design);
       }
+      let usedApplyCandidate = false;
       if (next.design && reportSource.report) {
         const applied = applyCandidate(
           {
@@ -661,14 +775,228 @@ export default function IdeWorkbenchShell() {
           },
           reportSource,
         );
-        if (applied === 'applied') {
-          return;
-        }
+        usedApplyCandidate = applied === 'applied';
       }
-      setLiveReport(next.report);
+      if (!usedApplyCandidate) {
+        setLiveReport(next.report);
+      }
+      if (!options?.skipDiskFlush && folderSyncRef.current.isMounted) {
+        void flushSnapshotToMountedFolder(next);
+      }
     },
-    [applyCandidate, dataset, design, reportSource, setLiveReport],
+    [applyCandidate, dataset, design, reportSource, setLiveReport, flushSnapshotToMountedFolder],
   );
+
+  const handleUpdateReport = useCallback(
+    (nextReport: EditorContent, message?: string) => {
+      setLiveReport(nextReport);
+      if (folderSyncRef.current.isMounted) {
+        const nextSnap: IdeProjectSnapshot = {
+          ...latestSnapshotRef.current,
+          projectTitle: nextReport.title || latestSnapshotRef.current.projectTitle,
+          report: nextReport,
+        };
+        void flushSnapshotToMountedFolder(nextSnap);
+      }
+      if (message?.trim()) {
+        showToast(message.trim());
+      }
+    },
+    [setLiveReport, flushSnapshotToMountedFolder, showToast],
+  );
+
+  const handlePullLocalFolder = useCallback(
+    async (silentIfUnchanged = false) => {
+      if (!folderSyncRef.current.isMounted || running || localSyncLockRef.current) return;
+      localSyncLockRef.current = true;
+      if (!silentIfUnchanged) setLocalSyncBusy(true);
+      try {
+        const pulled = await folderSyncRef.current.pullExternalChanges(latestSnapshotRef.current);
+        if (pulled.changed) {
+          if (pulled.nextSnapshot.customNames) {
+            setCustomNames(pulled.nextSnapshot.customNames);
+            setTabsState(tabPrev => syncTabNames(tabPrev, pulled.nextSnapshot.customNames!));
+          }
+          latestSnapshotRef.current = pulled.nextSnapshot;
+          commitSnapshotToWorkspace(pulled.nextSnapshot, { skipDiskFlush: true });
+          await folderSyncRef.current.writeAll(pulled.nextSnapshot);
+          showToast(`已从本地目录同步 ${pulled.changedFiles.length} 个外部修改文件。`);
+        } else if (!silentIfUnchanged) {
+          await folderSyncRef.current.writeAll(latestSnapshotRef.current);
+          showToast(`本地目录“${folderSyncRef.current.directoryName}”已是最新同步状态。`);
+        }
+      } catch (err) {
+        if (!silentIfUnchanged) {
+          showToast(err instanceof Error ? err.message : '读取本地挂载目录失败，请重新授权挂载。');
+        }
+      } finally {
+        localSyncLockRef.current = false;
+        if (!silentIfUnchanged) setLocalSyncBusy(false);
+      }
+    },
+    [running, commitSnapshotToWorkspace, showToast],
+  );
+
+  const handleMountLocalFolder = useCallback(async () => {
+    if (!isLocalFolderSyncSupported()) {
+      showToast('当前浏览器暂不支持直接挂载本地文件夹，建议使用 Chromium / Edge 浏览器或导出 JSON 工程备份。');
+      return;
+    }
+    setLocalSyncBusy(true);
+    try {
+      const handle = await pickLocalDirectoryHandle();
+      localSyncLockRef.current = true;
+      try {
+        folderSyncRef.current.attach(handle);
+        const snap = latestSnapshotRef.current;
+        const hasExisting = await folderSyncRef.current.hasExistingWorkspaceManifest();
+        const isStarterBlank = snap.report.title === '我的市场调查研究' && !snap.dataset;
+
+        if (hasExisting && isStarterBlank) {
+          const pulled = await folderSyncRef.current.pullExternalChanges(snap);
+          if (pulled.changed) {
+            if (pulled.nextSnapshot.customNames) {
+              setCustomNames(pulled.nextSnapshot.customNames);
+              setTabsState(tabPrev => syncTabNames(tabPrev, pulled.nextSnapshot.customNames!));
+            }
+            latestSnapshotRef.current = pulled.nextSnapshot;
+            commitSnapshotToWorkspace(pulled.nextSnapshot, { skipDiskFlush: true });
+            await folderSyncRef.current.writeAll(pulled.nextSnapshot);
+          } else {
+            await folderSyncRef.current.writeAll(snap);
+          }
+        } else {
+          await folderSyncRef.current.writeAll(snap);
+        }
+        setMountedFolderName(handle.name);
+        showToast(`已挂载本地目录“${handle.name}”，桌面编辑器修改将自动双向同步。`);
+      } finally {
+        localSyncLockRef.current = false;
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      showToast(err instanceof Error ? err.message : '挂载本地文件夹未完成，请确认目录读写权限。');
+    } finally {
+      setLocalSyncBusy(false);
+    }
+  }, [commitSnapshotToWorkspace, showToast]);
+
+  const handleSelectCommand = useCallback(
+    (item: CommandPaletteItem) => {
+      switch (item.action) {
+        case 'open-file':
+          if (item.path) openPath(item.path, { pin: true, anchor: item.anchor });
+          break;
+        case 'open-library-cases':
+          openPinnedByPath(IDE_LIBRARY_PATHS.cases, { pin: true });
+          break;
+        case 'open-library-resources':
+          openPinnedByPath(IDE_LIBRARY_PATHS.resources, { pin: true });
+          break;
+        case 'open-library-rules':
+          openPinnedByPath(IDE_LIBRARY_PATHS.rules, { pin: true });
+          break;
+        case 'open-library-canvas':
+          openPinnedByPath(IDE_LIBRARY_PATHS.canvas, { pin: true });
+          break;
+        case 'open-library-silicon':
+          openPinnedByPath(IDE_LIBRARY_PATHS.silicon, { pin: true });
+          break;
+        case 'open-library-exam':
+          openPinnedByPath(IDE_LIBRARY_PATHS.exam, { pin: true });
+          break;
+        case 'open-artifact-shelf':
+          openPinnedByPath(IDE_ARTIFACT_SHELF_PATH, { pin: true });
+          break;
+        case 'mount-local-folder':
+          void handleMountLocalFolder();
+          break;
+        case 'sync-local-folder':
+          if (folderSyncRef.current.isMounted) {
+            void handlePullLocalFolder(false);
+          } else {
+            void handleMountLocalFolder();
+          }
+          break;
+        case 'run-audit':
+          setProblemsOpen(true);
+          showToast(`体检完成：${passedChecks}/${totalChecks} 项通过，基准分 ${benchmark.score}/100。`);
+          break;
+        case 'toggle-split':
+          setTabsState(prev => toggleSplitPane(prev));
+          break;
+        case 'toggle-dual-dock':
+          setDualDockOpen(v => !v);
+          break;
+        case 'toggle-problems':
+          setProblemsOpen(v => !v);
+          break;
+        case 'focus-agent':
+          focusAgentComposer();
+          break;
+        case 'toggle-theme':
+          void import('@/components/workbench/shell-kit').then(m =>
+            m.saveTheme(theme === 'dark' ? 'light' : 'dark'),
+          );
+          break;
+        case 'open-projects':
+          openSystemTab('projects');
+          break;
+        case 'open-services':
+          openSystemTab('services');
+          break;
+        case 'export-main-docx':
+        case 'export-appendix-docx':
+        case 'export-pptx':
+        case 'export-latex':
+        case 'export-bundle-zip':
+        case 'export-backup-json':
+          void handleExport(item.action);
+          break;
+      }
+    },
+    [openPath, openPinnedByPath, handleMountLocalFolder, handlePullLocalFolder, passedChecks, totalChecks, benchmark.score, showToast, focusAgentComposer, theme, openSystemTab, handleExport],
+  );
+
+  // Listen for cross-module "evix:attach-to-chat" events from ArtifactShelf / ResourceLibraryStudio
+  useEffect(() => {
+    const onAttachToChat = (event: Event) => {
+      const detail = (event as CustomEvent<EvixChatAttachment[]>).detail;
+      if (!Array.isArray(detail) || detail.length === 0) return;
+      setComposerAttachments(prev => [...prev, ...detail].slice(0, 12));
+      focusAgentComposer();
+      showToast(`已将“${detail[0].name}”附带至对话输入框，点击文件名可直接重命名。`);
+    };
+    window.addEventListener(EVIX_ATTACH_TO_CHAT_EVENT, onAttachToChat);
+    return () => window.removeEventListener(EVIX_ATTACH_TO_CHAT_EVENT, onAttachToChat);
+  }, [focusAgentComposer, showToast]);
+
+  // Debounced auto-flush when sub-panels (Questionnaire, References, Slides) mutate currentSnapshot
+  useEffect(() => {
+    if (!mountedFolderName || running) return;
+    const timer = window.setTimeout(() => {
+      void flushSnapshotToMountedFolder(currentSnapshot);
+    }, 480);
+    return () => window.clearTimeout(timer);
+  }, [currentSnapshot, mountedFolderName, running, flushSnapshotToMountedFolder]);
+
+  // Window focus + 2.5s external-edit polling while a local directory is mounted
+  useEffect(() => {
+    if (!mountedFolderName || running) return;
+    const onFocus = () => {
+      void handlePullLocalFolder(true);
+    };
+    window.addEventListener('focus', onFocus);
+    const intervalId = window.setInterval(() => {
+      void handlePullLocalFolder(true);
+    }, 2500);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [mountedFolderName, running, handlePullLocalFolder]);
 
   const isSignedIn = Boolean(session?.authenticated);
   const csrfToken = session?.csrfToken ?? null;
@@ -720,6 +1048,8 @@ export default function IdeWorkbenchShell() {
           files: inputFiles,
           projectId,
           canCallBackendPlan: Boolean(isSignedIn && projectId),
+          canCallBackendHarness: isSignedIn,
+          isSignedIn,
           csrfToken,
           onProgress: step => setLiveStep(step),
           signal: ctl.signal,
@@ -734,6 +1064,7 @@ export default function IdeWorkbenchShell() {
             text: result.assistantSummary,
             steps: result.steps,
             elapsedMs: result.elapsedMs,
+            harnessTelemetry: result.harnessTelemetry,
             changeSet: result.changeSet,
             changeSetStatus: result.changeSet && result.changeSet.totalChanged > 0 ? 'pending' : undefined,
           },
@@ -799,6 +1130,27 @@ export default function IdeWorkbenchShell() {
             origin: node.folderLabel,
             artifactId: node.path,
             excerpt: node.description,
+          },
+        ].slice(0, 12),
+      );
+      focusAgentComposer();
+    },
+    [focusAgentComposer],
+  );
+
+  const handleAttachPinnedToAgent = useCallback(
+    (entry: IdePinnedShelfEntry) => {
+      setComposerAttachments(prev =>
+        [
+          ...prev,
+          {
+            id: `pinned-${entry.path}-${Date.now().toString(36)}`,
+            name: entry.name,
+            category: entry.dragCategory,
+            mime: 'application/json',
+            origin: '00_优秀资料与素材库',
+            artifactId: entry.path,
+            excerpt: `${entry.badge} · ${entry.description}`,
           },
         ].slice(0, 12),
       );
@@ -889,10 +1241,19 @@ export default function IdeWorkbenchShell() {
   }, [stagedChange]);
 
   const activePrimaryPath = tabsState.primary.activePath;
+  const activeFocusedGroup = tabsState[tabsState.focusedGroup];
+  const activeFocusedTab =
+    activeFocusedGroup.tabs.find(t => t.path === activeFocusedGroup.activePath) ??
+    tabsState.primary.tabs.find(t => t.path === tabsState.primary.activePath) ??
+    null;
 
   const navValue = useMemo<WorkbenchNav>(
     () => ({
-      section: 'editor',
+      section:
+        activeFocusedTab?.kind === 'library' &&
+        resolveLibrarySubTabFromPath(activeFocusedTab.path) === 'canvas'
+          ? 'canvas'
+          : 'editor',
       openFromCanvas: (target: Section) => {
         const map: Partial<Record<Section, string>> = {
           editor: VIRTUAL_FILE_PATHS.report,
@@ -902,6 +1263,11 @@ export default function IdeWorkbenchShell() {
           defense: VIRTUAL_FILE_PATHS.defense,
           preflight: VIRTUAL_FILE_PATHS.exportBundle,
           diagnose: VIRTUAL_FILE_PATHS.references,
+          cases: IDE_LIBRARY_PATHS.cases,
+          rules: IDE_LIBRARY_PATHS.rules,
+          canvas: IDE_LIBRARY_PATHS.canvas,
+          silicon: IDE_LIBRARY_PATHS.silicon,
+          exam: IDE_LIBRARY_PATHS.exam,
         };
         const path = map[target];
         if (path) openPath(path, { pin: true });
@@ -911,8 +1277,10 @@ export default function IdeWorkbenchShell() {
       },
       canvasFocus: null,
     }),
-    [openPath],
+    [activeFocusedTab, openPath],
   );
+
+  const draftOwner = session?.authenticated && session.user?.id ? session.user.id : 'guest';
 
   const reviewerName = session?.authenticated && session.user?.email
     ? session.user.email
@@ -930,6 +1298,7 @@ export default function IdeWorkbenchShell() {
             <IdeActivityBar
               leftDockOpen={leftDockOpen}
               leftDockView={leftDockView}
+              activeTabKind={activeFocusedTab?.kind ?? null}
               dualDockOpen={dualDockOpen}
               problemsOpen={problemsOpen}
               problemCount={errorCount}
@@ -942,6 +1311,8 @@ export default function IdeWorkbenchShell() {
                   setLeftDockView(view);
                 }
               }}
+              onOpenLibrary={() => openPinnedByPath(lastLibraryPathRef.current, { pin: true })}
+              onOpenArtifactShelf={() => openPinnedByPath(IDE_ARTIFACT_SHELF_PATH, { pin: true })}
               onOpenKnowledge={() => knowledge.openSearch()}
               onOpenAnalysis={() => openPath(VIRTUAL_FILE_PATHS.dataset, { pin: true })}
               onToggleProblems={() => setProblemsOpen(v => !v)}
@@ -977,15 +1348,29 @@ export default function IdeWorkbenchShell() {
                       setStagedChange(null);
                     }}
                     onOpenProjects={() => openSystemTab('projects')}
+                    onOpenLibrary={() => openPinnedByPath(IDE_LIBRARY_PATHS.cases, { pin: true })}
                     onReviewChangeSet={handleReviewChangeSet}
                     onAcceptAllChangeSet={handleAcceptAllChangeSet}
+                    onOpenSpillRef={(ref: IdeSpillDescriptor) =>
+                      openSpillViewerTab(ref.uri, ref.title, ref.totalRows)
+                    }
                   />
                 ) : (
                   <IdeExplorerPane
                     tree={tree}
                     activePath={activePrimaryPath}
                     modifiedPaths={modifiedPaths}
+                    localFolderName={mountedFolderName}
+                    localSyncBusy={localSyncBusy}
+                    onMountLocalFolder={() => {
+                      void handleMountLocalFolder();
+                    }}
+                    onPullLocalFolder={() => {
+                      void handlePullLocalFolder(false);
+                    }}
                     onOpenFile={openVirtualNode}
+                    onOpenPinnedEntry={openPinnedShelfEntry}
+                    onAttachPinnedEntry={handleAttachPinnedToAgent}
                     onRenameFile={handleRenameFile}
                     onAttachToAgent={handleAttachNodeToAgent}
                     onUploadLocalFiles={files => {
@@ -1010,6 +1395,7 @@ export default function IdeWorkbenchShell() {
                 panels={panels}
                 report={report}
                 design={design}
+                owner={draftOwner}
                 projectId={projectId}
                 reviewerName={reviewerName}
                 currentSnapshot={currentSnapshot}
@@ -1032,7 +1418,17 @@ export default function IdeWorkbenchShell() {
                 onFocusGroup={group => setTabsState(prev => focusGroup(prev, group))}
                 onToggleSplit={() => setTabsState(prev => toggleSplitPane(prev))}
                 onSelectAnchor={(path, anchor) => setTabsState(prev => setTabAnchor(prev, path, anchor))}
-                onUpdateReport={setLiveReport}
+                onUpdateReport={handleUpdateReport}
+                onOpenSection={sectionId =>
+                  openPath(VIRTUAL_FILE_PATHS.report, { pin: true, anchor: sectionId })
+                }
+                onRunPrompt={promptText => {
+                  focusAgentComposer();
+                  void handleSendMessage(promptText, []);
+                }}
+                onApplyArtifact={applyArtifact}
+                onOpenLibraryHub={() => openPinnedByPath(lastLibraryPathRef.current, { pin: true })}
+                onSwitchLibraryTabPath={handleSwitchLibraryTabPath}
                 onFocusAgent={focusAgentComposer}
                 onOpenQuickOpen={() => {
                   setPaletteInitialQuery('');
@@ -1070,7 +1466,17 @@ export default function IdeWorkbenchShell() {
                   tree={tree}
                   activePath={activePrimaryPath}
                   modifiedPaths={modifiedPaths}
+                  localFolderName={mountedFolderName}
+                  localSyncBusy={localSyncBusy}
+                  onMountLocalFolder={() => {
+                    void handleMountLocalFolder();
+                  }}
+                  onPullLocalFolder={() => {
+                    void handlePullLocalFolder(false);
+                  }}
                   onOpenFile={openVirtualNode}
+                  onOpenPinnedEntry={openPinnedShelfEntry}
+                  onAttachPinnedEntry={handleAttachPinnedToAgent}
                   onRenameFile={handleRenameFile}
                   onAttachToAgent={handleAttachNodeToAgent}
                   onUploadLocalFiles={files => {
@@ -1084,6 +1490,7 @@ export default function IdeWorkbenchShell() {
 
           <IdeStatusBar
             isCloudSynced={Boolean(session?.authenticated && projectId)}
+            localFolderName={mountedFolderName}
             errorCount={errorCount}
             warningCount={warningCount}
             passedChecks={passedChecks}
@@ -1093,6 +1500,13 @@ export default function IdeWorkbenchShell() {
             estimatedPages={estimatedPages}
             pageLimit={MAIN_PAGE_LIMIT}
             exportingLabel={exportingLabel}
+            onMountOrSyncLocalFolder={() => {
+              if (mountedFolderName) {
+                void handlePullLocalFolder(false);
+              } else {
+                void handleMountLocalFolder();
+              }
+            }}
             onToggleProblems={() => setProblemsOpen(v => !v)}
             onOpenPreflight={() => openPath(VIRTUAL_FILE_PATHS.exportBundle, { pin: true })}
             onOpenServices={() => openSystemTab('services')}

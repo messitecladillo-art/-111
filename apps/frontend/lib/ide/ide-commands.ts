@@ -87,6 +87,15 @@ export type AtMentionItem = {
 
 export type IdeCommandActionId =
   | 'open-file'
+  | 'open-library-cases'
+  | 'open-library-resources'
+  | 'open-library-rules'
+  | 'open-library-canvas'
+  | 'open-library-silicon'
+  | 'open-library-exam'
+  | 'open-artifact-shelf'
+  | 'mount-local-folder'
+  | 'sync-local-folder'
   | 'run-audit'
   | 'toggle-split'
   | 'toggle-dual-dock'
@@ -236,6 +245,69 @@ export function buildCommandPaletteItems(
   }));
 
   const commandItems: CommandPaletteItem[] = [
+    {
+      id: 'cmd:open-library-cases',
+      mode: 'command',
+      action: 'open-library-cases',
+      label: '打开历届获奖优秀案例库',
+      detail: '浏览 205 篇历届正大杯国奖范文结构拆解、方法体系与论证写法',
+    },
+    {
+      id: 'cmd:open-library-resources',
+      mode: 'command',
+      action: 'open-library-resources',
+      label: '打开科研图表·三线表·2845县域图鉴库',
+      detail: '浏览 503 项科研图表/三线表/流程图与 2,845 县域风物志并一键插入报告',
+    },
+    {
+      id: 'cmd:open-library-rules',
+      mode: 'command',
+      action: 'open-library-rules',
+      label: '打开国赛五维评分细则库',
+      detail: '查看第十七届双卷格式标准、五维评审权重与红线扣分项',
+    },
+    {
+      id: 'cmd:open-library-canvas',
+      mode: 'command',
+      action: 'open-library-canvas',
+      label: '打开研究逻辑画布',
+      detail: '推演研究问题、变量构念、抽样设计与统计检验完整链路',
+    },
+    {
+      id: 'cmd:open-library-silicon',
+      mode: 'command',
+      action: 'open-library-silicon',
+      label: '打开硅基预调研演练',
+      detail: '在正式投放问卷前开展受访画像预测试与跳题压力核查',
+    },
+    {
+      id: 'cmd:open-library-exam',
+      mode: 'command',
+      action: 'open-library-exam',
+      label: '打开网考真题题库',
+      detail: '练习市场调查与统计分析知识网赛历年真题与深度解析',
+    },
+    {
+      id: 'cmd:open-artifact-shelf',
+      mode: 'command',
+      action: 'open-artifact-shelf',
+      label: '打开项目产出物与图表素材架',
+      detail: '管理封面、页框、图表与本地导入图片，支持重命名与直接拖入对话',
+    },
+    {
+      id: 'cmd:mount-local-folder',
+      mode: 'command',
+      action: 'mount-local-folder',
+      label: '挂载本地目录（双向实时同步）',
+      detail: '连接本机真实文件夹，与桌面 VS Code 编辑器双向同步文稿与数据',
+    },
+    {
+      id: 'cmd:sync-local-folder',
+      mode: 'command',
+      action: 'sync-local-folder',
+      label: '立即同步本地挂载目录',
+      detail: '从已挂载的本机文件夹拉取外部修改并写出最新工作区文件',
+    },
     {
       id: 'cmd:run-audit',
       mode: 'command',

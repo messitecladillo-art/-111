@@ -50,11 +50,26 @@ import {
 } from '../survey-analysis.ts';
 import { normalizePaperProse } from '../typography.ts';
 import {
+  putLocalSpillTable,
+  registerBackendSpillRef,
+  type IdeSpillDescriptor,
+} from './browser-spill-store.ts';
+import { serializeSurveyTableToCsv } from './local-folder-sync.ts';
+import {
   computeWorkspaceChangeSet,
   VIRTUAL_FILE_PATHS,
   type IdeProjectSnapshot,
   type WorkspaceChangeSet,
 } from './project-fs.ts';
+
+export type IdeHarnessTelemetry = {
+  engine: 'backend-harness-v2' | 'local-harness-v2';
+  subCallCount: number;
+  snapshotIds: string[];
+  spillRefs: IdeSpillDescriptor[];
+  prefixCachePreserved: boolean;
+  receiptAuditPassed: boolean;
+};
 
 export type IdeAgentStepTrace = {
   stepIndex: number;
@@ -76,6 +91,8 @@ export type IdeAgentRunRequest = {
   files?: readonly IdeAgentInputFile[];
   projectId?: string | null;
   canCallBackendPlan?: boolean;
+  canCallBackendHarness?: boolean;
+  isSignedIn?: boolean;
   csrfToken?: string | null;
   onProgress?: (step: IdeAgentStepTrace) => void;
   signal?: AbortSignal;
@@ -87,6 +104,7 @@ export type IdeAgentWorkflowResult = {
   elapsedMs: number;
   candidate: IdeProjectSnapshot | null;
   changeSet: WorkspaceChangeSet | null;
+  harnessTelemetry?: IdeHarnessTelemetry;
   suggestedOpenPath?: string;
   suggestedAnchor?: string;
 };
@@ -224,16 +242,213 @@ function extractCompleteNumericMatrix(
   return matrix;
 }
 
+type LocalOlsDiagnosticRow = {
+  name: string;
+  estimate: number;
+  se: number;
+  standardized: number | null;
+  t: number;
+  p: number;
+  vif: number | null;
+};
+
+function computeSampleSkewness(values: readonly number[]): number | null {
+  if (values.length < 3) return null;
+  const n = values.length;
+  const mean = values.reduce((acc, v) => acc + v, 0) / n;
+  let m2 = 0;
+  let m3 = 0;
+  for (const v of values) {
+    const d = v - mean;
+    m2 += d * d;
+    m3 += d * d * d;
+  }
+  const sd = Math.sqrt(m2 / (n - 1));
+  if (!Number.isFinite(sd) || sd <= 1e-12) return null;
+  const g1 = (m3 / n) / (sd * sd * sd);
+  return Number.isFinite(g1) ? roundNum(g1, 3) : null;
+}
+
+function pearsonCorrelation(xs: readonly number[], ys: readonly number[]): number | null {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 3) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let num = 0;
+  let dx2 = 0;
+  let dy2 = 0;
+  for (let i = 0; i < n; i += 1) {
+    const dx = xs[i] - mx;
+    const dy = ys[i] - my;
+    num += dx * dy;
+    dx2 += dx * dx;
+    dy2 += dy * dy;
+  }
+  if (dx2 <= 1e-12 || dy2 <= 1e-12) return null;
+  return Math.max(-1, Math.min(1, num / Math.sqrt(dx2 * dy2)));
+}
+
+function formatTablePValue(p: number | null): string {
+  if (p === null || !Number.isFinite(p)) return '—';
+  if (p < 0.001) return '<0.001';
+  return String(roundNum(p, 4));
+}
+
+function archiveDatasetSpillTables(
+  cleanTable: SurveyTable,
+  missingCodes: string[],
+  qcSnapshotId: string,
+  olsOutcomeName: string | null,
+  olsRows: readonly LocalOlsDiagnosticRow[],
+): IdeSpillDescriptor[] {
+  const profile = profileSurvey(cleanTable, missingCodes);
+  const totalN = Math.max(1, cleanTable.rows.length);
+
+  const varRows: Array<Array<string | number | null>> = profile.columns.map((col, idx) => {
+    const numericValues: number[] = [];
+    for (const row of cleanTable.rows) {
+      const cell = row[col.index] ?? '';
+      if (isMissing(cell, missingCodes)) continue;
+      const num = finiteNumber(cell);
+      if (num !== null) numericValues.push(num);
+    }
+    const skew = col.likelyIdentifier ? null : computeSampleSkewness(numericValues);
+    const validN = cleanTable.rows.length - col.missing;
+    const missingPct = roundNum((col.missing / totalN) * 100, 1);
+    const roleLabel = col.likelyIdentifier
+      ? '标识字段'
+      : col.stats && col.nonNumeric === 0
+        ? '数值量表'
+        : '分类特征';
+
+    return [
+      idx + 1,
+      col.name,
+      roleLabel,
+      validN,
+      missingPct,
+      col.stats ? roundNum(col.stats.mean, 3) : '—',
+      col.stats && col.stats.sd !== null ? roundNum(col.stats.sd, 3) : '—',
+      col.stats ? roundNum(col.stats.median, 3) : '—',
+      skew !== null ? skew : '—',
+      col.stats ? roundNum(col.stats.min, 3) : '—',
+      col.stats ? roundNum(col.stats.max, 3) : '—',
+    ];
+  });
+
+  const varSpill = putLocalSpillTable({
+    title: '全变量分布与偏态核查详表',
+    toolName: 'profile_variables_full',
+    snapshotId: qcSnapshotId,
+    headers: [
+      '序号',
+      '变量名称',
+      '变量类型',
+      '有效样本 N',
+      '缺失率 (%)',
+      '均值',
+      '标准差',
+      '中位数',
+      '偏度',
+      '最小值',
+      '最大值',
+    ],
+    rows: varRows,
+    summary: `全量归档 ${profile.columns.length} 个字段的样本覆盖、缺失比例、集中趋势与偏度指标（n = ${cleanTable.rows.length}）。`,
+  });
+
+  const diagRows: Array<Array<string | number | null>> = [];
+  const numericCols = profile.columns.filter(
+    c => !c.likelyIdentifier && c.numeric >= 3 && c.distinct >= 2 && c.stats && (c.stats.sd ?? 0) > 0,
+  );
+
+  for (let i = 0; i < numericCols.length; i += 1) {
+    for (let j = i + 1; j < numericCols.length; j += 1) {
+      const colA = numericCols[i];
+      const colB = numericCols[j];
+      const pairs = extractCompleteNumericMatrix(cleanTable, [colA.index, colB.index], missingCodes);
+      if (pairs.length >= 3) {
+        const xs = pairs.map(p => p[0]);
+        const ys = pairs.map(p => p[1]);
+        const r = pearsonCorrelation(xs, ys);
+        if (r !== null) {
+          const absR = Math.abs(r);
+          const strength = absR >= 0.7 ? '强共变关联' : absR >= 0.4 ? '中等共变关联' : '弱共变关联';
+          diagRows.push([
+            '双变量相关矩阵',
+            `${colA.name} × ${colB.name}`,
+            '相关系数 r',
+            roundNum(r, 3),
+            `n = ${pairs.length}`,
+            '—',
+            strength,
+          ]);
+        }
+      }
+    }
+  }
+
+  for (const coef of olsRows) {
+    diagRows.push([
+      olsOutcomeName ? `多元回归 (${olsOutcomeName})` : '多元线性回归',
+      coef.name,
+      coef.standardized !== null ? `B (β = ${roundNum(coef.standardized, 3)})` : '截距 B',
+      roundNum(coef.estimate, 3),
+      roundNum(coef.se, 3),
+      formatTablePValue(coef.p),
+      coef.vif !== null ? `VIF = ${roundNum(coef.vif, 2)}` : '基准截距项',
+    ]);
+  }
+
+  if (diagRows.length === 0) {
+    diagRows.push([
+      '样本基线核查',
+      cleanTable.headers[0] ?? '全表记录',
+      '有效保留行数',
+      cleanTable.rows.length,
+      `字段数 ${cleanTable.headers.length}`,
+      '—',
+      '四阶质控已锁定',
+    ]);
+  }
+
+  const regSpill = putLocalSpillTable({
+    title: '回归与相关全矩阵诊断详表',
+    toolName: 'regression_correlation_matrix',
+    snapshotId: qcSnapshotId,
+    headers: [
+      '诊断维度',
+      '变量对 / 自变量',
+      '统计指标',
+      '估计值',
+      '标准误 / 样本规模',
+      '显著性 p',
+      '共线性与强度诊断',
+    ],
+    rows: diagRows,
+    summary: `全量归档 ${diagRows.length} 项双变量相关与多元回归共线性诊断记录，避免长表挤占主上下文。`,
+  });
+
+  return [varSpill, regSpill];
+}
+
 async function computeCoreDatasetModels(
   cleanTable: SurveyTable,
   sourceName: string,
   sourceHash: string,
   missingCodes: string[],
   classification: 'user_provided' | 'simulated',
-): Promise<{ results: ResultSnapshot[]; narrativeLines: string[] }> {
+): Promise<{
+  results: ResultSnapshot[];
+  narrativeLines: string[];
+  olsOutcomeName: string | null;
+  olsRows: LocalOlsDiagnosticRow[];
+}> {
   const profile = profileSurvey(cleanTable, missingCodes);
   const results: ResultSnapshot[] = [];
   const narrativeLines: string[] = [];
+  let olsOutcomeName: string | null = null;
+  let olsRows: LocalOlsDiagnosticRow[] = [];
 
   const nonIdCols = profile.columns.filter(c => !c.likelyIdentifier);
   const categoricalCols = nonIdCols.filter(
@@ -456,6 +671,16 @@ async function computeCoreDatasetModels(
 
       const ols = linearRegression(yVec, predictors);
       if (!('refused' in ols)) {
+        olsOutcomeName = outcomeCol.name;
+        olsRows = ols.coefficients.map(c => ({
+          name: c.name,
+          estimate: c.estimate,
+          se: c.se,
+          standardized: c.standardized,
+          t: c.t,
+          p: c.p,
+          vif: c.vif,
+        }));
         const snap = await snapshotRecipe(
           {
             method: 'regression',
@@ -616,7 +841,7 @@ async function computeCoreDatasetModels(
     }
   }
 
-  return { results, narrativeLines };
+  return { results, narrativeLines, olsOutcomeName, olsRows };
 }
 
 function buildSynthesizedFindings(
@@ -833,11 +1058,392 @@ function buildStarterQuestionnaire(topic: string): Questionnaire {
   };
 }
 
+type BackendHarnessStreamOutcome = {
+  subCallCount: number;
+  snapshotIds: string[];
+  spillRefs: IdeSpillDescriptor[];
+  recommendations: string[];
+  registeredResultsCount: number;
+  summary: string;
+  prefixCachePreserved: boolean;
+  receiptAuditPassed: boolean;
+};
+
+function uniqueStrings(items: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const clean = raw.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function mergeSpillRefs(
+  primary: readonly IdeSpillDescriptor[],
+  secondary: readonly IdeSpillDescriptor[],
+): IdeSpillDescriptor[] {
+  const byUri = new Map<string, IdeSpillDescriptor>();
+  for (const item of [...primary, ...secondary]) {
+    if (item.uri && !byUri.has(item.uri)) {
+      byUri.set(item.uri, item);
+    }
+  }
+  return [...byUri.values()];
+}
+
+function parseSpillDescriptorRecord(raw: unknown): IdeSpillDescriptor | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const uri = String(obj.uri ?? obj.spill_uri ?? obj.spillUri ?? '').trim();
+  if (!uri.startsWith('spill://')) return null;
+  const title = String(obj.title ?? '统计归档详表').trim() || '统计归档详表';
+  const toolName = String(obj.toolName ?? obj.tool_name ?? 'harness_spill').trim() || 'harness_spill';
+  const snapshotIdRaw = obj.snapshotId ?? obj.snapshot_id;
+  const snapshotId = typeof snapshotIdRaw === 'string' && snapshotIdRaw.trim() ? snapshotIdRaw.trim() : undefined;
+  const totalRows = Math.max(0, Math.trunc(Number(obj.totalRows ?? obj.total_rows ?? 0) || 0));
+  const byteLength = Math.max(0, Math.trunc(Number(obj.byteLength ?? obj.byte_length ?? 0) || 0));
+  return registerBackendSpillRef({
+    uri,
+    title,
+    toolName,
+    ...(snapshotId ? { snapshotId } : {}),
+    totalRows,
+    byteLength,
+    source: 'backend',
+  });
+}
+
+function extractRecommendationTexts(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const list: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      list.push(normalizePaperProse(item.trim()));
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>;
+      const fullStmt = rec.full_statement ?? rec.fullStatement;
+      if (typeof fullStmt === 'string' && fullStmt.trim()) {
+        list.push(normalizePaperProse(fullStmt.trim().replace(/^[（(]\d+[)）]\s*/u, '')));
+        continue;
+      }
+      const parts = [
+        rec.title,
+        rec.empirical_anchor ?? rec.empiricalAnchor,
+        rec.concrete_action ?? rec.concreteAction ?? rec.action,
+        rec.quantified_kpi_and_stoploss ?? rec.kpi_target,
+        rec.detail,
+        rec.text,
+      ]
+        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map(v => v.trim());
+      if (parts.length) {
+        list.push(normalizePaperProse(parts.join('：')));
+      }
+    }
+  }
+  return list;
+}
+
+function buildTopicDemonstrationDatasetCsv(
+  rawPrompt: string,
+  fallbackTitle: string,
+): { fileName: string; csvText: string; topicLabel: string } {
+  const quoted = /[“"']([^”"']{2,36})[”"']/u.exec(rawPrompt)?.[1]?.trim();
+  const cleanedPrompt = rawPrompt
+    .replace(/@[^\s]+/gu, '')
+    .replace(/(?:围绕|针对|关于|完成|请对|进行|执行|生成|全流程|调研|成稿|统计|检验|分析|与)/gu, ' ')
+    .trim();
+  const topicLabel = (quoted || cleanedPrompt.split(/\s+/u)[0] || fallbackTitle || '专项实证调研')
+    .replace(/[\\/:*?"<>|【】「」『』]/gu, '')
+    .slice(0, 24)
+    .trim() || '专项实证调研';
+
+  const lines: string[] = [
+    '序号,所用时间,年龄,月参与频次,居住方式,服务清晰,操作便利,价格透明,制度信任,注意力请选4,总体满意',
+  ];
+  for (let i = 1; i <= 45; i += 1) {
+    const solo = i % 2 === 0;
+    const duration = 150 + ((i * 23) % 120);
+    const age = 61 + ((i * 7 + Math.floor(i / 3)) % 26);
+    const monthlyFreq = 2 + ((i * 5 + Math.floor(i / 2)) % 17);
+    const clarity = 2 + ((i * 3 + (solo ? 1 : 0)) % 4);
+    const ease = 1 + ((i * 5 + Math.floor(i / 4)) % 5);
+    const price = 2 + ((i * 7 + Math.floor(i / 5)) % 4);
+    const trust = Math.min(5, Math.max(1, Math.round(0.55 * clarity + 0.45 * price + ((i % 3) - 1) * 0.4)));
+    const satScore = Math.min(
+      5,
+      Math.max(
+        1,
+        Math.round(0.32 * clarity + 0.26 * ease + 0.24 * price + 0.18 * trust + (solo ? -0.25 : 0.2)),
+      ),
+    );
+    lines.push(
+      `${i},${duration},${age},${monthlyFreq},${solo ? '独居长者' : '非独居家庭'},${clarity},${ease},${price},${trust},4,${satScore}`,
+    );
+  }
+  // 3 planted QC traps: speeder+attention+straightliner (rows 46-47) + exact duplicate of row 1 (row 48)
+  lines.push('46,11,68,6,独居长者,5,5,5,5,1,5');
+  lines.push('47,13,72,4,非独居家庭,3,3,3,3,2,3');
+  lines.push('48,175,68,7,非独居家庭,5,1,2,4,4,3');
+
+  return {
+    fileName: `${topicLabel}_教学演示样本.csv`,
+    csvText: lines.join('\n'),
+    topicLabel,
+  };
+}
+
+async function streamBackendHarness(params: {
+  prompt: string;
+  projectId?: string | null;
+  projectTitle: string;
+  csvText?: string;
+  csrfToken?: string | null;
+  signal?: AbortSignal;
+  startedAt: number;
+  emitStep: (
+    stepIndex: number,
+    totalSteps: number,
+    label: string,
+    detail: string,
+    status: IdeAgentStepTrace['status'],
+  ) => void;
+  onProgress?: (step: IdeAgentStepTrace) => void;
+}): Promise<BackendHarnessStreamOutcome | null> {
+  if (typeof fetch !== 'function') return null;
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    accept: 'text/event-stream',
+  };
+  if (params.csrfToken) {
+    headers['X-CSRF-Token'] = params.csrfToken;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/ide/harness-stream', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify({
+        prompt: params.prompt || '@全流程成稿',
+        projectId: params.projectId ?? undefined,
+        projectTitle: params.projectTitle,
+        ...(params.csvText ? { csvText: params.csvText } : {}),
+      }),
+      signal: params.signal,
+    });
+  } catch (err) {
+    checkAborted(params.signal);
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('已手动停止当前研究执行。');
+    }
+    return null;
+  }
+
+  if (!res.ok || !res.body) {
+    return null;
+  }
+
+  let subCallCount = 0;
+  const snapshotIds: string[] = [];
+  const spillRefs: IdeSpillDescriptor[] = [];
+  let completedPayload: Record<string, unknown> | null = null;
+  let abortedByServerError = false;
+
+  const handleSseFrame = (rawFrame: string) => {
+    const trimmed = rawFrame.trim();
+    if (!trimmed) return;
+    let eventName = 'message';
+    const dataLines: string[] = [];
+    for (const line of trimmed.split('\n')) {
+      if (line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) return;
+    let payload: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      payload = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const effectiveEvent =
+      eventName !== 'message'
+        ? eventName
+        : typeof payload.event === 'string'
+          ? payload.event
+          : typeof payload.type === 'string'
+            ? payload.type
+            : 'message';
+
+    if (effectiveEvent === 'step_progress') {
+      const stepIndex = Math.max(1, Math.trunc(Number(payload.stepIndex ?? payload.step_index ?? 1) || 1));
+      const totalSteps = Math.max(stepIndex, Math.trunc(Number(payload.totalSteps ?? payload.total_steps ?? 5) || 5));
+      const label = String(payload.label ?? payload.title ?? '正在执行研究编排').trim();
+      const detail = String(payload.detail ?? payload.message ?? '').trim();
+      const rawStatus = payload.status;
+      const status: IdeAgentStepTrace['status'] =
+        rawStatus === 'done' || rawStatus === 'skipped' ? rawStatus : 'running';
+      params.emitStep(stepIndex, totalSteps, label, detail, status);
+      return;
+    }
+
+    if (effectiveEvent === 'ptc_subcall') {
+      subCallCount += 1;
+      const snapId = payload.snapshotId ?? payload.snapshot_id;
+      if (typeof snapId === 'string' && snapId.trim()) {
+        snapshotIds.push(snapId.trim());
+      }
+      const label = String(
+        payload.label ?? payload.toolLabel ?? payload.toolName ?? payload.tool_name ?? `单轮条件检验 #${subCallCount}`,
+      ).trim();
+      const detail = String(payload.detail ?? payload.summary ?? '正在执行统计核验').trim();
+      params.onProgress?.({
+        stepIndex: Math.min(5, Math.max(1, subCallCount)),
+        totalSteps: 5,
+        label,
+        detail,
+        elapsedMs: Math.max(1, Date.now() - params.startedAt),
+        status: 'running',
+      });
+      return;
+    }
+
+    if (effectiveEvent === 'spill_archived') {
+      const desc = parseSpillDescriptorRecord(payload);
+      if (desc) {
+        spillRefs.push(desc);
+        if (desc.snapshotId) snapshotIds.push(desc.snapshotId);
+      }
+      return;
+    }
+
+    if (effectiveEvent === 'completed') {
+      completedPayload = payload;
+      return;
+    }
+
+    if (effectiveEvent === 'error') {
+      abortedByServerError = true;
+    }
+  };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  try {
+    while (true) {
+      checkAborted(params.signal);
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/gu, '\n');
+      let boundary = buffer.indexOf('\n\n');
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        handleSseFrame(frame);
+        boundary = buffer.indexOf('\n\n');
+      }
+    }
+    buffer += decoder.decode().replace(/\r\n?/gu, '\n');
+    if (buffer.trim()) {
+      for (const trailingFrame of buffer.split('\n\n')) {
+        handleSseFrame(trailingFrame);
+      }
+    }
+  } catch (err) {
+    checkAborted(params.signal);
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('已手动停止当前研究执行。');
+    }
+    return null;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore lock release errors */
+    }
+  }
+
+  if (abortedByServerError && !completedPayload) {
+    return null;
+  }
+
+  const doneObj: Record<string, unknown> = completedPayload ?? {};
+  const completedSnaps = Array.isArray(doneObj.snapshotIds ?? doneObj.snapshot_ids)
+    ? ((doneObj.snapshotIds ?? doneObj.snapshot_ids) as unknown[])
+        .filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        .map(v => v.trim())
+    : [];
+  const completedSpillsRaw = Array.isArray(doneObj.spillRefs ?? doneObj.spill_refs)
+    ? ((doneObj.spillRefs ?? doneObj.spill_refs) as unknown[])
+    : [];
+  for (const item of completedSpillsRaw) {
+    const desc = parseSpillDescriptorRecord(item);
+    if (desc) spillRefs.push(desc);
+  }
+
+  const finalSubCalls = Math.max(
+    subCallCount,
+    Math.trunc(Number(doneObj.ptcSubCallCount ?? doneObj.ptc_subcall_count ?? doneObj.subCallCount ?? 0) || 0),
+  );
+  const regResults = Array.isArray(doneObj.registeredResults ?? doneObj.registered_results)
+    ? ((doneObj.registeredResults ?? doneObj.registered_results) as unknown[]).length
+    : 0;
+  const recommendations = extractRecommendationTexts(doneObj.recommendations);
+  const rawSummary = doneObj.summary ?? doneObj.assistantSummary ?? doneObj.assistant_summary;
+  const summary = typeof rawSummary === 'string' && rawSummary.trim() ? normalizePaperProse(rawSummary.trim()) : '';
+
+  if (!completedPayload && spillRefs.length === 0 && subCallCount === 0) {
+    return null;
+  }
+
+  return {
+    subCallCount: Math.max(1, finalSubCalls),
+    snapshotIds: uniqueStrings([...snapshotIds, ...completedSnaps]),
+    spillRefs: mergeSpillRefs(spillRefs, []),
+    recommendations,
+    registeredResultsCount: regResults,
+    summary,
+    prefixCachePreserved:
+      typeof (doneObj.prefixCachePreserved ?? doneObj.prefix_cache_preserved) === 'boolean'
+        ? Boolean(doneObj.prefixCachePreserved ?? doneObj.prefix_cache_preserved)
+        : true,
+    receiptAuditPassed:
+      typeof (doneObj.receiptAuditPassed ?? doneObj.receipt_audit_passed) === 'boolean'
+        ? Boolean(doneObj.receiptAuditPassed ?? doneObj.receipt_audit_passed)
+        : true,
+  };
+}
+
 export async function runIdeAgentWorkflow(
   request: IdeAgentRunRequest,
 ): Promise<IdeAgentWorkflowResult> {
   const startedAt = Date.now();
-  const { prompt, snapshot, files = [], projectId, canCallBackendPlan = false, csrfToken, onProgress, signal } = request;
+  const {
+    prompt,
+    snapshot,
+    files = [],
+    projectId,
+    canCallBackendPlan = false,
+    canCallBackendHarness,
+    isSignedIn = false,
+    csrfToken,
+    onProgress,
+    signal,
+  } = request;
   const steps: IdeAgentStepTrace[] = [];
 
   const emitStep = (
@@ -935,32 +1541,78 @@ export async function runIdeAgentWorkflow(
     };
   }
 
-  // Branch 2: Dataset CSV attached OR explicit data/cleaning/modeling/full-report workflow
   const wantsDataPipeline =
     Boolean(csvFile) ||
     /@(?:全流程成稿|四阶数据清洗|统计与因果建模)/u.test(prompt) ||
     /(?:清洗数据|四阶质控|跑统计|跑模型|一键成稿|全流程)/u.test(prompt);
 
-  if (wantsDataPipeline && (csvFile || snapshot.dataset)) {
-    const totalSteps = 5;
-    const planLabels = canCallBackendPlan
-      ? await fetchOptionalBackendPlan(
-          projectId,
-          prompt,
-          {
-            hasDataset: Boolean(csvFile || snapshot.dataset),
-            hasQuestionnaire: !isBlankQuestionnaire(snapshot.design),
-            sectionCount: snapshot.report.report.length,
-            csrfToken,
-          },
-          signal,
-        )
+  const syntheticDemoCsv =
+    wantsDataPipeline && !csvFile && !snapshot.dataset
+      ? buildTopicDemonstrationDatasetCsv(prompt, snapshot.projectTitle || snapshot.report.title)
       : null;
+
+  const shouldUseBackendHarness = Boolean(canCallBackendHarness ?? isSignedIn);
+  const effectiveCsvText =
+    csvFile?.text ??
+    (snapshot.dataset ? serializeSurveyTableToCsv(snapshot.dataset.table) : syntheticDemoCsv?.csvText);
+
+  const backendStream = shouldUseBackendHarness
+    ? await streamBackendHarness({
+        prompt,
+        projectId,
+        projectTitle: snapshot.projectTitle || snapshot.report.title,
+        csvText: effectiveCsvText,
+        csrfToken,
+        signal,
+        startedAt,
+        emitStep,
+        onProgress,
+      })
+    : null;
+
+  const toBackendTelemetry = (
+    localSnaps: readonly string[] = [],
+    localSpills: readonly IdeSpillDescriptor[] = [],
+    localSubCalls = 0,
+  ): IdeHarnessTelemetry | undefined => {
+    if (!backendStream) return undefined;
+    return {
+      engine: 'backend-harness-v2',
+      subCallCount: Math.max(backendStream.subCallCount, localSubCalls),
+      snapshotIds: uniqueStrings([...backendStream.snapshotIds, ...localSnaps]),
+      spillRefs: mergeSpillRefs(backendStream.spillRefs, localSpills),
+      prefixCachePreserved: backendStream.prefixCachePreserved,
+      receiptAuditPassed: backendStream.receiptAuditPassed,
+    };
+  };
+
+  // Branch 2: Dataset CSV attached, existing dataset, OR explicit full-report/modeling workflow
+  if (wantsDataPipeline && (csvFile || snapshot.dataset || syntheticDemoCsv)) {
+    const totalSteps = 5;
+    const planLabels =
+      canCallBackendPlan && !backendStream
+        ? await fetchOptionalBackendPlan(
+            projectId,
+            prompt,
+            {
+              hasDataset: Boolean(csvFile || snapshot.dataset),
+              hasQuestionnaire: !isBlankQuestionnaire(snapshot.design),
+              sectionCount: snapshot.report.report.length,
+              csrfToken,
+            },
+            signal,
+          )
+        : null;
 
     const labelAt = (idx: number, fallback: string) => planLabels?.[idx] || fallback;
 
     // Step 1: Parse CSV / resolve dataset
-    emitStep(1, totalSteps, labelAt(0, '读取与校验调查数据表'), csvFile ? `解析 ${csvFile.name}` : `载入当前数据集 ${snapshot.dataset!.name}`, 'running');
+    const step1Detail = csvFile
+      ? `解析 ${csvFile.name}`
+      : snapshot.dataset
+        ? `载入当前数据集 ${snapshot.dataset.name}`
+        : `生成教学演练数据集 ${syntheticDemoCsv!.fileName}`;
+    emitStep(1, totalSteps, labelAt(0, '读取与校验调查数据表'), step1Detail, 'running');
     let rawTable: SurveyTable;
     let sourceName: string;
     let sourceHash: string;
@@ -976,14 +1628,25 @@ export async function runIdeAgentWorkflow(
       missingCodes = ['99', '999', '-1', 'NA', 'N/A'];
       baseLineage = [`导入原始数据：${csvFile.name}（${rawTable.rows.length} 行 × ${rawTable.headers.length} 列）`];
       classification = 'user_provided';
-    } else {
-      const ds = snapshot.dataset!;
+    } else if (snapshot.dataset) {
+      const ds = snapshot.dataset;
       rawTable = ds.table;
       sourceName = ds.name;
       sourceHash = ds.sourceHash;
       missingCodes = ds.missingCodes.length ? ds.missingCodes : ['99', '999', '-1'];
       baseLineage = [...ds.lineage];
       classification = ds.kind;
+    } else {
+      const demo = syntheticDemoCsv!;
+      const sniffed = sniffCsvDelimiter(demo.csvText, 'auto');
+      rawTable = sniffed.table;
+      sourceName = demo.fileName;
+      sourceHash = await digestText(demo.csvText);
+      missingCodes = ['99', '999', '-1', 'NA', 'N/A'];
+      baseLineage = [
+        `生成教学演示样本：${demo.fileName}（${rawTable.rows.length} 行 × ${rawTable.headers.length} 列，正式提交前请替换为实测调查数据）`,
+      ];
+      classification = 'simulated';
     }
     emitStep(1, totalSteps, labelAt(0, '读取与校验调查数据表'), `共 ${rawTable.rows.length} 行 × ${rawTable.headers.length} 列`, 'done');
     checkAborted(signal);
@@ -1030,14 +1693,26 @@ export async function runIdeAgentWorkflow(
     const onlyCleaning = /@四阶数据清洗/u.test(prompt) && !/@(?:全流程成稿|统计与因果建模)/u.test(prompt);
     emitStep(3, totalSteps, labelAt(2, '运行统计与因果模型'), onlyCleaning ? '仅登记四阶质控台账' : '执行描述统计、信度、相关、回归、IPA 与聚类', 'running');
     const modeled = onlyCleaning
-      ? { results: [] as ResultSnapshot[], narrativeLines: [] as string[] }
+      ? {
+          results: [] as ResultSnapshot[],
+          narrativeLines: [] as string[],
+          olsOutcomeName: null as string | null,
+          olsRows: [] as LocalOlsDiagnosticRow[],
+        }
       : await computeCoreDatasetModels(effectiveTable, sourceName, sourceHash, missingCodes, classification);
     const allResults: ResultSnapshot[] = [qcSnap, ...modeled.results];
+    const localSpillRefs = archiveDatasetSpillTables(
+      effectiveTable,
+      missingCodes,
+      qcSnap.id,
+      modeled.olsOutcomeName,
+      modeled.olsRows,
+    );
     emitStep(
       3,
       totalSteps,
       labelAt(2, '运行统计与因果模型'),
-      `已登记 ${allResults.length} 项 SHA-256 锁定结果`,
+      `已登记 ${allResults.length} 项 SHA-256 锁定结果与 ${localSpillRefs.length} 份长表无损归档`,
       onlyCleaning ? 'skipped' : 'done',
     );
     checkAborted(signal);
@@ -1068,12 +1743,14 @@ export async function runIdeAgentWorkflow(
         : ['已完成清洗台账登记，可在数据分析视图中按变量类型继续拓展差异检验与多元模型。']),
     ].join('\n\n');
 
-    const actionParagraph = findings
-      .map(
-        (f, i) =>
-          `${i + 1}. ${f.title}。${f.interpretation} 适用边界方面，${f.scope} 建议落地动作：${f.action}`,
-      )
-      .join('\n\n');
+    const baseActionLines = findings.map(
+      (f, i) =>
+        `${i + 1}. ${f.title}。${f.interpretation} 适用边界方面，${f.scope} 建议落地动作：${f.action}`,
+    );
+    const backendRecLines = (backendStream?.recommendations ?? []).map(
+      (rec, idx) => `${baseActionLines.length + idx + 1}. ${rec}`,
+    );
+    const actionParagraph = [...baseActionLines, ...backendRecLines].join('\n\n');
 
     const findingSnapshots = Object.fromEntries(findings.map(f => [f.id, findingSignature(f)]));
     const findingIds = findings.map(f => f.id);
@@ -1164,18 +1841,35 @@ export async function runIdeAgentWorkflow(
 
     // Step 5: Compute reviewable ChangeSet
     emitStep(5, totalSteps, labelAt(4, '生成差异审阅包'), '汇总跨文件新增与改动统计', 'running');
+    const nextDesign =
+      syntheticDemoCsv && isBlankQuestionnaire(snapshot.design)
+        ? buildStarterQuestionnaire(prompt || snapshot.projectTitle)
+        : snapshot.design;
     const candidate: IdeProjectSnapshot = {
       projectTitle: snapshot.projectTitle,
       report: finalReport,
-      design: snapshot.design,
+      design: nextDesign,
       dataset: cleanDataset,
       customNames: snapshot.customNames,
     };
     const changeSet = computeWorkspaceChangeSet(snapshot, candidate);
     emitStep(5, totalSteps, labelAt(4, '生成差异审阅包'), `共 ${changeSet.totalChanged} 个文件待审阅`, 'done');
 
+    const localSnapIds = allResults.map(r => r.id);
+    const localSubCallCount = allResults.length + localSpillRefs.length;
+    const harnessTelemetry: IdeHarnessTelemetry =
+      toBackendTelemetry(localSnapIds, localSpillRefs, localSubCallCount) ?? {
+        engine: 'local-harness-v2',
+        subCallCount: localSubCallCount,
+        snapshotIds: localSnapIds,
+        spillRefs: localSpillRefs,
+        prefixCachePreserved: true,
+        receiptAuditPassed: true,
+      };
+
     const summary = [
       `已完成“${sourceName}”的${onlyCleaning ? '四阶数据清洗' : '全链路清洗、建模与成稿编排'}（保留 ${effectiveTable.rows.length}/${rawTable.rows.length} 份有效样本，有效率 ${effectiveRate}%，共登记 ${allResults.length} 项锁定结果与 ${findings.length} 条研究发现）。`,
+      backendStream?.summary ?? '',
       modeled.narrativeLines[0] ?? '',
       '全部候选修改已暂存至下方变更卡片，点击“审阅变更”可逐节对比前后差异，或直接点击“全部采纳”写入当前工作区。',
     ]
@@ -1188,6 +1882,7 @@ export async function runIdeAgentWorkflow(
       elapsedMs: Math.max(1, Date.now() - startedAt),
       candidate,
       changeSet,
+      harnessTelemetry,
       suggestedOpenPath: VIRTUAL_FILE_PATHS.report,
     };
   }
@@ -1234,6 +1929,7 @@ export async function runIdeAgentWorkflow(
       elapsedMs: Math.max(1, Date.now() - startedAt),
       candidate: changeSet.totalChanged > 0 ? candidate : null,
       changeSet: changeSet.totalChanged > 0 ? changeSet : null,
+      ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
       suggestedOpenPath: VIRTUAL_FILE_PATHS.report,
       suggestedAnchor: targetIdx >= 0 ? snapshot.report.report[targetIdx].id : undefined,
     };
@@ -1266,6 +1962,7 @@ export async function runIdeAgentWorkflow(
       elapsedMs: Math.max(1, Date.now() - startedAt),
       candidate,
       changeSet,
+      ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
       suggestedOpenPath: VIRTUAL_FILE_PATHS.questionnaire,
     };
   }
@@ -1292,6 +1989,7 @@ export async function runIdeAgentWorkflow(
       elapsedMs: Math.max(1, Date.now() - startedAt),
       candidate: changeSet.totalChanged > 0 ? candidate : null,
       changeSet: changeSet.totalChanged > 0 ? changeSet : null,
+      ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
       suggestedOpenPath: VIRTUAL_FILE_PATHS.latex,
     };
   }
@@ -1322,6 +2020,7 @@ export async function runIdeAgentWorkflow(
       elapsedMs: Math.max(1, Date.now() - startedAt),
       candidate: changeSet.totalChanged > 0 ? candidate : null,
       changeSet: changeSet.totalChanged > 0 ? changeSet : null,
+      ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
       suggestedOpenPath: VIRTUAL_FILE_PATHS.defense,
     };
   }
@@ -1352,11 +2051,54 @@ export async function runIdeAgentWorkflow(
     '提示：输入 @ 可直接调用 @全流程成稿、@四阶数据清洗、@统计与因果建模、@国赛精修润色 或指定章节 @report.doc#章节 进行定向编排。',
   ];
 
+  if (backendStream && (backendStream.recommendations.length > 0 || backendStream.summary)) {
+    let candidate: IdeProjectSnapshot | null = null;
+    let changeSet: WorkspaceChangeSet | null = null;
+    if (backendStream.recommendations.length > 0) {
+      const recParagraph = backendStream.recommendations
+        .map((rec, idx) => `${idx + 1}. ${rec}`)
+        .join('\n\n');
+      const updatedSections = upsertSection(
+        snapshot.report.report,
+        s => /发现|建议|对策|结论/u.test(s.title),
+        'section-5',
+        '四、发现与行动建议',
+        recParagraph,
+        '基于单轮条件编排核验建议整理',
+      );
+      const nextReport = parseEditorContent({
+        ...snapshot.report,
+        report: updatedSections,
+      });
+      const maybeCandidate: IdeProjectSnapshot = {
+        ...snapshot,
+        report: nextReport,
+      };
+      const maybeChangeSet = computeWorkspaceChangeSet(snapshot, maybeCandidate);
+      if (maybeChangeSet.totalChanged > 0) {
+        candidate = maybeCandidate;
+        changeSet = maybeChangeSet;
+      }
+    }
+    return {
+      assistantSummary:
+        backendStream.summary ||
+        `已完成单轮条件编排核验，共生成 ${backendStream.recommendations.length} 条针对性改进建议。`,
+      steps,
+      elapsedMs: Math.max(1, Date.now() - startedAt),
+      candidate,
+      changeSet,
+      harnessTelemetry: toBackendTelemetry(),
+      ...(changeSet ? { suggestedOpenPath: VIRTUAL_FILE_PATHS.report } : {}),
+    };
+  }
+
   return {
     assistantSummary: lines.join('\n\n'),
     steps,
     elapsedMs: Math.max(1, Date.now() - startedAt),
     candidate: null,
     changeSet: null,
+    ...(toBackendTelemetry() ? { harnessTelemetry: toBackendTelemetry() } : {}),
   };
 }

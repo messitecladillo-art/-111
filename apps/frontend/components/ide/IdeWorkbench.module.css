@@ -25,6 +25,20 @@
   --ide-status-fg: #e2e8f0;
   --ide-status-hover: rgba(255, 255, 255, 0.12);
   --ide-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  --evix-icon-teal: #0f766e;
+  --evix-icon-gold: #c4933f;
+  --evix-icon-teal-fill: rgba(15, 118, 110, 0.16);
+  --evix-icon-gold-soft: rgba(196, 147, 63, 0.22);
+  --c-bg: var(--ide-bg);
+  --c-side: var(--ide-bg-subtle);
+  --c-raise: var(--ide-bg-elevated);
+  --c-hover: var(--ide-bg-hover);
+  --c-line: var(--ide-border);
+  --c-line-strong: var(--ide-border-strong);
+  --c-fg: var(--ide-text);
+  --c-dim: var(--ide-text-muted);
+  --c-accent: var(--ide-accent);
+  --c-accent-soft: var(--ide-accent-soft);
 
   height: 100dvh;
   width: 100%;
@@ -63,6 +77,10 @@
   --ide-status-fg: #cbd5e1;
   --ide-status-hover: rgba(255, 255, 255, 0.1);
   --ide-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --evix-icon-teal: #2dd4bf;
+  --evix-icon-gold: #f5b95f;
+  --evix-icon-teal-fill: rgba(45, 212, 191, 0.2);
+  --evix-icon-gold-soft: rgba(245, 185, 95, 0.24);
 }
 
 .ideMain {
@@ -112,10 +130,12 @@
 .activityBtn:hover {
   color: var(--ide-text);
   background: var(--ide-bg-hover);
+  --evix-icon-teal-fill: rgba(15, 118, 110, 0.24);
 }
 
 .activityBtnActive {
   color: var(--ide-accent);
+  --evix-icon-teal-fill: rgba(15, 118, 110, 0.28);
 }
 
 .activityBtnActive::before {
@@ -572,20 +592,6 @@
   max-width: 180px;
 }
 
-.chipRemove {
-  border: 0;
-  background: transparent;
-  color: var(--ide-text-soft);
-  padding: 0 2px;
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.chipRemove:hover {
-  color: var(--ide-text);
-}
-
 /* Live & Collapsed Step Trace */
 @keyframes ideBreath {
   0%, 100% { opacity: 0.45; transform: scale(0.92); }
@@ -801,10 +807,7 @@
 }
 
 .composerAttachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 7px 8px 0;
+  padding: 2px 0 0;
 }
 
 .composerInput {
@@ -1491,6 +1494,312 @@
   white-space: nowrap;
 }
 
+/* Harness Evidence Strip & Local Mount Controls & Spill Viewer */
+.harnessStrip {
+  border: 1px solid var(--ide-border);
+  border-radius: 7px;
+  background: var(--ide-bg);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.harnessBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.harnessBadge {
+  font-size: 10.5px;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ide-accent-soft);
+  color: var(--ide-accent);
+  font-weight: 500;
+}
+
+.harnessSpillList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spillRefBtn {
+  border: 1px solid var(--ide-border);
+  background: var(--ide-bg-subtle);
+  color: var(--ide-text);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.spillRefBtn:hover {
+  border-color: var(--ide-accent);
+  background: var(--ide-bg-active);
+  color: var(--ide-accent);
+}
+
+.localMountGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.localMountBadgeBtn {
+  border: 1px solid var(--ide-border);
+  background: var(--ide-accent-soft);
+  color: var(--ide-accent);
+  height: 22px;
+  max-width: 132px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.localMountBadgeBtn:hover:not(:disabled) {
+  border-color: var(--ide-accent);
+}
+
+.spillViewerWrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ide-bg);
+}
+
+.spillHeader {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ide-border);
+  background: var(--ide-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.spillTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.spillTitle {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ide-text);
+}
+
+.spillUriCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ide-bg-elevated);
+  color: var(--ide-text-muted);
+}
+
+.spillControls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spillSearchInput {
+  height: 26px;
+  width: min(260px, 100%);
+  padding: 0 8px;
+  border: 1px solid var(--ide-border-strong);
+  border-radius: 5px;
+  background: var(--ide-bg);
+  color: var(--ide-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.spillSearchInput:focus {
+  border-color: var(--ide-accent);
+}
+
+.spillPager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ide-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.spillSummaryBar {
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--ide-border);
+  background: var(--ide-bg);
+  color: var(--ide-text-muted);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.spillTableWrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px 28px;
+}
+
+.spillTable {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 2px solid var(--ide-text);
+  border-bottom: 2px solid var(--ide-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.spillTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ide-bg-subtle);
+  color: var(--ide-text);
+  font-weight: 600;
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--ide-border-strong);
+  white-space: nowrap;
+}
+
+.spillTable tbody td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ide-border);
+  color: var(--ide-text);
+  white-space: nowrap;
+}
+
+.spillTable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.spillTable tbody tr:hover td {
+  background: var(--ide-bg-hover);
+}
+
+/* Crown-Jewel Library Hub, Artifact Shelf & Pinned Explorer Shelf */
+.libraryHeroBtn {
+  border: 1px solid var(--ide-accent);
+  background: var(--ide-accent-soft);
+  color: var(--ide-accent);
+  border-radius: 7px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.libraryHeroBtn:hover {
+  background: var(--ide-bg-active);
+  border-color: var(--ide-accent-hover);
+}
+
+.pinnedFolderHeader {
+  color: var(--ide-accent);
+}
+
+.libraryHubWrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ide-bg);
+}
+
+.libraryHubSubBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ide-border);
+  background: var(--ide-bg-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.librarySubTabBtn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ide-text-muted);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.librarySubTabBtn:hover {
+  background: var(--ide-bg-hover);
+  color: var(--ide-text);
+}
+
+.librarySubTabBtnActive {
+  border-color: var(--ide-border-strong);
+  background: var(--ide-bg);
+  color: var(--ide-accent);
+  font-weight: 600;
+}
+
+.libraryHubBody {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.libraryCanvasHost {
+  height: 100%;
+  min-height: 560px;
+  min-width: 0;
+}
+
+.artifactShelfTabHost {
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .toastBanner {
   position: fixed;
   right: 14px;
@@ -1530,6 +1839,7 @@
   .activityBtn,
   .chevron,
   .starterBtn,
+  .libraryHeroBtn,
   .resizeHandle,
   .composerBox {
     transition: none;
@@ -1544,6 +1854,8 @@
   .tabBar,
   .statusBar,
   .changeSetCard,
+  .harnessStrip,
+  .spillTable,
   .paletteModal {
     border-color: ButtonText;
     forced-color-adjust: auto;

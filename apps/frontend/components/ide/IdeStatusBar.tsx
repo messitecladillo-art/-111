@@ -13,6 +13,7 @@ export type IdeExportKind =
 
 type Props = {
   isCloudSynced: boolean;
+  localFolderName?: string | null;
   errorCount: number;
   warningCount: number;
   passedChecks: number;
@@ -22,6 +23,7 @@ type Props = {
   estimatedPages: number;
   pageLimit: number;
   exportingLabel: string | null;
+  onMountOrSyncLocalFolder?: () => void;
   onToggleProblems: () => void;
   onOpenPreflight: () => void;
   onOpenServices: () => void;
@@ -30,6 +32,7 @@ type Props = {
 
 export default function IdeStatusBar({
   isCloudSynced,
+  localFolderName,
   errorCount,
   warningCount,
   passedChecks,
@@ -39,6 +42,7 @@ export default function IdeStatusBar({
   estimatedPages,
   pageLimit,
   exportingLabel,
+  onMountOrSyncLocalFolder,
   onToggleProblems,
   onOpenPreflight,
   onOpenServices,
@@ -84,6 +88,21 @@ export default function IdeStatusBar({
           <span className={styles.syncDot} aria-hidden="true" />
           <span>{isCloudSynced ? '云端同步' : '本地草稿'}</span>
         </button>
+
+        {onMountOrSyncLocalFolder && (
+          <button
+            type="button"
+            className={styles.statusItemBtn}
+            title={
+              localFolderName
+                ? `本地已挂载目录“${localFolderName}”，点击立即同步外部修改`
+                : '挂载本机真实文件夹，与桌面 VS Code 双向实时同步'
+            }
+            onClick={onMountOrSyncLocalFolder}
+          >
+            <span>{localFolderName ? `本地目录: ${localFolderName}` : '挂载本地目录'}</span>
+          </button>
+        )}
 
         <button
           type="button"

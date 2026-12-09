@@ -4,6 +4,13 @@ prefix-cache-sacred context compaction, waterfall tool guards, trajectory redact
 
 from __future__ import annotations
 
+from multi_agent.harness.batch_distiller import (
+    COMPETITION_DISTILLATION_TOPICS,
+    DistillationScenario,
+    LORA_ADAPTER_ROLES,
+    build_distillation_scenario_sandbox,
+    distill_batch_trajectories,
+)
 from multi_agent.harness.compaction import (
     CHECKPOINT_BRIDGE_ASSISTANT_TEXT,
     CHECKPOINT_HEADER_TAG,
@@ -70,12 +77,15 @@ __all__ = [
     "AuditedRecipeCurator",
     "CHECKPOINT_BRIDGE_ASSISTANT_TEXT",
     "CHECKPOINT_HEADER_TAG",
+    "COMPETITION_DISTILLATION_TOPICS",
     "CacheSafeCompactionResult",
     "ContentAddressedSpillStore",
     "DEFAULT_MAX_INLINE_BYTES",
+    "DistillationScenario",
     "EPISTEMIC_STANCE_RULE_ZH",
     "HarnessSessionLog",
     "HarnessToolPipeline",
+    "LORA_ADAPTER_ROLES",
     "MAX_PTC_AST_NODES",
     "MAX_PTC_EMITTED_KEYS",
     "MAX_PTC_NOTES",
@@ -99,8 +109,10 @@ __all__ = [
     "ToolResultPruner",
     "VerifiedRecipe",
     "append_locked_trajectory",
+    "build_distillation_scenario_sandbox",
     "canonicalize_tool_args",
     "compact_messages_cache_safe",
+    "distill_batch_trajectories",
     "estimate_messages_tokens",
     "export_run_trajectories",
     "find_prose_hygiene_issues",
