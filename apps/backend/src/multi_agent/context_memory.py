@@ -7,6 +7,11 @@ import json
 import re
 from typing import Any, Iterable
 
+from multi_agent.harness.compaction import (
+    CacheSafeCompactionResult,
+    ToolResultPruner,
+    compact_messages_cache_safe,
+)
 from multi_agent.react_loop import sanitize_trace_prose
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -191,8 +196,39 @@ def compact_agent_messages(
     max_messages: int = 24,
     keep_recent_messages: int = 10,
     max_brief_chars: int = 2400,
+    preserve_prefix_cache: bool = False,
+    max_estimated_tokens: int = 28_000,
 ) -> tuple[list[dict[str, Any]], WorkingMemoryBrief | None]:
-    """Compress middle multi-turn messages while preserving atomic assistant/tool boundaries."""
+    """Compress middle multi-turn messages while preserving atomic assistant/tool boundaries.
+
+    When ``preserve_prefix_cache=True`` (Harness v2 mode), ``messages[0]`` and ``messages[1]``
+    stay 100% byte-identical for KV prefix caching, Stage 1 zero-LLM ``ToolResultPruner`` runs
+    first, and Stage 2 enforces the ``EPISTEMIC_STANCE_RULE`` separating VERIFIED snapshots from
+    UNVERIFIED working hypotheses.
+    """
+    if preserve_prefix_cache:
+        res: CacheSafeCompactionResult = compact_messages_cache_safe(
+            messages,
+            max_messages=max_messages,
+            max_estimated_tokens=max_estimated_tokens,
+            keep_recent_messages=keep_recent_messages,
+        )
+        if res.stage_applied == "none":
+            return messages, None
+        brief = WorkingMemoryBrief(
+            dropped_count=res.dropped_middle_count + len(res.pruned_entries),
+            completed_operators=res.verified_claims,
+            verified_snapshots=res.verified_snapshots,
+            active_diagnostics=res.active_diagnostics,
+            pivots=tuple([*res.refuted_or_pivoted, *res.unverified_hypotheses]),
+            brief_text=(
+                f"阶段压缩方式: {res.stage_applied} | 就地精简工具输出: {len(res.pruned_entries)} 处 | "
+                f"归档中间消息: {res.dropped_middle_count} 条 | 已证实快照: {len(res.verified_snapshots)} 项 | "
+                f"待检验工作假说: {len(res.unverified_hypotheses)} 项"
+            )[:max_brief_chars],
+        )
+        return res.messages, brief
+
     if len(messages) <= max_messages or len(messages) < 3:
         return messages, None
 

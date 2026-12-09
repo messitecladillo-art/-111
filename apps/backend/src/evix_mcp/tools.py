@@ -1,4 +1,4 @@
-"""Seven deterministic, path-guarded research tools exposed through the EviX MCP server."""
+"""Nine deterministic, path-guarded research and Harness v2 tools exposed through the EviX MCP server."""
 from __future__ import annotations
 
 import base64
@@ -18,7 +18,15 @@ from xml.sax.saxutils import escape as xml_escape
 
 import numpy as np
 
+from application.workflow_data_tools import build_inline_sandbox
 from multi_agent.agents.writing_agent.tools import latex as latex_tools
+from multi_agent.harness import (
+    ContentAddressedSpillStore,
+    PtcBudgetError,
+    PtcSecurityError,
+    StatisticalPtcRuntime,
+    spill_or_clip_observation,
+)
 
 MAX_JSON_BYTES = 10 * 1024 * 1024
 MAX_CSV_BYTES = 20 * 1024 * 1024
@@ -2642,6 +2650,251 @@ def evix_compile_deliverables(
 
 
 # ---------------------------------------------------------------------------
+# Tool 8 & Tool 9: Harness v2 PTC Statistical Scripting & Lossless Spill Reader
+# ---------------------------------------------------------------------------
+
+_MCP_GLOBAL_SPILL_STORE = ContentAddressedSpillStore(session_id="evix-mcp")
+_MCP_WORKSPACE_SPILL_STORES: dict[str, ContentAddressedSpillStore] = {}
+
+
+def _get_mcp_spill_store(workspace_root: Path | None) -> ContentAddressedSpillStore:
+    if workspace_root is None:
+        return _MCP_GLOBAL_SPILL_STORE
+    key = workspace_root.resolve().as_posix()
+    store = _MCP_WORKSPACE_SPILL_STORES.get(key)
+    if store is None:
+        store = ContentAddressedSpillStore(
+            session_id="evix-mcp",
+            backing_dir=workspace_root.resolve() / ".evix-spill",
+        )
+        _MCP_WORKSPACE_SPILL_STORES[key] = store
+    return store
+
+
+def _build_sandbox_from_csv(in_path: Path):
+    try:
+        raw_text = in_path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            raw_text = in_path.read_bytes().decode("gb18030")
+        except UnicodeDecodeError:
+            raise McpToolError("invalid_encoding", "CSV 文件编码无法识别，请另存为 UTF-8 格式后重试。") from None
+
+    reader = csv.DictReader(io.StringIO(raw_text))
+    headers = [h.strip() for h in (reader.fieldnames or []) if h is not None and h.strip()]
+    if not headers:
+        raise McpToolError("empty_csv", "未能识别有效的 CSV 表头列。")
+
+    raw_rows: list[dict[str, str]] = []
+    for item in reader:
+        if len(raw_rows) >= MAX_ROWS:
+            break
+        norm = {str(k).strip(): ("" if v is None else str(v).strip()) for k, v in item.items() if k is not None}
+        if any(norm.values()):
+            raw_rows.append(norm)
+    if len(raw_rows) < 4:
+        raise McpToolError("insufficient_rows", "有效样本行数不足 4 行，无法启动多步统计检验程序。")
+
+    questions: list[dict[str, Any]] = []
+    coerced_answers: list[dict[str, Any]] = [{} for _ in raw_rows]
+    all_qids: list[str] = []
+    for col_idx, col in enumerate(headers):
+        qid = f"q_{col_idx + 1}"
+        all_qids.append(qid)
+        non_empty = [r.get(col, "") for r in raw_rows if r.get(col, "") != ""]
+        parsed_nums = [_parse_float(v) for v in non_empty]
+        valid_nums = [v for v in parsed_nums if v is not None]
+        if non_empty and len(valid_nums) >= max(1, int(0.8 * len(non_empty))):
+            lo, hi = min(valid_nums), max(valid_nums)
+            is_int_like = all(abs(v - round(v)) < 1e-6 for v in valid_nums)
+            if is_int_like and 1.0 <= lo and hi <= 7.0 and not _DEMO_COL_RE.match(col) and not _DURATION_COL_RE.search(col):
+                lo_i, hi_i = min(1, int(round(lo))), max(5, int(round(hi)), int(round(lo)) + 1)
+                questions.append(
+                    {
+                        "id": qid,
+                        "variable": col,
+                        "text": col,
+                        "type": "likert",
+                        "min": lo_i,
+                        "max": hi_i,
+                        "minLabel": str(lo_i),
+                        "maxLabel": str(hi_i),
+                        "reverse": False,
+                        "required": True,
+                        "condition": None,
+                        "purpose": "scale",
+                        "analysis": "alpha",
+                    }
+                )
+                for r_i, r_raw in enumerate(raw_rows):
+                    fv = _parse_float(r_raw.get(col))
+                    if fv is not None:
+                        iv = int(round(fv))
+                        coerced_answers[r_i][qid] = iv
+                        coerced_answers[r_i][col] = iv
+            else:
+                questions.append(
+                    {
+                        "id": qid,
+                        "variable": col,
+                        "text": col,
+                        "type": "number",
+                        "min": lo if valid_nums else 0.0,
+                        "max": hi if valid_nums else 100.0,
+                        "required": True,
+                        "condition": None,
+                        "purpose": "predictor",
+                        "analysis": "regression",
+                    }
+                )
+                for r_i, r_raw in enumerate(raw_rows):
+                    fv = _parse_float(r_raw.get(col))
+                    if fv is not None:
+                        coerced_answers[r_i][qid] = float(fv)
+                        coerced_answers[r_i][col] = float(fv)
+        else:
+            distinct_vals = list(dict.fromkeys(v for v in non_empty if v))
+            if 1 <= len(distinct_vals) <= 16:
+                opts = distinct_vals if len(distinct_vals) >= 2 else [distinct_vals[0], f"{distinct_vals[0]}_对照"]
+                questions.append(
+                    {
+                        "id": qid,
+                        "variable": col,
+                        "text": col,
+                        "type": "single",
+                        "required": True,
+                        "condition": None,
+                        "purpose": "subgroup",
+                        "analysis": "crosstab",
+                        "choices": [{"code": str(v), "label": str(v)} for v in opts],
+                    }
+                )
+                for r_i, r_raw in enumerate(raw_rows):
+                    sv = r_raw.get(col, "")
+                    if sv:
+                        coerced_answers[r_i][qid] = sv
+                        coerced_answers[r_i][col] = sv
+            else:
+                questions.append(
+                    {
+                        "id": qid,
+                        "variable": col,
+                        "text": col,
+                        "type": "text",
+                        "required": False,
+                        "condition": None,
+                        "purpose": "open_text",
+                        "analysis": "withheld",
+                    }
+                )
+                for r_i, r_raw in enumerate(raw_rows):
+                    sv = r_raw.get(col, "")
+                    if sv:
+                        coerced_answers[r_i][qid] = sv
+                        coerced_answers[r_i][col] = sv
+
+    vis_map = {qid: True for qid in all_qids}
+    wrapped_rows = [{"answers": ans, "visibility": dict(vis_map)} for ans in coerced_answers]
+
+    return build_inline_sandbox(
+        title=in_path.stem[:120] or "本地研究数据集",
+        questions=questions,
+        rows=wrapped_rows,
+        classification="actual",
+    )
+
+
+def evix_run_stat_program(
+    csv_path: str,
+    program: str,
+    max_calls: int = 16,
+    *,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    in_path = _safe_resolve_path(csv_path, workspace_root=workspace_root, must_exist=True, max_bytes=MAX_CSV_BYTES)
+    if not isinstance(program, str) or not program.strip():
+        raise McpToolError("invalid_program", "统计检验编排程序内容不能为空。")
+    capped_calls = max(1, min(32, int(max_calls)))
+    sandbox = _build_sandbox_from_csv(in_path)
+    spill_store = _get_mcp_spill_store(workspace_root)
+    runtime = StatisticalPtcRuntime()
+
+    raw_bindings = sandbox.tool_registry()
+    spilled_bindings = {}
+    for op_name, fn in raw_bindings.items():
+        def _make_bound(name: str, target_fn):
+            def _wrapped(**kwargs):
+                res = target_fn(**kwargs)
+                clipped_data = spill_or_clip_observation(
+                    res.data,
+                    spill_store=spill_store,
+                    tool_name=name,
+                )
+                return type(res)(
+                    classification=res.classification,
+                    data=clipped_data,
+                    evidence_refs=list(res.evidence_refs),
+                )
+            return _wrapped
+
+        spilled_bindings[op_name] = _make_bound(op_name, fn)
+
+    try:
+        ptc_res = runtime.execute(
+            program,
+            bindings=spilled_bindings,
+            max_calls=capped_calls,
+        )
+    except (PtcSecurityError, PtcBudgetError, SyntaxError, ValueError) as exc:
+        raise McpToolError("ptc_program_rejected", f"统计编排程序未通过安全或预算校验：{exc}") from None
+
+    out = spill_or_clip_observation(
+        dict(ptc_res.data),
+        spill_store=spill_store,
+        tool_name="evix_run_stat_program",
+    )
+    out["availableOperators"] = sorted(raw_bindings.keys())
+    out["summary"] = _sanitize_prose(out.get("summary") or "已完成多步统计检验条件编排。")
+    return out
+
+
+def evix_read_spill_slice(
+    spill_uri: str,
+    row_offset: int = 0,
+    row_limit: int = 25,
+    field_path: str = "",
+    *,
+    workspace_root: Path | None = None,
+) -> dict[str, Any]:
+    if not isinstance(spill_uri, str) or not spill_uri.strip().startswith("spill://"):
+        raise McpToolError("invalid_spill_uri", "请提供以 spill:// 开头的有效归档标识。")
+    spill_store = _get_mcp_spill_store(workspace_root)
+    try:
+        res = spill_store.read_slice(
+            spill_uri.strip(),
+            row_offset=max(0, int(row_offset)),
+            row_limit=max(1, min(100, int(row_limit))),
+            field_path=str(field_path or "").strip(),
+        )
+    except ValueError as exc:
+        if spill_store is not _MCP_GLOBAL_SPILL_STORE:
+            try:
+                res = _MCP_GLOBAL_SPILL_STORE.read_slice(
+                    spill_uri.strip(),
+                    row_offset=max(0, int(row_offset)),
+                    row_limit=max(1, min(100, int(row_limit))),
+                    field_path=str(field_path or "").strip(),
+                )
+            except ValueError:
+                raise McpToolError("spill_not_found", f"未找到对应的长结果归档记录：{exc}") from None
+        else:
+            raise McpToolError("spill_not_found", f"未找到对应的长结果归档记录：{exc}") from None
+    payload = dict(res.data)
+    payload["summary"] = _sanitize_prose(payload.get("summary") or "已读取归档统计结果分页片段。")
+    return payload
+
+
+# ---------------------------------------------------------------------------
 # MCP Tool Registry & JSON Schemas
 # ---------------------------------------------------------------------------
 
@@ -2767,6 +3020,38 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "evix_run_stat_program",
+        "description": "在单次调用中对 CSV 数据集运行受语法树白名单保护的多步统计检验条件编排程序（如按信度或 VIF 共线性诊断信号自动分支切换稳健回归），逐项签发结果快照并对超长表格启用无损归档。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "csv_path": {"type": "string", "description": "待分析 CSV 数据文件路径。"},
+                "program": {
+                    "type": "string",
+                    "description": "受控 Python 统计编排脚本，通过 tools.<检验名称>(...) 调用统计检验并可将最终结果赋值给 RESULT。",
+                },
+                "max_calls": {"type": "integer", "description": "单次编排允许的最大子检验调用次数（1-32，默认 16）。"},
+            },
+            "required": ["csv_path", "program"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "evix_read_spill_slice",
+        "description": "按行偏移或字段路径分页读取已无损归档至 spill:// 地址的超长统计检验表格与变量明细，无需重复执行统计检验。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "spill_uri": {"type": "string", "description": "统计结果返回的 spill://sha256-... 归档地址。"},
+                "row_offset": {"type": "integer", "description": "表格起始行偏移（默认 0）。"},
+                "row_limit": {"type": "integer", "description": "单次读取最大行数（1-100，默认 25）。"},
+                "field_path": {"type": "string", "description": "可选点分字段路径（如 columns 或 metrics）。"},
+            },
+            "required": ["spill_uri"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 TOOL_HANDLERS = {
@@ -2777,4 +3062,6 @@ TOOL_HANDLERS = {
     "evix_stats_run_models": evix_stats_run_models,
     "evix_redteam_audit": evix_redteam_audit,
     "evix_compile_deliverables": evix_compile_deliverables,
+    "evix_run_stat_program": evix_run_stat_program,
+    "evix_read_spill_slice": evix_read_spill_slice,
 }

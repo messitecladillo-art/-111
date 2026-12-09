@@ -31,7 +31,7 @@ _STATIC_RESOURCES: dict[str, dict[str, str]] = {
             "1. 使用 evix_workspace_pull 将项目备份快照解包为标准目录结构。\n"
             "2. 使用 evix_survey_design_audit 审查现有问卷或生成 20 题 5 构念问卷蓝图。\n"
             "3. 使用 evix_data_clean_qc 执行四阶数据清洗与中位数游程随机性检验。\n"
-            "4. 使用 evix_stats_run_models 运行描述统计、信度、OLS 稳健回归、IPA 与聚类分群。\n"
+            "4. 使用 evix_stats_run_models 或 evix_run_stat_program 运行多步条件统计建模（超长结果通过 evix_read_spill_slice 无损分页读取）。\n"
             "5. 使用 evix_redteam_audit 开展双盲匿名、因果严谨性与样本口径核验。\n"
             "6. 使用 evix_compile_deliverables 生成安全校验后的 CTeX 排版源码与披露台账。\n"
             "7. 使用 evix_workspace_push 将本地修订后的工程目录回写为标准快照。\n"
@@ -94,6 +94,8 @@ def _validate_tool_arguments(tool_name: str, arguments: Any) -> dict[str, Any]:
             raise McpToolError("invalid_arguments", f"参数 {key} 必须为布尔类型。")
         if expected_type == "number" and (type(val) is bool or not isinstance(val, (int, float))):
             raise McpToolError("invalid_arguments", f"参数 {key} 必须为数值类型。")
+        if expected_type == "integer" and (type(val) is bool or not isinstance(val, int)):
+            raise McpToolError("invalid_arguments", f"参数 {key} 必须为整数类型。")
         if expected_type == "array" and not isinstance(val, list):
             raise McpToolError("invalid_arguments", f"参数 {key} 必须为数组类型。")
 

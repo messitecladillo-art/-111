@@ -801,6 +801,69 @@ def grounding_tool_specs() -> tuple[ToolSpec, ...]:
     )
 
 
+def harness_tool_specs() -> tuple[ToolSpec, ...]:
+    """Return opt-in Agent Harness v2 ToolSpecs (PTC statistical scripting, lossless spill reader, recipe curation)."""
+    return (
+        ToolSpec(
+            name="run_stat_program",
+            zh_label="多步统计检验条件编排程序",
+            group="sandbox",
+            mutates=True,
+            risk_tier="workspace_draft",
+            description="在单轮推理中运行经抽象语法树白名单校验的统计检验条件编排程序，按诊断信号自动分支执行多项检验并逐项签发不可伪造的结果快照。",
+            parameters=_obj_schema(
+                {
+                    "program": {
+                        "type": "string",
+                        "description": "受限 Python 统计编排程序源码，通过 tools.<检验名称>(...) 调用统计检验并可将综合摘要赋值给 RESULT。",
+                    },
+                },
+                required=["program"],
+            ),
+        ),
+        ToolSpec(
+            name="read_spill_slice",
+            zh_label="归档长统计结果无损分页精读",
+            group="sandbox",
+            mutates=False,
+            risk_tier="readonly",
+            description="根据 spill_uri 归档地址按行偏移或字段路径分页读取超出内联体积上限的完整统计检验表格、变量明细或指标列表，避免重复运行统计检验。",
+            parameters=_obj_schema(
+                {
+                    "spill_uri": {"type": "string", "description": "工具结果中返回的无损归档标识（格式为 spill://sha256-...）。"},
+                    "row_offset": {"type": "integer", "default": 0, "description": "表格起始行偏移（从 0 开始）。"},
+                    "row_limit": {"type": "integer", "default": 25, "description": "本次分页读取的最大行数（1-100）。"},
+                    "field_path": {"type": "string", "default": "", "description": "可选点分字段路径（如 columns 或 metrics）。"},
+                },
+                required=["spill_uri"],
+            ),
+        ),
+        ToolSpec(
+            name="curate_verified_recipe",
+            zh_label="经核验分析与排版配方归档",
+            group="orchestrator",
+            mutates=True,
+            risk_tier="workspace_draft",
+            description="将已通过有效统计快照或零报错排版校验的数据清洗策略、表格版式修复或领域构念模板沉淀为可复用配方（禁止修改统计公式与显著性阈值）。",
+            parameters=_obj_schema(
+                {
+                    "domain": {
+                        "type": "string",
+                        "enum": ["cleaning_recipe", "ctex_layout_fix", "construct_playbook"],
+                        "description": "允许沉淀配方的受控领域类别。",
+                    },
+                    "title": {"type": "string", "description": "配方简明中文标题。"},
+                    "trigger_keywords": _str_list("触发复用检索的研究主题或数据特征关键词列表。"),
+                    "procedure_markdown": {"type": "string", "description": "标准化执行步骤说明。"},
+                    "verified_receipt_id": {"type": "string", "description": "支撑该配方有效性的统计快照编号或编译校验指纹。"},
+                    "ptc_snippet": {"type": "string", "default": "", "description": "可选配套受控统计编排代码片段。"},
+                },
+                required=["domain", "title", "trigger_keywords", "procedure_markdown", "verified_receipt_id"],
+            ),
+        ),
+    )
+
+
 def all_tool_specs() -> tuple[ToolSpec, ...]:
     """Return all 47 canonical ToolSpecs across ISA, Epistemic, Reviewer, Orchestrator, Sandbox, and Grounding."""
     return (

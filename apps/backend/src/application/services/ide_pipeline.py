@@ -387,6 +387,14 @@ def build_ide_pipeline_plan(
         "estimatedTotalSeconds": total_seconds,
         "targetFiles": target_files,
         "steps": ordered_steps,
+        "harnessVersion": "2.0",
+        "harnessCapabilities": [
+            "ptc_stat_program",
+            "lossless_spill_store",
+            "prefix_cache_compaction",
+            "repeat_call_guard",
+            "audited_recipe_curator",
+        ],
         "summary": _clean_outbound(summary),
     }
     if qc_preview is not None:

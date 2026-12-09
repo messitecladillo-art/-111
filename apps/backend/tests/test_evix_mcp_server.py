@@ -245,6 +245,8 @@ def test_mcp_protocol_handshake_and_all_7_tools_schema_hygiene():
         "evix_stats_run_models",
         "evix_redteam_audit",
         "evix_compile_deliverables",
+        "evix_run_stat_program",
+        "evix_read_spill_slice",
     }
     for tool in tools:
         schema = tool["inputSchema"]
@@ -565,7 +567,7 @@ def test_mcp_stdio_subprocess_roundtrip():
     init_msg = json.loads(lines[0])
     tools_msg = json.loads(lines[1])
     assert init_msg["id"] == 1 and init_msg["result"]["serverInfo"]["name"] == "evix-mcp"
-    assert tools_msg["id"] == 2 and len(tools_msg["result"]["tools"]) == 7
+    assert tools_msg["id"] == 2 and len(tools_msg["result"]["tools"]) == 9
 
 
 def test_mcp_http_route_auth_and_jsonrpc_dispatch(tmp_path: Path):
@@ -610,7 +612,7 @@ def test_mcp_http_route_auth_and_jsonrpc_dispatch(tmp_path: Path):
         assert r_list.headers.get("cache-control") == "no-store"
         body_list = r_list.json()
         assert body_list["jsonrpc"] == "2.0"
-        assert len(body_list["result"]["tools"]) == 7
+        assert len(body_list["result"]["tools"]) == 9
 
         # 4. Path traversal blocked over HTTP
         r_trav = client.post(
